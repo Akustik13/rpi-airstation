@@ -59,6 +59,7 @@
 | `unsubscribe` | — | `{}` | ні |
 | `gauge_reset` | — | `{}` — скинути запам'ятовані мін/макс стрілок | так |
 | `ping` | — | `{t}` | ні |
+| `astro` | — | `{moon:{illum %, age_d, phase 0..1, idx, name, waxing}, sun:{rise, set}, kp:{now, status, storm, hist:[[ts,kp]], days:[{date,max}], updated}, aurora:{possible, need_kp, text}, retro:[{planet, glyph, from, to, days_left, progress, phase, area, advice}], forecast, tip, disclaimer}` | ні |
 | `diag` | `{run:true}` (необов. — заново виконати самоперевірку) | `{ble:{state, detail, hint, address, clients, bluez, checks:[{id, ok, title, detail}], log:[...]}, status}` | ні |
 
 `subscribe` по BLE діє, поки телефон пише хоч щось раз на 90 с (додаток шле `ping` кожні 30 с).

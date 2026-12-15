@@ -290,7 +290,7 @@ def _history(key, hours=24, points=120):
 
 
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status']
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro']
 
 
 class Session:
@@ -370,6 +370,11 @@ def _dispatch(op, a, session, pin):
     if op == 'gauge_reset':
         set_setting('gauge_reset', str(time.time()))
         return {}
+    if op == 'astro':
+        d = _hook('astro')
+        if d is None:
+            raise ValueError('astro_unavailable')
+        return d
     if op == 'diag':
         import ble_diag
         if a.get('run'):

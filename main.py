@@ -8125,5 +8125,45 @@ def _draw_current_screen():
     _dcs_v42()
 
 
+# ── Астро-дані для додатка (op 'astro' у remote_api) ─────────────────────────
+def _hook_astro():
+    import json as _json
+    now = datetime.now()
+    lang = i18n.get_lang()
+    sr, ss = _wx_sun()
+    age, illum, idx = wx.moon_phase()
+    nd = net.get()
+    kp = nd.get('kp')
+    st = wx.kp_status(kp)
+    lat, _lon = _wx_latlon()
+    aurora = wx.aurora_chance(kp, lat, lang)
+    retro = wx.retrograde_detail(now, lang)
+    try:
+        uv, _e = _wx_uv()
+    except Exception:
+        uv = None
+    out = {
+        'ts': round(time.time()),
+        'moon': {'illum': round(illum * 100 if illum <= 1 else illum), 'age_d': round(age, 1),
+                 'phase': round(age / wx.SYNODIC, 3), 'idx': idx, 'name': wx.moon_name(idx, lang),
+                 'waxing': age < wx.SYNODIC / 2},
+        'sun': {'rise': sr.strftime('%H:%M') if sr else None, 'set': ss.strftime('%H:%M') if ss else None},
+        'kp': {'now': kp, 'status': st[0], 'storm': st[1] or None,
+               'hist': [[int(t), k] for t, k in (nd.get('kp_hist') or [])],
+               'days': nd.get('kp_days') or [], 'updated': round(nd.get('kp_ts') or 0)},
+        'aurora': {'possible': bool(aurora.get('possible')), 'need_kp': aurora.get('need'), 'text': aurora.get('text')},
+        'retro': [{'planet': r['planet'], 'glyph': r['glyph'], 'from': r['start'], 'to': r['end'],
+                   'days_left': r['days_left'], 'progress': round(r['progress'], 2), 'phase': r['phase'],
+                   'area': r['area'], 'advice': r['advice']} for r in retro],
+        'forecast': wx.astro_forecast(kp, [r['planet'] for r in retro], idx, aurora, lang),
+        'tip': wx.advice_of_day(now, kp=kp, uv=uv, moon_idx=idx, lang=lang),
+        'disclaimer': 'для настрою, не медична порада' if lang == 'uk' else 'for fun, not medical advice',
+    }
+    return _json.loads(_json.dumps(out, ensure_ascii=False, default=str))
+
+
+HOOKS['astro'] = _hook_astro
+
+
 if __name__ == '__main__':
     main()
