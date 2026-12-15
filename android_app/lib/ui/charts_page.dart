@@ -139,6 +139,14 @@ class _ChartsViewState extends State<ChartsView> {
           _stat('Максимум', m.fmt(vals.reduce(max)), m),
         ]),
       ],
+      if (vals.length > 5) ...[
+        const SectionTitle('Розподіл значень'),
+        Card(child: Padding(padding: const EdgeInsets.all(14), child: _Distribution(vals: vals, m: m))),
+      ],
+      if (_hours >= 24 && pts.length > 10) ...[
+        const SectionTitle('Типова доба (середнє по годинах)'),
+        Card(child: Padding(padding: const EdgeInsets.all(14), child: _HourProfile(pts: pts, m: m))),
+      ],
       const SectionTitle('Порівняти з'),
       Wrap(spacing: 8, runSpacing: 8, children: [
         ChoiceChip(label: const Text('—'), selected: _cmp == null, onSelected: (_) {
@@ -182,4 +190,112 @@ class ChartsPage extends StatelessWidget {
         appBar: AppBar(title: const Text('Графіки')),
         body: ChartsView(station: station, initial: initial),
       );
+}
+
+/// Гістограма: скільки часу показник був у кожному діапазоні.
+class _Distribution extends StatelessWidget {
+  const _Distribution({required this.vals, required this.m});
+  final List<double> vals;
+  final Metric m;
+  @override
+  Widget build(BuildContext context) {
+    const n = 10;
+    final lo = vals.reduce(min), hi = vals.reduce(max);
+    final w = max((hi - lo) / n, 1e-6);
+    final bins = List.filled(n, 0);
+    for (final v in vals) {
+      bins[min(n - 1, ((v - lo) / w).floor())]++;
+    }
+    final top = bins.reduce(max);
+    return Column(children: [
+      SizedBox(
+        height: 90,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (var i = 0; i < n; i++)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  if (bins[i] > 0)
+                    Text('${(bins[i] * 100 / vals.length).round()}%', style: const TextStyle(color: kMuted, fontSize: 9)),
+                  Container(
+                    height: 72 * (bins[i] / max(top, 1)).clamp(0.02, 1.0),
+                    decoration: BoxDecoration(
+                      color: m.zones != null ? m.color(lo + w * (i + 0.5)) : m.line,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+        ]),
+      ),
+      const SizedBox(height: 4),
+      Row(children: [
+        Text(m.fmt(lo), style: const TextStyle(color: kMuted, fontSize: 11)),
+        const Spacer(),
+        Text('частка часу в діапазоні', style: const TextStyle(color: kMuted, fontSize: 11)),
+        const Spacer(),
+        Text('${m.fmt(hi)} ${m.unit}', style: const TextStyle(color: kMuted, fontSize: 11)),
+      ]),
+    ]);
+  }
+}
+
+/// Середнє по годинах доби: коли зазвичай найгірше/найкраще.
+class _HourProfile extends StatelessWidget {
+  const _HourProfile({required this.pts, required this.m});
+  final List<List<double>> pts;
+  final Metric m;
+  @override
+  Widget build(BuildContext context) {
+    final sum = List.filled(24, 0.0), cnt = List.filled(24, 0);
+    for (final p in pts) {
+      final h = DateTime.fromMillisecondsSinceEpoch((p[0] * 1000).round()).hour;
+      sum[h] += p[1];
+      cnt[h]++;
+    }
+    final avg = [for (var h = 0; h < 24; h++) cnt[h] == 0 ? null : sum[h] / cnt[h]];
+    final have = avg.whereType<double>().toList();
+    if (have.isEmpty) return const SizedBox.shrink();
+    final lo = have.reduce(min), hi = have.reduce(max);
+    final worst = avg.indexOf(hi), best = avg.indexOf(lo);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(
+        height: 80,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (var h = 0; h < 24; h++)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 1),
+                child: FractionallySizedBox(
+                  heightFactor: avg[h] == null ? 0.02 : (0.15 + 0.85 * (avg[h]! - lo) / max(hi - lo, 1e-6)).clamp(0.02, 1.0),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: avg[h] == null ? const Color(0x22FFFFFF) : (m.zones != null ? m.color(avg[h]) : m.line),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      ),
+      const SizedBox(height: 4),
+      const Row(children: [
+        Text('0', style: TextStyle(color: kMuted, fontSize: 11)),
+        Spacer(),
+        Text('6', style: TextStyle(color: kMuted, fontSize: 11)),
+        Spacer(),
+        Text('12', style: TextStyle(color: kMuted, fontSize: 11)),
+        Spacer(),
+        Text('18', style: TextStyle(color: kMuted, fontSize: 11)),
+        Spacer(),
+        Text('24', style: TextStyle(color: kMuted, fontSize: 11)),
+      ]),
+      const SizedBox(height: 6),
+      Text('Найвище зазвичай о $worst:00 (${m.fmt(hi)}), найнижче о $best:00 (${m.fmt(lo)})',
+          style: const TextStyle(color: kMuted, fontSize: 12)),
+    ]);
+  }
 }

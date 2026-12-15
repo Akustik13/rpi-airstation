@@ -1,8 +1,11 @@
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
 import 'common.dart';
+import 'all_settings_page.dart';
 import 'app_settings.dart';
 import 'astro_page.dart';
 import 'diag_page.dart';
@@ -147,8 +150,14 @@ class DashboardTab extends StatelessWidget {
       _StatusRow(station: station),
       const SizedBox(height: 12),
       _SummaryCard(sensors: s),
+      const SizedBox(height: 10),
+      _NormStrip(sensors: s, onTap: onOpenChart),
       const SizedBox(height: 12),
       _grid([for (final k in keys) _tile(metricByKey(k)!, s)]),
+      if (station.co2Day.length > 3) ...[
+        const SizedBox(height: 12),
+        _Co2DayCard(pts: station.co2Day, onTap: () => onOpenChart('co2')),
+      ],
       const SizedBox(height: 12),
       _OutdoorCard(out: out),
       const SizedBox(height: 8),
@@ -322,6 +331,112 @@ class _MetricTile extends StatelessWidget {
             ]),
             const SizedBox(height: 4),
             Expanded(child: ArcGauge(m: m, value: v, history: sp, fixed: fixed, style: style, band: band, bandLabel: bandLabel)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Усі показники одним поглядом: крапка-світлофор + значення.
+class _NormStrip extends StatelessWidget {
+  const _NormStrip({required this.sensors, required this.onTap});
+  final Map<String, dynamic> sensors;
+  final ValueChanged<String> onTap;
+  @override
+  Widget build(BuildContext context) {
+    final ms = metrics.where((m) => sensors[m.key] != null && m.key != 'pm1_0' && m.key != 'pm4_0').toList();
+    final bad = ms.where((m) => (normLevel(m.key, sensors[m.key] as num?) ?? 0) > 0).length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(bad == 0 ? Icons.verified_outlined : Icons.info_outline, size: 18, color: bad == 0 ? kGood : kWarn),
+            const SizedBox(width: 6),
+            Text(bad == 0 ? 'Усе в нормі' : 'Поза нормою: $bad з ${ms.length}',
+                style: TextStyle(fontWeight: FontWeight.w600, color: bad == 0 ? kGood : kWarn)),
+          ]),
+          const SizedBox(height: 10),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final m in ms)
+              () {
+                final lv = normLevel(m.key, sensors[m.key] as num?) ?? 0;
+                final c = normColors[lv];
+                return InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => onTap(m.key),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: c.withValues(alpha: lv == 0 ? 0.08 : 0.16),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: c.withValues(alpha: lv == 0 ? 0.25 : 0.6)),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+                      const SizedBox(width: 6),
+                      Text('${m.label} ', style: const TextStyle(color: kMuted, fontSize: 12)),
+                      Text(m.fmt(sensors[m.key] as num?), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    ]),
+                  ),
+                );
+              }(),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// CO₂ по годинах за добу + частка часу «в нормі».
+class _Co2DayCard extends StatelessWidget {
+  const _Co2DayCard({required this.pts, required this.onTap});
+  final List<List<double>> pts;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final m = metricByKey('co2')!;
+    final vals = pts.map((p) => p[1]).toList();
+    final good = vals.where((v) => v <= m.zones![0]).length;
+    final pct = (good * 100 / vals.length).round();
+    final hi = vals.reduce(max);
+    final peak = pts[vals.indexOf(hi)][0];
+    final pk = DateTime.fromMillisecondsSinceEpoch((peak * 1000).round());
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.bar_chart, size: 18, color: kAccent),
+              const SizedBox(width: 6),
+              const Expanded(child: Text('CO₂ за добу', style: TextStyle(fontWeight: FontWeight.w600))),
+              Text('$pct% часу в нормі', style: TextStyle(color: pct >= 80 ? kGood : (pct >= 50 ? kWarn : kBad), fontWeight: FontWeight.w600)),
+            ]),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 70,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                for (final v in vals)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                      child: FractionallySizedBox(
+                        heightFactor: ((v - 350) / max(hi - 350, 1)).clamp(0.05, 1.0),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(color: m.color(v), borderRadius: BorderRadius.circular(2)),
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 6),
+            Text('Пік ${hi.round()} ppm о ${pk.hour.toString().padLeft(2, '0')}:00 · зелене — до ${m.zones![0].round()} ppm',
+                style: const TextStyle(color: kMuted, fontSize: 12)),
           ]),
         ),
       ),
@@ -759,6 +874,16 @@ class SettingsTab extends StatelessWidget {
           subtitle: const Text('Самоперевірка на станції', style: TextStyle(color: kMuted)),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiagPage(station: station))),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.tune, color: kAccent),
+          title: const Text('Усі налаштування станції'),
+          subtitle: const Text('Повний список, як у меню станції', style: TextStyle(color: kMuted)),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AllSettingsPage(station: station))),
         ),
       ),
       const SectionTitle('Стрілочні індикатори'),
