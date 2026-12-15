@@ -457,7 +457,7 @@ def gauge_status(key, v):
 
 
 def rc_gauge(surf, cx, cy, R, value, lo, hi, key='', unit='', dig=0, mm=None, label=None,
-             thick=None, nseg=None, status=True, val_font=None, text=None, edge_labels=True):
+             thick=None, nseg=None, status=True, val_font=None, text=None, edge_labels=True, band=None, band_label=None):
     """Малює шкалу з центром (cx, cy) і зовнішнім радіусом R. Повертає rect числа."""
     try:
         import pygame.gfxdraw as gfx
@@ -507,7 +507,25 @@ def rc_gauge(surf, cx, cy, R, value, lo, hi, key='', unit='', dig=0, mm=None, la
         big = k % 5 == 0
         p1 = pol(a, r_t); p2 = pol(a, r_t - (7 if big else 4))
         pygame.draw.line(surf, C.TEXT2 if big else C.BORDER, p1, p2, 2 if big else 1)
-    # мін/макс за добу — короткі ціанові мітки ззовні дуги
+    # друга (внутрішня) дуга: діапазон значень за період (напр. тиск за добу)
+    if band and band[0] is not None and band[1] is not None:
+        rb = r_t - (10 if R > 60 else 7)
+        wb = 6 if R > 60 else 4
+        def arc(f0, f1, col, wdt):
+            n = max(2, int(abs(f1 - f0) * 60) + 2)
+            pts = [pol(A0 + SW * (f0 + (f1 - f0) * i / (n - 1)), rb) for i in range(n)]
+            pygame.draw.lines(surf, col, False, [(int(px), int(py)) for px, py in pts], wdt)
+        arc(0.0, 1.0, _dim(C.CYAN, 0.18), wb)
+        f0 = frac(band[0]); f1 = frac(band[1])
+        if f0 is not None and f1 is not None:
+            if f1 - f0 < 0.012:
+                f0, f1 = max(0, f0 - 0.006), min(1, f1 + 0.006)
+            arc(f0, f1, C.CYAN, wb)
+            for f in (f0, f1):
+                px, py = pol(A0 + SW * f, rb)
+                pygame.draw.circle(surf, C.WHITE, (int(px), int(py)), wb // 2 + 2)
+                pygame.draw.circle(surf, C.CYAN, (int(px), int(py)), wb // 2)
+        mm = None          # мітки мін/макс замінює дуга
     if mm and mm[0] is not None and mm[1] is not None:
         for v, s in ((mm[0], 'min'), (mm[1], 'max')):
             f = frac(v)
@@ -538,7 +556,7 @@ def rc_gauge(surf, cx, cy, R, value, lo, hi, key='', unit='', dig=0, mm=None, la
         px, py = pol(a, r_out + 6)
         draw_text(surf, f'{v:g}', lf, C.MUTED, int(px) + (6 if anc == 'tr' else -6), int(py) + 2, anc)
     # центр: назва, число, одиниця, статус
-    vf = val_font or font(max(18, min(int(R * 0.42), 64)), True)
+    vf = val_font or font(max(18, min(int(R * (0.34 if band else 0.42)), 64)), True)
     txt = text if text is not None else _fmt(value, dig)
     max_w = int((r_in - 8) * 1.75)
     if vf.size(txt)[0] > max_w:
@@ -551,6 +569,9 @@ def rc_gauge(surf, cx, cy, R, value, lo, hi, key='', unit='', dig=0, mm=None, la
     yy = vr.bottom + 2
     if unit:
         ur = draw_text(surf, unit, uf, C.TEXT2, cx, yy, 'tc'); yy = ur.bottom + 2
+    if band_label and band and band[0] is not None:
+        bf = font(max(10, min(15, int(R * 0.12))))
+        br = draw_text(surf, band_label, bf, C.CYAN, cx, yy + 2, 'tc'); yy = br.bottom + 2
     if status:
         st, sc = gauge_status(key, value) if zones else ('', None)
         if st:
@@ -593,7 +614,12 @@ def _b_gauge(surf, rect, p, data):
     cx = x + w // 2
     cy = int(top + 18 + R)
     mm = (data.get('gauge_mm') or {}).get(key)
-    rc_gauge(surf, cx, cy, R, raw, lo, hi, key, unit, dig, mm=mm,
+    band = (data.get('gauge_band') or {}).get(key)
+    bl = None
+    if band:
+        bh = data.get('gauge_band_h', 24)
+        bl = f"{band[0]:.0f}–{band[1]:.0f} / {bh} год"
+    rc_gauge(surf, cx, cy, R, raw, lo, hi, key, unit, dig, mm=mm, band=band, band_label=bl if R > 70 else None,
              text=_fmt(v, data.get('press_dig', 1) if key == 'pressure' else dig))
 
 def _b_forecast(surf, rect, p, data):

@@ -4951,7 +4951,7 @@ def _draw_menu_display_v14():
     _seg_toggle(794, y3 + 52, 330, 48, [('bars', T('style_bars')), ('gradient', T('style_gradient'))],
                 db.get_setting('metric_style', 'bars'), 'metricstyle')
 
-    text_at(screen, T('design_hint'), FNT_TINY, C.MUTED, x, y3 + 132, 'tl')
+    text_at(screen, T('design_hint'), FNT_TINY, C.MUTED, x, y3 + 130, 'tl')
 
 def _draw_menu_boxes_v14():
     x, y = 150, 158
@@ -7972,6 +7972,130 @@ def menu_hit(pos, buttons):
             if label.startswith('ptrend:') and pygame.Rect(rect).collidepoint(pos):
                 db.set_setting('ptrend_h', label.split(':', 1)[1]); _menu_msg[0] = T('saved'); return
     _menu_hit_v41a(pos, buttons)
+
+
+# ── Барометр: друга дуга — діапазон тиску за період (1 год / доба / 2 доби) ──
+_PSPAN_CHOICES = (1, 24, 48)
+
+
+def _p_span():
+    try:
+        v = int(db.get_setting('gauge_p_span', '24'))
+        return v if v in _PSPAN_CHOICES else 24
+    except Exception:
+        return 24
+
+
+_MMH_CACHE = {}
+
+
+def _mm_hours(key, hours):
+    """(мін, макс) за `hours` год — одним SQL-запитом, кеш на 60 с."""
+    ck = (key, hours)
+    c = _MMH_CACHE.get(ck)
+    if c and time.time() - c[0] < 60:
+        return c[1]
+    res = None
+    try:
+        rows = db.query(key, hours)
+        vals = [v for _ts, v in rows if v is not None]
+        if vals:
+            off = _cal(key) if '_cal' in globals() else 0.0
+            res = (min(vals) + off, max(vals) + off)
+    except Exception:
+        res = None
+    _MMH_CACHE[ck] = (time.time(), res)
+    return res
+
+
+def _span_lbl(h):
+    uk = _uk()
+    if h == 1: return '1 год' if uk else '1 h'
+    if h == 24: return 'доба' if uk else '24 h'
+    if h == 48: return '2 доби' if uk else '48 h'
+    return f'{h} год'
+
+
+_grid_data_v41b = _grid_data
+
+
+def _grid_data():
+    d = _grid_data_v41b()
+    d['gauge_band'] = {'pressure': _mm_hours('pressure', _p_span())}
+    d['gauge_band_h'] = _p_span()
+    return d
+
+
+def _pressure_gauge_card(rect):
+    """Картка барометра: подвійна шкала — зовнішня дуга = зараз, внутрішня = хід
+    тиску (мін–макс) за 1 год / добу / 2 доби."""
+    x, y, w, h = rect
+    manual = db.get_setting('gauge_p_mode', 'auto') == 'manual'
+    _v12_card(rect, 'Барометр' if _uk() else 'Barometer', C.PURPLE)
+    praw = cget('pressure')
+    glo, ghi = gauge_range('pressure', praw)
+    side = max(150, min(220, w // 3))
+    gw = w - side - 20
+    R = int(max(40, min((gw - 50) / 2, (h - 64) / 1.55)))
+    cx = x + 20 + gw // 2
+    cy = y + 50 + R
+    sp = _p_span()
+    band = _mm_hours('pressure', sp)
+    GUI.rc_gauge(screen, cx, cy, R, praw, glo, ghi, 'pressure', pressure_unit_lbl(), 1,
+                 band=band, text=_v12_fmt(pressure_disp(), _pdig()))
+    tx = x + w - side
+    tr, tc = _trend_short('pressure', 1)
+    _t('3 год' if _uk() else '3 h', FNT_TINY, C.MUTED, tx, y + 56, 'tl')
+    _t(tr if tr and tr != '→' else T('stable'), _wf(20, True), tc, tx, y + 78, 'tl')
+    if band:
+        _t(('хід за ' if _uk() else 'range, ') + _span_lbl(sp), FNT_TINY, C.MUTED, tx, y + 116, 'tl')
+        _t(f'{band[0]:.1f} – {band[1]:.1f}', _wf(17, True), C.CYAN, tx, y + 138, 'tl')
+        _t(('розмах ' if _uk() else 'span ') + f'{band[1] - band[0]:.1f} hPa', FNT_TINY, C.TEXT2, tx, y + 164, 'tl')
+    _t((('шкала вручну' if manual else 'авто-шкала') if _uk() else ('manual scale' if manual else 'auto scale')),
+       FNT_TINY, C.MUTED, tx, y + h - 16, 'bl')
+
+
+def _v12_pressure(rect):
+    x, y, w, h = rect
+    val = pressure_disp()
+    unit = pressure_unit_lbl()
+    dig = _pdig()
+    text_at(screen, T('pressure'), FNT_SMALL, C.TEXT2, x + 16, y + 14, 'tl')
+    GUI.draw_num_unit(screen, _v12_fmt(val, dig), unit, x + 16, y + 46, 32, 16, C.WHITE, C.TEXT2, w - 120)
+    tr, tc = _trend_short('pressure', 1)
+    text_at(screen, tr if tr and tr != '→' else T('stable'), FNT_TINY, tc, x + 16, y + h - 34, 'tl')
+    praw = cget('pressure')
+    lo, hi = gauge_range('pressure', praw)
+    R = int(max(26, min(46, (h - 30) / 1.6, (w - 160) / 2)))
+    cx, cy = x + w - R - 22, y + 22 + R
+    GUI.rc_gauge(screen, cx, cy, R, praw, lo, hi, 'pressure', '', 0, band=_mm_hours('pressure', _p_span()),
+                 text='', status=False, thick=max(6, R // 5), nseg=24, edge_labels=False)
+
+
+def _draw_menu_display_v14():
+    _draw_menu_display_v38()
+    x, y = 150, 594
+    uk = _uk()
+    _v12_card((x, y, 1000, 112), 'Барометр' if uk else 'Barometer', C.BLUE)
+    text_at(screen, 'стовпчик гістограми =' if uk else 'histogram bar =', FNT_TINY, C.MUTED, x + 24, y + 40, 'tl')
+    _seg_toggle(x + 24, y + 62, 470, 42, [(str(hh), f'{hh} год' if uk else f'{hh} h') for hh in _PTREND_CHOICES],
+                str(_ptrend_h()), 'ptrend')
+    text_at(screen, 'внутрішня дуга шкали — хід тиску за' if uk else 'inner gauge arc — pressure range over',
+            FNT_TINY, C.MUTED, x + 520, y + 40, 'tl')
+    _seg_toggle(x + 520, y + 62, 466, 42, [(str(hh), _span_lbl(hh)) for hh in _PSPAN_CHOICES],
+                str(_p_span()), 'pspan')
+
+
+_menu_hit_v41b = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None:
+        for label, rect in list(_menu_buttons_v14):
+            if label.startswith('pspan:') and pygame.Rect(rect).collidepoint(pos):
+                db.set_setting('gauge_p_span', label.split(':', 1)[1]); _MMH_CACHE.clear()
+                _menu_msg[0] = T('saved'); return
+    _menu_hit_v41b(pos, buttons)
 
 
 if __name__ == '__main__':
