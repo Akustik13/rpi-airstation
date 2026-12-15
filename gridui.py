@@ -420,6 +420,7 @@ GAUGE_ZONES = {
     'aqi':       ((50, 100, 150), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
     'iaq':       ((100, 200, 300), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
 }
+GAUGE_NEEDLE = [True]   # стиль шкал: True — стрілка (як RadiaCode Scan), False — лише дуга
 GAUGE_FULL = {'co2': (400, 2400), 'eco2': (400, 2400), 'voc_index': (0, 500), 'nox_index': (0, 500),
               'pm2_5': (0, 100), 'pm10': (0, 200), 'aqi': (0, 200), 'iaq': (0, 500)}
 # «спокійні» градієнти для величин без шкоди (тиск, температура, вологість)
@@ -457,12 +458,14 @@ def gauge_status(key, v):
 
 
 def rc_gauge(surf, cx, cy, R, value, lo, hi, key='', unit='', dig=0, mm=None, label=None,
-             thick=None, nseg=None, status=True, val_font=None, text=None, edge_labels=True, band=None, band_label=None):
+             thick=None, nseg=None, status=True, val_font=None, text=None, edge_labels=True, band=None, band_label=None, needle=None):
     """Малює шкалу з центром (cx, cy) і зовнішнім радіусом R. Повертає rect числа."""
     try:
         import pygame.gfxdraw as gfx
     except Exception:
         gfx = None
+    if needle is None:
+        needle = GAUGE_NEEDLE[0]
     A0, SW = 150.0, 240.0                      # початок (лівий низ) і розмах дуги, за год. стрілкою
     span = (hi - lo) if hi > lo else 1.0
     def frac(v):
@@ -547,14 +550,18 @@ def rc_gauge(surf, cx, cy, R, value, lo, hi, key='', unit='', dig=0, mm=None, la
         surf.blit(glow, (int(gx) - thick * 2, int(gy) - thick * 2))
         pygame.draw.circle(surf, C.WHITE, (int(gx), int(gy)), max(3, thick // 2 - 1))
         pygame.draw.circle(surf, mcol, (int(gx), int(gy)), max(2, thick // 2 - 3))
-        tip = pol(a, r_out + 4)
-        l = pol(a - 5, r_out + 16); r = pol(a + 5, r_out + 16)
-        pygame.draw.polygon(surf, C.WHITE, [(int(tip[0]), int(tip[1])), (int(l[0]), int(l[1])), (int(r[0]), int(r[1]))])
+        if not needle:
+            tip = pol(a, r_out + 4)
+            l = pol(a - 5, r_out + 16); r = pol(a + 5, r_out + 16)
+            pygame.draw.polygon(surf, C.WHITE, [(int(tip[0]), int(tip[1])), (int(l[0]), int(l[1])), (int(r[0]), int(r[1]))])
     # підписи країв
     lf = font(max(11, min(15, int(R * 0.13))))
     for v, a, anc in (((lo, A0, 'tr'), (hi, A0 + SW, 'tl')) if edge_labels else ()):
         px, py = pol(a, r_out + 6)
         draw_text(surf, f'{v:g}', lf, C.MUTED, int(px) + (6 if anc == 'tr' else -6), int(py) + 2, anc)
+    if needle:
+        return _rc_center_needle(surf, cx, cy, R, r_in, fv, A0, SW, pol, value, key, unit, dig, label,
+                                 status, val_font, text, band, band_label, zones)
     # центр: назва, число, одиниця, статус
     vf = val_font or font(max(18, min(int(R * (0.34 if band else 0.42)), 64)), True)
     txt = text if text is not None else _fmt(value, dig)
@@ -580,6 +587,78 @@ def rc_gauge(surf, cx, cy, R, value, lo, hi, key='', unit='', dig=0, mm=None, la
             pill = pygame.Rect(0, 0, tw + 16, th + 4); pill.midtop = (cx, yy + 2)
             pygame.draw.rect(surf, _dim(sc, 0.3), pill, border_radius=pill.h // 2)
             draw_text(surf, st, sf, sc, pill.centerx, pill.centery, 'mc')
+    return vr
+
+
+def _rc_center_needle(surf, cx, cy, R, r_in, fv, A0, SW, pol, value, key, unit, dig, label,
+                      status, val_font, text, band, band_label, zones):
+    """Стрілка від осі до значення (як у RadiaCode Scan); число з одиницею — під віссю
+    на власній підкладці, тож стрілка ніколи не перекреслює цифри."""
+    # стрілка
+    if fv is not None:
+        a = math.radians(A0 + SW * fv)
+        ca, sa = math.cos(a), math.sin(a)
+        nx, ny = -sa, ca
+        L = r_in - max(4, int(R * 0.05))
+        tail = R * 0.14
+        bw = max(2.5, R * 0.045)
+        tip = (cx + ca * L, cy + sa * L)
+        b1 = (cx + nx * bw - ca * tail, cy + ny * bw - sa * tail)
+        b2 = (cx - nx * bw - ca * tail, cy - ny * bw - sa * tail)
+        shadow = [(px + 2, py + 3) for px, py in (tip, b1, b2)]
+        pygame.draw.polygon(surf, getattr(C, 'SHADOW', (4, 7, 14)), [(int(px), int(py)) for px, py in shadow])
+        col = gauge_status(key, value)[1] if zones else C.WHITE
+        pts = [(int(round(px)), int(round(py))) for px, py in (tip, b1, b2)]
+        pygame.draw.polygon(surf, C.WHITE, pts)
+        try:
+            import pygame.gfxdraw as gfx
+            gfx.aapolygon(surf, pts, C.WHITE)
+        except Exception:
+            pass
+        # кольоровий кінчик
+        k = 0.72
+        m1 = (cx + ca * L * k + nx * bw * 0.35, cy + sa * L * k + ny * bw * 0.35)
+        m2 = (cx + ca * L * k - nx * bw * 0.35, cy + sa * L * k - ny * bw * 0.35)
+        if zones:
+            pygame.draw.polygon(surf, col, [(int(tip[0]), int(tip[1])), (int(m1[0]), int(m1[1])), (int(m2[0]), int(m2[1]))])
+    hub = max(5, int(R * 0.075))
+    pygame.draw.circle(surf, C.PANEL2, (cx, cy), hub + 2)
+    pygame.draw.circle(surf, C.WHITE, (cx, cy), hub, 2)
+    pygame.draw.circle(surf, C.TEXT2, (cx, cy), max(2, hub // 3))
+    # підписи під віссю
+    txt = text if text is not None else _fmt(value, dig)
+    if label:
+        draw_text(surf, label, fit_font(label, int(r_in * 1.2), max(11, min(15, int(R * 0.13)))), C.MUTED,
+                  cx, cy - int(r_in * 0.42), 'mc')
+    if not txt:
+        return pygame.Rect(cx, cy, 0, 0)
+    vf = val_font or font(max(16, min(int(R * 0.27), 54)), True)
+    uf = font(max(11, min(17, int(R * 0.13))))
+    uw = (uf.size(unit)[0] + 5) if unit else 0
+    max_w = int(r_in * 1.55)
+    if vf.size(txt)[0] + uw > max_w:
+        vf = fit_font(txt, max_w - uw, vf.get_height(), True)
+    tw, th = vf.size(txt)
+    box = pygame.Rect(0, 0, tw + uw + 18, th + 4)
+    box.midtop = (cx, cy + hub + 4)
+    pygame.draw.rect(surf, C.PANEL, box, border_radius=8)
+    vr = draw_text(surf, txt, vf, C.WHITE, box.x + 9, box.centery, 'ml')
+    if unit:
+        draw_text(surf, unit, uf, C.TEXT2, vr.right + 5, vr.bottom - max(2, th // 8), 'bl')
+    yy = box.bottom
+    line = None
+    if band_label and band and band[0] is not None:
+        line = (band_label, C.CYAN, False)
+    elif status and zones:
+        st, sc = gauge_status(key, value)
+        if st:
+            line = (st, sc, True)
+    if line and R > 50:
+        f2 = font(max(10, min(15, int(R * 0.115))), line[2])
+        w2, h2 = f2.size(line[0])
+        r2 = pygame.Rect(0, 0, w2 + 14, h2 + 2); r2.midtop = (cx, yy + 1)
+        pygame.draw.rect(surf, _dim(line[1], 0.28) if line[2] else C.PANEL, r2, border_radius=r2.h // 2)
+        draw_text(surf, line[0], f2, line[1], r2.centerx, r2.centery, 'mc')
     return vr
 
 

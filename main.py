@@ -8072,17 +8072,24 @@ def _v12_pressure(rect):
                  text='', status=False, thick=max(6, R // 5), nseg=24, edge_labels=False)
 
 
+def _gauge_style():
+    return db.get_setting('gauge_style', 'needle')
+
+
 def _draw_menu_display_v14():
     _draw_menu_display_v38()
     x, y = 150, 594
     uk = _uk()
-    _v12_card((x, y, 1000, 112), 'Барометр' if uk else 'Barometer', C.BLUE)
-    text_at(screen, 'стовпчик гістограми =' if uk else 'histogram bar =', FNT_TINY, C.MUTED, x + 24, y + 40, 'tl')
-    _seg_toggle(x + 24, y + 62, 470, 42, [(str(hh), f'{hh} год' if uk else f'{hh} h') for hh in _PTREND_CHOICES],
+    _v12_card((x, y, 1000, 112), 'Шкали і барометр' if uk else 'Gauges & barometer', C.BLUE)
+    text_at(screen, 'вигляд шкал' if uk else 'gauge style', FNT_TINY, C.MUTED, x + 24, y + 40, 'tl')
+    _seg_toggle(x + 24, y + 62, 236, 42, [('needle', 'Стрілка' if uk else 'Needle'), ('arc', 'Дуга' if uk else 'Arc')],
+                _gauge_style(), 'gstyle')
+    text_at(screen, 'стовпчик гістограми' if uk else 'histogram bar', FNT_TINY, C.MUTED, x + 280, y + 40, 'tl')
+    _seg_toggle(x + 280, y + 62, 380, 42, [(str(hh), f'{hh} год' if uk else f'{hh} h') for hh in _PTREND_CHOICES],
                 str(_ptrend_h()), 'ptrend')
-    text_at(screen, 'внутрішня дуга шкали — хід тиску за' if uk else 'inner gauge arc — pressure range over',
-            FNT_TINY, C.MUTED, x + 520, y + 40, 'tl')
-    _seg_toggle(x + 520, y + 62, 466, 42, [(str(hh), _span_lbl(hh)) for hh in _PSPAN_CHOICES],
+    text_at(screen, 'внутрішня дуга: хід тиску за' if uk else 'inner arc: pressure range over',
+            FNT_TINY, C.MUTED, x + 680, y + 40, 'tl')
+    _seg_toggle(x + 680, y + 62, 312, 42, [(str(hh), _span_lbl(hh)) for hh in _PSPAN_CHOICES],
                 str(_p_span()), 'pspan')
 
 
@@ -8096,6 +8103,26 @@ def menu_hit(pos, buttons):
                 db.set_setting('gauge_p_span', label.split(':', 1)[1]); _MMH_CACHE.clear()
                 _menu_msg[0] = T('saved'); return
     _menu_hit_v41b(pos, buttons)
+
+
+# ── Стиль шкал: стрілка / дуга ────────────────────────────────────────────────
+_menu_hit_v42 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None:
+        for label, rect in list(_menu_buttons_v14):
+            if label.startswith('gstyle:') and pygame.Rect(rect).collidepoint(pos):
+                db.set_setting('gauge_style', label.split(':', 1)[1]); _menu_msg[0] = T('saved'); return
+    _menu_hit_v42(pos, buttons)
+
+
+_dcs_v42 = _draw_current_screen
+
+
+def _draw_current_screen():
+    GUI.GAUGE_NEEDLE[0] = _gauge_style() != 'arc'
+    _dcs_v42()
 
 
 if __name__ == '__main__':
