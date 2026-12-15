@@ -1,0 +1,49 @@
+# Збирає Android-додаток і викладає його як GitHub Release.
+# Постійне посилання (його показує QR на станції):
+#   https://github.com/Akustik13/rpi-airstation/releases/latest/download/airstation.apk
+name: Android APK
+
+on:
+  push:
+    branches: [main, android-app]
+    paths: ['android_app/**', '.github/workflows/android_apk.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: Build APK
+        run: |
+          flutter build apk --release --build-number=${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk ../airstation.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airstation-apk
+          path: airstation.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: app-b${{ github.run_number }}
+          name: AirStation app (build ${{ github.run_number }}, ${{ github.ref_name }})
+          body: "Android-додаток AirStation. Встановлення: відкрити airstation.apk на телефоні (дозволити встановлення з невідомих джерел)."
+          files: airstation.apk
+          make_latest: 'true'

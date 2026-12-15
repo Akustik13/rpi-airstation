@@ -1,0 +1,140 @@
+import 'package:material_ui/material_ui.dart';
+
+const kBg = Color(0xFF0B1220);
+const kCard = Color(0xFF131C2E);
+const kAccent = Color(0xFF38BDF8);
+const kMuted = Color(0xFF8A97AD);
+const kGood = Color(0xFF34D399);
+const kWarn = Color(0xFFFBBF24);
+const kBad = Color(0xFFF87171);
+
+ThemeData buildTheme() {
+  final scheme = ColorScheme.fromSeed(seedColor: kAccent, brightness: Brightness.dark, surface: kBg);
+  return ThemeData(
+    colorScheme: scheme,
+    scaffoldBackgroundColor: kBg,
+    cardTheme: const CardThemeData(color: kCard, margin: EdgeInsets.zero),
+    appBarTheme: const AppBarTheme(backgroundColor: kBg, centerTitle: false),
+  );
+}
+
+/// Групи показників на огляді.
+enum Group { climate, air, dust }
+
+const groupTitles = {Group.climate: 'Клімат', Group.air: 'Якість повітря', Group.dust: 'Пил (частинки)'};
+
+/// Опис сенсора: назва, одиниця, колір лінії, межі "добре / середньо / погано".
+class Metric {
+  const Metric(this.key, this.title, this.unit, this.icon, this.group, this.line,
+      {this.digits = 1, this.levels, this.short, this.scale, this.zones});
+  final String key, title, unit;
+  final String? short;
+  final IconData icon;
+  final Group group;
+  final Color line;
+  final int digits;
+  final List<double>? levels;
+
+  /// Фіксована шкала стрілки [мін, макс]; null — автомасштаб за історією.
+  final List<double>? scale;
+
+  /// Межі кольорових зон (зелена→жовта→помаранчева→червона), як на станції.
+  final List<double>? zones;
+
+  String get label => short ?? title;
+
+  /// 0 — добре, 1 — помірно, 2 — погано, null — без оцінки.
+  int? level(num? v) {
+    final l = levels;
+    if (v == null || l == null) return null;
+    return v < l[0] ? 0 : (v < l[1] ? 1 : 2);
+  }
+
+  Color color(num? v) => switch (level(v)) { 0 => kGood, 1 => kWarn, 2 => kBad, _ => kAccent };
+
+  String fmt(num? v) => v == null ? '—' : v.toStringAsFixed(digits);
+}
+
+const metrics = <Metric>[
+  Metric('temperature', 'Температура', '°C', Icons.thermostat, Group.climate, Color(0xFFFB923C)),
+  Metric('humidity', 'Вологість', '%', Icons.water_drop_outlined, Group.climate, Color(0xFF38BDF8), digits: 0, scale: [0, 100]),
+  Metric('pressure', 'Тиск', 'гПа', Icons.speed, Group.climate, Color(0xFFA78BFA), digits: 0),
+  Metric('co2', 'CO₂', 'ppm', Icons.co2, Group.air, Color(0xFF34D399), digits: 0, levels: [800, 1200], scale: [400, 2000], zones: [800, 1200, 2000]),
+  Metric('voc_index', 'Леткі речовини (VOC)', '', Icons.air, Group.air, Color(0xFFF472B6), digits: 0, levels: [150, 250], short: 'VOC', scale: [0, 500], zones: [100, 200, 300]),
+  Metric('nox_index', 'Оксиди азоту (NOx)', '', Icons.factory_outlined, Group.air, Color(0xFFFBBF24), digits: 0, levels: [20, 150], short: 'NOx', scale: [0, 300], zones: [20, 150, 250]),
+  Metric('aqi', 'Індекс якості (AQI)', '', Icons.health_and_safety_outlined, Group.air, Color(0xFF2DD4BF), digits: 0, levels: [50, 100], short: 'AQI', scale: [0, 200], zones: [50, 100, 150]),
+  Metric('pm1_0', 'PM1.0', 'мкг/м³', Icons.scatter_plot_outlined, Group.dust, Color(0xFF93C5FD), levels: [10, 25]),
+  Metric('pm2_5', 'PM2.5', 'мкг/м³', Icons.grain, Group.dust, Color(0xFF60A5FA), levels: [12, 35]),
+  Metric('pm4_0', 'PM4.0', 'мкг/м³', Icons.grain, Group.dust, Color(0xFF818CF8), levels: [20, 45]),
+  Metric('pm10', 'PM10', 'мкг/м³', Icons.blur_on, Group.dust, Color(0xFFC084FC), levels: [20, 50]),
+];
+
+Metric? metricByKey(String k) {
+  for (final m in metrics) {
+    if (m.key == k) return m;
+  }
+  return null;
+}
+
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+        child: Text(text.toUpperCase(),
+            style: const TextStyle(color: kMuted, fontSize: 12, letterSpacing: 1.2, fontWeight: FontWeight.w600)),
+      );
+}
+
+Future<TimeOfDay?> pickHHMM(BuildContext context, String hhmm) {
+  final p = hhmm.split(':');
+  final t = TimeOfDay(hour: int.tryParse(p.first) ?? 0, minute: int.tryParse(p.length > 1 ? p[1] : '0') ?? 0);
+  return showTimePicker(
+    context: context,
+    initialTime: t,
+    builder: (c, w) => MediaQuery(data: MediaQuery.of(c).copyWith(alwaysUse24HourFormat: true), child: w!),
+  );
+}
+
+String hhmm(TimeOfDay t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+/// Стан модуля станції -> (підпис, колір, іконка). Див. docs/PROTOCOL.md (status).
+(String, Color, IconData) moduleBadge(String module, String? s) {
+  final ble = module == 'ble';
+  final name = ble ? 'Bluetooth' : 'Хмара';
+  final v = s ?? '';
+  if (v == 'connected') return ('$name: підключено', kGood, ble ? Icons.bluetooth_connected : Icons.cloud_done_outlined);
+  if (v == 'advertising') return ('$name: чекає підключення', kAccent, Icons.bluetooth_searching);
+  if (v == 'running') return ('$name: працює', kGood, ble ? Icons.bluetooth : Icons.cloud_outlined);
+  if (v == 'starting' || v == 'connecting') return ('$name: запуск…', kWarn, ble ? Icons.bluetooth : Icons.cloud_sync_outlined);
+  if (v == 'no_lib') return ('$name: немає бібліотек', kBad, ble ? Icons.bluetooth_disabled : Icons.cloud_off_outlined);
+  if (v.startsWith('error')) return ('$name: помилка', kBad, ble ? Icons.bluetooth_disabled : Icons.cloud_off_outlined);
+  return ('$name: вимкнено', kMuted, ble ? Icons.bluetooth_disabled : Icons.cloud_off_outlined);
+}
+
+class StatusChip extends StatelessWidget {
+  const StatusChip({super.key, required this.text, required this.color, required this.icon, this.onTap});
+  final String text;
+  final Color color;
+  final IconData icon;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) => InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: color.withValues(alpha: 0.45)),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(width: 6),
+            Text(text, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      );
+}
