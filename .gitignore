@@ -3,3 +3,7 @@ __pycache__/
 data.db
 data.db-*
 *_backup/
+
+# свій MQTT-сервер: паролі не комітимо
+server/mosquitto/config/passwd
+server/mosquitto/certs/

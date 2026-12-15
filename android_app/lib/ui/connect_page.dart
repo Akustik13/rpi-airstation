@@ -1,0 +1,260 @@
+import 'dart:async';
+
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../station.dart';
+import '../transport/ble_transport.dart';
+import '../transport/cloud_transport.dart';
+import '../transport/demo_transport.dart';
+import '../transport/transport.dart';
+import 'common.dart';
+
+/// Вибір станції: Bluetooth поруч, хмара, або демо.
+class ConnectPage extends StatefulWidget {
+  const ConnectPage({super.key, required this.station});
+  final Station station;
+  @override
+  State<ConnectPage> createState() => _ConnectPageState();
+}
+
+class _ConnectPageState extends State<ConnectPage> {
+  List<ScanResult> _results = [];
+  bool _scanning = false;
+  String? _msg;
+  String? _busyId;
+  StreamSubscription? _scanSub, _scanState;
+
+  @override
+  void initState() {
+    super.initState();
+    _scanSub = FlutterBluePlus.onScanResults.listen((r) {
+      if (!mounted) return;
+      setState(() => _results = _sorted(r));
+    });
+    _scanState = FlutterBluePlus.isScanning.listen((s) {
+      if (mounted) setState(() => _scanning = s);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
+  }
+
+  @override
+  void dispose() {
+    _scanSub?.cancel();
+    _scanState?.cancel();
+    FlutterBluePlus.stopScan();
+    super.dispose();
+  }
+
+  static bool _isStation(ScanResult r) =>
+      r.advertisementData.serviceUuids.contains(nusService) ||
+      r.advertisementData.advName.toLowerCase().contains('airstation');
+
+  List<ScanResult> _sorted(List<ScanResult> r) {
+    final l = r.where((x) => x.advertisementData.advName.isNotEmpty || _isStation(x)).toList();
+    l.sort((a, b) {
+      final sa = _isStation(a) ? 0 : 1, sb = _isStation(b) ? 0 : 1;
+      return sa != sb ? sa - sb : b.rssi - a.rssi;
+    });
+    return l;
+  }
+
+  Future<void> _scan() async {
+    setState(() => _msg = null);
+    try {
+      if (!await FlutterBluePlus.isSupported) {
+        setState(() => _msg = 'Bluetooth LE не підтримується на цьому пристрої');
+        return;
+      }
+      if (FlutterBluePlus.adapterStateNow != BluetoothAdapterState.on) {
+        try {
+          await FlutterBluePlus.turnOn();
+        } catch (_) {}
+      }
+      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 12));
+    } catch (e) {
+      setState(() => _msg = 'Не вдалося почати пошук: $e');
+    }
+  }
+
+  Future<String?> _savedPin() async => (await SharedPreferences.getInstance()).getString('pin');
+
+  Future<void> _connect(Transport t, String busyId) async {
+    await FlutterBluePlus.stopScan();
+    setState(() {
+      _busyId = busyId;
+      _msg = null;
+    });
+    try {
+      await widget.station.connect(t, pin: await _savedPin());
+      final p = await SharedPreferences.getInstance();
+      if (t is BleTransport) await p.setString('last_ble', t.device.remoteId.str);
+    } catch (e) {
+      if (mounted) setState(() => _msg = widget.station.error ?? '$e');
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  Future<void> _openCloud() async {
+    final cfg = await Navigator.of(context).push<CloudConfig>(MaterialPageRoute(builder: (_) => const CloudSetupPage()));
+    if (cfg != null) await _connect(CloudTransport(cfg), 'cloud');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('AirStation — підключення')),
+      body: RefreshIndicator(
+        onRefresh: _scan,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Row(children: [
+              const Expanded(child: SectionTitle('Bluetooth поруч')),
+              if (_scanning)
+                const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              else
+                TextButton.icon(onPressed: _scan, icon: const Icon(Icons.refresh), label: const Text('Шукати')),
+            ]),
+            if (_results.isEmpty)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    _scanning
+                        ? 'Шукаю станцію…'
+                        : 'Нічого не знайдено. Переконайтесь, що станція увімкнена і Bluetooth на ній працює '
+                            '(Меню → Додаток на станції).',
+                    style: const TextStyle(color: kMuted),
+                  ),
+                ),
+              ),
+            for (final r in _results)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: ListTile(
+                    leading: Icon(_isStation(r) ? Icons.sensors : Icons.bluetooth,
+                        color: _isStation(r) ? kAccent : kMuted),
+                    title: Text(r.advertisementData.advName.isEmpty ? r.device.remoteId.str : r.advertisementData.advName),
+                    subtitle: Text('${r.device.remoteId.str} · ${r.rssi} dBm'),
+                    trailing: _busyId == r.device.remoteId.str
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.chevron_right),
+                    onTap: _busyId != null
+                        ? null
+                        : () => _connect(BleTransport(r.device, name: r.advertisementData.advName), r.device.remoteId.str),
+                  ),
+                ),
+              ),
+            const SectionTitle('Через інтернет'),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.cloud_outlined, color: kAccent),
+                title: const Text('Хмара (MQTT)'),
+                subtitle: const Text('Керування станцією з будь-якого місця'),
+                trailing: _busyId == 'cloud'
+                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.chevron_right),
+                onTap: _busyId != null ? null : _openCloud,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.play_circle_outline, color: kMuted),
+                title: const Text('Демо-режим'),
+                subtitle: const Text('Подивитися додаток без станції'),
+                onTap: _busyId != null ? null : () => _connect(DemoTransport(), 'demo'),
+              ),
+            ),
+            if (_msg != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Text(_msg!, style: const TextStyle(color: kBad)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Налаштування хмари на телефоні (ті самі дані, що в станції: cloud_*).
+class CloudSetupPage extends StatefulWidget {
+  const CloudSetupPage({super.key});
+  @override
+  State<CloudSetupPage> createState() => _CloudSetupPageState();
+}
+
+class _CloudSetupPageState extends State<CloudSetupPage> {
+  final _host = TextEditingController(), _port = TextEditingController(text: '8883');
+  final _user = TextEditingController(), _pass = TextEditingController(), _id = TextEditingController();
+  bool _tls = true;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      setState(() {
+        _host.text = p.getString('cloud_host') ?? '';
+        _port.text = p.getString('cloud_port') ?? '8883';
+        _user.text = p.getString('cloud_user') ?? '';
+        _pass.text = p.getString('cloud_pass') ?? '';
+        _id.text = p.getString('cloud_device_id') ?? '';
+        _tls = p.getBool('cloud_tls') ?? true;
+      });
+    });
+  }
+
+  Future<void> _go() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('cloud_host', _host.text.trim());
+    await p.setString('cloud_port', _port.text.trim());
+    await p.setString('cloud_user', _user.text.trim());
+    await p.setString('cloud_pass', _pass.text);
+    await p.setString('cloud_device_id', _id.text.trim());
+    await p.setBool('cloud_tls', _tls);
+    if (!mounted) return;
+    Navigator.of(context).pop(CloudConfig(
+      host: _host.text.trim(),
+      port: int.tryParse(_port.text.trim()) ?? 8883,
+      tls: _tls,
+      user: _user.text.trim(),
+      pass: _pass.text,
+      deviceId: _id.text.trim(),
+    ));
+  }
+
+  Widget _f(TextEditingController c, String label, {bool obscure = false, TextInputType? kb}) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          obscureText: obscure,
+          keyboardType: kb,
+          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Хмара')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          const Text(
+            'Вкажіть ті самі дані брокера, що й на станції (Налаштування → Хмара). '
+            'ID станції видно на станції або в додатку після підключення по Bluetooth.',
+            style: TextStyle(color: kMuted),
+          ),
+          const SizedBox(height: 16),
+          _f(_host, 'Сервер (напр. xxxx.s1.eu.hivemq.cloud)'),
+          _f(_port, 'Порт', kb: TextInputType.number),
+          SwitchListTile(value: _tls, onChanged: (v) => setState(() => _tls = v), title: const Text('TLS (шифрування)')),
+          _f(_user, 'Логін'),
+          _f(_pass, 'Пароль', obscure: true),
+          _f(_id, 'ID станції (напр. airstation-pi5)'),
+          FilledButton.icon(onPressed: _go, icon: const Icon(Icons.cloud_done_outlined), label: const Text('Підключитися')),
+        ]),
+      );
+}
