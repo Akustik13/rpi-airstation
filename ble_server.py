@@ -72,6 +72,12 @@ class _Server:
                 self.session = remote_api.Session('ble')
             resp = remote_api.handle(line, self.session)
             self.out_q.put_nowait(resp)
+            try:
+                import ble_diag as D
+                D.INFO['rx_count'] += 1
+                D.set_state('connected', clients=1, last_rx=time.time())
+            except Exception:
+                pass
 
     async def _send(self, obj):
         data = (json.dumps(obj, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8')
@@ -81,8 +87,7 @@ class _Server:
             self.server.update_value(SERVICE_UUID, TX_UUID)
             await asyncio.sleep(0.015)       # не переповнювати чергу BlueZ
 
-    async def run(self):
-        await self.setup()
+    async def run_loop(self):
         next_push = 0.0
         while True:
             try:
@@ -93,12 +98,22 @@ class _Server:
             s = self.session
             if s.sub_interval and time.time() - s.last_rx > IDLE_TIMEOUT:
                 s.sub_interval = 0
+            try:
+                import ble_diag as D
+                if D.INFO['state'] == 'connected' and time.time() - s.last_rx > IDLE_TIMEOUT:
+                    D.set_state('advertising', clients=0)
+            except Exception:
+                pass
             if s.sub_interval and time.time() >= next_push:
                 next_push = time.time() + s.sub_interval
                 try:
                     await self._send({'ev': 'state', 'data': remote_api.state()})
                 except Exception as e:
                     _log(f'ble_server: push failed: {e}')
+
+
+_KICK = threading.Event()     # перезапуск / зміна налаштувань — не чекати паузу
+_bless_srv = [None]
 
 
 def _run_dbus():
@@ -108,17 +123,37 @@ def _run_dbus():
 
 
 def _run_bless():
+    import ble_diag as D
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+    D.INFO['backend'] = 'bless'
     try:
-        loop.run_until_complete(_Server(loop).run())
+        srv = _Server(loop)
+        _bless_srv[0] = srv
+
+        async def main():
+            await srv.setup()
+            D.set_state('advertising')
+            await srv.run_loop()
+        loop.run_until_complete(main())
     finally:
+        _bless_srv[0] = None
         loop.close()
 
 
+def _enabled():
+    return remote_api.get_setting('ble_ctl', '1') == '1'
+
+
 def _run_forever():
+    import ble_diag as D
     delay = 5
     while True:
+        _KICK.clear()
+        if not _enabled():
+            D.set_state('off')
+            _KICK.wait(10)
+            continue
         try:
             try:
                 import dbus, gi  # noqa: F401
@@ -126,25 +161,64 @@ def _run_forever():
             except ImportError:
                 import bless  # noqa: F401
                 backend = _run_bless
-            remote_api.STATUS['ble'] = 'running'
+        except ImportError as e:
+            D.set_state('no_lib', str(e))
+            _log('ble_server: немає python3-dbus/python3-gi і немає bless — BLE вимкнено '
+                 '(Меню → Bluetooth → «Виправити»)')
+            _KICK.wait(600)
+            continue
+        D.set_state('starting')
+        t0 = time.time()
+        try:
             backend()
-            remote_api.STATUS['ble'] = 'stopped'
-        except ImportError:
-            remote_api.STATUS['ble'] = 'no_lib'
-            _log('ble_server: немає python3-dbus/python3-gi (sudo apt install python3-dbus python3-gi) '
-                 'і немає bless — BLE вимкнено')
-            return
+            # нормальне завершення = перезапуск на вимогу
+            D.set_state('starting' if _enabled() else 'off')
+            delay = 5
+            continue
         except Exception as e:
-            remote_api.STATUS['ble'] = f'error: {e}'
+            D.set_state('error', str(e))
             _log(f'ble_server: error {e!r}; retry in {delay}s')
-        time.sleep(delay)
-        delay = min(delay * 2, 300)
+            es = str(e)
+            if any(k in es for k in ('ServiceUnknown', 'org.bluez', 'Not Powered', 'rfkill', 'не знайдено')):
+                try:     # одразу пробуємо безпечно виправити (rfkill / служба / живлення)
+                    D.selftest()
+                    if D.autofix(full=False):
+                        delay = 3
+                except Exception:
+                    pass
+        if time.time() - t0 > 600:
+            delay = 5           # довго пропрацював — не накопичувати паузу
+        _KICK.wait(delay)
+        delay = min(delay * 2, 120)
+
+
+def restart():
+    """Перезапустити BLE (після зміни імені, вкл/вимк, автовиправлення)."""
+    try:
+        import ble_dbus
+        if ble_dbus.CURRENT is not None:
+            ble_dbus.CURRENT.stop()
+    except Exception:
+        pass
+    srv = _bless_srv[0]
+    if srv is not None:
+        try:
+            srv.loop.call_soon_threadsafe(srv.loop.stop)
+        except Exception:
+            pass
+    _KICK.set()
 
 
 def start(log=print):
     global _thread, _log
     _log = log
+    try:
+        import ble_diag
+        ble_diag._log_fn = log
+    except Exception:
+        pass
     if _thread and _thread.is_alive():
+        _KICK.set()
         return
     _thread = threading.Thread(target=_run_forever, name='ble_server', daemon=True)
     _thread.start()

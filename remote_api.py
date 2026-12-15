@@ -22,7 +22,8 @@ PROTO = 1
 NAME = 'AirStation'
 
 _hooks = {}
-# стан модулів — для показу на станції (Меню → Додаток): ble = running/no_lib/error: …
+# стан модулів (станція, додаток): ble = off/starting/advertising/connected/no_lib/error: …
+#                                  cloud = off/connecting/connected/no_lib/error: …
 STATUS = {'ble': 'off', 'cloud': 'off'}
 _started = False
 _log = print
@@ -113,6 +114,10 @@ SETTINGS = {
     'slideshow_sec':   _v_int(3, 3600),
     'carousel':        _v_carousel,
     'gauge_auto':      _v_bool,
+    'gauge_p_mode':    _v_choice('auto', 'manual'),
+    'ptrend_h':        _v_choice('1', '2', '3', '6'),
+    'gauge_p_min':     _v_int(850, 1095),
+    'gauge_p_max':     _v_int(855, 1100),
     'pressure_unit':   _v_choice('hPa', 'mmHg', 'inHg'),
     'loc_name':        _v_text(40),
     'lat':             _v_float(-90, 90),
@@ -135,7 +140,7 @@ DEFAULTS = {
     'bright_mode': 'const', 'bright_day': '100', 'bright_night': '30',
     'bright_from': '23:00', 'bright_to': '07:00', 'screen_off': '0',
     'screen_off_from': '00:00', 'screen_off_to': '06:00', 'wake_sec': '60',
-    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'pressure_unit': 'hPa',
+    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'pressure_unit': 'hPa',
     'cloud_enabled': '0', 'cloud_port': '8883', 'cloud_tls': '1', 'ble_ctl': '1',
     'ble_name': NAME,
 }
@@ -216,6 +221,7 @@ def state():
         'brightness': _hook('get_brightness', default=None),
         'sensors': sensors,
         'outdoor': out,
+        'status': dict(STATUS),
     }
 
 
@@ -247,6 +253,12 @@ def _settings_set(values):
             continue
         set_setting(k, sv)
         applied[k] = '***' if k in SECRET and sv else sv
+    if any(k in ('ble_ctl', 'ble_name') for k in applied):
+        try:
+            import ble_server
+            ble_server.restart()
+        except Exception as e:
+            _log(f'remote_api: BLE restart failed: {e}')
     if any(k.startswith('cloud_') for k in applied):
         try:
             import cloud_link
@@ -276,7 +288,7 @@ def _history(key, hours=24, points=120):
 
 
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset']
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status']
 
 
 class Session:
@@ -319,7 +331,7 @@ def handle(msg, session):
 def _dispatch(op, a, session, pin):
     if op == 'hello':
         return {'proto': PROTO, 'name': get_setting('ble_name', NAME) or NAME,
-                'ver': version(), 'caps': CAPS, 'auth_required': bool(pin)}
+                'ver': version(), 'caps': CAPS, 'auth_required': bool(pin), 'status': dict(STATUS)}
     if op == 'auth':
         if pin and str(a.get('pin', '')) != pin:
             raise ValueError('bad_pin')
@@ -356,6 +368,11 @@ def _dispatch(op, a, session, pin):
     if op == 'gauge_reset':
         set_setting('gauge_reset', str(time.time()))
         return {}
+    if op == 'diag':
+        import ble_diag
+        if a.get('run'):
+            ble_diag.selftest()
+        return {'ble': ble_diag.report(), 'status': dict(STATUS)}
     raise ValueError('unknown_op')
 
 
@@ -367,16 +384,20 @@ def start(hooks=None, log=print):
     if _started:
         return
     _started = True
-    if get_setting('ble_ctl', '1') == '1':
-        try:
-            import ble_server
-            ble_server.start(log=log)
-        except Exception as e:
-            log(f'remote_api: BLE not started: {e}')
+    try:    # потік стартує завжди; при ble_ctl=0 просто чекає (стан 'off')
+        import ble_server
+        ble_server.start(log=log)
+    except Exception as e:
+        STATUS['ble'] = f'error: {e}'
+        log(f'remote_api: BLE not started: {e}')
     try:
         import cloud_link
         cloud_link.start(log=log)
+    except ImportError as e:
+        STATUS['cloud'] = 'no_lib'
+        log(f'remote_api: cloud not started: {e}')
     except Exception as e:
+        STATUS['cloud'] = f'error: {e}'
         log(f'remote_api: cloud not started: {e}')
     if get_setting('ext_mac', ''):
         try:

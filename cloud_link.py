@@ -36,12 +36,27 @@ def _dump(obj):
 def _on_connect(client, userdata, flags, rc, *a):
     rc_val = getattr(rc, 'value', rc)
     if rc_val != 0:
+        remote_api.STATUS['cloud'] = f'error: refused ({rc})'
         _log(f'cloud_link: connect refused rc={rc}')
         return
+    remote_api.STATUS['cloud'] = 'connected'
     _log('cloud_link: connected')
     client.subscribe(_topic('cmd'), qos=1)
     client.publish(_topic('status'), 'online', qos=1, retain=True)
     _publish_state()
+
+
+def _on_disconnect(client, userdata, *a):
+    if _client is None:            # зупинено нами
+        remote_api.STATUS['cloud'] = 'off'
+        return
+    rc = a[1] if len(a) >= 2 else (a[0] if a else '?')     # v2: (flags, rc, props), v1: (rc)
+    remote_api.STATUS['cloud'] = f'error: connection lost ({rc}), reconnecting'
+    _log(f'cloud_link: disconnected rc={rc}')
+
+
+def _on_connect_fail(client, userdata, *a):
+    remote_api.STATUS['cloud'] = 'error: server unreachable, retrying'
 
 
 def _on_message(client, userdata, msg):
@@ -75,11 +90,14 @@ def start(log=print):
         if _client is not None:
             return
         if remote_api.get_setting('cloud_enabled', '0') != '1':
+            remote_api.STATUS['cloud'] = 'off'
             return
         host = remote_api.get_setting('cloud_host', '')
         if not host:
+            remote_api.STATUS['cloud'] = 'error: cloud_host not set'
             log('cloud_link: cloud_host not set')
             return
+        remote_api.STATUS['cloud'] = 'connecting'
         import paho.mqtt.client as mqtt   # ImportError -> лог у remote_api
         port = int(remote_api.get_setting('cloud_port', '8883') or 8883)
         cid = device_id() + '-station'
@@ -94,6 +112,11 @@ def start(log=print):
             c.tls_set(cert_reqs=ssl.CERT_REQUIRED)
         c.will_set(_topic('status'), 'offline', qos=1, retain=True)
         c.on_connect = _on_connect
+        c.on_disconnect = _on_disconnect
+        try:
+            c.on_connect_fail = _on_connect_fail
+        except Exception:
+            pass
         c.on_message = _on_message
         c.reconnect_delay_set(min_delay=5, max_delay=300)
         _client = c
@@ -110,6 +133,7 @@ def stop():
     with _lock:
         c, _client = _client, None
         _stop.set()
+        remote_api.STATUS['cloud'] = 'off'
         if c is not None:
             try:
                 c.publish(_topic('status'), 'offline', qos=1, retain=True)

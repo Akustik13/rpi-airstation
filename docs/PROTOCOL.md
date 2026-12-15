@@ -45,7 +45,7 @@
 
 | op | args | data у відповіді | Пише? |
 |----|------|------------------|-------|
-| `hello` | — | `{proto:1, name, ver, caps:[...], auth_required:bool}` | ні |
+| `hello` | — | `{proto:1, name, ver, caps:[...], auth_required:bool, status:{ble, cloud}}` | ні |
 | `auth` | `{pin}` | `{}` (далі в цьому з'єднанні PIN не потрібен) | ні |
 | `state` | — | знімок стану (§3) | ні |
 | `screens` | — | `{current, list:[...]}` | ні |
@@ -59,6 +59,7 @@
 | `unsubscribe` | — | `{}` | ні |
 | `gauge_reset` | — | `{}` — скинути запам'ятовані мін/макс стрілок | так |
 | `ping` | — | `{t}` | ні |
+| `diag` | `{run:true}` (необов. — заново виконати самоперевірку) | `{ble:{state, detail, hint, address, clients, bluez, checks:[{id, ok, title, detail}], log:[...]}, status}` | ні |
 
 `subscribe` по BLE діє, поки телефон пише хоч щось раз на 90 с (додаток шле `ping` кожні 30 с).
 
@@ -74,10 +75,19 @@
   "brightness": 80,
   "sensors": {"temperature": 22.4, "humidity": 41.0, "pressure": 1013.2, "co2": 612,
               "voc_index": 98, "nox_index": 1, "pm1_0": 2.1, "pm2_5": 3.4, "pm4_0": 3.9, "pm10": 4.2},
-  "outdoor": {"temperature": -3.1, "humidity": 80, "battery": 92, "rssi": -71, "age": 12}
+  "outdoor": {"temperature": -3.1, "humidity": 80, "battery": 92, "rssi": -71, "age": 12},
+  "status": {"ble": "connected", "cloud": "off"}
 }
 ```
 `outdoor` — `null`, поки немає свіжих (< 10 хв) даних від зовнішнього датчика.
+
+`status` (v6.41) — стан модулів зв'язку станції:
+* `ble`: `off` (вимкнено, `ble_ctl=0`) · `starting` · `advertising` (реклама, чекає телефон) ·
+  `connected` (є підключений клієнт або команда за останні 90 с) · `no_lib` · `error: <текст>`
+* `cloud`: `off` · `connecting` · `connected` · `no_lib` · `error: <текст>`
+
+Нові налаштування v6.41: `gauge_p_mode` (`auto`/`manual`), `gauge_p_min`, `gauge_p_max` (hPa),
+`ptrend_h` (`1`/`2`/`3`/`6` — скільки годин в одному стовпчику гістограми тиску).
 
 ## 4. Налаштування, які можна міняти (`settings_*`)
 

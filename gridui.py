@@ -336,13 +336,14 @@ def _b_pressure_graph(surf, rect, p, data):
     else:
         lo, hi = 996, 1012
     if hi - lo < 1: hi = lo + 1
-    # Δ за 3 год — у правому верхньому куті
+    # Δ за період стовпчика — у правому верхньому куті
+    ph = data.get('ptrend_h', 3)
     if len(rows) > 1:
         t_last = rows[-1][0]
-        old = [v for t, v in rows if t <= t_last - 3 * 3600]
+        old = [v for t, v in rows if t <= t_last - ph * 3600]
         if old:
             d3 = rows[-1][1] - old[-1]
-            draw_text(surf, f'Δ3год {d3:+.1f}', font(15, True), C.GREEN if d3 >= 0 else C.RED, x + w - 16, y + 25, 'mr')
+            draw_text(surf, f'Δ{ph}год {d3:+.1f}', font(15, True), C.GREEN if d3 >= 0 else C.RED, x + w - 16, y + 25, 'mr')
     for i in range(5):
         yy = gy + gh - int(gh * i / 4)
         draw_text(surf, f'{lo+(hi-lo)*i/4:.0f}', fl, C.MUTED, gx - 8, yy, 'mr')
@@ -354,78 +355,246 @@ def _b_pressure_graph(surf, rect, p, data):
         draw_text(surf, '−24 год', fl, C.MUTED, gx, gy + gh + 5, 'tl')
         draw_text(surf, 'зараз', fl, C.MUTED, gx + gw, gy + gh + 5, 'tr')
     if trend and rows:
-        _trend_band(surf, (gx, y + h - band_h - 10, gw, band_h), rows)
+        _trend_band(surf, (gx, y + h - band_h - 10, gw, band_h), rows, hours=ph)
     surf.set_clip(prev)
 
-def _trend_band(surf, rect, rows, title='Тренд, кожен стовпець = 3 год'):
-    """Смуга з 8 стовпців (по 3 год): ріст — вгору (зелений), спад — вниз (червоний).
-    Підпис значення завжди з протилежного боку від осі — не перекриває стовпець."""
+def _trend_band(surf, rect, rows, title=None, hours=3):
+    """Смуга стовпців за 24 год, кожен = `hours` год (1/2/3/6): висота — сумарна зміна
+    тиску за період; ріст — вгору (зелений), спад — вниз (червоний). Масштаб — за
+    найбільшою зміною. Підписи — з протилежного боку від осі, лише якщо влазять."""
     x, y, w, h = rect
+    hours = hours if hours in (1, 2, 3, 4, 6, 8, 12) else 3
+    if title is None:
+        title = f'Тренд, кожен стовпець = {hours} год'
     fl = font(12)
     draw_text(surf, title, fl, C.MUTED, x, y, 'tl')
     base = y + 16 + (h - 16) // 2
     half = (h - 16) // 2 - 2
     pygame.draw.line(surf, C.BORDER, (x, base), (x + w, base), 1)
-    nb = 8; gap = 8; bw = max(6, (w - gap * (nb - 1)) // nb)
-    t0 = rows[0][0]
+    nb = 24 // hours
+    gap = 8 if nb <= 8 else (4 if nb <= 12 else 2)
+    bw = max(3, (w - gap * (nb - 1)) // nb)
     t_end = rows[-1][0]
-    t0 = max(t0, t_end - 24 * 3600)
+    step = hours * 3600
+    t0 = t_end - nb * step
+    ds = []
     for b in range(nb):
-        seg = [v for t, v in rows if t0 + b * 3 * 3600 <= t < t0 + (b + 1) * 3 * 3600]
-        if len(seg) < 2:
+        a0 = t0 + b * step; a1 = a0 + step
+        prev = [v for t, v in rows if t <= a0]
+        seg = [v for t, v in rows if a0 < t <= a1]
+        if not seg:
+            ds.append(None); continue
+        start = prev[-1] if prev else seg[0]
+        if not prev and len(seg) < 2:
+            ds.append(None); continue
+        ds.append(seg[-1] - start)
+    mx = max([abs(d) for d in ds if d is not None] + [0.5 * hours / 3, 0.3])
+    k = half / mx
+    show_lbl = bw >= fl.size('-0.0')[0] + 6
+    for b, d in enumerate(ds):
+        if d is None:
             continue
-        d = seg[-1] - seg[0]; col = C.GREEN if d >= 0 else C.RED
-        bh = int(min(half, abs(d) * 8) + 2); bx = x + b * (bw + gap)
+        col = C.GREEN if d >= 0 else C.RED
+        bh = int(min(half, abs(d) * k) + 2); bx = x + b * (bw + gap)
         if d >= 0:
-            pygame.draw.rect(surf, col, (bx, base - bh, bw, bh), border_radius=3)
-            draw_text(surf, f'{d:+.1f}', fl, col, bx + bw // 2, base + 3, 'tc')
+            pygame.draw.rect(surf, col, (bx, base - bh, bw, bh), border_radius=3 if bw > 6 else 1)
+            if show_lbl:
+                draw_text(surf, f'{d:+.1f}', fl, col, bx + bw // 2, base + 3, 'tc')
         else:
-            pygame.draw.rect(surf, col, (bx, base + 1, bw, bh), border_radius=3)
-            draw_text(surf, f'{d:+.1f}', fl, col, bx + bw // 2, base - 2, 'bc')
+            pygame.draw.rect(surf, col, (bx, base + 1, bw, bh), border_radius=3 if bw > 6 else 1)
+            if show_lbl:
+                draw_text(surf, f'{d:+.1f}', fl, col, bx + bw // 2, base - 2, 'bc')
+
+# ── v6.41: «приладова» шкала у стилі дозиметричних додатків ────────────────────
+# Дуга 240° із сегментів-«світлодіодів»: зони кольором, засвічено до поточного
+# значення, решта приглушена; трикутний маркер і світіння на значенні, тонкі
+# мітки мін/макс за 24 год, велике число з одиницею і статусом у центрі.
+GAUGE_ZONES = {
+    # ключ: (межі зон у одиницях, кольори зон) — для величин зі шкодою
+    'co2':       ((800, 1200, 2000), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+    'eco2':      ((800, 1200, 2000), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+    'voc_index': ((100, 200, 300), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+    'nox_index': ((20, 150, 300), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+    'pm2_5':     ((12, 35, 55), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+    'pm10':      ((45, 75, 150), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+    'aqi':       ((50, 100, 150), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+    'iaq':       ((100, 200, 300), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+}
+GAUGE_FULL = {'co2': (400, 2400), 'eco2': (400, 2400), 'voc_index': (0, 500), 'nox_index': (0, 500),
+              'pm2_5': (0, 100), 'pm10': (0, 200), 'aqi': (0, 200), 'iaq': (0, 500)}
+# «спокійні» градієнти для величин без шкоди (тиск, температура, вологість)
+GAUGE_GRAD = {
+    'pressure':    ((96, 165, 250), (167, 139, 250), (236, 72, 153)),
+    'temperature': ((96, 165, 250), (52, 211, 153), (250, 204, 21), (248, 113, 113)),
+    'humidity':    ((251, 146, 60), (52, 211, 153), (96, 165, 250)),
+}
+
+
+def _lerp3(a, b, t):
+    return tuple(int(a[k] + (b[k] - a[k]) * t) for k in range(3))
+
+
+def _grad_n(stops, t):
+    t = max(0.0, min(1.0, t)) * (len(stops) - 1)
+    i = min(int(t), len(stops) - 2)
+    return _lerp3(stops[i], stops[i + 1], t - i)
+
+
+def _dim(col, k=0.22):
+    bg = C.PANEL
+    return _lerp3(bg, col, k)
+
+
+def gauge_status(key, v):
+    z = GAUGE_ZONES.get(key)
+    if v is None or not z:
+        return '', C.TEXT2
+    names = ('Добре', 'Помірно', 'Погано', 'Небезпечно')
+    for lim, nm, col in zip(z[0] + (float('inf'),), names, z[1]):
+        if v <= lim:
+            return nm, col
+    return names[-1], z[1][-1]
+
+
+def rc_gauge(surf, cx, cy, R, value, lo, hi, key='', unit='', dig=0, mm=None, label=None,
+             thick=None, nseg=None, status=True, val_font=None, text=None, edge_labels=True):
+    """Малює шкалу з центром (cx, cy) і зовнішнім радіусом R. Повертає rect числа."""
+    try:
+        import pygame.gfxdraw as gfx
+    except Exception:
+        gfx = None
+    A0, SW = 150.0, 240.0                      # початок (лівий низ) і розмах дуги, за год. стрілкою
+    span = (hi - lo) if hi > lo else 1.0
+    def frac(v):
+        try:
+            return max(0.0, min(1.0, (float(v) - lo) / span))
+        except Exception:
+            return None
+    def pol(a_deg, r):
+        a = math.radians(a_deg)
+        return (cx + math.cos(a) * r, cy + math.sin(a) * r)
+    thick = thick or max(8, int(R * 0.16))
+    nseg = nseg or max(24, min(60, int(R * 0.55)))
+    gap = 1.6 if R > 70 else 2.2                 # градуси між сегментами
+    zones = GAUGE_ZONES.get(key)
+    grad = GAUGE_GRAD.get(key, (C.BLUE, C.PURPLE))
+    fv = frac(value)
+    r_out, r_in = R, R - thick
+    for i in range(nseg):
+        t0 = i / nseg; t1 = (i + 1) / nseg; tm = (t0 + t1) / 2
+        if zones:
+            vm = lo + tm * span
+            col = zones[1][-1]
+            for lim, c in zip(zones[0], zones[1]):
+                if vm <= lim:
+                    col = c; break
+        else:
+            col = _grad_n(grad, tm)
+        lit = fv is not None and tm <= fv
+        if not lit:
+            col = _dim(col, 0.26)
+        a0 = A0 + SW * t0 + gap / 2; a1 = A0 + SW * t1 - gap / 2
+        pts = [pol(a0, r_out), pol((a0 + a1) / 2, r_out + 0.5), pol(a1, r_out),
+               pol(a1, r_in), pol((a0 + a1) / 2, r_in), pol(a0, r_in)]
+        pts = [(int(round(px)), int(round(py))) for px, py in pts]
+        pygame.draw.polygon(surf, col, pts)
+        if gfx:
+            gfx.aapolygon(surf, pts, col)
+    # тонка внутрішня орбіта з поділками
+    r_t = r_in - max(5, thick // 2)
+    for k in range(11):
+        a = A0 + SW * k / 10
+        big = k % 5 == 0
+        p1 = pol(a, r_t); p2 = pol(a, r_t - (7 if big else 4))
+        pygame.draw.line(surf, C.TEXT2 if big else C.BORDER, p1, p2, 2 if big else 1)
+    # мін/макс за добу — короткі ціанові мітки ззовні дуги
+    if mm and mm[0] is not None and mm[1] is not None:
+        for v, s in ((mm[0], 'min'), (mm[1], 'max')):
+            f = frac(v)
+            if f is None:
+                continue
+            a = A0 + SW * f
+            pygame.draw.line(surf, C.CYAN, pol(a, r_out + 3), pol(a, r_out + 10), 3)
+    # маркер значення: світіння + трикутник ззовні + крапка на дузі
+    if fv is not None:
+        a = A0 + SW * fv
+        if zones:
+            mcol = gauge_status(key, value)[1]
+        else:
+            mcol = _grad_n(grad, fv)
+        glow = pygame.Surface((thick * 4, thick * 4), pygame.SRCALPHA)
+        for rr, al in ((thick * 2, 28), (int(thick * 1.4), 55), (thick, 90)):
+            pygame.draw.circle(glow, mcol + (al,), (thick * 2, thick * 2), rr)
+        gx, gy = pol(a, (r_out + r_in) / 2)
+        surf.blit(glow, (int(gx) - thick * 2, int(gy) - thick * 2))
+        pygame.draw.circle(surf, C.WHITE, (int(gx), int(gy)), max(3, thick // 2 - 1))
+        pygame.draw.circle(surf, mcol, (int(gx), int(gy)), max(2, thick // 2 - 3))
+        tip = pol(a, r_out + 4)
+        l = pol(a - 5, r_out + 16); r = pol(a + 5, r_out + 16)
+        pygame.draw.polygon(surf, C.WHITE, [(int(tip[0]), int(tip[1])), (int(l[0]), int(l[1])), (int(r[0]), int(r[1]))])
+    # підписи країв
+    lf = font(max(11, min(15, int(R * 0.13))))
+    for v, a, anc in (((lo, A0, 'tr'), (hi, A0 + SW, 'tl')) if edge_labels else ()):
+        px, py = pol(a, r_out + 6)
+        draw_text(surf, f'{v:g}', lf, C.MUTED, int(px) + (6 if anc == 'tr' else -6), int(py) + 2, anc)
+    # центр: назва, число, одиниця, статус
+    vf = val_font or font(max(18, min(int(R * 0.42), 64)), True)
+    txt = text if text is not None else _fmt(value, dig)
+    max_w = int((r_in - 8) * 1.75)
+    if vf.size(txt)[0] > max_w:
+        vf = fit_font(txt, max_w, vf.get_height(), True)
+    if label:
+        draw_text(surf, label, fit_font(label, int(r_in * 1.4), max(11, min(16, int(R * 0.14)))), C.MUTED,
+                  cx, cy - int(r_in * 0.48), 'mc')
+    vr = draw_text(surf, txt, vf, C.WHITE, cx, cy + int(R * 0.02), 'mc')
+    uf = font(max(11, min(18, int(R * 0.15))))
+    yy = vr.bottom + 2
+    if unit:
+        ur = draw_text(surf, unit, uf, C.TEXT2, cx, yy, 'tc'); yy = ur.bottom + 2
+    if status:
+        st, sc = gauge_status(key, value) if zones else ('', None)
+        if st:
+            sf = font(max(11, min(16, int(R * 0.13))), True)
+            tw, th = sf.size(st)
+            pill = pygame.Rect(0, 0, tw + 16, th + 4); pill.midtop = (cx, yy + 2)
+            pygame.draw.rect(surf, _dim(sc, 0.3), pill, border_radius=pill.h // 2)
+            draw_text(surf, st, sf, sc, pill.centerx, pill.centery, 'mc')
+    return vr
+
 
 def _b_gauge(surf, rect, p, data):
-    """v6.38: значення під віссю стрілки — стрілка ніколи не перекреслює цифри."""
+    """v6.41: шкала-«прилад» (сегментована дуга 240°) — див. rc_gauge()."""
     key = p.get('key', 'pressure')
-    card(surf, rect, META.get(key, ('',))[0] + ' — шкала', C.PURPLE)
+    card(surf, rect, META.get(key, (key,))[0], META.get(key, ('', '', C.PURPLE))[2])
     x, y, w, h = rect
     v = data.get(key)
-    th = META.get(key, (None, None, None, None))[3]
-    vf = font(max(20, min(int(h * 0.13), 40)), True)
-    below = vf.get_height() + 26
-    cx = x + w // 2
-    cy = y + h - below - 10
-    R = int(min(w / 2 - 44, cy - (y + 70)))
-    R = max(36, R)
-    def pt(fr, rad):
-        a = math.radians(180 + 180 * max(0, min(1, fr))); return (cx + int(math.cos(a) * rad), cy + int(math.sin(a) * rad))
     auto = (data.get('gauge_range') or {}).get(key)
     if key in ('pressure', 'temperature', 'humidity'):
         lo, hi = auto or {'pressure': (980, 1030), 'temperature': (0, 40), 'humidity': (0, 100)}[key]
-        if hi - lo < 1e-6: hi = lo + 1
-        for i in range(60):
-            t = i / 60; c = tuple(int(C.GREEN[j] + (C.BLUE[j] - C.GREEN[j]) * t) for j in range(3))
-            pygame.draw.line(surf, c, pt(t, R), pt((i + 1) / 60, R), 9)
-        marks = (lo, round((lo + hi) / 2, 1), hi)
     else:
-        lo, hi = 0, (th[1] * 1.6 if th else 100)
-        gf = (th[0] - lo) / (hi - lo) if th else .5; wf = (th[1] - lo) / (hi - lo) if th else .8
-        for i in range(60):
-            t = i / 60; col = C.GREEN if t < gf else (C.YELLOW if t < wf else C.RED)
-            pygame.draw.line(surf, col, pt(t, R), pt((i + 1) / 60, R), 9)
-        marks = (lo, th[0], th[1], hi) if th else (lo, hi)
-    for mv in marks:
-        fr = (mv - lo) / (hi - lo)
-        a = 180 + 180 * fr
-        anc = 'mr' if a < 250 else ('ml' if a > 290 else 'bc')
-        draw_text(surf, f'{mv:g}', font(13), C.MUTED, *pt(fr, R + 12), anc)
-    try: fr = (float(v) - lo) / (hi - lo)
-    except Exception: fr = 0
-    e = pt(max(0, min(1, fr)), R - 16)
-    pygame.draw.line(surf, C.WHITE, (cx, cy), e, 4); pygame.draw.circle(surf, C.WHITE, (cx, cy), 7)
-    unit = data.get('press_unit', 'hPa') if key == 'pressure' else META.get(key, ('', ''))[1]
-    vr = draw_text(surf, _fmt(v, 1 if key == 'pressure' else 0), vf, C.WHITE, cx, cy + 14, 'tc')
-    if unit:
-        draw_text(surf, unit, font(15), C.TEXT2, vr.right + 6, vr.bottom - 4, 'bl')
+        lo, hi = GAUGE_FULL.get(key, (0, 100))
+        try:
+            if v is not None and float(v) > hi:
+                hi = float(v) * 1.15
+        except Exception:
+            pass
+    if hi - lo < 1e-6:
+        hi = lo + 1
+    unit = {'pressure': data.get('press_unit', 'hPa'), 'temperature': data.get('temp_unit', '°C')}.get(
+        key, META.get(key, ('', ''))[1])
+    dig = 1 if key in ('pressure', 'temperature', 'humidity') else 0
+    if key == 'humidity':
+        dig = 0
+    raw = (data.get('gauge_raw') or {}).get(key, v)     # шкала — у базових одиницях
+    # вписуємо коло: дуга 240° займає по висоті ≈ R·1.5
+    top = y + 44; bottom = y + h - 10
+    R = int(min((w - 60) / 2, (bottom - top - 18) / 1.55))
+    R = max(34, R)
+    cx = x + w // 2
+    cy = int(top + 18 + R)
+    mm = (data.get('gauge_mm') or {}).get(key)
+    rc_gauge(surf, cx, cy, R, raw, lo, hi, key, unit, dig, mm=mm,
+             text=_fmt(v, data.get('press_dig', 1) if key == 'pressure' else dig))
 
 def _b_forecast(surf, rect, p, data):
     card(surf, rect, 'Прогноз', C.PURPLE)

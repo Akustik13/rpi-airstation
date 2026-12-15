@@ -1117,7 +1117,9 @@ def main():
                                         _reveal_ui()
                                     for key, rect in clickable_rects().items():
                                         if rect.collidepoint(up_pos):
-                                            if key == '__menu__' or key == '__hburger__':
+                                            if key == '__bt__':
+                                                _menu_tab[0] = 'bt'; state = State.MENU
+                                            elif key == '__menu__' or key == '__hburger__':
                                                 state = State.MENU
                                             elif key == '__exit__':
                                                 poller.stop(); pygame.quit(); sys.exit(0)
@@ -4932,12 +4934,11 @@ def _draw_menu_display_v14():
     _v12_card((x, y2, 600, 120), T('card_autohide'), C.ACCENT)
     _seg_toggle(x + 24, y2 + 52, 210, 44, [('1', T('opt_on')), ('0', T('opt_off'))],
                 db.get_setting('auto_hide', '1'), 'auto_hide')
-    text_at(screen, T('card_hidesec'), FNT_TINY, C.MUTED, x + 270, y2 + 40, 'tl')
     try: hs = int(float(db.get_setting('hide_sec', '10')))
     except Exception: hs = 10
-    text_at(screen, str(hs), FNT_BIG, C.WHITE, x + 452, y2 + 56, 'mc')
+    text_at(screen, f"{hs} {'с' if i18n.get_lang() == 'uk' else 's'}", FNT_BIG, C.WHITE, x + 420, y2 + 75, 'mc')
     _v14_button('hide-', (x + 288, y2 + 54, 52, 42), C.ORANGE, '−')
-    _v14_button('hide+', (x + 500, y2 + 54, 52, 42), C.GREEN, '+')
+    _v14_button('hide+', (x + 500, y2 + 54, 52, 42), C.GREEN, '+')  # v41: число по центру між кнопками
     _v12_card((770, y2, 380, 120), T('card_header'), C.CYAN)
     _seg_toggle(794, y2 + 52, 330, 44, [('1', T('opt_show')), ('0', T('opt_hide'))],
                 db.get_setting('show_header', '1'), 'show_header')
@@ -6281,14 +6282,15 @@ def _wx_pgraph(rect):
     dig = _pdig()
     now, t0, rows = _window_series('pressure', 24)
     d3 = None
+    ph = _ptrend_h()
     if len(rows) > 1:
-        old = [v for ts, v in rows if ts <= now - 3 * 3600]
+        old = [v for ts, v in rows if ts <= now - ph * 3600]
         if old:
             d3 = rows[-1][1] - old[-1]
     hdr = f"{_v12_fmt(pressure_disp(), dig)} {pressure_unit_lbl()}"
     r = _t(hdr, _wf(17, True), C.WHITE, x + w - 20, y + 25, 'mr')
     if d3 is not None:
-        _t(f'Δ3{"год" if _uk() else "h"} {d3:+.1f}', _wf(15), C.GREEN if d3 >= 0 else C.RED, r.left - 16, y + 25, 'mr')
+        _t(f'Δ{ph}{"год" if _uk() else "h"} {d3:+.1f}', _wf(15), C.GREEN if d3 >= 0 else C.RED, r.left - 16, y + 25, 'mr')
     band_h = 66 if h >= 300 else 0
     gx, gy = x + 66, y + 54
     gw = w - 66 - 22
@@ -6315,7 +6317,8 @@ def _wx_pgraph(rect):
     _t('зараз' if _uk() else 'now', FNT_TINY, C.MUTED, gx + gw, gy + gh + 5, 'tr')
     if band_h and rows:
         GUI._trend_band(screen, (gx, y + h - band_h - 12, gw, band_h), rows,
-                        'Тренд, кожен стовпець = 3 год' if _uk() else 'Trend, 3 h per bar')
+                        (f'Тренд, кожен стовпець = {ph} год (зміна тиску за період)' if _uk()
+                         else f'Trend, {ph} h per bar (pressure change)'), hours=ph)
 
 
 def _pressure_gauge_card(rect):
@@ -7319,21 +7322,11 @@ def _draw_menu_app_v14():
     yy += 16
     text_at(screen, 'Bluetooth:', FNT_SMALL, C.MUTED, x, yy, 'tl')
     text_at(screen, db.get_setting('ble_name', getattr(C, 'BLE_NAME', 'AirStation')), FNT_SMALL, C.CYAN, x + 130, yy, 'tl')
-    # v6.40: стан BLE-сервера (running / no_lib / error: …)
+    # v6.41: стан BLE зі значка (ефір / підключено / помилка …)
     try:
-        import sys as _sys
-        _ra = _sys.modules.get('remote_api')
-        st = (_ra.STATUS.get('ble', 'off') if _ra and hasattr(_ra, 'STATUS') else 'off')
+        _sh, st_txt, st_col, _st = _bt_state()
     except Exception:
-        st = 'off'
-    if st == 'running':
-        st_txt, st_col = ('працює' if uk else 'running'), C.GREEN
-    elif st == 'no_lib':
-        st_txt, st_col = ('немає бібліотек (ставляться…)' if uk else 'libraries missing (installing…)'), C.ORANGE
-    elif st.startswith('error'):
-        st_txt, st_col = (('помилка: ' if uk else 'error: ') + st[6:].strip(' :'))[:60], C.RED
-    else:
-        st_txt, st_col = ('запуск…' if uk else 'starting…'), C.MUTED
+        st_txt, st_col = '—', C.MUTED
     text_at(screen, st_txt, FNT_TINY, st_col, x + 340, yy + 4, 'tl')
     yy += 40
     text_at(screen, ('Посилання:' if uk else 'Link:'), FNT_TINY, C.MUTED, x, yy, 'tl')
@@ -7449,6 +7442,536 @@ def clickable_rects() -> dict:
             if ck:
                 out.setdefault(ck + '#b' + k, r)
     return out
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v41 — Bluetooth: самоперевірка при старті, значок стану (вимк / старт / ефір /
+#        підключено / помилка), вкладка меню «Bluetooth»; барометр: шкала
+#        авто або вручну (мін/макс); шкали-«прилади» (сегментована дуга 240°).
+# ══════════════════════════════════════════════════════════════════════════════
+def _bt_diag():
+    try:
+        import ble_diag
+        return ble_diag
+    except Exception:
+        return None
+
+
+_BT_COLS = {'muted': C.MUTED, 'yellow': C.YELLOW, 'blue': C.BLUE, 'green': C.GREEN,
+            'orange': C.ORANGE, 'red': C.RED}
+
+
+def _bt_state():
+    """(коротко, довго, колір, стан)."""
+    D = _bt_diag()
+    if D is None:
+        return ('BT —', '—', C.MUTED, 'off')
+    sh, lo, ck = D.status_text(_uk())
+    return sh, lo, _BT_COLS.get(ck, C.MUTED), D.INFO['state']
+
+
+def _bt_rune(cx, cy, h, col, w=2):
+    """Векторний знак Bluetooth (у шрифті його немає)."""
+    a = h // 2; b = max(3, h // 4)
+    pts_top = [(cx - b, cy - b), (cx + b, cy + b), (cx, cy + a), (cx, cy - a), (cx + b, cy - b), (cx - b, cy + b)]
+    pygame.draw.lines(screen, col, False, pts_top, w)
+
+
+def _bt_badge(x, y, right=False, reg=True):
+    """Пігулка стану BT. (x, y) — лівий (або правий, right=True) центр. Повертає rect."""
+    sh, _lo, col, st = _bt_state()
+    tw = FNT_TINY.size(sh)[0]
+    w = 36 + tw + 12
+    r = pygame.Rect(0, 0, w, 26)
+    if right:
+        r.midright = (x, y)
+    else:
+        r.midleft = (x, y)
+    fill_rect(screen, C.SIDEBAR, r, radius=13)
+    stroke_rect(screen, col if st in ('error', 'connected') else C.BORDER, r, 1, radius=13)
+    # «ефір» блимає, «старт» — напівяскравий
+    rc = col
+    if st == 'advertising' and int(time.time() * 2) % 2:
+        rc = tuple(int(c * 0.55) for c in col)
+    _bt_rune(r.x + 16, r.centery, 14, rc, 2)
+    if st == 'connected':
+        pygame.draw.circle(screen, C.GREEN, (r.x + 25, r.y + 7), 3)
+    elif st == 'error':
+        pygame.draw.circle(screen, C.RED, (r.x + 25, r.y + 7), 3)
+    text_at(screen, sh, FNT_TINY, col, r.x + 32, r.centery, 'ml')
+    if reg:
+        MAIN_RECTS['__bt__'] = r.inflate(8, 10)
+    return r
+
+
+_sidebar_v38 = _sidebar
+
+
+def _sidebar(active_key):
+    left = _sidebar_v38(active_key)
+    # низ панелі: час + значок BT, дата, мережа + версія — без накладань
+    try:
+        screen.fill(C.SIDEBAR, (0, C.H - 100, left, 100))
+        now = datetime.now()
+        text_at(screen, now.strftime('%H:%M:%S'), FNT_TINY, C.TEXT2, 24, C.H - 98, 'tl')
+        _bt_badge(left - 16, C.H - 88, right=True)
+        text_at(screen, now.strftime('%d.%m.%Y'), FNT_TINY, C.TEXT2, 24, C.H - 66, 'tl')
+        _net_indicator_v38(24, C.H - 18)
+        text_at(screen, 'v' + _app_version(), FNT_TINY, C.MUTED, left - 24, C.H - 32, 'tr')
+    except Exception as e:
+        print('sidebar v41:', e)
+    return left
+
+
+_net_indicator_v38 = _net_indicator
+
+
+def _net_indicator(x, y):
+    _net_indicator_v38(x, y)
+    if x > C.W // 2:      # на метео-екранах: пігулка BT зліва від пігулки мережі
+        try:
+            _bt_badge(x - 16, y - 7, right=True)
+        except Exception as e:
+            print('bt badge:', e)
+
+
+# ── Барометр: шкала авто / вручну ─────────────────────────────────────────────
+_gauge_range_v39 = gauge_range
+
+
+def _p_manual():
+    try:
+        lo = float(db.get_setting('gauge_p_min', '990')); hi = float(db.get_setting('gauge_p_max', '1030'))
+        return (lo, hi) if hi - lo >= 2 else (lo, lo + 2)
+    except Exception:
+        return (990.0, 1030.0)
+
+
+def gauge_range(key, value=None):
+    if key == 'pressure' and db.get_setting('gauge_p_mode', 'auto') == 'manual':
+        return _p_manual()
+    return _gauge_range_v39(key, value)
+
+
+_MM_CACHE = {}
+
+
+def _mm24(key):
+    """(мін, макс) за 24 год з БД, кеш на 60 с."""
+    c = _MM_CACHE.get(key)
+    if c and time.time() - c[0] < 60:
+        return c[1]
+    res = None
+    try:
+        vals = [v for _ts, v in db.query(key, 24) if v is not None]
+        if vals:
+            off = _cal(key) if '_cal' in globals() else 0.0
+            res = (min(vals) + off, max(vals) + off)
+    except Exception:
+        res = None
+    _MM_CACHE[key] = (time.time(), res)
+    return res
+
+
+_GAUGE_KEYS = ('pressure', 'temperature', 'humidity', 'co2', 'voc_index', 'nox_index', 'pm2_5', 'pm10')
+_grid_data_v39 = _grid_data
+
+
+def _grid_data():
+    d = _grid_data_v39()
+    try:
+        d['gauge_range'] = {k: gauge_range(k, cget(k)) for k in ('pressure', 'temperature', 'humidity')}
+        d['gauge_raw'] = {k: cget(k) for k in _GAUGE_KEYS}
+        d['gauge_mm'] = {k: _mm24(k) for k in _GAUGE_KEYS}
+        d['press_dig'] = _pdig()
+    except Exception as e:
+        print('grid data v41:', e)
+    return d
+
+
+def _pressure_gauge_card(rect):
+    """Картка барометра: шкала-«прилад» + тренд."""
+    x, y, w, h = rect
+    manual = db.get_setting('gauge_p_mode', 'auto') == 'manual'
+    _v12_card(rect, 'Барометр' if _uk() else 'Barometer', C.PURPLE)
+    praw = cget('pressure')
+    glo, ghi = gauge_range('pressure', praw)
+    side = max(150, min(220, w // 3))
+    gw = w - side - 20
+    R = int(max(40, min((gw - 50) / 2, (h - 64) / 1.55)))
+    cx = x + 20 + gw // 2
+    cy = y + 50 + R
+    GUI.rc_gauge(screen, cx, cy, R, praw, glo, ghi, 'pressure', pressure_unit_lbl(), 1,
+                 mm=_mm24('pressure'), text=_v12_fmt(pressure_disp(), _pdig()))
+    tx = x + w - side
+    tr, tc = _trend_short('pressure', 1)
+    _t('3 год' if _uk() else '3 h', FNT_TINY, C.MUTED, tx, y + 56, 'tl')
+    _t(tr if tr and tr != '→' else T('stable'), _wf(20, True), tc, tx, y + 78, 'tl')
+    mm = _mm24('pressure')
+    if mm:
+        _t(('24 год: ' if _uk() else '24 h: ') + f'{mm[0]:.0f}–{mm[1]:.0f}', FNT_TINY, C.CYAN, tx, y + 116, 'tl')
+    _t((('шкала вручну' if manual else 'авто-шкала') if _uk() else ('manual scale' if manual else 'auto scale')),
+       FNT_TINY, C.MUTED, tx, y + h - 16, 'bl')
+
+
+def _v12_pressure(rect):
+    """Міні-барометр у картці середовища: число зліва, міні-прилад справа."""
+    x, y, w, h = rect
+    val = pressure_disp()
+    unit = pressure_unit_lbl()
+    dig = _pdig()
+    text_at(screen, T('pressure'), FNT_SMALL, C.TEXT2, x + 16, y + 14, 'tl')
+    GUI.draw_num_unit(screen, _v12_fmt(val, dig), unit, x + 16, y + 46, 32, 16, C.WHITE, C.TEXT2, w - 120)
+    tr, tc = _trend_short('pressure', 1)
+    text_at(screen, tr if tr and tr != '→' else T('stable'), FNT_TINY, tc, x + 16, y + h - 34, 'tl')
+    praw = cget('pressure')
+    lo, hi = gauge_range('pressure', praw)
+    R = int(max(26, min(46, (h - 30) / 1.6, (w - 160) / 2)))
+    cx, cy = x + w - R - 22, y + 22 + R
+    GUI.rc_gauge(screen, cx, cy, R, praw, lo, hi, 'pressure', '', 0, mm=_mm24('pressure'),
+                 text='', status=False, thick=max(6, R // 5), nseg=24, edge_labels=False)
+
+
+# ── Вкладка меню «Екран»: картка шкал з режимом барометра ────────────────────
+def _hpa_stepper(key, default, x, y, label):
+    text_at(screen, label, FNT_TINY, C.MUTED, x, y, 'tl')
+    _v14_button(key + ':-5', (x, y + 22, 46, 40), C.ORANGE, '−')
+    try: v = float(db.get_setting(key, default))
+    except Exception: v = float(default)
+    text_at(screen, f'{v:g}', FNT_BIG, C.WHITE, x + 110, y + 42, 'mc')
+    _v14_button(key + ':+5', (x + 174, y + 22, 46, 40), C.GREEN, '+')
+
+
+_draw_menu_power_v39 = _draw_menu_power_v14
+
+
+def _draw_menu_power_v14():
+    # старі картки 1–2 малює v39; картку шкал малюємо нову, поверх
+    _draw_menu_power_v39()
+    global _menu_buttons_v14
+    x, y = 150, 156
+    y3 = y + 222 + 164
+    # прибираємо кнопки старої картки шкал
+    _menu_buttons_v14[:] = [(l, r) for (l, r) in _menu_buttons_v14
+                            if not (l.startswith('gauto:') or l == 'gauge_reset')]
+    screen.fill(C.BG, (x - 4, y3 - 4, 1110, C.H - y3 - 26))
+    uk = _uk()
+    _v12_card((x, y3, 1100, 130), 'Стрілочні шкали' if uk else 'Gauges', C.BLUE)
+    pmode = db.get_setting('gauge_p_mode', 'auto')
+    text_at(screen, 'Барометр' if uk else 'Barometer', FNT_TINY, C.MUTED, x + 24, y3 + 46, 'tl')
+    _seg_toggle(x + 24, y3 + 68, 280, 44, [('auto', 'Авто' if uk else 'Auto'),
+                                           ('manual', 'Вручну' if uk else 'Manual')], pmode, 'gpmode')
+    if pmode == 'manual':
+        _hpa_stepper('gauge_p_min', '990', x + 330, y3 + 46, 'мін, hPa' if uk else 'min, hPa')
+        _hpa_stepper('gauge_p_max', '1030', x + 580, y3 + 46, 'макс, hPa' if uk else 'max, hPa')
+    else:
+        lo, hi = gauge_range('pressure', cget('pressure'))
+        text_at(screen, (f'зараз: {lo:g}–{hi:g} hPa' if uk else f'now: {lo:g}–{hi:g} hPa'),
+                FNT_SMALL, C.TEXT2, x + 330, y3 + 76, 'ml')
+        _v14_button('gauge_reset', (x + 580, y3 + 66, 220, 44), C.RED, 'Скинути пам\'ять' if uk else 'Reset memory')
+    text_at(screen, 'Темп., вологість' if uk else 'Temp, humidity', FNT_TINY, C.MUTED, x + 846, y3 + 46, 'tl')
+    _seg_toggle(x + 846, y3 + 68, 236, 44, [('1', 'Авто' if uk else 'Auto'), ('0', 'Фікс.' if uk else 'Fixed')],
+                db.get_setting('gauge_auto', '1'), 'gauto')
+
+
+# ── Вкладка меню «Bluetooth» ──────────────────────────────────────────────────
+i18n._TR.setdefault('tab_bt', ('Bluetooth', 'Bluetooth'))
+if not any(k == 'bt' for k, _l in TABS):
+    TABS.append(('bt', 'Bluetooth'))
+
+
+def _ago(ts):
+    if not ts:
+        return '—'
+    s = int(time.time() - ts)
+    if s < 60: return f'{s} с' if _uk() else f'{s} s'
+    if s < 3600: return f'{s // 60} хв' if _uk() else f'{s // 60} min'
+    return f'{s // 3600} год' if _uk() else f'{s // 3600} h'
+
+
+def _draw_menu_bt_v14():
+    uk = _uk()
+    D = _bt_diag()
+    sh, lo, col, st = _bt_state()
+    info = D.INFO if D else {}
+    x, y = 150, 156
+    # ── Стан ──
+    _v12_card((x, y, 560, 300), 'Стан Bluetooth' if uk else 'Bluetooth status', col)
+    big = pygame.Rect(x + 24, y + 52, 64, 64)
+    fill_rect(screen, tuple(int(c * 0.25) for c in col), big, radius=32)
+    _bt_rune(big.centerx, big.centery, 34, col, 4)
+    head = lo if st != 'error' else ('помилка' if uk else 'error')
+    f = GUI.fit_font(head, 560 - 130, 26, True, minsize=14)
+    text_at(screen, head, f, col, x + 108, y + 70, 'ml')
+    text_at(screen, ('з ' if uk else 'since ') + time.strftime('%H:%M:%S', time.localtime(info.get('since', time.time()))),
+            FNT_TINY, C.MUTED, x + 108, y + 100, 'ml')
+    yy = y + 128
+    if st in ('error', 'no_lib') and info.get('detail'):
+        for ln in GUI.wrap_lines(D.short(info['detail'], 150), FNT_TINY, 510)[:2]:
+            text_at(screen, ln, FNT_TINY, C.RED, x + 24, yy, 'tl'); yy += 22
+    hint = info.get('hint') or ''
+    if hint:
+        for ln in GUI.wrap_lines(hint, FNT_TINY, 510)[:2]:
+            text_at(screen, ln, FNT_TINY, C.YELLOW, x + 24, yy, 'tl'); yy += 22
+    yy += 6
+    rows = [('Ім\'я' if uk else 'Name', db.get_setting('ble_name', getattr(C, 'BLE_NAME', 'AirStation'))),
+            ('Адреса' if uk else 'Address', (info.get('address') or '—') + (f"  ·  BlueZ {info['bluez']}" if info.get('bluez') else '')),
+            ('Клієнти' if uk else 'Clients', str(info.get('clients', 0)) + ('  ·  ' + ('команд: ' if uk else 'cmds: ') + str(info.get('rx_count', 0)))),
+            ('Остання команда' if uk else 'Last command', _ago(info.get('last_rx')))]
+    for k, v in rows:
+        if yy > y + 280:
+            break
+        text_at(screen, k, FNT_TINY, C.MUTED, x + 24, yy, 'tl')
+        text_at(screen, str(v), GUI.fit_font(str(v), 330, 16, False, minsize=11), C.TEXT, x + 200, yy, 'tl')
+        yy += 26
+
+    # ── Керування ──
+    y2 = y + 314
+    _v12_card((x, y2, 560, 230), 'Керування' if uk else 'Control', C.ACCENT)
+    text_at(screen, 'Bluetooth', FNT_TINY, C.MUTED, x + 24, y2 + 44, 'tl')
+    _seg_toggle(x + 24, y2 + 66, 240, 44, [('1', T('opt_on')), ('0', T('opt_off'))],
+                db.get_setting('ble_ctl', '1'), 'btctl')
+    _v14_button('bt:restart', (x + 290, y2 + 66, 246, 44), C.BLUE, 'Перезапустити' if uk else 'Restart')
+    pin = db.get_setting('remote_pin', '')
+    text_at(screen, ('Ім\'я в ефірі' if uk else 'Advertised name'), FNT_TINY, C.MUTED, x + 24, y2 + 124, 'tl')
+    _v14_button('bt:name', (x + 24, y2 + 146, 240, 44), C.PURPLE, 'Змінити ім\'я' if uk else 'Rename')
+    text_at(screen, ('PIN для керування: ' if uk else 'Control PIN: ') + ('••••' if pin else ('немає' if uk else 'none')),
+            FNT_TINY, C.MUTED, x + 290, y2 + 124, 'tl')
+    _v14_button('bt:pin', (x + 290, y2 + 146, 120, 44), C.PURPLE, 'PIN')
+    if pin:
+        _v14_button('bt:nopin', (x + 418, y2 + 146, 118, 44), C.RED, 'Прибрати' if uk else 'Remove')
+
+    # ── Самоперевірка ──
+    rx = x + 574; rw = 1100 - 574
+    busy = info.get('busy', '')
+    _v12_card((rx, y, rw, 404), 'Самоперевірка' if uk else 'Self-test', C.GREEN)
+    if info.get('checked_at'):
+        text_at(screen, time.strftime('%H:%M:%S', time.localtime(info['checked_at'])), FNT_TINY, C.MUTED,
+                rx + rw - 18, y + 25, 'mr')
+    yy = y + 52
+    checks = info.get('checks') or []
+    if not checks:
+        text_at(screen, ('ще не виконувалась' if uk else 'not run yet'), FNT_SMALL, C.MUTED, rx + 24, yy, 'tl')
+    for c in checks[:10]:
+        ok = c.get('ok')
+        cc = C.GREEN if ok is True else (C.RED if ok is False else C.YELLOW)
+        pygame.draw.circle(screen, cc, (rx + 30, yy + 10), 6)
+        if ok is True:
+            pygame.draw.lines(screen, C.BG, False, [(rx + 27, yy + 10), (rx + 29, yy + 12), (rx + 33, yy + 7)], 2)
+        t = c.get('title', '')
+        text_at(screen, t, GUI.fit_font(t, rw - 64, 17, False, minsize=11), C.TEXT if ok is not False else C.RED,
+                rx + 46, yy + 10, 'ml')
+        yy += 30
+    if busy:
+        text_at(screen, ('перевіряю…' if busy == 'test' else 'виправляю…') if uk else
+                ('testing…' if busy == 'test' else 'fixing…'), FNT_SMALL, C.YELLOW, rx + 24, y + 404 - 82, 'tl')
+    _v14_button('bt:test', (rx + 20, y + 404 - 58, 230, 44), C.GREEN, 'Перевірити' if uk else 'Run test')
+    _v14_button('bt:fix', (rx + 262, y + 404 - 58, rw - 282, 44), C.ORANGE, 'Виправити' if uk else 'Auto-fix')
+
+    # ── Журнал ──
+    ly = y + 418
+    _v12_card((rx, ly, rw, y2 + 230 - ly), 'Журнал' if uk else 'Log', C.MUTED)
+    lines = list(D.LOG)[-4:] if D else []
+    yy = ly + 46
+    for ln in lines:
+        while ln and FNT_TINY.size(ln)[0] > rw - 40:
+            ln = ln[:-2] + '…' if not ln.endswith('…') else ln[:-2] + '…'
+        text_at(screen, ln, FNT_TINY, C.TEXT2, rx + 20, yy, 'tl'); yy += 22
+
+
+def _bt_set_name(nm):
+    nm = (nm or '').strip()[:20]
+    if not nm or nm == 'custom':
+        return
+    db.set_setting('ble_name', nm); _menu_msg[0] = T('saved')
+    _bt_restart()
+
+
+def _bt_set_pin(p):
+    p = ''.join(ch for ch in (p or '') if ch.isdigit())
+    if 4 <= len(p) <= 8:
+        db.set_setting('remote_pin', p); _menu_msg[0] = T('saved')
+    else:
+        _menu_msg[0] = 'PIN: 4–8 цифр' if _uk() else 'PIN: 4–8 digits'
+
+
+def _bt_restart():
+    try:
+        import ble_server
+        ble_server.restart()
+    except Exception as e:
+        _menu_msg[0] = 'BLE: ' + str(e)[:60]
+
+
+def draw_menu():
+    global _menu_buttons_v14, _menu_buttons_v13, _menu_source_buttons
+    _menu_buttons_v14 = []; _menu_buttons_v13 = []; _menu_source_buttons = []
+    screen.fill(C.BG)
+    _back_btn()
+    text_at(screen, T('menu_title'), FNT_TITLE, C.WHITE, 176, 16, 'tl')
+    text_at(screen, T('menu_sub'), FNT_TINY, C.MUTED, 176, 52, 'tl')
+    try:
+        _bt_badge(C.W - 20, 34, right=True, reg=False)
+    except Exception:
+        pass
+    tx = 150; n = len(TABS); tw = (C.W - 150 - 16) // n - 8
+    for key, _lab in TABS:
+        rect = pygame.Rect(tx, 92, tw, 50)
+        _menu_buttons_v14.append(('tab:' + key, rect))
+        sel = _menu_tab[0] == key
+        fill_rect(screen, C.ACCENT_D if sel else C.PANEL2, rect, radius=10)
+        stroke_rect(screen, C.ACCENT if sel else C.BORDER, rect, 1, radius=10)
+        lab = T('tab_' + key)
+        text_at(screen, lab, GUI.fit_font(lab, tw - 12, 20, False), C.WHITE if sel else C.TEXT2, rect.centerx, rect.centery, 'mc')
+        tx += tw + 8
+    tab = _menu_tab[0]
+    if tab == 'general': _draw_menu_general_v14()
+    elif tab == 'display': _draw_menu_display_v14()
+    elif tab == 'screens': _draw_menu_screens_v14()
+    elif tab == 'boxes': _draw_menu_boxes_v14()
+    elif tab == 'calib': _draw_menu_calib_v14()
+    elif tab == 'sensors': _draw_menu_sensors_v14()
+    elif tab == 'time': _draw_menu_time_v14()
+    elif tab == 'power': _draw_menu_power_v14()
+    elif tab == 'app': _draw_menu_app_v14()
+    elif tab == 'bt': _draw_menu_bt_v14()
+    if _menu_msg[0]:
+        text_at(screen, _menu_msg[0], FNT_SMALL, C.YELLOW, 150, C.H - 8, 'bl')
+    _draw_dropdown_overlay()
+    if _kbd['active']:
+        draw_keyboard()
+    pygame.display.update()
+    return _menu_buttons_v14
+
+
+_menu_hit_v39 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not pygame.Rect(2, 2, 170, 72).collidepoint(pos):
+        for label, rect in list(_menu_buttons_v14):
+            if not pygame.Rect(rect).collidepoint(pos):
+                continue
+            D = _bt_diag()
+            if label.startswith('btctl:'):
+                db.set_setting('ble_ctl', label.split(':', 1)[1]); _bt_restart(); _menu_msg[0] = T('saved'); return
+            if label == 'bt:restart':
+                _bt_restart(); _menu_msg[0] = 'BLE ↻'; return
+            if label == 'bt:test' and D:
+                D.run_async('test'); return
+            if label == 'bt:fix' and D:
+                D.run_async('fix', after=_bt_restart); return
+            if label == 'bt:name':
+                _kbd_open('Ім\'я Bluetooth' if _uk() else 'Bluetooth name',
+                          db.get_setting('ble_name', 'airstation'), _bt_set_name); return
+            if label == 'bt:pin':
+                _kbd_open('PIN (4–8 цифр)' if _uk() else 'PIN (4–8 digits)', '', _bt_set_pin)
+                _kbd['text'] = ''; return
+            if label == 'bt:nopin':
+                db.set_setting('remote_pin', ''); _menu_msg[0] = T('saved'); return
+            if label.startswith('gpmode:'):
+                db.set_setting('gauge_p_mode', label.split(':', 1)[1]); _menu_msg[0] = T('saved'); return
+            for k, d in (('gauge_p_min', '990'), ('gauge_p_max', '1030')):
+                if label.startswith(k + ':'):
+                    try: v = float(db.get_setting(k, d))
+                    except Exception: v = float(d)
+                    v = max(850.0, min(1100.0, v + float(label.split(':')[1])))
+                    lo, hi = _p_manual()
+                    if k == 'gauge_p_min' and v > hi - 5: v = hi - 5
+                    if k == 'gauge_p_max' and v < lo + 5: v = lo + 5
+                    db.set_setting(k, f'{v:g}'); return
+            break
+    _menu_hit_v39(pos, buttons)
+
+
+# ── Старт інтеграцій: самоперевірка BLE перед запуском сервера ───────────────
+def _start_integrations():
+    _tick_display(force=True)
+    D = _bt_diag()
+    if D:
+        D.set_state('starting', 'самоперевірка…')
+
+    def _bg():
+        if D:
+            try:
+                D.startup(print)        # тест → безпечне автовиправлення → тест (лог у ~/airstation_logs)
+            except Exception as e:
+                print('ble selftest failed:', e)
+        try:
+            import deps
+            deps.ensure(log=print)
+        except Exception as e:
+            print('deps failed:', e)
+        try:
+            import remote_api
+            remote_api.start(HOOKS)
+        except ImportError:
+            if D: D.set_state('no_lib', 'remote_api')
+        except Exception as e:
+            print('remote_api start failed:', e)
+            if D: D.set_state('error', str(e))
+
+    import threading
+    threading.Thread(target=_bg, name='integrations', daemon=True).start()
+
+
+# ── Гістограма тиску: період стовпчика 1/2/3/6 год ───────────────────────────
+_PTREND_CHOICES = (1, 2, 3, 6)
+
+
+def _ptrend_h():
+    try:
+        v = int(db.get_setting('ptrend_h', '3'))
+        return v if v in _PTREND_CHOICES else 3
+    except Exception:
+        return 3
+
+
+_grid_data_v41a = _grid_data
+
+
+def _grid_data():
+    d = _grid_data_v41a()
+    d['ptrend_h'] = _ptrend_h()
+    return d
+
+
+def _seg_toggle(x, y, w, h, label_pairs, current, prefix):
+    """v41: як раніше, але текст вписується в кнопку (без вилазання за край)."""
+    bw = w // len(label_pairs)
+    for i, (val, lab) in enumerate(label_pairs):
+        rect = pygame.Rect(x + i * bw, y, bw - 8, h)
+        _menu_buttons_v14.append((prefix + ':' + val, rect))
+        sel = current == val
+        fill_rect(screen, C.ACCENT_D if sel else C.PANEL2, rect, radius=9)
+        stroke_rect(screen, C.ACCENT if sel else C.BORDER, rect, 2 if sel else 1, radius=9)
+        f = FNT_SMALL if FNT_SMALL.size(lab)[0] <= rect.w - 14 else GUI.fit_font(lab, rect.w - 14, 20, False, minsize=12)
+        text_at(screen, lab, f, C.WHITE if sel else C.TEXT2, rect.centerx, rect.centery, 'mc')
+
+
+_draw_menu_display_v38 = _draw_menu_display_v14
+
+
+def _draw_menu_display_v14():
+    _draw_menu_display_v38()
+    x, y = 150, 594
+    uk = _uk()
+    _v12_card((x, y, 1000, 108), 'Гістограма тиску: один стовпчик =' if uk else 'Pressure histogram: one bar =', C.BLUE)
+    _seg_toggle(x + 24, y + 52, 520, 44, [(str(hh), f'{hh} год' if uk else f'{hh} h') for hh in _PTREND_CHOICES],
+                str(_ptrend_h()), 'ptrend')
+    text_at(screen, ('стовпчик = сумарна зміна тиску за період' if uk else 'bar = total pressure change per period'),
+            FNT_TINY, C.MUTED, x + 570, y + 74, 'ml')
+
+
+_menu_hit_v41a = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None:
+        for label, rect in list(_menu_buttons_v14):
+            if label.startswith('ptrend:') and pygame.Rect(rect).collidepoint(pos):
+                db.set_setting('ptrend_h', label.split(':', 1)[1]); _menu_msg[0] = T('saved'); return
+    _menu_hit_v41a(pos, buttons)
 
 
 if __name__ == '__main__':
