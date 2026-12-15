@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 
 const kBg = Color(0xFF0B1220);
@@ -94,6 +96,26 @@ const metrics = <Metric>[
   Metric('pm4_0', 'PM4.0', 'мкг/м³', Icons.grain, Group.dust, Color(0xFF818CF8), levels: [20, 45]),
   Metric('pm10', 'PM10', 'мкг/м³', Icons.blur_on, Group.dust, Color(0xFFC084FC), levels: [45, 75], scale: [0, 200], zones: [45, 75, 150]),
 ];
+
+/// Оцінка «в нормі чи ні» для будь-якого показника: 0 добре, 1 помірно, 2 погано.
+/// Для клімату — зони комфорту, для решти — зони станції.
+int? normLevel(String key, num? v) {
+  if (v == null) return null;
+  switch (key) {
+    case 'temperature':
+      return (v >= 19 && v <= 25) ? 0 : ((v >= 16 && v <= 28) ? 1 : 2);
+    case 'humidity':
+      return (v >= 30 && v <= 60) ? 0 : ((v >= 20 && v <= 70) ? 1 : 2);
+    case 'pressure':
+      return 0;
+  }
+  final m = metricByKey(key);
+  final z = m?.zone(v);
+  if (z == null) return m?.level(v);
+  return min(z, 2);
+}
+
+const normColors = [kGood, kWarn, kBad];
 
 Metric? metricByKey(String k) {
   for (final m in metrics) {

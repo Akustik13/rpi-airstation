@@ -28,6 +28,9 @@ class Station extends ChangeNotifier {
 
   /// Діапазон тиску (мін, макс) за період `gauge_p_span` год — внутрішня дуга барометра.
   (double, double)? pressureBand;
+
+  /// CO₂ по годинах за добу: [[ts, середнє], ...] — для гістограми на головній.
+  List<List<double>> co2Day = [];
   DateTime? _sparkAt;
   bool _sparkBusy = false;
 
@@ -100,6 +103,15 @@ class Station extends ChangeNotifier {
     try {
       final keys = ((state?['sensors'] as Map?) ?? {}).keys.map((e) => '$e').toList();
       if (keys.contains('pressure')) await loadPressureBand();
+      if (keys.contains('co2')) {
+        try {
+          final r = await request('history', {'key': 'co2', 'hours': 24, 'points': 24});
+          co2Day = ((r['pts'] as List?) ?? [])
+              .map((e) => (e as List).map((x) => (x as num).toDouble()).toList())
+              .toList();
+          notifyListeners();
+        } catch (_) {}
+      }
       for (final k in keys) {
         if (_t == null) break;
         try {
@@ -126,6 +138,7 @@ class Station extends ChangeNotifier {
     state = null;
     sparks = {};
     pressureBand = null;
+    co2Day = [];
     _sparkAt = null;
     if (t != null) await t.close();
     notifyListeners();
