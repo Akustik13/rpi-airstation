@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.akustik13.airstation_app"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications і androidx.core 1.19 вимагають compileSdk 37+
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
