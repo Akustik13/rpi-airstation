@@ -334,6 +334,8 @@ _sgp41_cond_end     = 0.0
 # narrow band and small deltas get crushed by a fixed offset/divisor.
 _voc_algo = None
 _nox_algo = None
+_GAS_INTERVAL = [1.0]
+_GAS_RETRY = [0.0]
 try:
     from sensirion_gas_index_algorithm.voc_algorithm import VocAlgorithm
     from sensirion_gas_index_algorithm.nox_algorithm import NoxAlgorithm
@@ -346,6 +348,41 @@ except Exception as _e:
         "sensirion-gas-index-algorithm not installed — VOC/NOx index will be "
         "a crude approximation. Install with: "
         "pip3 install sensirion-gas-index-algorithm  (%s)" % _e)
+
+
+def set_gas_sampling_interval(sec):
+    """v6.45: алгоритми Sensirion мусять знати реальний інтервал опитування.
+    За замовчуванням вони розраховані на 1 с, а станція опитує раз на N с —
+    тоді адаптація базової лінії й фільтри працюють у N разів «повільніше» за
+    задумане, і NOx/VOC майже не рухаються. Бібліотека приймає 1..10 с."""
+    global _voc_algo, _nox_algo, _HAS_GAS_INDEX, VocAlgorithm
+    sec = float(max(1.0, min(10.0, float(sec or 1))))
+    if not _HAS_GAS_INDEX:
+        # бібліотеку могли доставити у фоні (deps.py) — пробуємо раз на 10 хв
+        if time.time() - _GAS_RETRY[0] < 600:
+            return
+        _GAS_RETRY[0] = time.time()
+        try:
+            import importlib
+            importlib.invalidate_caches()
+            from sensirion_gas_index_algorithm.voc_algorithm import VocAlgorithm
+            _HAS_GAS_INDEX = True
+            _GAS_INTERVAL[0] = -1.0
+            log.info("SGP41: sensirion-gas-index-algorithm loaded")
+        except Exception:
+            return
+    if abs(sec - _GAS_INTERVAL[0]) < 1e-6:
+        return
+    try:
+        from sensirion_gas_index_algorithm import gas_index_algorithm as _gia, \
+            sensirion_gas_index_algorithm_wrap as _w
+        _voc_algo = VocAlgorithm(sampling_interval=sec)
+        _nox_algo = _gia.GasIndexAlgorithm(_w.GasIndexAlgorithm_ALGORITHM_TYPE_NOX, sec)
+        _GAS_INTERVAL[0] = sec
+        log.info(f"SGP41 gas index algorithms: sampling interval {sec:g}s")
+    except Exception as e:
+        log.warning(f"SGP41: cannot set sampling interval {sec}: {e}")
+
 
 # SGP41 humidity / temperature compensation.
 # Sensirion commands 0x2612 and 0x2619 accept two 16-bit words:
@@ -384,14 +421,27 @@ def _sgp41_display_estimate(sraw_voc=None, sraw_nox=None):
     those official values are used.
     """
     out = {}
+    # v6.45: базова лінія — власна, повільно відстежується (а не фіксоване 32768).
+    # Реальні SRAW_NOX зазвичай ~13000–18000, тож стара формула
+    # 1 + (sraw − 32768)/512 завжди давала від'ємне → 0 («NOx постійно 0»).
     if sraw_voc is not None:
-        # Clean-air baseline is usually around 32768; VOC index normal baseline
-        # is around 100. This is only for display during algorithm warm-up.
-        out['voc_index'] = max(0, min(500, int(round(100 + (int(sraw_voc) - 32768) / 256.0))))
+        b = _FB_BASE.get('voc')
+        b = float(sraw_voc) if b is None else b + (float(sraw_voc) - b) * 0.01
+        _FB_BASE['voc'] = b
+        # VOC: більше летких речовин → SRAW падає; база = індекс 100
+        out['voc_index'] = max(1, min(500, int(round(100 + (b - int(sraw_voc)) / 40.0))))
     if sraw_nox is not None:
-        # NOx index clean baseline is near 1. Keep it low unless SRAW moves up.
-        out['nox_index'] = max(0, min(500, int(round(1 + (int(sraw_nox) - 32768) / 512.0))))
+        b = _FB_BASE.get('nox')
+        x = float(sraw_nox)
+        # база тягнеться вниз швидко, вгору — повільно (як мінімум «чистого» повітря)
+        b = x if b is None else (b + (x - b) * (0.05 if x < b else 0.002))
+        _FB_BASE['nox'] = b
+        # NOx: окисні гази → SRAW росте; чисте повітря = індекс 1 (так задумано Sensirion)
+        out['nox_index'] = max(1, min(500, int(round(1 + max(0.0, x - b) / 25.0))))
     return out
+
+
+_FB_BASE = {}
 
 def _sgp41_process_indexes(sraw_voc, sraw_nox=None):
     est = _sgp41_display_estimate(sraw_voc, sraw_nox)
@@ -882,6 +932,10 @@ class Poller:
 
     def _run(self):
         while not self._stop.is_set():
+            try:
+                set_gas_sampling_interval(self.interval)
+            except Exception as e:
+                log.warning(f"gas interval: {e}")
             try:
                 data = read_all()
                 if self._cb: self._cb(data)

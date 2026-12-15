@@ -18,6 +18,7 @@ OPTIONAL = {
     'bless': 'bless',
     'paho.mqtt': 'paho-mqtt',
     'bleak': 'bleak',
+    'sensirion_gas_index_algorithm': 'sensirion-gas-index-algorithm',   # офіційні VOC/NOx індекси SGP41
 }
 
 # модуль -> пакет apt (основний BLE-бекенд ble_dbus; на Pi OS зазвичай уже є)

@@ -121,7 +121,7 @@ SETTINGS = {
     'wx_provider':     _v_choice('om_best', 'om_icon', 'om_ecmwf', 'om_gfs', 'metno'),
     'gauge_p_min':     _v_int(850, 1095),
     'gauge_p_max':     _v_int(855, 1100),
-    'pressure_unit':   _v_choice('hPa', 'mmHg', 'inHg'),
+    'pressure_unit':   lambda v: _v_choice('hpa', 'mmhg', 'inhg')(str(v).lower()),
     'loc_name':        _v_text(40),
     'lat':             _v_float(-90, 90),
     'lon':             _v_float(-180, 180),
@@ -137,15 +137,42 @@ SETTINGS = {
     'ble_ctl':         _v_bool,
     'ble_name':        _v_text(20),
     'ext_mac':         _v_text(17),
+    # v6.45: усе з меню станції
+    'lang':            _v_choice('uk', 'en'),
+    'temp_unit':       _v_choice('c', 'f'),
+    'pressure_mode':   _v_choice('abs', 'sea'),
+    'temp_source':     _v_choice('bmp280', 'scd41'),
+    'poll_sec':        _v_int(1, 600),
+    'graph_hours':     _v_choice('1', '3', '6', '12', '24', '48', '72', '168'),
+    'screen_id':       _v_text(60),
+    'main_graph':      _v_choice('co2', 'voc_index', 'nox_index', 'pm2_5', 'pm10', 'temperature', 'humidity', 'pressure'),
+    'main_graph_style': _v_choice('bars', 'gauge'),
+    'metric_style':    _v_choice('bars', 'gradient'),
+    'box1':            _v_choice(*'co2 voc_index nox_index eco2 aqi iaq pm2_5 pm10 temperature humidity'.split()),
+    'box2':            _v_choice(*'co2 voc_index nox_index eco2 aqi iaq pm2_5 pm10 temperature humidity'.split()),
+    'box3':            _v_choice(*'co2 voc_index nox_index eco2 aqi iaq pm2_5 pm10 temperature humidity'.split()),
+    'auto_hide':       _v_bool,
+    'hide_sec':        _v_int(3, 600),
+    'show_header':     _v_bool,
+    'show_net_mark':   _v_bool,
+    'outdoor_src':     _v_choice('ble', 'co2', 'off'),
+    'time_mode':       _v_choice('network', 'manual'),
+    'i2c_bus':         _v_int(0, 20),
 }
+# Налаштування, що застосовуються лише після перезапуску програми станції
+RESTART_KEYS = {'i2c_bus', 'temp_source', 'poll_sec', 'time_mode'}
 SECRET = {'cloud_pass', 'remote_pin'}
 DEFAULTS = {
     'bright_mode': 'const', 'bright_day': '100', 'bright_night': '30',
     'bright_from': '23:00', 'bright_to': '07:00', 'screen_off': '0',
     'screen_off_from': '00:00', 'screen_off_to': '06:00', 'wake_sec': '60',
-    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'needle', 'wx_provider': 'om_best', 'pressure_unit': 'hPa',
+    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'needle', 'wx_provider': 'om_best', 'pressure_unit': 'hpa',
     'cloud_enabled': '0', 'cloud_port': '8883', 'cloud_tls': '1', 'ble_ctl': '1',
-    'ble_name': NAME,
+    'ble_name': NAME, 'lang': 'uk', 'temp_unit': 'c', 'pressure_mode': 'abs', 'temp_source': 'bmp280',
+    'poll_sec': '5', 'graph_hours': '24', 'screen_id': 'air', 'main_graph': 'co2', 'main_graph_style': 'bars',
+    'metric_style': 'bars', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
+    'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
+    'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 HISTORY_KEYS = {'temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index',
                 'pm1_0', 'pm2_5', 'pm4_0', 'pm10', 'temp_bmp', 'temp_scd', 'hum_scd'}
@@ -296,8 +323,118 @@ def _history(key, hours=24, points=120):
     return [[round(s[2] / s[1]), round(s[0] / s[1], 2)] for _, s in sorted(buckets.items())]
 
 
-WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro']
+# ── v6.45: опис усіх налаштувань для додатка (рендериться універсально) ──────
+_SENS = [['co2', 'CO₂'], ['voc_index', 'VOC'], ['nox_index', 'NOx'], ['eco2', 'eCO₂'], ['aqi', 'AQI'],
+         ['iaq', 'IAQ'], ['pm2_5', 'PM2.5'], ['pm10', 'PM10'], ['temperature', 'Температура'], ['humidity', 'Вологість']]
+
+
+def _S(key, group, title, typ, **kw):
+    d = {'key': key, 'group': group, 'title': title, 'type': typ}
+    d.update(kw)
+    return d
+
+
+SCHEMA = [
+    # Головні
+    _S('lang', 'Головні', 'Мова', 'choice', options=[['uk', 'Українська'], ['en', 'English']]),
+    _S('temp_unit', 'Головні', 'Одиниці температури', 'choice', options=[['c', '°C'], ['f', '°F']]),
+    _S('pressure_unit', 'Головні', 'Одиниці тиску', 'choice', options=[['hpa', 'hPa'], ['mmhg', 'мм рт. ст.'], ['inhg', 'inHg']]),
+    _S('pressure_mode', 'Головні', 'Тиск', 'choice', options=[['abs', 'абсолютний (станція)'], ['sea', 'приведений до рівня моря']]),
+    _S('altitude_m', 'Головні', 'Висота над рівнем моря', 'int', min=-500, max=9000, step=10, unit='м'),
+    _S('graph_hours', 'Головні', 'Період графіків', 'choice',
+       options=[[x, x + ' год'] for x in ('1', '3', '6', '12', '24', '48', '72', '168')]),
+    # Вигляд
+    _S('screen_id', 'Вигляд', 'Екран за замовчуванням', 'screen'),
+    _S('gauge_style', 'Вигляд', 'Вигляд шкал', 'choice', options=[['needle', 'Стрілка'], ['arc', 'Дуга']]),
+    _S('main_graph', 'Вигляд', 'Великий графік на головному', 'choice', options=_SENS[:3] + _SENS[6:8] + [['temperature', 'Температура'], ['humidity', 'Вологість'], ['pressure', 'Тиск']]),
+    _S('main_graph_style', 'Вигляд', 'Стиль графіка на головному', 'choice', options=[['bars', 'Стовпчики'], ['gauge', 'Аналоговий']]),
+    _S('metric_style', 'Вигляд', 'CO₂/VOC/NOx у боксах', 'choice', options=[['bars', 'Стовпчики'], ['gradient', 'Градієнт-шкала']]),
+    _S('box1', 'Вигляд', 'Бокс 1', 'choice', options=_SENS),
+    _S('box2', 'Вигляд', 'Бокс 2', 'choice', options=_SENS),
+    _S('box3', 'Вигляд', 'Бокс 3', 'choice', options=_SENS),
+    _S('auto_hide', 'Вигляд', 'Автоприховування панелі', 'bool'),
+    _S('hide_sec', 'Вигляд', 'Сховати панель через', 'int', min=3, max=600, step=1, unit='с'),
+    _S('show_header', 'Вигляд', 'Верхній напис', 'bool'),
+    _S('show_net_mark', 'Вигляд', 'Позначати дані з інтернету', 'bool'),
+    _S('slideshow', 'Вигляд', 'Автопрокрутка екранів', 'bool'),
+    _S('slideshow_sec', 'Вигляд', 'Інтервал автопрокрутки', 'int', min=3, max=3600, step=1, unit='с'),
+    _S('carousel', 'Вигляд', 'Екрани в автопрокрутці', 'csv', hint='id екранів через кому; порожньо = усі'),
+    # Барометр і шкали
+    _S('gauge_p_mode', 'Барометр', 'Шкала барометра', 'choice', options=[['auto', 'Авто'], ['manual', 'Вручну']]),
+    _S('gauge_p_min', 'Барометр', 'Мінімум шкали', 'int', min=850, max=1095, step=5, unit='hPa', hint='лише «Вручну»'),
+    _S('gauge_p_max', 'Барометр', 'Максимум шкали', 'int', min=855, max=1100, step=5, unit='hPa', hint='лише «Вручну»'),
+    _S('gauge_p_span', 'Барометр', 'Внутрішня дуга: хід тиску за', 'choice', options=[['1', '1 год'], ['24', 'доба'], ['48', '2 доби']]),
+    _S('ptrend_h', 'Барометр', 'Стовпчик гістограми тиску', 'choice', options=[[x, x + ' год'] for x in ('1', '2', '3', '6')]),
+    _S('gauge_auto', 'Барометр', 'Шкали температури й вологості', 'choice', options=[['1', 'Авто'], ['0', 'Фіксовані']]),
+    _S('gauge_reset', 'Барометр', 'Скинути пам\'ять мін/макс шкал', 'action', confirm=True),
+    # Екран
+    _S('bright_mode', 'Екран', 'Режим яскравості', 'choice', options=[['const', 'Постійна'], ['daynight', 'День/ніч'], ['schedule', 'За розкладом']]),
+    _S('bright_day', 'Екран', 'Яскравість (вдень)', 'int', min=5, max=100, step=5, unit='%'),
+    _S('bright_night', 'Екран', 'Яскравість (вночі)', 'int', min=5, max=100, step=5, unit='%'),
+    _S('bright_from', 'Екран', 'Ніч з', 'time'),
+    _S('bright_to', 'Екран', 'Ніч до', 'time'),
+    _S('screen_off', 'Екран', 'Вимикати екран за розкладом', 'bool'),
+    _S('screen_off_from', 'Екран', 'Вимкнути о', 'time'),
+    _S('screen_off_to', 'Екран', 'Увімкнути о', 'time'),
+    _S('wake_sec', 'Екран', 'Дотик будить на', 'int', min=5, max=3600, step=5, unit='с'),
+    # Погода і місце
+    _S('wx_provider', 'Погода', 'Джерело прогнозу', 'choice',
+       options=[['om_best', 'Open-Meteo (авто)'], ['om_icon', 'DWD ICON'], ['om_ecmwf', 'ECMWF IFS'],
+                ['om_gfs', 'NOAA GFS'], ['metno', 'MET Norway']]),
+    _S('loc_name', 'Погода', 'Назва місця', 'text', max=40),
+    _S('lat', 'Погода', 'Широта', 'float', min=-90, max=90, step=0.01),
+    _S('lon', 'Погода', 'Довгота', 'float', min=-180, max=180, step=0.01),
+    _S('outdoor_src', 'Погода', 'Картка «Надворі»', 'choice',
+       options=[['ble', 'BLE-датчик (або інтернет)'], ['co2', 'CO₂'], ['off', 'Вимкнено']]),
+    _S('wx_refresh', 'Погода', 'Оновити погоду зараз', 'action'),
+    # Сенсори
+    _S('temp_source', 'Сенсори', 'Джерело температури', 'choice', options=[['bmp280', 'BMP280'], ['scd41', 'SCD41']], restart=True),
+    _S('poll_sec', 'Сенсори', 'Опитування сенсорів', 'int', min=1, max=600, step=1, unit='с', restart=True),
+    _S('i2c_bus', 'Сенсори', 'Шина I2C', 'int', min=0, max=20, step=1, restart=True),
+    _S('time_mode', 'Сенсори', 'Час', 'choice', options=[['network', 'З мережі'], ['manual', 'Вручну']], restart=True),
+    # Bluetooth
+    _S('ble_ctl', 'Bluetooth', 'Bluetooth на станції', 'bool'),
+    _S('ble_name', 'Bluetooth', 'Ім\'я в ефірі', 'text', max=20),
+    _S('remote_pin', 'Bluetooth', 'PIN для керування', 'secret', hint='4–8 цифр; порожньо = без PIN'),
+    _S('ext_mac', 'Bluetooth', 'MAC зовнішнього датчика (STM32)', 'text', max=17, hint='AA:BB:CC:DD:EE:FF'),
+    _S('ble_test', 'Bluetooth', 'Самоперевірка BLE', 'action'),
+    _S('ble_fix', 'Bluetooth', 'Виправити BLE автоматично', 'action', confirm=True),
+    _S('ble_restart', 'Bluetooth', 'Перезапустити BLE', 'action', confirm=True),
+    # Хмара
+    _S('cloud_enabled', 'Хмара', 'Хмара (MQTT)', 'bool'),
+    _S('cloud_host', 'Хмара', 'Сервер', 'text', max=120),
+    _S('cloud_port', 'Хмара', 'Порт', 'int', min=1, max=65535, step=1),
+    _S('cloud_tls', 'Хмара', 'TLS', 'bool'),
+    _S('cloud_user', 'Хмара', 'Користувач', 'text', max=80),
+    _S('cloud_pass', 'Хмара', 'Пароль', 'secret'),
+    _S('cloud_device_id', 'Хмара', 'ID пристрою', 'text', max=60, hint='порожньо = airstation-<hostname>'),
+    # Система
+    _S('ota_check', 'Система', 'Перевірити оновлення станції', 'action'),
+    _S('ota_apply', 'Система', 'Оновити станцію і перезавантажити', 'action', confirm=True),
+    _S('reboot', 'Система', 'Перезавантажити Raspberry Pi', 'action', confirm=True),
+]
+ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
+
+
+def settings_schema():
+    out = []
+    for d in SCHEMA:
+        e = dict(d)
+        if e['type'] != 'action':
+            if e['key'] not in SETTINGS:
+                continue
+            e['restart'] = e.get('restart', e['key'] in RESTART_KEYS)
+            v = get_setting(e['key'], DEFAULTS.get(e['key'], ''))
+            e['value'] = '***' if e['key'] in SECRET and v else v
+        if e['type'] == 'screen':
+            e['type'] = 'choice'
+            e['options'] = [[x, x] for x in (_hook('list_screens', default=[]) or [])]
+        out.append(e)
+    return out
+
+
+WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action'}
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action']
 
 
 class Session:
@@ -377,6 +514,29 @@ def _dispatch(op, a, session, pin):
     if op == 'gauge_reset':
         set_setting('gauge_reset', str(time.time()))
         return {}
+    if op == 'settings_schema':
+        return {'items': settings_schema()}
+    if op == 'action':
+        name = str(a['name'])
+        if name not in ACTIONS:
+            raise ValueError('unknown_action')
+        if name == 'gauge_reset':
+            set_setting('gauge_reset', str(time.time()))
+            return {'done': name}
+        if name in ('ble_restart', 'ble_test', 'ble_fix'):
+            import ble_diag, ble_server
+            if name == 'ble_restart':
+                ble_server.restart()
+            elif name == 'ble_test':
+                ble_diag.selftest()
+                return {'done': name, 'diag': ble_diag.report()}
+            else:
+                ble_diag.run_async('fix', after=ble_server.restart)
+            return {'done': name}
+        r = _hook('action', name)
+        if r is None:
+            raise ValueError('action_unavailable')
+        return {'done': name, 'result': r}
     if op == 'astro':
         d = _hook('astro')
         if d is None:

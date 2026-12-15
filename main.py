@@ -8464,5 +8464,50 @@ def menu_hit(pos, buttons):
     _menu_hit_v43(pos, buttons)
 
 
+# ── v45: дії й застосування налаштувань з додатка ────────────────────────────
+def _hook_action(name):
+    if name == 'wx_refresh':
+        net.force_refresh(); return 'ok'
+    if name == 'ota_check':
+        if not _ota['busy']:
+            _ota_check()
+        return {'status': _ota.get('status'), 'local': _ota.get('local'), 'remote': _ota.get('remote'),
+                'avail': _ota.get('avail')}
+    if name == 'ota_apply':
+        if not _ota['busy']:
+            _ota_apply('all')
+        return {'status': 'updating'}
+    if name == 'reboot':
+        import threading
+        threading.Timer(2.0, updater.reboot).start()
+        return 'rebooting'
+    return None
+
+
+_hook_set_setting_v39 = _hook_set_setting
+
+
+def _hook_set_setting(k, v):
+    _hook_set_setting_v39(k, v)
+    k = str(k)
+    try:
+        if k == 'lang':
+            i18n.set_lang(str(v))
+        elif k == 'temp_source':
+            S.SOURCE_MAP['temperature'] = str(v)
+        elif k == 'poll_sec':
+            _menu_poll[0] = int(v)
+        elif k in ('wx_provider', 'lat', 'lon'):
+            net.force_refresh()
+        elif k in ('gauge_p_span',):
+            _MMH_CACHE.clear()
+    except Exception as e:
+        print('set_setting apply', k, e)
+
+
+HOOKS['action'] = _hook_action
+HOOKS['set_setting'] = _hook_set_setting
+
+
 if __name__ == '__main__':
     main()
