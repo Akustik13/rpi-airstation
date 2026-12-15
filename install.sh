@@ -35,6 +35,13 @@ sudo -u "$APP_USER" $PYTHON -m pip install --user -r "$APP_DIR/requirements.txt"
 # Enable I2C if raspi-config is available.
 sudo raspi-config nonint do_i2c 0 2>/dev/null || true
 
+# v6.39: дозволити застосунку керувати яскравістю/підсвіткою екрана без sudo.
+if [ -f "$APP_DIR/99-airstation-backlight.rules" ]; then
+  sudo cp "$APP_DIR/99-airstation-backlight.rules" /etc/udev/rules.d/99-airstation-backlight.rules
+  sudo udevadm control --reload-rules 2>/dev/null || true
+  sudo udevadm trigger --subsystem-match=backlight 2>/dev/null || true
+fi
+
 chmod +x "$APP_DIR/run.py" "$APP_DIR/start_airstation_fullscreen.sh" 2>/dev/null || true
 
 # Desktop autostart is used because the app is graphical and must start inside the logged-in desktop session.

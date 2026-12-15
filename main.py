@@ -957,6 +957,11 @@ def main():
         net.start(lambda: (float(db.get_setting('lat', '48.14')), float(db.get_setting('lon', '11.68'))))
     except Exception:
         pass
+    # v39: яскравість/розклад екрана + BLE/хмара (remote_api, необов'язково)
+    try:
+        _start_integrations()
+    except Exception:
+        pass
 
     # NOTE: no extra direct S.read_all() call here. The Poller's _run() loop
     # already performs an immediate first read as soon as the thread starts
@@ -981,9 +986,12 @@ def main():
     _FINGERUP     = getattr(pygame, 'FINGERUP', None)
     _FINGERMOTION = getattr(pygame, 'FINGERMOTION', None)
     _touch_start  = None
+    _swallow_up   = False
 
     while True:
         _dirty = False
+        if _tick_display():
+            _dirty = True
 
         for ev in pygame.event.get():
             if ev.type == QUIT:
@@ -1004,6 +1012,11 @@ def main():
                 _dirty = True
 
             if ev.type == MOUSEBUTTONDOWN or (_FINGERDOWN and ev.type == _FINGERDOWN):
+                # v39: дотик по вимкненому екрану лише будить його
+                if _display_touch():
+                    _touch_start = None; _swallow_up = True; _dirty = True
+                    continue
+                _ui_last_touch[0] = time.time()
                 if _FINGERDOWN and ev.type == _FINGERDOWN:
                     pos = (int(ev.x * C.W), int(ev.y * C.H))
                 else:
@@ -1055,6 +1068,9 @@ def main():
                         _dirty = True
 
             if ev.type == MOUSEBUTTONUP or (_FINGERUP and ev.type == _FINGERUP):
+                if _swallow_up:
+                    _swallow_up = False
+                    continue
                 if _FINGERUP and ev.type == _FINGERUP:
                     up_pos = (int(ev.x * C.W), int(ev.y * C.H))
                 else:
@@ -1114,7 +1130,7 @@ def main():
                                             elif key == '__about__':
                                                 state = State.ABOUT
                                             else:
-                                                chart_key = key
+                                                chart_key = key.split('#')[0]
                                                 state = State.CHART
                                             break
                         _dirty = True
@@ -5543,7 +5559,7 @@ def _editor_motion(pos):
     if not _ed['drag'] or _ed['sel'] is None:
         return False
     mode, (sx, sy), sb = _ed['drag']; cols, rows = _ed_cols_rows()
-    cw = C.W / cols; ch = C.H / rows
+    cw = (C.W - GUI.X0) / cols; ch = C.H / rows
     dcol = round((pos[0] - sx) / cw); drow = round((pos[1] - sy) / ch)
     b = _ed['layout']['blocks'][_ed['sel']]
     if mode == 'move':
@@ -5561,7 +5577,7 @@ def draw_editor():
     GUI.render_layout(screen, lay, _grid_data(), C.W, C.H)
     if _ed['showgrid']:
         for c in range(cols + 1):
-            x = int(c * C.W / cols); pygame.draw.line(screen, (40, 50, 70), (x, 0), (x, C.H), 1)
+            x = GUI.X0 + int(c * (C.W - GUI.X0) / cols); pygame.draw.line(screen, (40, 50, 70), (x, 0), (x, C.H), 1)
         for r in range(rows + 1):
             y = int(r * C.H / rows); pygame.draw.line(screen, (40, 50, 70), (0, y), (C.W, y), 1)
     if _ed['sel'] is not None and _ed['sel'] < len(lay['blocks']):
@@ -5583,9 +5599,9 @@ def draw_editor():
         text_at(screen, label, FNT_SMALL, col, rr.centerx, rr.centery, 'mc')
         _ed_btns.append((act, rr)); x += wdt + 8
     tbtn('exit', '← Вихід', C.RED)
-    tbtn('palette', '＋ Блок', C.GREEN)
+    tbtn('palette', '+ Блок', C.GREEN)
     tbtn('grid', 'Сітка', C.CYAN)
-    tbtn('save', '🖫 Зберегти', C.GREEN)
+    tbtn('save', '✓ Зберегти', C.GREEN)
     if _ed['sel'] is not None and _ed['sel'] < len(lay['blocks']):
         bt = lay['blocks'][_ed['sel']]['type']
         text_at(screen, '│ ' + GUI.BLOCKS.get(bt, (bt,))[0], FNT_SMALL, C.MUTED, x + 4, 23, 'ml'); x += GUI.font(21).size(GUI.BLOCKS.get(bt,(bt,))[0])[0] + 30
@@ -5606,7 +5622,7 @@ def draw_editor():
             rr = pygame.Rect(pr.x + 12, yy, pw - 24, 40)
             fill_rect(screen, C.PANEL2, rr, radius=8); stroke_rect(screen, C.BORDER, rr, 1, radius=8)
             text_at(screen, label, FNT_SMALL, C.TEXT2, rr.x + 12, rr.centery, 'ml')
-            text_at(screen, '＋', FNT_MED, C.GREEN, rr.right - 24, rr.centery, 'mc')
+            text_at(screen, '+', FNT_MED, C.GREEN, rr.right - 24, rr.centery, 'mc')
             _ed_pal_rects.append((tkey, rr)); yy += 46
 
     # вибір показника
@@ -5630,10 +5646,10 @@ def draw_editor():
 
 # ── Вкладка «Екрани»: список + керування кастомними ───────────────────────────
 def _draw_menu_screens_v14():
-    x, y = 150, 110
+    x, y = 150, 154
     text_at(screen, T('car_title'), FNT_SMALL, C.TEXT2, x, y, 'tl')
     text_at(screen, T('car_hint'), FNT_TINY, C.MUTED, x, y + 24, 'tl')
-    _v14_button('scrnew', (C.W - 230, 12, 210, 46), C.GREEN, '＋ Новий екран')
+    _v14_button('scrnew', (C.W - 230, 12, 210, 46), C.GREEN, '+ Новий екран')
     enabled = _car_list(); avail = _car_available()
     ordered = enabled + [s for s in avail if s not in enabled]
     cur = db.get_setting('screen_id', 'air')
@@ -5672,7 +5688,7 @@ def _draw_menu_screens_v14():
     sp_rect = (x, sp_y, 700, 52)
     fill_rect(screen, C.PANEL2 if sl_on else C.PANEL, sp_rect, radius=10)
     stroke_rect(screen, C.ACCENT if sl_on else C.BORDER, sp_rect, 2 if sl_on else 1, radius=10)
-    text_at(screen, '⏱ Автопрокрутка', FNT_SMALL, C.WHITE if sl_on else C.MUTED, x + 16, sp_y + 26, 'ml')
+    text_at(screen, 'Автопрокрутка', FNT_SMALL, C.WHITE if sl_on else C.MUTED, x + 16, sp_y + 26, 'ml')
     tog = pygame.Rect(x + 290, sp_y + 10, 92, 32)
     _menu_buttons_v14.append(('slideshow:toggle', tog))
     fill_rect(screen, C.GREEN if sl_on else C.PANEL, tog, radius=8)
@@ -5904,6 +5920,1508 @@ def _tick_slideshow():
         _ui_shown[0] = False
     _slideshow_last[0] = time.time()
     return True
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v38 — новий дизайн «Midnight»: єдиний стиль карток, нічого не перекривається.
+#        • text_at розуміє якір 'mr' (раніше підписи осей графіків малювались у
+#          кутку (0,0) — звідси «1008/1018» зліва вгорі на Метео 1/4).
+#        • усі шапки метео-екранів компонуються за РЕАЛЬНОЮ шириною тексту.
+#        • тренд тиску, УФ, гейдж, прогноз — окремі зони під кожен елемент.
+#        • символи, яких немає у шрифті (ⓘ ⃠ ☿ ✨ 💡), замінені векторними іконками.
+# ══════════════════════════════════════════════════════════════════════════════
+
+def text_at(surf, txt, font, color, x, y, anchor='tl'):
+    s = font.render(str(txt), True, color)
+    r = s.get_rect()
+    setattr(r, {'tl': 'topleft', 'tc': 'midtop', 'tr': 'topright', 'ml': 'midleft',
+                'mc': 'center', 'mr': 'midright', 'bl': 'bottomleft', 'bc': 'midbottom',
+                'br': 'bottomright'}.get(anchor, 'topleft'), (int(x), int(y)))
+    surf.blit(s, r)
+    return r
+
+
+def _app_version():
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'VERSION'), encoding='utf-8') as f:
+            return f.read().strip()
+    except Exception:
+        return '?'
+
+
+def _v12_card(rect, title=None, border=None):
+    """Картка в єдиному стилі з gridui (тінь, тонка рамка, кольорова мітка заголовка)."""
+    GUI.card(screen, rect, title, border or C.BORDER)
+
+
+def _uk():
+    return i18n.get_lang() == 'uk'
+
+
+def _pull_tab():
+    """Тонкий «язичок» бокової панелі: 4 px смуга + ручка, не налазить на картки."""
+    fill_rect(screen, C.ACCENT_D, (0, 0, 4, C.H), radius=0)
+    th = 84; ty = C.H // 2 - th // 2
+    fill_rect(screen, C.ACCENT_D, (0, ty, 12, th), radius=6)
+    pygame.draw.line(screen, C.ACCENT, (5, ty + 30), (5, ty + th - 30), 2)
+
+
+# ── Бокова панель (версія з файлу VERSION, іконка «i» векторна) ───────────────
+def _sidebar(active_key):
+    left = 248
+    fill_rect(screen, C.SIDEBAR, (0, 0, left, C.H), radius=0)
+    pygame.draw.line(screen, C.BORDER, (left, 0), (left, C.H), 1)
+    text_at(screen, '≋ AIRSTATION', GUI.fit_font('≋ AIRSTATION', left - 40, 30, True), C.WHITE, 22, 26, 'tl')
+    nav = [('__main__', '⌂', T('nav_home')), ('__graphs__', '▥', T('nav_graphs')),
+           ('__data__', '▦', T('nav_data')), ('__menu__', '⚙', T('nav_settings')),
+           ('__about__', None, T('nav_about'))]
+    yy = 94
+    for key, ico, lab in nav:
+        rect = pygame.Rect(14, yy, left - 28, 56)
+        active = (key == active_key)
+        fill_rect(screen, C.ACCENT_D if active else C.SIDEBAR, rect, radius=12)
+        if active:
+            stroke_rect(screen, C.ACCENT, rect, 1, radius=12)
+        icol = C.BLUE if active else C.TEXT2
+        if ico:
+            text_at(screen, ico, FNT_MED, icol, 42, yy + 28, 'mc')
+        else:
+            GUI.info_icon(screen, 42, yy + 28, 10, icol)
+        text_at(screen, lab, FNT_SMALL, C.WHITE if active else C.TEXT2, 72, yy + 28, 'ml')
+        MAIN_RECTS[key] = rect
+        yy += 68
+    exit_rect = pygame.Rect(20, C.H - 160, left - 40, 56)
+    fill_rect(screen, (48, 14, 18), exit_rect, radius=12)
+    stroke_rect(screen, C.RED, exit_rect, 2, radius=12)
+    text_at(screen, '↪  ' + T('nav_exit'), FNT_SMALL, C.RED, exit_rect.centerx, exit_rect.centery, 'mc')
+    MAIN_RECTS['__exit__'] = exit_rect
+    now = datetime.now()
+    text_at(screen, now.strftime('%H:%M:%S'), FNT_TINY, C.TEXT2, 24, C.H - 82, 'tl')
+    text_at(screen, now.strftime('%d.%m.%Y'), FNT_TINY, C.TEXT2, 24, C.H - 54, 'tl')
+    _net_indicator(24, C.H - 30)
+    text_at(screen, 'v' + _app_version(), FNT_TINY, C.MUTED, left - 24, C.H - 30, 'tr')
+    return left
+
+
+# ── Міні-гістограма: підписи порогів лише коли є місце і вони не злипаються ──
+_v14_bars_base = _v14_bars
+
+def _v14_bars(rect, key, col, max_val=None, n=30, min_visible=3, zones=True, notches=True):
+    x, y, w, h = rect
+    big = h >= 100 and w >= 170
+    # у маленьких боксах — тільки кольорові пунктири (жовтий = межа норми, червоний = високо)
+    th = _ZONE_THRESHOLDS.get(key)
+    if not big:
+        _v14_bars_base(rect, key, col, max_val, n, min_visible, zones, False)
+        if notches and th:
+            vals = _hist_values(key, n) or [0.0]
+            mv = max_val if max_val is not None else max(th[0] * 1.6, max(vals) * 1.25)
+            for lim, lc in ((th[0], C.YELLOW), (th[1], C.RED)):
+                if 0 < lim < mv:
+                    yy = y + h - int(h * float(lim) / mv)
+                    dim = tuple(int(c * 0.6) for c in lc)
+                    for dx in range(0, w - 2, 9):
+                        pygame.draw.line(screen, dim, (x + dx, yy), (x + min(dx + 4, w), yy), 1)
+                    pygame.draw.line(screen, lc, (x, yy), (x + 4, yy), 2)
+                    pygame.draw.line(screen, lc, (x + w - 4, yy), (x + w, yy), 2)
+        return
+    gut = 44   # правий «жолоб» під підписи порогів
+    _v14_bars_base((x, y, w - gut, h), key, col, max_val, n, min_visible, zones, False)
+    if not (notches and th):
+        return
+    vals = _hist_values(key, n) or [0.0]
+    if max_val is None:
+        max_val = max(th[0] * 1.6, max(vals) * 1.25)
+    last = None
+    for lim, lc in ((th[0], C.YELLOW), (th[1], C.RED)):
+        if 0 < lim < max_val:
+            yy = y + h - int(h * float(lim) / max_val)
+            dim = tuple(int(c * 0.6) for c in lc)
+            for dx in range(0, w - gut - 2, 9):
+                pygame.draw.line(screen, dim, (x + dx, yy), (x + min(dx + 4, w - gut), yy), 1)
+            if last is None or abs(last - yy) >= 16:
+                text_at(screen, f'{lim:g}', FNT_TINY, lc, x + w - gut + 6, yy, 'ml')
+                last = yy
+
+
+# ── Головний графік: підписи порогів у правому «жолобі», не поверх стовпчиків ──
+def _plot_fixed(px, py, pw, ph, key, col, hours, bars=True, line=True):
+    _t_, maxv, _c, _d = _GRAPH_META.get(key, ('', None, col, 0))
+    now, t0, rows = _window_series(key, hours)
+    span = max(now - t0, 1.0)
+    th = _ZONE_THRESHOLDS.get(key) if bars and key not in ('temperature', 'pressure', 'humidity') else None
+    gut = 46 if th else 0
+    pw = pw - gut
+    vals_all = [v for _, v in rows]
+    lo, hi = _scale_lohi(key, maxv, vals_all)
+    if abs(hi - lo) < 1e-6:
+        hi = lo + 1
+    for i in range(4):
+        t = i / 3
+        yv = lo + (hi - lo) * t
+        yy = py + ph - int(t * ph)
+        pygame.draw.line(screen, C.GRID, (px, yy), (px + pw, yy), 1)
+        text_at(screen, f'{yv:.0f}' if (abs(yv) >= 10 or yv == 0) else f'{yv:.1f}', FNT_TINY, C.MUTED, px - 10, yy, 'mr')
+    if not rows:
+        text_at(screen, T('not_enough'), FNT_SMALL, C.MUTED, px + pw // 2, py + ph // 2, 'mc')
+        return
+    def _x(ts):
+        return px + int((ts - t0) / span * pw)
+    def _y(v):
+        return py + ph - int(max(0.0, min(1.0, (float(v) - lo) / (hi - lo))) * ph)
+    if bars and key not in ('temperature', 'pressure', 'humidity'):
+        brows = _decimate(rows, max(16, pw // 7))
+        bw = max(2, int(pw / max(len(brows), 1)) - 1)
+        for ts, v in brows:
+            bx = min(_x(ts), px + pw - bw)
+            bh = max(2, (py + ph) - _y(v))
+            pygame.draw.rect(screen, _zone_col(key, v, col), (bx, py + ph - bh, bw, bh), border_radius=2)
+    if line:
+        lrows = _decimate(rows, max(30, pw // 3))
+        pts = [(_x(ts), _y(v)) for ts, v in lrows]
+        if len(pts) > 1:
+            pygame.draw.lines(screen, col, False, pts, 2)
+    if th:
+        last = None
+        for lim, lc in ((th[0], C.YELLOW), (th[1], C.RED)):
+            if lo < lim < hi:
+                yy = _y(lim)
+                dim = tuple(int(c * 0.7) for c in lc)
+                for dx in range(0, pw - 2, 11):
+                    pygame.draw.line(screen, dim, (px + dx, yy), (px + min(dx + 5, pw), yy), 1)
+                if last is None or abs(last - yy) >= 18:
+                    text_at(screen, f'{lim:g}', FNT_TINY, lc, px + pw + 8, yy, 'ml')
+                    last = yy
+    try:
+        text_at(screen, datetime.fromtimestamp(t0).strftime('%H:%M'), FNT_TINY, C.MUTED, px, py + ph + 4, 'tl')
+        text_at(screen, datetime.fromtimestamp(now).strftime('%H:%M'), FNT_TINY, C.MUTED, px + pw, py + ph + 4, 'tr')
+    except Exception:
+        pass
+
+
+# ── Спільні елементи шапки метео-екранів (вимірювання реальної ширини) ────────
+def _hdr_location(x, y, big=25, small=19, max_w=300):
+    """Локація + дата. Повертає правий край блоку."""
+    now = datetime.now()
+    loc = db.get_setting('loc_name', 'Munich, Bavaria')
+    _ic_pin(x + 10, y + 16)
+    lf = GUI.fit_font(loc, max_w, big, True)
+    r1 = _t(loc, lf, C.WHITE, x + 28, y + 16 - lf.get_height() // 2, 'tl')
+    ds = f"{i18n.weekdays()[now.weekday()]}, {now.strftime('%d.%m.%Y')}"
+    df = GUI.fit_font(ds, max_w, small, False)
+    r2 = _t(ds, df, C.TEXT2, x + 28, r1.bottom + 6, 'tl')
+    return max(r1.right, r2.right)
+
+
+def _hdr_sun(x, y, fs=21, gap=48):
+    """Схід / захід двома рядками. Повертає правий край."""
+    sr, ss = _wx_sun()
+    f = _wf(fs, True)
+    _sunrise_icon(x + 26, y + 20, True, C.YELLOW)
+    r1 = _t(sr.strftime('%H:%M') if sr else '--:--', f, C.YELLOW, x + 60, y + 14, 'ml')
+    _sunrise_icon(x + 26, y + 20 + gap, False, C.ORANGE)
+    r2 = _t(ss.strftime('%H:%M') if ss else '--:--', f, C.ORANGE, x + 60, y + 14 + gap, 'ml')
+    return max(r1.right, r2.right)
+
+
+def _hdr_clock(cx, cy, size, sec_col=None):
+    """Годинник ГГ:ХХ + секунди як ЄДИНА група з центром у (cx, cy). Повертає rect."""
+    now = datetime.now()
+    hf = _wf(size, True); sf = _wf(max(18, int(size * 0.42)), True)
+    hw, hh = hf.size(now.strftime('%H:%M')); sw, sh = sf.size('00')
+    gw = hw + 10 + sw
+    x0 = cx - gw // 2; top = cy - hh // 2
+    r = _t(now.strftime('%H:%M'), hf, C.WHITE, x0, top, 'tl')
+    # секунди вирівняні по базовій лінії цифр годинника
+    base = top + hf.get_ascent()
+    _t(now.strftime('%S'), sf, sec_col or C.ACCENT, r.right + 10, base - sf.get_ascent(), 'tl')
+    return pygame.Rect(x0, top, gw, hh)
+
+
+def _hdr_moon(cx, cy, r, label_side='right', fs=19):
+    age, illum, idx = wx.moon_phase()
+    _draw_moon(cx, cy, r, illum, age < wx.SYNODIC / 2)
+    name = wx.moon_name(idx, i18n.get_lang())
+    if label_side == 'right':
+        _t(name, _wf(fs), C.TEXT2, cx + r + 14, cy - 12, 'ml')
+        _t(f'{int(illum * 100)}%', _wf(fs - 2), C.MUTED, cx + r + 14, cy + 14, 'ml')
+    else:
+        _t(name, _wf(fs), C.TEXT2, cx, cy + r + 8, 'tc')
+
+
+def _wrap(txt, fnt, max_w):
+    return GUI.wrap_lines(txt, fnt, max_w)
+
+
+def _fit_wrapped(txt, max_w, max_h, start=22, minsize=13, bold=False):
+    """Найбільший шрифт, за якого текст із переносами влазить у (max_w × max_h)."""
+    for sz in range(start, minsize - 1, -1):
+        f = _wf(sz, bold); lines = _wrap(txt, f, max_w)
+        if len(lines) * int(sz * 1.28) <= max_h:
+            return f, lines, int(sz * 1.28)
+    f = _wf(minsize, bold)
+    lines = _wrap(txt, f, max_w)
+    lh = int(minsize * 1.28)
+    return f, lines[:max(1, max_h // lh)], lh
+
+
+# ── Картки метео-екранів ──────────────────────────────────────────────────────
+def _indoor_card(rect, big=56):
+    x, y, w, h = rect
+    _v12_card(rect, 'У приміщенні' if _uk() else 'Indoor', C.CYAN)
+    cy = y + 48 + (h - 48) // 2
+    _ic_thermo(x + 40, cy, C.CYAN)
+    r = GUI.draw_num_unit(screen, _v12_fmt(temp_disp('temperature'), 1), temp_unit(), x + 70, cy - _wf(big, True).get_height() // 2 - 4,
+                          big, 22, C.GREEN, C.TEXT2, int(w * 0.50) - 80)
+    hx = x + int(w * 0.52)
+    _ic_drop(hx + 16, y + 74, C.BLUE)
+    GUI.draw_num_unit(screen, _v12_fmt(cget('humidity'), 0), '%', hx + 44, y + 52, max(28, big - 18), 19, C.WHITE, C.TEXT2, w - (hx - x) - 60)
+    if h >= 140:
+        _ic_co2(hx + 16, y + h - 34, C.GREEN)
+        co = cget('co2'); st, sc = _metric_status('co2', co)
+        rr = GUI.draw_num_unit(screen, _v12_fmt(co, 0), 'ppm', hx + 44, y + h - 52, 26, 15, sc if co is not None else C.MUTED, C.MUTED, 150)
+        _t('CO₂', _wf(15), C.MUTED, rr.right + 8, rr.bottom - 3, 'bl')
+
+
+def _outdoor_block(x, y, cw, hh, big=56):
+    src = db.get_setting('outdoor_src', 'ble')
+    title = ('Надворі · BLE' if src == 'ble' else 'Надворі') if _uk() else ('Outdoor · BLE' if src == 'ble' else 'Outdoor')
+    _v12_card((x, y, cw, hh), title, C.BORDER)
+    pygame.draw.circle(screen, C.MUTED, (x + cw - 28, y + 25), 6)
+    cy = y + 48 + (hh - 48) // 2
+    if src == 'off':
+        _t('—', _wf(big, True), C.MUTED, x + cw // 2, cy, 'mc'); return
+    if src == 'co2':
+        _ic_co2(x + 40, cy, C.MUTED)
+        GUI.draw_num_unit(screen, _v12_fmt(cget('co2'), 0), 'ppm', x + 72, cy - _wf(big, True).get_height() // 2,
+                          big, 20, C.MUTED, C.MUTED, cw - 100)
+        _t('джерело: CO₂ (немає BLE)' if _uk() else 'source: CO₂ (no BLE)', FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
+        return
+    _ic_thermo(x + 40, cy, C.MUTED)
+    GUI.draw_num_unit(screen, '13.3', '°C', x + 70, cy - _wf(big, True).get_height() // 2 - 4, big, 22, C.MUTED, C.MUTED, int(cw * 0.50) - 80)
+    hx = x + int(cw * 0.52)
+    _ic_drop(hx + 16, y + 74, C.MUTED)
+    GUI.draw_num_unit(screen, '53', '%', hx + 44, y + 52, max(28, big - 18), 19, C.MUTED, C.MUTED, cw - (hx - x) - 60)
+    _t('заглушка — датчик по BLE' if _uk() else 'placeholder — BLE sensor', FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
+
+
+def _aqi_card(rect):
+    x, y, w, h = rect
+    _v12_card(rect, 'Якість повітря' if _uk() else 'Air quality', C.GREEN)
+    aqi = derived_value('aqi'); st, sc = _metric_status('aqi', aqi)
+    _t(st, _wf(20, True), sc, x + w - 20, y + 25, 'mr')
+    vf = _wf(30 if h < 130 else 36, True)
+    _t(f'AQI {_v12_fmt(aqi, 0)}', vf, C.WHITE, x + 22, y + 44, 'tl')
+    bar_y = y + h - (30 if h < 130 else 46)
+    bx, bw = x + 22, w - 44
+    for i in range(bw):
+        pygame.draw.line(screen, _grad_color(i / max(bw - 1, 1)), (bx + i, bar_y), (bx + i, bar_y + 12))
+    try:
+        mx = bx + int(bw * max(0.0, min(1.0, float(aqi or 0) / 300.0)))
+        pygame.draw.rect(screen, C.WHITE, (mx - 2, bar_y - 5, 4, 22), border_radius=2)
+    except Exception:
+        pass
+    if h >= 130:
+        for v in (0, 50, 100, 150, 200, 300):
+            _t(str(v), FNT_TINY, C.MUTED, bx + int(bw * v / 300), bar_y + 18, 'tc' if 0 < v < 300 else ('tl' if v == 0 else 'tr'))
+
+
+def _uv_card(rect):
+    x, y, w, h = rect
+    _v12_card(rect, 'Індекс УФ' if _uk() else 'UV index', C.ORANGE)
+    uv, est = _wx_uv()
+    lab = ('приблизно' if est else 'з інтернету') if _uk() else ('estimate' if est else 'internet')
+    lr = _t(lab, FNT_TINY, C.MUTED, x + w - 20, y + 25, 'mr')
+    if not est:
+        _net_mark(lr.left - 14, y + 25)
+    vf = _wf(44, True)
+    vr = _t(('—' if uv is None else str(uv)) + ('~' if est else ''), vf, C.WHITE, x + 22, y + 44 + (h - 44 - vf.get_height()) // 2 - 2, 'tl')
+    bx = max(vr.right + 26, x + 110); bw = x + w - 22 - bx
+    by = y + 44 + (h - 44) // 2 - 4
+    for lo, hi, col in [(0, 3, C.GREEN), (3, 6, C.YELLOW), (6, 8, C.ORANGE), (8, 11, C.RED), (11, 14, C.PURPLE)]:
+        x0 = bx + int(bw * lo / 14); x1 = bx + int(bw * hi / 14)
+        pygame.draw.rect(screen, col, (x0, by, x1 - x0 - 3, 12), border_radius=4)
+    if uv is not None:
+        px = bx + int(bw * min(13.5, uv + 0.5) / 14)
+        pygame.draw.polygon(screen, C.WHITE, [(px, by - 3), (px - 6, by - 12), (px + 6, by - 12)])
+        risk = (['низький', 'помірний', 'високий', 'дуже високий', 'екстремальний'] if _uk()
+                else ['low', 'moderate', 'high', 'very high', 'extreme'])
+        ri = 0 if uv < 3 else 1 if uv < 6 else 2 if uv < 8 else 3 if uv < 11 else 4
+        _t(risk[ri], FNT_TINY, C.TEXT2, bx, by + 20, 'tl')
+
+
+def _forecast_card(rect, compact=False):
+    x, y, w, h = rect
+    fc, ftxt = _fc_text()
+    if compact:
+        _v12_card(rect, None, C.PURPLE)
+        s = min(36, (h - 24) // 2)
+        _draw_wx_icon(x + 20 + s, y + h // 2 - 6, s, fc['icon'])
+        tx = x + 40 + 2 * s
+        _t('ПРОГНОЗ' if _uk() else 'FORECAST', FNT_TINY, C.PURPLE, tx, y + 10, 'tl')
+        f, lines, lh = _fit_wrapped(ftxt, x + w - 14 - tx, h - 36, 19, 13, True)
+        yy = y + 30
+        for ln in lines:
+            _t(ln, f, C.TEXT, tx, yy, 'tl'); yy += lh
+        return
+    _v12_card(rect, 'Прогноз' if _uk() else 'Forecast', C.PURPLE)
+    s = min(44, (h - 44) // 2)
+    _draw_wx_icon(x + 26 + s, y + 44 + (h - 44) // 2 - 10, s, fc['icon'])
+    tx = x + 48 + 2 * s
+    f, lines, lh = _fit_wrapped(ftxt, x + w - 18 - tx, h - 54, 21, 14)
+    yy = y + 44 + (h - 44 - len(lines) * lh) // 2 - 2
+    for ln in lines:
+        _t(ln, f, C.TEXT, tx, yy, 'tl'); yy += lh
+
+
+def _wx_pgraph(rect):
+    """Тиск за 24 год: графік зверху, під ним шкала часу, далі — окрема смуга тренду."""
+    x, y, w, h = rect
+    _v12_card(rect, 'Тиск за 24 години' if _uk() else 'Pressure 24h', C.BLUE)
+    dig = _pdig()
+    now, t0, rows = _window_series('pressure', 24)
+    d3 = None
+    if len(rows) > 1:
+        old = [v for ts, v in rows if ts <= now - 3 * 3600]
+        if old:
+            d3 = rows[-1][1] - old[-1]
+    hdr = f"{_v12_fmt(pressure_disp(), dig)} {pressure_unit_lbl()}"
+    r = _t(hdr, _wf(17, True), C.WHITE, x + w - 20, y + 25, 'mr')
+    if d3 is not None:
+        _t(f'Δ3{"год" if _uk() else "h"} {d3:+.1f}', _wf(15), C.GREEN if d3 >= 0 else C.RED, r.left - 16, y + 25, 'mr')
+    band_h = 66 if h >= 300 else 0
+    gx, gy = x + 66, y + 54
+    gw = w - 66 - 22
+    gh = h - 54 - 24 - band_h - (16 if band_h else 10)
+    vals = [v for _, v in rows]
+    lo, hi = (min(vals) - 1, max(vals) + 1) if vals else (996, 1012)
+    if hi - lo < 1: hi = lo + 1
+    for i in range(5):
+        yy = gy + gh - int(gh * i / 4)
+        _t(f'{lo + (hi - lo) * i / 4:.0f}', FNT_TINY, C.MUTED, gx - 10, yy, 'mr')
+        pygame.draw.line(screen, C.GRID, (gx, yy), (gx + gw, yy), 1)
+    span = max(now - t0, 1)
+    drows = _decimate(rows, max(30, gw // 3))
+    pts = [(gx + int((ts - t0) / span * gw), gy + gh - int(gh * (v - lo) / (hi - lo))) for ts, v in drows]
+    if len(pts) > 1:
+        # заливка під кривою (м'яка)
+        poly = pts + [(pts[-1][0], gy + gh), (pts[0][0], gy + gh)]
+        fs = pygame.Surface((gw + 1, gh + 1), pygame.SRCALPHA)
+        pygame.draw.polygon(fs, (C.BLUE[0], C.BLUE[1], C.BLUE[2], 38), [(px - gx, py - gy) for px, py in poly])
+        screen.blit(fs, (gx, gy))
+        pygame.draw.lines(screen, C.BLUE, False, pts, 3)
+        pygame.draw.circle(screen, C.WHITE, pts[-1], 5)
+    _t(datetime.fromtimestamp(t0).strftime('%H:%M'), FNT_TINY, C.MUTED, gx, gy + gh + 5, 'tl')
+    _t('зараз' if _uk() else 'now', FNT_TINY, C.MUTED, gx + gw, gy + gh + 5, 'tr')
+    if band_h and rows:
+        GUI._trend_band(screen, (gx, y + h - band_h - 12, gw, band_h), rows,
+                        'Тренд, кожен стовпець = 3 год' if _uk() else 'Trend, 3 h per bar')
+
+
+def _pressure_gauge_card(rect):
+    x, y, w, h = rect
+    _v12_card(rect, 'Тиск — шкала' if _uk() else 'Pressure gauge', C.PURPLE)
+    R = max(50, min(104, h - 110, (w // 2) - 70))
+    gcx = x + 60 + R; gcy = y + h - 30
+    glo, ghi = 980, 1030
+    def pt(fr, rad):
+        a = math.radians(180 + 180 * max(0, min(1, fr))); return (gcx + int(math.cos(a) * rad), gcy + int(math.sin(a) * rad))
+    for i in range(60):
+        pygame.draw.line(screen, wx_lerp((52, 211, 153), (96, 165, 250), i / 60), pt(i / 60, R), pt((i + 1) / 60, R), 10)
+    for v in range(980, 1031, 10):
+        fr = (v - glo) / (ghi - glo)
+        pygame.draw.line(screen, C.BG, pt(fr, R - 6), pt(fr, R + 6), 2)
+    for v, anc in ((980, 'mr'), (1005, 'bc'), (1030, 'ml')):
+        _t(str(v), FNT_TINY, C.MUTED, *pt((v - glo) / (ghi - glo), R + 12), anc)
+    praw = cget('pressure')
+    fr = ((praw if praw is not None else 1005) - glo) / (ghi - glo)
+    e = pt(fr, R - 18)
+    pygame.draw.line(screen, C.WHITE, (gcx, gcy), e, 4); pygame.draw.circle(screen, C.WHITE, (gcx, gcy), 7)
+    pygame.draw.circle(screen, C.PURPLE, (gcx, gcy), 3)
+    # значення — праворуч від шкали, окрема колонка
+    tx = gcx + R + 40
+    tw = x + w - 20 - tx
+    vf = GUI.fit_font(_v12_fmt(pressure_disp(), _pdig()), tw, 44, True)
+    vr = _t(_v12_fmt(pressure_disp(), _pdig()), vf, C.WHITE, tx, y + 64, 'tl')
+    _t(pressure_unit_lbl(), _wf(18), C.TEXT2, tx, vr.bottom + 4, 'tl')
+    tr, tc = _trend_short('pressure', 1)
+    _t(tr if tr and tr != '→' else T('stable'), _wf(18, True), tc, tx, vr.bottom + 36, 'tl')
+
+
+# ══════════════════════════════ ДИЗАЙН 1 ═════════════════════════════════════
+def draw_wx1():
+    global MAIN_RECTS
+    screen.fill(C.BG); MAIN_RECTS = {}
+    lx = _hdr_location(24, 26, 25, 19, 270)
+    sx = _hdr_sun(lx + 36, 34, 22, 50)
+    mcx = C.W - 230
+    _hdr_moon(mcx, 84, 34, 'right', 19)
+    _hdr_clock((sx + mcx - 34) // 2 + 10, 82, 104)
+
+    y = 156; gap = 16; cw = (C.W - 48 - gap) // 2; hh = 160
+    _indoor_card((24, y, cw, hh), 56)
+    _outdoor_block(24 + cw + gap, y, cw, hh, 56)
+
+    by = y + hh + 16
+    _wx_pgraph((24, by, 720, C.H - by - 20))
+    rx = 24 + 720 + 16; rw = C.W - rx - 24
+    ah1 = 112; ah2 = 112; ah3 = C.H - 20 - by - ah1 - ah2 - 24
+    _aqi_card((rx, by, rw, ah1))
+    _uv_card((rx, by + ah1 + 12, rw, ah2))
+    _forecast_card((rx, by + ah1 + ah2 + 24, rw, ah3))
+
+    ah = _auto_hide_enabled(); _wx_overlay(_ui_shown[0] or not ah)
+    pygame.display.update()
+
+
+# ══════════════════════════════ ДИЗАЙН 4 ═════════════════════════════════════
+def draw_wx4():
+    global MAIN_RECTS
+    screen.fill(C.BG); MAIN_RECTS = {}
+    lx = _hdr_location(24, 22, 24, 17, 250)
+    sx = _hdr_sun(lx + 26, 24, 19, 46)
+    mcx = C.W - 86
+    _hdr_moon(mcx, 64, 30, 'below', 16)
+    cr = _hdr_clock(sx + 30 + 150, 66, 80)
+    fx = cr.right + 28
+    _forecast_card((fx, 18, (mcx - 70) - fx, 100), compact=True)
+
+    y = 136; gap = 16; cw = (C.W - 48 - gap) // 2; hh = 150
+    _indoor_card((24, y, cw, hh), 52)
+    _outdoor_block(24 + cw + gap, y, cw, hh, 52)
+
+    by = y + hh + 16
+    _wx_pgraph((24, by, 720, C.H - by - 20))
+    rx = 24 + 720 + 16; rw = C.W - rx - 24
+    gh = 236
+    _pressure_gauge_card((rx, by, rw, gh))
+    _aqi_card((rx, by + gh + 12, rw, C.H - 20 - by - gh - 12))
+
+    ah = _auto_hide_enabled(); _wx_overlay(_ui_shown[0] or not ah)
+    pygame.display.update()
+
+
+# ══════════════════════════════ ДИЗАЙН 2 ═════════════════════════════════════
+def draw_wx2():
+    global MAIN_RECTS
+    screen.fill(C.BG); MAIN_RECTS = {}
+    for y in range(0, C.H, 2):
+        t = y / C.H; c = (int(14 + t * 18), int(22 + t * 24), int(48 + t * 38))
+        pygame.draw.rect(screen, c, (0, y, C.W, 2))
+    lx = _hdr_location(24, 22, 24, 18, 280)
+    # чіпи праворуч
+    wind = _wx_wind(); uv, uvest = _wx_uv()
+    chips = [(_ic_wind, 'Вітер' if _uk() else 'Wind', ('—' if wind is None else f'{int(wind)} км/г'), (200, 215, 240), wind is not None),
+             (_ic_gauge, 'Тиск' if _uk() else 'Pressure', f'{_v12_fmt(pressure_disp(), 0)} {pressure_unit_lbl()}', C.PURPLE, False),
+             (None, 'УФ-індекс' if _uk() else 'UV index', ('—' if uv is None else f'{uv}{"~" if uvest else ""}'), C.ORANGE, (uv is not None and not uvest))]
+    chip_w = 152; cx0 = C.W - 24 - 3 * chip_w
+    for i, (ic, lab, val, col, net_src) in enumerate(chips):
+        cx = cx0 + i * chip_w
+        if ic: ic(cx + 16, 66, col)
+        else: _sun_icon(cx + 16, 64, 10, C.ORANGE)
+        _t(lab, _wf(14), (190, 205, 235), cx + 40, 40, 'tl')
+        vf = GUI.fit_font(val, chip_w - 64, 20, True)
+        vr = _t(val, vf, C.WHITE, cx + 40, 60, 'tl')
+        if net_src: _net_mark(vr.right + 12, vr.centery)
+    _hdr_clock((lx + cx0) // 2, 64, 92, (180, 205, 255))
+
+    def glass(rect, rad=18, al=34):
+        gs = pygame.Surface((rect[2], rect[3]), pygame.SRCALPHA)
+        pygame.draw.rect(gs, (255, 255, 255, al), (0, 0, rect[2], rect[3]), border_radius=rad)
+        pygame.draw.rect(gs, (255, 255, 255, 54), (0, 0, rect[2], rect[3]), 1, border_radius=rad)
+        screen.blit(gs, (rect[0], rect[1]))
+
+    glass((24, 124, 760, 288)); fc, ftxt = _fc_text(); _draw_wx_icon(146, 250, 92, fc['icon'])
+    _t('У приміщенні' if _uk() else 'Indoor', _wf(21), (200, 215, 240), 272, 142, 'tl')
+    tr = _t(_v12_fmt(temp_disp('temperature'), 0), _wf(100, True), C.WHITE, 262, 162, 'tl')
+    ur = _t(temp_unit(), _wf(36, True), (210, 220, 240), tr.right + 6, tr.top + 18, 'tl')
+    hx = max(ur.right, tr.right) + 40
+    _ic_drop(hx + 16, 226, C.BLUE); _t(f"{_v12_fmt(cget('humidity'), 0)} %", _wf(34, True), C.WHITE, hx + 44, 206, 'tl')
+    _t('Надворі · BLE' if _uk() else 'Outdoor · BLE', _wf(20), (180, 195, 220), 272, 296, 'tl')
+    _ot, _oh, _olive = _outdoor_vals()
+    o = _t(_ot if _olive else '13', _wf(58, True), (150, 205, 255), 262, 322, 'tl')
+    ou = _t(temp_unit() if _olive else '°C*', _wf(24, True), (180, 195, 220), o.right + 6, o.top + 12, 'tl')
+    ox = max(ou.right, o.right) + 40
+    _ic_drop(ox + 16, 352, C.BLUE if _olive else C.MUTED); _t(f'{_oh} %' if _olive else '53 %*', _wf(30, True), (180, 195, 220), ox + 44, 334, 'tl')
+
+    glass((800, 124, 456, 136))
+    _t('Якість повітря' if _uk() else 'Air quality', _wf(20), (220, 230, 250), 820, 138, 'tl')
+    aqi = derived_value('aqi'); st, sc = _metric_status('aqi', aqi)
+    _t(f'AQI {_v12_fmt(aqi, 0)}', _wf(32, True), C.WHITE, 820, 166, 'tl'); _t(st, _wf(21, True), sc, 1236, 178, 'tr')
+    bx, bw, bar_y = 820, 416, 226
+    for i in range(bw):
+        pygame.draw.line(screen, _grad_color(i / (bw - 1)), (bx + i, bar_y), (bx + i, bar_y + 12))
+    mx = bx + int(bw * max(0.0, min(1.0, float(aqi or 0) / 300.0)))
+    pygame.draw.rect(screen, C.WHITE, (mx - 2, bar_y - 5, 4, 22), border_radius=2)
+
+    glass((800, 276, 456, 136)); _t('Погодинно' if _uk() else 'Hourly', _wf(19), (220, 230, 250), 820, 288, 'tl')
+    hourly = [('20:00', 'partly', 26), ('21:00', 'cloud', 24), ('22:00', 'cloud', 22), ('23:00', 'rain', 21)]
+    for i, (hh, ic, tt) in enumerate(hourly):
+        cx = 856 + i * 108
+        _t(hh, _wf(15), (210, 220, 240), cx, 326, 'mc'); _draw_wx_icon(cx, 358, 22, ic); _t(f'{tt}°', _wf(20, True), C.WHITE, cx, 394, 'mc')
+
+    glass((24, 428, 1232, 272))
+    hdr = ('Прогноз на тиждень  ·  сьогодні — з датчиків, решта — з інтернету' if _uk()
+           else 'Weekly forecast  ·  today from sensors, rest from internet')
+    hr = _t(hdr, _wf(18), (220, 230, 250), 44, 442, 'tl'); _net_mark(hr.right + 14, hr.centery)
+    daily = net.get().get('daily', [])
+    names = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'] if _uk() else ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+    dw = (1232 - 40) // 7
+    for i in range(7):
+        cx = 44 + i * dw + dw // 2
+        if daily and i < len(daily):
+            d = daily[i]; ic = wx.wmo_icon(d.get('code')); hi = d.get('hi'); lo = d.get('lo')
+        else:
+            ic = 'partly'; hi = lo = None
+        dname = names[(datetime.now().weekday() + i) % 7]
+        if i == 0:
+            fill_rect(screen, C.ACCENT_D, (44 + i * dw + 8, 478, dw - 16, 206), 14)
+            stroke_rect(screen, C.ACCENT, (44 + i * dw + 8, 478, dw - 16, 206), 1, radius=14)
+            _t('сьогодні' if _uk() else 'today', _wf(14), C.BLUE, cx, 520, 'mc')
+        _t(dname, _wf(22, True), C.WHITE, cx, 498, 'mc')
+        _draw_wx_icon(cx, 576, 36, ic)
+        hr_ = _t(('—' if hi is None else f'{int(round(hi))}°'), _wf(28, True), C.WHITE, cx, 644, 'mc')
+        if lo is not None:
+            _t(f'{int(round(lo))}°', _wf(19), (170, 186, 214), hr_.right + 6, hr_.bottom - 3, 'bl')
+
+    ah = _auto_hide_enabled(); _wx_overlay(_ui_shown[0] or not ah)
+    pygame.display.update()
+
+
+# ══════════════════════════ МЕТЕО КЛАСИК ═════════════════════════════════════
+def _ic_ble_off(cx, cy, col):
+    """Векторна іконка «датчик не підключено»: коло з навскісною рискою."""
+    pygame.draw.circle(screen, col, (cx, cy), 22, 3)
+    pygame.draw.line(screen, col, (cx - 15, cy + 15), (cx + 15, cy - 15), 3)
+
+
+def draw_weather():
+    global MAIN_RECTS
+    screen.fill(C.BG); MAIN_RECTS = {}
+    ah = _auto_hide_enabled()
+    sidebar_shown = _ui_shown[0] or not ah
+    left = _sidebar('__main__') if sidebar_shown else 0
+    rx = left + 24; rw = C.W - rx - 24
+    cxmid = rx + rw // 2
+    now = datetime.now()
+
+    # шапка: місяць | годинник + дата | сонце — три окремі колонки
+    age, illum, idx = wx.moon_phase()
+    mcx = rx + 70
+    _draw_moon(mcx, 92, 44, illum, age < wx.SYNODIC / 2)
+    _t(wx.moon_name(idx, i18n.get_lang()), FNT_SMALL, C.TEXT2, mcx, 150, 'tc')
+    _t(f"{T('wx_moon')} {int(round(age)) + 1}", FNT_TINY, C.MUTED, mcx, 178, 'tc')
+    cr = _hdr_clock(cxmid, 96, 96, C.TEXT2)
+    _t(f"{i18n.weekdays()[now.weekday()]}, {now.strftime('%d.%m.%Y')}", FNT_MED, C.TEXT2, cxmid, cr.bottom + 18, 'tc')
+    sr, ss = _wx_sun()
+    sxx = rx + rw - 80
+    _draw_wx_icon(sxx, 92, 36, 'sun')
+    _t(f"{T('wx_sunrise')}  {sr.strftime('%H:%M') if sr else '--:--'}", FNT_SMALL, C.YELLOW, sxx, 150, 'tc')
+    _t(f"{T('wx_sunset')}  {ss.strftime('%H:%M') if ss else '--:--'}", FNT_SMALL, C.ORANGE, sxx, 178, 'tc')
+
+    gap = 16
+    cardw = (rw - gap) // 2
+    yb = 232; ch = 200
+    inr = (rx, yb, cardw, ch)
+    _v12_card(inr, T('wx_indoor'), C.CYAN)
+    x, y, w, h = inr
+    _t(T('lbl_temperature'), FNT_SMALL, C.MUTED, x + 22, y + 56, 'tl')
+    GUI.draw_num_unit(screen, _v12_fmt(temp_disp('temperature'), 1), temp_unit(), x + 22, y + 88, 64, 24, C.WHITE, C.TEXT2, w // 2 - 40)
+    _t(T('lbl_humidity'), FNT_SMALL, C.MUTED, x + w // 2 + 12, y + 56, 'tl')
+    GUI.draw_num_unit(screen, _v12_fmt(cget('humidity'), 0), '%', x + w // 2 + 12, y + 88, 64, 24, C.WHITE, C.TEXT2, w // 2 - 40)
+    pygame.draw.line(screen, C.BORDER, (x + w // 2, y + 58), (x + w // 2, y + h - 22), 1)
+
+    outr = (rx + cardw + gap, yb, cardw, ch)
+    ble_on = db.get_setting('ble_enabled', '0') == '1'
+    _v12_card(outr, T('wx_outdoor'), C.GREEN if ble_on else C.BORDER)
+    x, y, w, h = outr
+    if not ble_on:
+        if db.get_setting('outdoor_fallback', '0') == '1':
+            _t('CO₂', FNT_SMALL, C.MUTED, x + 22, y + 56, 'tl')
+            GUI.draw_num_unit(screen, _v12_fmt(cget('co2'), 0), 'ppm', x + 22, y + 88, 64, 24, C.WHITE, C.TEXT2, w - 44)
+        else:
+            _ic_ble_off(x + w // 2, y + 98, C.MUTED)
+            _t(T('wx_ble_wait'), FNT_SMALL, C.MUTED, x + w // 2, y + 140, 'tc')
+        pygame.draw.circle(screen, C.MUTED, (x + w - 28, y + 25), 6)
+
+    fc = _wx_forecast()
+    y2 = yb + ch + gap; h2 = C.H - y2 - 24
+    fr = (rx, y2, cardw, h2)
+    _v12_card(fr, T('wx_forecast'), C.PURPLE)
+    x, y, w, h = fr
+    s = min(56, (h - 60) // 2)
+    _draw_wx_icon(x + 30 + s, y + 44 + (h - 44) // 2 - 8, s, fc['icon'])
+    txt = fc['text_uk'] if _uk() else fc['text_en']
+    tx = x + 60 + 2 * s
+    f, lines, lh = _fit_wrapped(txt, x + w - 20 - tx, h - 100, 24, 15)
+    yy = y + 44 + (h - 44 - len(lines) * lh) // 2 - 14
+    for ln in lines:
+        _t(ln, f, C.TEXT, tx, yy, 'tl'); yy += lh
+    _t(f"Δ {fc['rate']:+.1f} hPa/h", FNT_TINY, C.MUTED, tx, y + h - 18, 'bl')
+
+    pr = (rx + cardw + gap, y2, cardw, h2)
+    _v12_card(pr, T('wx_pressure'), C.BLUE)
+    x, y, w, h = pr
+    dig = wx.pressure_digits(db.get_setting('pressure_unit', 'hpa'))
+    GUI.draw_num_unit(screen, _v12_fmt(pressure_disp(), dig), pressure_unit_lbl(), x + 22, y + 60, 56, 22, C.WHITE, C.TEXT2, w // 2 + 20)
+    tr, tc = _trend_short('pressure', 1)
+    _t(tr if tr and tr != '→' else T('stable'), FNT_SMALL, tc, x + 22, y + h - 18, 'bl')
+    gx = x + w // 2 + 60
+    _v14_line((gx, y + 60, x + w - 22 - gx, h - 90), 'pressure', C.BLUE, n=60)
+
+    if not sidebar_shown:
+        _pull_tab()
+    pygame.display.update()
+
+
+def _net_indicator(x, y):
+    """Індикатор мережі у «пігулці» з фоном — читається поверх будь-якого блоку."""
+    on = _net_online()
+    col = C.GREEN if on else C.MUTED
+    lab = 'online' if on else 'offline'
+    tw = FNT_TINY.size(lab)[0]
+    if x > C.W // 2:   # на екрані (не в боковій панелі) — з фоном-«пігулкою»
+        pill = pygame.Rect(x - 8, y - 20, 30 + tw + 16, 26)
+        if pill.right > C.W - 4:
+            pill.right = C.W - 4
+            x = pill.x + 8
+        fill_rect(screen, C.SIDEBAR, pill, radius=13)
+        stroke_rect(screen, C.BORDER, pill, 1, radius=13)
+    for i, bh in enumerate((5, 9, 13)):
+        pygame.draw.rect(screen, col if on else C.BORDER, (x + i * 6, y - bh, 4, bh), border_radius=1)
+    if not on:
+        pygame.draw.line(screen, C.RED, (x - 2, y - 15), (x + 17, y + 1), 2)
+    text_at(screen, lab, FNT_TINY, col, x + 24, y - 7, 'ml')
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v39 — керування екраном (яскравість день/ніч/розклад, вимкнення за розкладом),
+#        автомасштаб стрілочних шкал із пам'яттю мін/макс, надійна автопрокрутка,
+#        точки інтеграції: remote_api (BLE/хмара) і зовнішній BLE-сенсор (STM32).
+# ══════════════════════════════════════════════════════════════════════════════
+import display_ctl
+
+i18n._TR.setdefault('tab_power', ('Екран', 'Screen'))
+if not any(k == 'power' for k, _l in TABS):
+    TABS.append(('power', 'Екран'))
+
+
+def _wake_main():
+    try:
+        pygame.event.post(pygame.event.Event(pygame.USEREVENT, {}))
+    except Exception:
+        pass
+
+
+# ── Розклад ───────────────────────────────────────────────────────────────────
+def _hm_min(s, default):
+    try:
+        h, m = str(s).split(':')
+        return (int(h) % 24) * 60 + (int(m) % 60)
+    except Exception:
+        return default
+
+
+def _in_window(now_min, a, b):
+    """Чи потрапляє now_min у вікно [a, b) — вікно може переходити через північ."""
+    if a == b:
+        return False
+    if a < b:
+        return a <= now_min < b
+    return now_min >= a or now_min < b
+
+
+def _now_min():
+    t = datetime.now()
+    return t.hour * 60 + t.minute
+
+
+def _is_night():
+    mode = db.get_setting('bright_mode', 'const')
+    if mode == 'daynight':
+        sr, ss = _wx_sun()
+        if sr and ss:
+            n = _now_min()
+            return not (sr.hour * 60 + sr.minute <= n < ss.hour * 60 + ss.minute)
+        return False
+    if mode == 'schedule':
+        return _in_window(_now_min(), _hm_min(db.get_setting('bright_from', '23:00'), 1380),
+                          _hm_min(db.get_setting('bright_to', '07:00'), 420))
+    return False
+
+
+def _bright_target():
+    def _pct(k, d):
+        try: return max(5, min(100, int(float(db.get_setting(k, d)))))
+        except Exception: return int(d)
+    if db.get_setting('bright_mode', 'const') == 'const':
+        return _pct('bright_day', '100')
+    return _pct('bright_night', '30') if _is_night() else _pct('bright_day', '100')
+
+
+def _sched_off():
+    if db.get_setting('screen_off', '0') != '1':
+        return False
+    return _in_window(_now_min(), _hm_min(db.get_setting('screen_off_from', '00:00'), 0),
+                      _hm_min(db.get_setting('screen_off_to', '06:00'), 360))
+
+
+# стан екрана
+_disp = {'on': True, 'level': 100, 'wake_until': 0.0, 'manual': None, 'manual_sched': None,
+         'last_tick': 0.0, 'applied': (None, None), 'hw': False}
+
+
+def _wake_sec():
+    try: return max(10, int(float(db.get_setting('wake_sec', '60'))))
+    except Exception: return 60
+
+
+def _tick_display(force=False):
+    """Раз на ~2 с рахує бажаний стан екрана й застосовує його. Повертає True,
+    якщо щось змінилось (потрібна перемальовка)."""
+    now = time.time()
+    if not force and now - _disp['last_tick'] < 2:
+        return False
+    _disp['last_tick'] = now
+    off = _sched_off()
+    # ручне керування (BLE/додаток) діє до наступної зміни розкладу
+    if _disp['manual'] is not None:
+        if _disp['manual_sched'] != off:
+            _disp['manual'] = None
+        else:
+            off = not _disp['manual']
+    if off and now < _disp['wake_until']:
+        off = False
+    on = not off
+    level = _bright_target()
+    changed = (on, level) != _disp['applied']
+    if changed:
+        hw = display_ctl.set_power(on)
+        if on:
+            hw = display_ctl.set_level(level) and hw
+        _disp['hw'] = hw
+        _disp['on'] = on; _disp['level'] = level; _disp['applied'] = (on, level)
+    return changed
+
+
+def _display_touch():
+    """Дотик: якщо екран вимкнено — розбудити на wake_sec і «з'їсти» дотик."""
+    if _disp['on']:
+        return False
+    _disp['wake_until'] = time.time() + _wake_sec()
+    _disp['manual'] = None
+    _tick_display(force=True)
+    return True
+
+
+# Програмне затемнення: огортаємо pygame.display.update, тож усі екрани
+# автоматично отримують затемнення/чорний екран без змін у кожній функції малювання.
+_orig_display_update = getattr(pygame.display, '_airstation_orig_update', pygame.display.update)
+pygame.display._airstation_orig_update = _orig_display_update
+
+
+def _display_update(*a, **k):
+    try:
+        if not _disp['hw']:
+            if not _disp['on']:
+                screen.fill((0, 0, 0))
+            elif _disp['level'] < 100:
+                ov = pygame.Surface((C.W, C.H))
+                ov.fill((0, 0, 0))
+                ov.set_alpha(int(255 * (1 - _disp['level'] / 100.0) * 0.92))
+                screen.blit(ov, (0, 0))
+    except Exception:
+        pass
+    return _orig_display_update(*a, **k)
+
+
+pygame.display.update = _display_update
+
+
+# ── Автомасштаб стрілочних шкал (запам'ятовує мін/макс) ───────────────────────
+_GAUGE_MIN_SPAN = {'pressure': 10.0, 'temperature': 6.0, 'humidity': 20.0}
+_GAUGE_STEP = {'pressure': 5.0, 'temperature': 1.0, 'humidity': 5.0}
+_gauge_mem = {}
+_gauge_saved = [0.0]
+
+
+def gauge_range(key, value=None):
+    """(lo, hi) для стрілки: розширюється за фактичними мін/макс (історія + поточне)
+    і запам'ятовується в БД — шкала «підлаштовується» під вашу станцію, і стрілка
+    реально рухається, а не стоїть на одному місці."""
+    if db.get_setting('gauge_auto', '1') != '1':
+        return {'pressure': (980.0, 1030.0), 'temperature': (0.0, 40.0), 'humidity': (0.0, 100.0)}.get(key, (0.0, 100.0))
+    if db.get_setting('gauge_reset', '') != '':
+        for k in list(_GAUGE_MIN_SPAN):
+            db.set_setting('gauge_lo_' + k, ''); db.set_setting('gauge_hi_' + k, '')
+        _gauge_mem.clear(); db.set_setting('gauge_reset', '')
+    mem = _gauge_mem.get(key)
+    if mem is None:
+        try:
+            lo = float(db.get_setting('gauge_lo_' + key, '')); hi = float(db.get_setting('gauge_hi_' + key, ''))
+            mem = [lo, hi]
+        except Exception:
+            mem = [None, None]
+        _gauge_mem[key] = mem
+    vals = _hist_values(key, 2000)
+    if value is not None:
+        try: vals = vals + [float(value)]
+        except Exception: pass
+    if vals:
+        mn, mx = min(vals), max(vals)
+        mem[0] = mn if mem[0] is None else min(mem[0], mn)
+        mem[1] = mx if mem[1] is None else max(mem[1], mx)
+    if mem[0] is None:
+        return {'pressure': (980.0, 1030.0), 'temperature': (0.0, 40.0), 'humidity': (0.0, 100.0)}.get(key, (0.0, 100.0))
+    if time.time() - _gauge_saved[0] > 300:
+        _gauge_saved[0] = time.time()
+        for k, (a, b) in _gauge_mem.items():
+            if a is not None:
+                db.set_setting('gauge_lo_' + k, f'{a:.2f}'); db.set_setting('gauge_hi_' + k, f'{b:.2f}')
+    lo, hi = mem
+    span = max(hi - lo, _GAUGE_MIN_SPAN.get(key, 10.0))
+    mid = (lo + hi) / 2
+    pad = span * 0.12
+    lo, hi = mid - span / 2 - pad, mid + span / 2 + pad
+    st = _GAUGE_STEP.get(key, 1.0)
+    lo = math.floor(lo / st) * st; hi = math.ceil(hi / st) * st
+    if key == 'humidity':
+        lo = max(0.0, lo); hi = min(100.0, hi)
+    return lo, hi
+
+
+def _v12_pressure(rect):
+    """Міні-барометр у картці середовища: шкала = запам'ятований діапазон."""
+    x, y, w, h = rect
+    val = pressure_disp()
+    unit = pressure_unit_lbl()
+    dig = wx.pressure_digits(db.get_setting('pressure_unit', 'hpa'))
+    text_at(screen, T('pressure'), FNT_SMALL, C.TEXT2, x + 16, y + 14, 'tl')
+    GUI.draw_num_unit(screen, _v12_fmt(val, dig), unit, x + 16, y + 46, 32, 16, C.WHITE, C.TEXT2, w - 96)
+    tr, tc = _trend_short('pressure', 1)
+    text_at(screen, tr if tr and tr != '→' else T('stable'), FNT_TINY, tc, x + 16, y + h - 34, 'tl')
+    cx, cy = x + w - 62, y + h - 46
+    rr = 44
+    for a in range(205, 336, 8):
+        rad = math.radians(a)
+        p1 = (cx + int(math.cos(rad) * rr), cy + int(math.sin(rad) * rr))
+        p2 = (cx + int(math.cos(rad) * (rr - 9)), cy + int(math.sin(rad) * (rr - 9)))
+        pygame.draw.line(screen, C.PURPLE if a < 270 else C.BLUE, p1, p2, 2)
+    praw = cget('pressure')
+    lo, hi = gauge_range('pressure', praw)
+    try:
+        frac = max(0.0, min(1.0, (float(praw) - lo) / (hi - lo)))
+    except Exception:
+        frac = 0.5
+    ang = math.radians(205 + frac * 130)
+    end = (cx + int(math.cos(ang) * (rr - 15)), cy + int(math.sin(ang) * (rr - 15)))
+    pygame.draw.line(screen, C.WHITE, (cx, cy), end, 4)
+    pygame.draw.circle(screen, C.WHITE, (cx, cy), 5)
+    text_at(screen, f'{lo:g}', FNT_TINY, C.MUTED, cx - rr + 4, cy + 12, 'tc')
+    text_at(screen, f'{hi:g}', FNT_TINY, C.MUTED, cx + rr - 4, cy + 12, 'tc')
+
+
+def _pressure_gauge_card(rect):
+    x, y, w, h = rect
+    _v12_card(rect, 'Тиск — шкала' if _uk() else 'Pressure gauge', C.PURPLE)
+    R = max(50, min(104, h - 110, (w // 2) - 70))
+    gcx = x + 60 + R; gcy = y + h - 30
+    praw = cget('pressure')
+    glo, ghi = gauge_range('pressure', praw)
+    def pt(fr, rad):
+        a = math.radians(180 + 180 * max(0, min(1, fr))); return (gcx + int(math.cos(a) * rad), gcy + int(math.sin(a) * rad))
+    for i in range(60):
+        pygame.draw.line(screen, wx_lerp((52, 211, 153), (96, 165, 250), i / 60), pt(i / 60, R), pt((i + 1) / 60, R), 10)
+    for i in range(6):
+        fr = i / 5
+        pygame.draw.line(screen, C.BG, pt(fr, R - 6), pt(fr, R + 6), 2)
+    mid = (glo + ghi) / 2
+    for v, anc in ((glo, 'mr'), (mid, 'bc'), (ghi, 'ml')):
+        _t(f'{v:g}', FNT_TINY, C.MUTED, *pt((v - glo) / (ghi - glo), R + 12), anc)
+    fr = ((praw if praw is not None else mid) - glo) / (ghi - glo)
+    e = pt(fr, R - 18)
+    pygame.draw.line(screen, C.WHITE, (gcx, gcy), e, 4); pygame.draw.circle(screen, C.WHITE, (gcx, gcy), 7)
+    pygame.draw.circle(screen, C.PURPLE, (gcx, gcy), 3)
+    tx = gcx + R + 40
+    tw = x + w - 20 - tx
+    vf = GUI.fit_font(_v12_fmt(pressure_disp(), _pdig()), tw, 44, True)
+    vr = _t(_v12_fmt(pressure_disp(), _pdig()), vf, C.WHITE, tx, y + 64, 'tl')
+    _t(pressure_unit_lbl(), _wf(18), C.TEXT2, tx, vr.bottom + 4, 'tl')
+    tr, tc = _trend_short('pressure', 1)
+    _t(tr if tr and tr != '→' else T('stable'), _wf(18, True), tc, tx, vr.bottom + 36, 'tl')
+    _t('авто-шкала' if _uk() else 'auto scale', FNT_TINY, C.MUTED, tx, y + h - 16, 'bl')
+
+
+# ── Зовнішній BLE-сенсор (STM32) ──────────────────────────────────────────────
+_outdoor = {}
+_OUTDOOR_FRESH = 600
+
+
+def set_outdoor(d):
+    """Приймає дані зовнішнього сенсора (з BLE-модуля): temperature, humidity,
+    pressure, battery, rssi. Безпечно з будь-якого потоку."""
+    try:
+        clean = {}
+        for k in ('temperature', 'humidity', 'pressure', 'battery', 'rssi'):
+            if d.get(k) is not None:
+                clean[k] = float(d[k])
+        clean['ts'] = time.time()
+        _outdoor.clear(); _outdoor.update(clean)
+        _wake_main()
+    except Exception:
+        pass
+
+
+def _outdoor_live():
+    return bool(_outdoor) and time.time() - _outdoor.get('ts', 0) < _OUTDOOR_FRESH
+
+
+def _outdoor_vals():
+    """(темп_текст, волога_текст, live)."""
+    if _outdoor_live():
+        t = _outdoor.get('temperature'); hmd = _outdoor.get('humidity')
+        t = wx.temp_convert(t, db.get_setting('temp_unit', 'c')) if t is not None else None
+        return _v12_fmt(t, 1), _v12_fmt(hmd, 0), True
+    return '13.3', '53', False
+
+
+def _outdoor_block(x, y, cw, hh, big=56):
+    src = db.get_setting('outdoor_src', 'ble')
+    live = _outdoor_live()
+    title = ('Надворі · BLE' if src == 'ble' else 'Надворі') if _uk() else ('Outdoor · BLE' if src == 'ble' else 'Outdoor')
+    _v12_card((x, y, cw, hh), title, C.GREEN if live else C.BORDER)
+    pygame.draw.circle(screen, C.GREEN if live else C.MUTED, (x + cw - 28, y + 25), 6)
+    cy = y + 48 + (hh - 48) // 2
+    if src == 'off':
+        _t('—', _wf(big, True), C.MUTED, x + cw // 2, cy, 'mc'); return
+    if src == 'co2' and not live:
+        _ic_co2(x + 40, cy, C.MUTED)
+        GUI.draw_num_unit(screen, _v12_fmt(cget('co2'), 0), 'ppm', x + 72, cy - _wf(big, True).get_height() // 2,
+                          big, 20, C.MUTED, C.MUTED, cw - 100)
+        _t('джерело: CO₂ (немає BLE)' if _uk() else 'source: CO₂ (no BLE)', FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
+        return
+    tt, hv, live = _outdoor_vals()
+    vc = C.WHITE if live else C.MUTED
+    _ic_thermo(x + 40, cy, C.CYAN if live else C.MUTED)
+    GUI.draw_num_unit(screen, tt, temp_unit(), x + 70, cy - _wf(big, True).get_height() // 2 - 4, big, 22,
+                      C.GREEN if live else C.MUTED, C.TEXT2 if live else C.MUTED, int(cw * 0.50) - 80)
+    hx = x + int(cw * 0.52)
+    _ic_drop(hx + 16, y + 74, C.BLUE if live else C.MUTED)
+    GUI.draw_num_unit(screen, hv, '%', hx + 44, y + 52, max(28, big - 18), 19, vc, C.TEXT2 if live else C.MUTED, cw - (hx - x) - 60)
+    if live:
+        age = int((time.time() - _outdoor.get('ts', 0)) // 60)
+        bits = [('щойно' if age < 1 else f'{age} хв тому') if _uk() else ('just now' if age < 1 else f'{age} min ago')]
+        if _outdoor.get('battery') is not None:
+            bits.append(f"🔋{int(_outdoor['battery'])}%" if GUI.has_glyph('🔋') else f"бат. {int(_outdoor['battery'])}%")
+        _t(' · '.join(bits), FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
+    else:
+        _t('заглушка — датчик по BLE' if _uk() else 'placeholder — BLE sensor', FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
+
+
+_grid_data_v38 = _grid_data
+
+
+def _grid_data():
+    d = _grid_data_v38()
+    tt, hv, live = _outdoor_vals()
+    d['out_temp'] = tt; d['out_hum'] = hv; d['out_live'] = live
+    try:
+        d['gauge_range'] = {k: gauge_range(k, cget(k)) for k in ('pressure', 'temperature', 'humidity')}
+    except Exception:
+        pass
+    return d
+
+
+# ── Автопрокрутка: надійна на першому/останньому екрані ───────────────────────
+_grid_bad = {}   # sid -> час, коли екран не вдалося намалювати
+
+
+def _page_screen(delta):
+    """Перелистування з обходом по колу. Якщо поточного екрана немає в каруселі
+    (вимкнули в меню) — йдемо на перший/останній, а не «через один».
+    Екрани, які щойно не вдалося намалювати, пропускаються."""
+    scr = _all_screens() or list(SCREENS)
+    sid = db.get_setting('screen_id', 'air')
+    if sid in scr:
+        i = scr.index(sid)
+        nxt = None
+        for k in range(1, len(scr) + 1):
+            cand = scr[(i + delta * k) % len(scr)]
+            if time.time() - _grid_bad.get(cand, 0) > 300 or cand == sid:
+                nxt = cand; break
+        nxt = nxt or scr[(i + delta) % len(scr)]
+    else:
+        nxt = scr[0] if delta > 0 else scr[-1]
+    db.set_setting('screen_id', nxt)
+    _ui_last_touch[0] = time.time()
+    _slide_shown_at[0] = 0.0
+
+
+_slide_shown_at = [0.0]   # коли поточний слайд реально з'явився на екрані
+
+
+def _tick_slideshow():
+    """Таймер рахується від моменту, коли слайд НАМАЛЬОВАНО (повільні екрани
+    отримують повний час), і стає на паузу на 30 с після будь-якого дотику."""
+    if not _slideshow_enabled() or not _disp['on']:
+        return False
+    if len(_all_screens()) < 2:
+        return False
+    now = time.time()
+    if now - _ui_last_touch[0] < 30 or now - _slideshow_last[0] < 2:
+        return False
+    if _slide_shown_at[0] == 0.0:
+        return False
+    if now - _slide_shown_at[0] < _slideshow_sec():
+        return False
+    _page_screen(1)
+    if _auto_hide_enabled():
+        _ui_shown[0] = False
+    _slideshow_last[0] = now
+    return True
+
+
+def _draw_current_screen():
+    global MAIN_RECTS
+    sid = db.get_setting('screen_id', 'air')
+    scr = _all_screens()
+    if scr and sid not in scr:
+        sid = scr[0]; db.set_setting('screen_id', sid)
+    if sid.startswith('grid:'):
+        try:
+            MAIN_RECTS = {}
+            _draw_grid_screen(sid[5:])
+            ah = _auto_hide_enabled()
+            _wx_overlay(_ui_shown[0] or not ah)
+            if _astro_detail[0]:
+                _draw_planet_detail(_astro_detail[0])
+            pygame.display.update()
+            _grid_bad.pop(sid, None)
+        except Exception:
+            # зіпсований екран — пропускаємо його в каруселі, показуємо наступний
+            _grid_bad[sid] = time.time()
+            nxt = [s for s in scr if not s.startswith('grid:') or s not in _grid_bad] or ['air']
+            db.set_setting('screen_id', nxt[0])
+            draw_main()
+    else:
+        {'air': draw_main, 'wx1': draw_wx1, 'wx2': draw_wx2, 'wx4': draw_wx4,
+         'wx': draw_weather}.get(sid, draw_main)()
+    if _slide_shown_at[0] == 0.0:
+        _slide_shown_at[0] = time.time()
+
+
+# ── Вкладка меню «Екран» ──────────────────────────────────────────────────────
+_SLIDE_STEPS = [3, 5, 8, 10, 15, 20, 30, 45, 60, 120]
+
+
+def _hm_shift(key, default, dmin):
+    m = (_hm_min(db.get_setting(key, default), _hm_min(default, 0)) + dmin) % 1440
+    db.set_setting(key, f'{m // 60:02d}:{m % 60:02d}')
+
+
+def _time_stepper(key, default, x, y, label):
+    """[−] ГГ:ХХ [+], крок 30 хв. Ширина 230 px."""
+    text_at(screen, label, FNT_TINY, C.MUTED, x, y, 'tl')
+    _v14_button(key + ':-30', (x, y + 22, 46, 40), C.ORANGE, '−')
+    text_at(screen, db.get_setting(key, default), FNT_BIG, C.WHITE, x + 115, y + 42, 'mc')
+    _v14_button(key + ':+30', (x + 184, y + 22, 46, 40), C.GREEN, '+')
+
+
+def _pct_stepper(key, default, x, y, label):
+    text_at(screen, label, FNT_TINY, C.MUTED, x, y, 'tl')
+    _v14_button(key + ':-10', (x, y + 22, 46, 40), C.ORANGE, '−')
+    try: v = int(float(db.get_setting(key, default)))
+    except Exception: v = int(default)
+    text_at(screen, f'{v}%', FNT_BIG, C.WHITE, x + 108, y + 42, 'mc')
+    _v14_button(key + ':+10', (x + 170, y + 22, 46, 40), C.GREEN, '+')
+
+
+def _draw_menu_power_v14():
+    x, y = 150, 156
+    uk = _uk()
+    # Яскравість
+    _v12_card((x, y, 1100, 208), 'Яскравість' if uk else 'Brightness', C.YELLOW)
+    mode = db.get_setting('bright_mode', 'const')
+    _seg_toggle(x + 24, y + 48, 560, 44, [('const', 'Постійна' if uk else 'Constant'),
+                                          ('daynight', 'День/ніч' if uk else 'Day/night'),
+                                          ('schedule', 'За розкладом' if uk else 'Schedule')], mode, 'bmode')
+    if mode == 'const':
+        _pct_stepper('bright_day', '100', x + 24, y + 106, 'Рівень' if uk else 'Level')
+    else:
+        _pct_stepper('bright_day', '100', x + 24, y + 106, 'Вдень' if uk else 'Day')
+        _pct_stepper('bright_night', '30', x + 270, y + 106, 'Вночі' if uk else 'Night')
+        if mode == 'schedule':
+            _time_stepper('bright_from', '23:00', x + 560, y + 106, 'Ніч з' if uk else 'Night from')
+            _time_stepper('bright_to', '07:00', x + 830, y + 106, 'до' if uk else 'to')
+        else:
+            sr, ss = _wx_sun()
+            text_at(screen, (f"день: {sr.strftime('%H:%M')}–{ss.strftime('%H:%M')}" if sr and ss else 'день: —'),
+                    FNT_SMALL, C.TEXT2, x + 560, y + 148, 'ml')
+    text_at(screen, ('зараз: ' if uk else 'now: ') + f"{_disp['level']}% · {display_ctl.describe()}",
+            FNT_TINY, C.MUTED, x + 620, y + 25, 'ml')
+
+    # Вимкнення за розкладом
+    y2 = y + 222
+    _v12_card((x, y2, 1100, 150), 'Вимикати екран за розкладом' if uk else 'Screen off schedule', C.PURPLE)
+    _seg_toggle(x + 24, y2 + 54, 230, 44, [('1', T('opt_on')), ('0', T('opt_off'))],
+                db.get_setting('screen_off', '0'), 'scroff')
+    _time_stepper('screen_off_from', '00:00', x + 300, y2 + 40, 'Вимкнути о' if uk else 'Off at')
+    _time_stepper('screen_off_to', '06:00', x + 580, y2 + 40, 'Увімкнути о' if uk else 'On at')
+    text_at(screen, ('дотик будить на' if uk else 'tap wakes for'), FNT_TINY, C.MUTED, x + 920, y2 + 40, 'tl')
+    _v14_button('wake_sec:-', (x + 920, y2 + 62, 40, 40), C.ORANGE, '−')
+    text_at(screen, f'{_wake_sec()} с', FNT_SMALL, C.WHITE, x + 1000, y2 + 82, 'mc')
+    _v14_button('wake_sec:+', (x + 1040, y2 + 62, 40, 40), C.GREEN, '+')
+
+    # Стрілочні шкали
+    y3 = y2 + 164
+    _v12_card((x, y3, 1100, 110), 'Стрілочні шкали' if uk else 'Gauges', C.BLUE)
+    _seg_toggle(x + 24, y3 + 50, 380, 44, [('1', 'Авто мін/макс' if uk else 'Auto min/max'),
+                                           ('0', 'Фіксовані' if uk else 'Fixed')],
+                db.get_setting('gauge_auto', '1'), 'gauto')
+    lo, hi = gauge_range('pressure', cget('pressure'))
+    text_at(screen, (f'тиск: {lo:g}–{hi:g} hPa' if uk else f'pressure: {lo:g}–{hi:g} hPa'), FNT_SMALL, C.TEXT2, x + 440, y3 + 72, 'ml')
+    _v14_button('gauge_reset', (x + 860, y3 + 50, 216, 44), C.RED, 'Скинути пам\'ять' if uk else 'Reset memory')
+
+
+_draw_menu_screens_v38 = _draw_menu_screens_v14
+
+
+def _draw_menu_screens_v14():
+    _draw_menu_screens_v38()
+
+
+def draw_menu():
+    global _menu_buttons_v14, _menu_buttons_v13, _menu_source_buttons
+    _menu_buttons_v14 = []; _menu_buttons_v13 = []; _menu_source_buttons = []
+    screen.fill(C.BG)
+    _back_btn()
+    text_at(screen, T('menu_title'), FNT_TITLE, C.WHITE, 176, 16, 'tl')
+    text_at(screen, T('menu_sub'), FNT_TINY, C.MUTED, 176, 52, 'tl')
+    tx = 150; n = len(TABS); tw = (C.W - 150 - 16) // n - 8
+    for key, _lab in TABS:
+        rect = pygame.Rect(tx, 92, tw, 50)
+        _menu_buttons_v14.append(('tab:' + key, rect))
+        sel = _menu_tab[0] == key
+        fill_rect(screen, C.ACCENT_D if sel else C.PANEL2, rect, radius=10)
+        stroke_rect(screen, C.ACCENT if sel else C.BORDER, rect, 1, radius=10)
+        lab = T('tab_' + key)
+        text_at(screen, lab, GUI.fit_font(lab, tw - 12, 20, False), C.WHITE if sel else C.TEXT2, rect.centerx, rect.centery, 'mc')
+        tx += tw + 8
+    tab = _menu_tab[0]
+    if tab == 'general': _draw_menu_general_v14()
+    elif tab == 'display': _draw_menu_display_v14()
+    elif tab == 'screens': _draw_menu_screens_v14()
+    elif tab == 'boxes': _draw_menu_boxes_v14()
+    elif tab == 'calib': _draw_menu_calib_v14()
+    elif tab == 'sensors': _draw_menu_sensors_v14()
+    elif tab == 'time': _draw_menu_time_v14()
+    elif tab == 'power': _draw_menu_power_v14()
+    elif tab == 'app': _draw_menu_app_v14()
+    if _menu_msg[0]:
+        text_at(screen, _menu_msg[0], FNT_SMALL, C.YELLOW, 150, C.H - 8, 'bl')
+    _draw_dropdown_overlay()
+    if _kbd['active']:
+        draw_keyboard()
+    pygame.display.update()
+    return _menu_buttons_v14
+
+
+_menu_hit_v38 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not pygame.Rect(2, 2, 170, 72).collidepoint(pos):
+        for label, rect in list(_menu_buttons_v14):
+            if not pygame.Rect(rect).collidepoint(pos):
+                continue
+            if label.startswith('bmode:'):
+                db.set_setting('bright_mode', label.split(':', 1)[1]); _tick_display(True); _menu_msg[0] = T('saved'); return
+            if label.startswith('scroff:'):
+                db.set_setting('screen_off', label.split(':', 1)[1]); _tick_display(True); _menu_msg[0] = T('saved'); return
+            if label.startswith('gauto:'):
+                db.set_setting('gauge_auto', label.split(':', 1)[1]); _menu_msg[0] = T('saved'); return
+            if label == 'gauge_reset':
+                db.set_setting('gauge_reset', '1'); _menu_msg[0] = 'OK'; return
+            if label.startswith('wake_sec:'):
+                db.set_setting('wake_sec', str(max(10, min(600, _wake_sec() + (10 if label.endswith('+') else -10))))); return
+            for k, d in (('bright_day', '100'), ('bright_night', '30')):
+                if label.startswith(k + ':'):
+                    try: v = int(float(db.get_setting(k, d)))
+                    except Exception: v = int(d)
+                    v = max(5, min(100, v + int(label.split(':')[1])))
+                    db.set_setting(k, str(v)); _tick_display(True); return
+            for k, d in (('bright_from', '23:00'), ('bright_to', '07:00'),
+                         ('screen_off_from', '00:00'), ('screen_off_to', '06:00')):
+                if label.startswith(k + ':'):
+                    _hm_shift(k, d, int(label.split(':')[1])); _tick_display(True); return
+            if label in ('slideshow_sec:-', 'slideshow_sec:+'):
+                cur = _slideshow_sec()
+                if label.endswith('+'):
+                    nv = next((s for s in _SLIDE_STEPS if s > cur), _SLIDE_STEPS[-1])
+                else:
+                    nv = next((s for s in reversed(_SLIDE_STEPS) if s < cur), _SLIDE_STEPS[0])
+                db.set_setting('slideshow_sec', str(nv)); return
+            break
+    _menu_hit_v38(pos, buttons)
+
+
+def _slideshow_sec():
+    try:
+        return max(_SLIDE_STEPS[0], min(_SLIDE_STEPS[-1], int(db.get_setting('slideshow_sec', '8'))))
+    except Exception:
+        return 8
+
+
+# ── Точки інтеграції: remote_api (BLE / хмара) ───────────────────────────────
+def _hook_set_screen(name):
+    if name in ('next', 'prev'):
+        _page_screen(1 if name == 'next' else -1)
+    elif name in _all_screens() or name in _car_available():
+        db.set_setting('screen_id', name); _slide_shown_at[0] = 0.0
+    _ui_last_touch[0] = time.time()
+    _wake_main()
+    return db.get_setting('screen_id', 'air')
+
+
+def _hook_display_on(on):
+    _disp['manual'] = bool(on); _disp['manual_sched'] = _sched_off()
+    if on:
+        _disp['wake_until'] = 0.0
+    _disp['last_tick'] = 0.0
+    _wake_main()
+
+
+def _hook_set_brightness(pct):
+    pct = max(5, min(100, int(pct)))
+    db.set_setting('bright_mode', 'const'); db.set_setting('bright_day', str(pct)); db.set_setting('bright_night', str(pct))
+    _disp['last_tick'] = 0.0
+    _wake_main()
+
+
+def _hook_latest():
+    out = {}
+    with data_lock:
+        keys = list(latest.keys())
+    for k in keys:
+        v = cget(k)
+        if v is not None:
+            out[k] = v
+    out['aqi'] = derived_value('aqi')
+    out['ts'] = latest.get('ts', time.time())
+    if _outdoor_live():
+        out['outdoor'] = dict(_outdoor)
+    return out
+
+
+def _hook_set_setting(k, v):
+    db.set_setting(str(k), str(v)); _disp['last_tick'] = 0.0; _wake_main()
+
+
+HOOKS = {
+    'get_screen': lambda: db.get_setting('screen_id', 'air'),
+    'set_screen': _hook_set_screen,
+    'list_screens': lambda: list(_all_screens()),
+    'display_on': _hook_display_on,
+    'is_display_on': lambda: bool(_disp['on']),
+    'set_brightness': _hook_set_brightness,
+    'get_brightness': lambda: int(_disp['level']),
+    'latest': _hook_latest,
+    'set_outdoor': set_outdoor,
+    'get_setting': lambda k, d='': db.get_setting(str(k), d),
+    'set_setting': _hook_set_setting,
+    'version': _app_version,
+}
+
+
+def _start_integrations():
+    """Викликається з main() після старту мережі. Модуль remote_api (BLE-сервер,
+    хмара) — необов'язковий: якщо його немає чи він падає, станція працює як раніше."""
+    _tick_display(force=True)
+    try:
+        import remote_api
+        remote_api.start(HOOKS)
+    except ImportError:
+        pass
+    except Exception as e:
+        print('remote_api start failed:', e)
+
+
+# ── Вкладка «Додаток»: QR-код для завантаження Android-додатка ───────────────
+i18n._TR.setdefault('tab_app', ('Додаток', 'App'))
+if not any(k == 'app' for k, _l in TABS):
+    TABS.append(('app', 'Додаток'))
+
+_QR_CACHE = {}
+
+
+def _app_url():
+    return db.get_setting('app_url', '') or getattr(C, 'APP_URL', '')
+
+
+def _draw_qr(url, x, y, size):
+    """Малює QR-код (вбудований qrcodegen, без зовнішніх залежностей). Повертає rect."""
+    try:
+        if url not in _QR_CACHE:
+            import qrcodegen
+            q = qrcodegen.QrCode.encode_text(url, qrcodegen.QrCode.Ecc.MEDIUM)
+            n = q.get_size()
+            _QR_CACHE[url] = [[q.get_module(c, r) for c in range(n)] for r in range(n)]
+        m = _QR_CACHE[url]
+        n = len(m); quiet = 4
+        cell = max(2, size // (n + 2 * quiet))
+        full = cell * (n + 2 * quiet)
+        pygame.draw.rect(screen, C.WHITE, (x, y, full, full), border_radius=8)
+        ox = x + quiet * cell; oy = y + quiet * cell
+        for r in range(n):
+            row = m[r]
+            for c in range(n):
+                if row[c]:
+                    screen.fill((0, 0, 0), (ox + c * cell, oy + r * cell, cell, cell))
+        return pygame.Rect(x, y, full, full)
+    except Exception as e:
+        r = pygame.Rect(x, y, size, size)
+        stroke_rect(screen, C.RED, r, 2, radius=8)
+        text_at(screen, 'QR: ' + str(e)[:30], FNT_TINY, C.RED, r.centerx, r.centery, 'mc')
+        return r
+
+
+def _draw_menu_app_v14():
+    uk = _uk()
+    url = _app_url()
+    qr = _draw_qr(url, 150, 160, 440)
+    x = qr.right + 40
+    text_at(screen, 'Android-додаток AirStation' if uk else 'AirStation Android app', FNT_BIG, C.WHITE, x, 170, 'tl')
+    lines = ([
+        '1. Відскануйте QR-код камерою телефона.',
+        '2. Завантажте та встановіть airstation.apk',
+        '    (дозвольте «встановлення з невідомих джерел»).',
+        '3. Увімкніть Bluetooth і знайдіть станцію в додатку.',
+    ] if uk else [
+        '1. Scan the QR code with your phone camera.',
+        '2. Download and install airstation.apk',
+        '    (allow "install unknown apps").',
+        '3. Turn on Bluetooth and find the station in the app.',
+    ])
+    yy = 226
+    for ln in lines:
+        text_at(screen, ln, FNT_SMALL, C.TEXT2, x, yy, 'tl'); yy += 34
+    yy += 16
+    text_at(screen, 'Bluetooth:', FNT_SMALL, C.MUTED, x, yy, 'tl')
+    text_at(screen, db.get_setting('ble_name', getattr(C, 'BLE_NAME', 'AirStation')), FNT_SMALL, C.CYAN, x + 130, yy, 'tl')
+    yy += 40
+    text_at(screen, ('Посилання:' if uk else 'Link:'), FNT_TINY, C.MUTED, x, yy, 'tl')
+    f = GUI.fit_font(url, C.W - x - 30, 16, False, minsize=10)
+    for i, ln in enumerate(GUI.wrap_lines(url.replace('/', '/ '), f, C.W - x - 30)[:3]):
+        text_at(screen, ln.replace('/ ', '/'), f, C.TEXT2, x, yy + 22 + i * 22, 'tl')
+
+
+# ── Тап по графіку/показнику → повноекранний графік з історією ────────────────
+_CHART_ALIAS = {'aqi': 'pm2_5', 'iaq': 'co2', 'eco2': 'co2', 'pm1_0': 'pm2_5', 'pm4_0': 'pm10'}
+
+
+def _chart_key(k):
+    k = _CHART_ALIAS.get(k, k)
+    return k if k in _GRAPH_META else None
+
+
+def _reg_tap(key, rect):
+    k = _chart_key(key)
+    if k:
+        MAIN_RECTS['chart:' + k + ':' + str(len(MAIN_RECTS))] = pygame.Rect(rect)
+
+
+def _main_taps():
+    """Тап-зони для вбудованих екранів (за поточним екраном)."""
+    sid = db.get_setting('screen_id', 'air')
+    if sid == 'wx1' or sid == 'wx4':
+        cw = (C.W - 48 - 16) // 2
+        y = 156 if sid == 'wx1' else 136; hh = 160 if sid == 'wx1' else 150
+        _reg_tap('temperature', (24, y, cw // 2, hh)); _reg_tap('humidity', (24 + cw // 2, y, cw // 2, hh))
+        by = y + hh + 16
+        _reg_tap('pressure', (24, by, 720, C.H - by - 20))
+        rx = 760
+        if sid == 'wx1':
+            _reg_tap('aqi', (rx, by, C.W - rx - 24, 112))
+        else:
+            _reg_tap('pressure', (rx, by, C.W - rx - 24, 236))
+            _reg_tap('aqi', (rx, by + 248, C.W - rx - 24, C.H - 20 - by - 248))
+    elif sid == 'wx2':
+        _reg_tap('temperature', (24, 124, 760, 288)); _reg_tap('aqi', (800, 124, 456, 136))
+    elif sid == 'wx':
+        _reg_tap('pressure', (C.W // 2, 448, C.W // 2 - 24, C.H - 472))
+        _reg_tap('temperature', (24, 232, C.W // 4, 200)); _reg_tap('humidity', (24 + C.W // 4, 232, C.W // 4, 200))
+    elif sid == 'air':
+        pass   # бокси вже зареєстровані; додаємо великий графік і картку середовища нижче
+
+
+_draw_main_v39 = draw_main
+
+
+def draw_main():
+    _draw_main_v39()
+    # великий графік на головному екрані + картка температури/вологості/тиску
+    try:
+        ah = _auto_hide_enabled(); left = 248 if (_ui_shown[0] or not ah) else 0
+        rx = left + 18; rw = C.W - rx - 16
+        top = 58 if (_header_pref() and (_ui_shown[0] or not ah)) else 14
+        env_w = rw - 330 - 14; colw = env_w // 3
+        _reg_tap('temperature', (rx, top, colw, 152)); _reg_tap('humidity', (rx + colw, top, colw, 152))
+        _reg_tap('pressure', (rx + 2 * colw, top, colw, 152))
+        y3 = top + 152 + 12 + 168 + 12
+        _reg_tap(db.get_setting('main_graph', 'co2'), (rx + 432 + 14, y3, rw - 446, C.H - y3 - 30))
+    except Exception:
+        pass
+
+
+def _grid_taps(name):
+    try:
+        lay = _LAYOUT_CACHE.get(os.path.join(_layout_dir(), name + '.json'))
+        cols = lay.get('cols', GUI.GRID_COLS); rows = lay.get('rows', GUI.GRID_ROWS)
+        for b in lay.get('blocks', []):
+            t = b.get('type'); p = b.get('p', {}) or {}
+            r = GUI.cell_rect(b['col'], b['row'], b['w'], b['h'], C.W, C.H, cols, rows)
+            if t in ('metric', 'gauge'):
+                _reg_tap(p.get('key', 'pressure' if t == 'gauge' else 'co2'), r)
+            elif t == 'pressure_graph':
+                _reg_tap('pressure', r)
+            elif t == 'aqi_bar':
+                _reg_tap('aqi', r)
+    except Exception:
+        pass
+
+
+_draw_grid_screen_v20 = _draw_grid_screen
+
+
+def _draw_grid_screen(name):
+    _draw_grid_screen_v20(name)
+    _grid_taps(name)
+
+
+_dcs_v39 = _draw_current_screen
+
+
+def _draw_current_screen():
+    _dcs_v39()
+    if not db.get_setting('screen_id', 'air').startswith('grid:'):
+        _main_taps()
+
+
+def clickable_rects() -> dict:
+    """Ключі виду chart:<key>:<n> перетворюємо на <key> — головний цикл відкриває
+    повноекранний графік. Бічна панель (__menu__ тощо) має пріоритет."""
+    out = {}
+    for k, r in MAIN_RECTS.items():
+        if k.startswith('__'):
+            out[k] = r
+    for k, r in MAIN_RECTS.items():
+        if k.startswith('chart:'):
+            out.setdefault(k.split(':')[1] + '#' + k.split(':')[2], r)
+        elif not k.startswith('__'):
+            ck = _chart_key(k)
+            if ck:
+                out.setdefault(ck + '#b' + k, r)
+    return out
 
 
 if __name__ == '__main__':

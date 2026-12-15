@@ -169,7 +169,7 @@ def main():
             elif ev.type == pygame.MOUSEMOTION and drag[0] is not None and sel[0] is not None:
                 mode, (sx, sy), sb = drag[0]
                 mx, my = ev.pos
-                cwid = DEV_W / cols; chei = DEV_H / rows
+                cwid = (DEV_W - G.X0) / cols; chei = DEV_H / rows
                 dcol = round((mx - sx) / cwid); drow = round((my - sy) / chei)
                 b = layout['blocks'][sel[0]]
                 if mode == 'move':
@@ -183,7 +183,7 @@ def main():
         G.render_layout(dev, layout, data, DEV_W, DEV_H)
         if layout.get('_showgrid', True):
             for c in range(cols + 1):
-                x = int(c * DEV_W / cols); pygame.draw.line(dev, (40, 50, 70), (x, 0), (x, DEV_H), 1)
+                x = G.X0 + int(c * (DEV_W - G.X0) / cols); pygame.draw.line(dev, (40, 50, 70), (x, 0), (x, DEV_H), 1)
             for rr in range(rows + 1):
                 y = int(rr * DEV_H / rows); pygame.draw.line(dev, (40, 50, 70), (0, y), (DEV_W, y), 1)
         if sel[0] is not None:

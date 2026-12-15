@@ -4,15 +4,19 @@
 W, H = 1280, 720
 FPS  = 5
 
-# Colours (pygame RGB) — глибокий синьо-графітовий фон, світліший читабельний текст
-BG       = ( 10,  15, 28)
-SIDEBAR  = ( 13,  20, 36)   # панель навігації, трохи світліша за фон
-PANEL    = ( 21,  30, 50)
-PANEL2   = ( 33,  45, 70)
-BORDER   = ( 64,  78, 104)
-TEXT     = (238, 244, 255)
-TEXT2    = (200, 212, 232)  # яскравіше — головна скарга була на читабельність
-MUTED    = (132, 148, 174)
+# Colours (pygame RGB) — v6.38 «Midnight»: глибокий темно-синій фон, картки
+# світліші на крок, тонкі рамки; акценти лише там, де несуть зміст.
+BG       = (  9,  13,  24)
+SIDEBAR  = ( 14,  20,  35)   # панель навігації, трохи світліша за фон
+PANEL    = ( 20,  28,  47)
+PANEL2   = ( 32,  43,  68)
+PANEL_HI = ( 44,  57,  86)   # тонкий відблиск угорі картки
+SHADOW   = (  4,   6,  13)   # тінь під карткою
+BORDER   = ( 47,  60,  88)
+GRID     = ( 36,  47,  70)   # лінії сітки графіків
+TEXT     = (240, 245, 255)
+TEXT2    = (196, 208, 230)
+MUTED    = (130, 146, 172)
 WHITE    = (255, 255, 255)
 
 GREEN    = ( 52, 211, 153)
@@ -143,3 +147,7 @@ def gradient_color(key, val):
     return RED
 
 FIX_VERSION = "v15_pm_bars_bottom_anchor_zone_colors_threshold_notches"
+
+# Android-додаток: QR-код на станції (Меню → Додаток). Можна перевизначити в БД (ключ app_url).
+APP_URL = 'https://github.com/Akustik13/rpi-airstation/releases/latest/download/airstation.apk'
+BLE_NAME = 'AirStation'

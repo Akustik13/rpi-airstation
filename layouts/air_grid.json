@@ -5,9 +5,9 @@
   "blocks": [
     {
       "type": "clock",
-      "col": 11,
+      "col": 8,
       "row": 0,
-      "w": 5,
+      "w": 8,
       "h": 2,
       "p": {
         "seconds": true
@@ -57,9 +57,9 @@
     },
     {
       "type": "metric",
-      "col": 11,
+      "col": 10,
       "row": 2,
-      "w": 5,
+      "w": 6,
       "h": 3,
       "p": {
         "key": "aqi"

@@ -23,6 +23,7 @@ except Exception:
 GRID_COLS = 16
 GRID_ROWS = 9
 PAD = 8   # відступ між блоками
+X0 = 12   # v6.38: лівий відступ сітки — «язичок» бокової панелі не налазить на блоки
 HITS = []   # тап-регіони, які реєструють блоки: [(action, pygame.Rect)]
 
 # ── Шрифти з кешем (з курсивом) ───────────────────────────────────────────────
@@ -39,6 +40,39 @@ def font(size, bold=False, italic=False):
                 pass
         _FC[k] = got or pygame.font.Font(None, int(size) + 4)
     return _FC[k]
+
+# ── Перевірка гліфа (DejaVu не має частини символів → «квадратики») ────────────
+_TOFU = {}
+def has_glyph(ch, size=20):
+    """True, якщо шрифт реально має символ ch (а не малює порожній квадрат)."""
+    if ch in _TOFU:
+        return _TOFU[ch]
+    try:
+        f = font(size)
+        m = f.metrics(ch); ref = f.metrics('\uffff')
+        ok = bool(m) and m[0] is not None and m != ref
+    except Exception:
+        ok = False
+    _TOFU[ch] = ok
+    return ok
+
+def info_icon(surf, cx, cy, r=9, col=None):
+    """Векторна іконка «i» у колі (замість символу ⓘ, якого немає у шрифті)."""
+    col = col or C.CYAN
+    pygame.draw.circle(surf, col, (cx, cy), r, 2)
+    pygame.draw.circle(surf, col, (cx, cy - r // 2), 2)
+    pygame.draw.line(surf, col, (cx, cy - 1), (cx, cy + r // 2 + 1), 2)
+
+def wrap_lines(text, f, max_w):
+    """Перенос за реальною шириною в пікселях."""
+    out = ['']
+    for wd in str(text).split(' '):
+        t = (out[-1] + ' ' + wd).strip()
+        if f.size(t)[0] <= max_w or not out[-1]:
+            out[-1] = t
+        else:
+            out.append(wd)
+    return [l for l in out if l]
 
 # ── Безпечний текст ───────────────────────────────────────────────────────────
 def fit_font(text, max_w, base, bold=False, italic=False, minsize=10):
@@ -77,8 +111,8 @@ def draw_num_unit(surf, value, unit, x, y, num_size, unit_size, col, unit_col, m
 # ── Сітка ─────────────────────────────────────────────────────────────────────
 def cell_rect(col, row, w, h, W=None, H=None, cols=GRID_COLS, rows=GRID_ROWS, pad=PAD):
     W = W or C.W; H = H or C.H
-    cw = W / cols; ch = H / rows
-    x = int(col * cw) + pad
+    cw = (W - X0) / cols; ch = H / rows
+    x = X0 + int(col * cw) + pad
     y = int(row * ch) + pad
     ww = int(w * cw) - 2 * pad
     hh = int(h * ch) - 2 * pad
@@ -86,18 +120,24 @@ def cell_rect(col, row, w, h, W=None, H=None, cols=GRID_COLS, rows=GRID_ROWS, pa
 
 def pt_to_cell(px, py, W=None, H=None, cols=GRID_COLS, rows=GRID_ROWS):
     W = W or C.W; H = H or C.H
-    return (max(0, min(cols - 1, int(px / (W / cols)))),
+    return (max(0, min(cols - 1, int((px - X0) / ((W - X0) / cols)))),
             max(0, min(rows - 1, int(py / (H / rows)))))
 
 # ── Картка (заокруглена рамка як у застосунку) ────────────────────────────────
 def card(surf, rect, title=None, accent=None, fill=True):
+    """v6.38: єдиний стиль карток — тінь, тонка рамка, кольорова «пігулка» перед
+    заголовком. Акцентний колір більше не фарбує всю рамку (менше візуального шуму)."""
+    x, y, w, h = [int(v) for v in rect]
     accent = accent or C.BORDER
     if fill:
-        pygame.draw.rect(surf, C.PANEL, rect, border_radius=14)
-    pygame.draw.rect(surf, accent, rect, 1, border_radius=14)
+        pygame.draw.rect(surf, getattr(C, 'SHADOW', (4, 7, 14)), (x, y + 3, w, h), border_radius=16)
+        pygame.draw.rect(surf, C.PANEL, (x, y, w, h), border_radius=16)
+        pygame.draw.line(surf, getattr(C, 'PANEL_HI', C.PANEL2), (x + 16, y + 1), (x + w - 16, y + 1), 1)
+    pygame.draw.rect(surf, C.BORDER, (x, y, w, h), 1, border_radius=16)
     if title:
-        f = fit_font(title, rect[2] - 36, 21, False)
-        surf.blit(f.render(title, True, C.TEXT2), (rect[0] + 16, rect[1] + 12))
+        pygame.draw.rect(surf, accent, (x + 16, y + 17, 4, 16), border_radius=2)
+        f = fit_font(title, w - 48, 20, False)
+        surf.blit(f.render(title, True, C.TEXT2), (x + 28, y + 25 - f.get_height() // 2))
 
 def _grad_color(t):
     stops = [(0.0, C.GREEN), (0.45, C.YELLOW), (0.72, C.ORANGE), (1.0, (140, 24, 24))]
@@ -262,95 +302,155 @@ def _b_metric(surf, rect, p, data):
             ic(surf, x + 34, y + h // 2 + 6, col)
             draw_num_unit(surf, _fmt(v, dig), unit, x + 64, y + h // 2 - 24, h * 0.5, 20, C.WHITE, C.TEXT2, w - 80)
             return
-    draw_num_unit(surf, _fmt(v, dig), unit, x + 18, y + int(h * 0.34), h * 0.44, 22, C.WHITE, C.TEXT2, w - 36)
+    ny = y + 48
+    nsz = max(24, min(h * 0.44, (h - 48 - (52 if th and h > 90 else 14))))
+    draw_num_unit(surf, _fmt(v, dig), unit, x + 18, ny, nsz, 22, C.WHITE, C.TEXT2, w - 36)
     # міні градієнт-шкала якщо є пороги
     if th and h > 90:
         gmax = th[1] * 1.5
-        grad_bar(surf, (x + 18, y + h - 30, w - 36, 14), (v or 0) / gmax)
+        grad_bar(surf, (x + 18, y + h - 38, w - 36, 14), (v or 0) / gmax)
 
 def _b_aqi_bar(surf, rect, p, data):
     card(surf, rect, 'Якість повітря', C.GREEN)
     x, y, w, h = rect
     v = data.get('aqi'); st, sc = _status('aqi', v)
-    draw_text(surf, f'AQI {_fmt(v)}', font(min(int(h*0.32),30), True), C.WHITE, x + 18, y + int(h*0.28), 'tl')
-    draw_text(surf, st, font(20), sc, x + w - 16, y + int(h*0.30), 'tr')
-    grad_bar(surf, (x + 18, y + h - 34, w - 36, 18), (v or 0) / 300.)
+    draw_text(surf, f'AQI {_fmt(v)}', font(min(int(h*0.30),30), True), C.WHITE, x + 18, y + 44, 'tl')
+    draw_text(surf, st, font(20), sc, x + w - 16, y + 48, 'tr')
+    grad_bar(surf, (x + 18, y + h - 40, w - 36, 16), (v or 0) / 300.)
 
 def _b_pressure_graph(surf, rect, p, data):
+    """v6.38: графік і смуга тренду мають ОКРЕМІ зони — нічого не перекривається."""
     card(surf, rect, 'Тиск за 24 години', C.BLUE)
     x, y, w, h = rect
     prev = surf.get_clip(); surf.set_clip(pygame.Rect(rect))
-    gx, gy, gw, gh = x + 56, y + 44, w - 74, h - (96 if p.get('trend', True) else 70)
     rows = data.get('pressure_series', [])
     vals = [v for _, v in rows]
+    trend = p.get('trend', True) and h >= 220
+    fl = font(13)
+    gx, gy = x + 58, y + 50
+    gw = w - 58 - 18
+    band_h = 64 if trend else 0
+    gh = h - 50 - 22 - band_h - (14 if trend else 8)
     if vals:
-        lo, hi = min(vals) - 2, max(vals) + 2
+        lo, hi = min(vals) - 1, max(vals) + 1
     else:
         lo, hi = 996, 1012
     if hi - lo < 1: hi = lo + 1
+    # Δ за 3 год — у правому верхньому куті
+    if len(rows) > 1:
+        t_last = rows[-1][0]
+        old = [v for t, v in rows if t <= t_last - 3 * 3600]
+        if old:
+            d3 = rows[-1][1] - old[-1]
+            draw_text(surf, f'Δ3год {d3:+.1f}', font(15, True), C.GREEN if d3 >= 0 else C.RED, x + w - 16, y + 25, 'mr')
     for i in range(5):
         yy = gy + gh - int(gh * i / 4)
-        draw_text(surf, f'{lo+(hi-lo)*i/4:.0f}', font(13), C.MUTED, gx - 6, yy, 'mr')
-        pygame.draw.line(surf, (40, 52, 74), (gx, yy), (gx + gw, yy), 1)
+        draw_text(surf, f'{lo+(hi-lo)*i/4:.0f}', fl, C.MUTED, gx - 8, yy, 'mr')
+        pygame.draw.line(surf, getattr(C, 'GRID', (40, 52, 74)), (gx, yy), (gx + gw, yy), 1)
     if len(rows) > 1:
         t0 = rows[0][0]; t1 = rows[-1][0]; span = max(t1 - t0, 1)
         pts = [(gx + int((t - t0) / span * gw), gy + gh - int(gh * (v - lo) / (hi - lo))) for t, v in rows]
         pygame.draw.lines(surf, C.BLUE, False, pts, 3)
-    if p.get('trend', True) and rows:
-        ty = y + h - 44; nb = 8; bw = (gw - 7 * 8) // nb
-        t0 = rows[0][0]
-        draw_text(surf, 'Тренд — кожен стовпець = 3 год', font(13), C.MUTED, gx, ty - 18, 'tl')
-        for b in range(nb):
-            seg = [v for t, v in rows if t0 + b*3*3600 <= t < t0 + (b+1)*3*3600]
-            if len(seg) < 2: continue
-            d = seg[-1] - seg[0]; col = C.GREEN if d >= 0 else C.RED
-            bh = int(min(26, abs(d) * 10) + 3); bx = gx + b * (bw + 8)
-            pygame.draw.rect(surf, col, (bx, ty - bh if d >= 0 else ty, bw, bh), border_radius=3)
+        draw_text(surf, '−24 год', fl, C.MUTED, gx, gy + gh + 5, 'tl')
+        draw_text(surf, 'зараз', fl, C.MUTED, gx + gw, gy + gh + 5, 'tr')
+    if trend and rows:
+        _trend_band(surf, (gx, y + h - band_h - 10, gw, band_h), rows)
     surf.set_clip(prev)
 
+def _trend_band(surf, rect, rows, title='Тренд, кожен стовпець = 3 год'):
+    """Смуга з 8 стовпців (по 3 год): ріст — вгору (зелений), спад — вниз (червоний).
+    Підпис значення завжди з протилежного боку від осі — не перекриває стовпець."""
+    x, y, w, h = rect
+    fl = font(12)
+    draw_text(surf, title, fl, C.MUTED, x, y, 'tl')
+    base = y + 16 + (h - 16) // 2
+    half = (h - 16) // 2 - 2
+    pygame.draw.line(surf, C.BORDER, (x, base), (x + w, base), 1)
+    nb = 8; gap = 8; bw = max(6, (w - gap * (nb - 1)) // nb)
+    t0 = rows[0][0]
+    t_end = rows[-1][0]
+    t0 = max(t0, t_end - 24 * 3600)
+    for b in range(nb):
+        seg = [v for t, v in rows if t0 + b * 3 * 3600 <= t < t0 + (b + 1) * 3 * 3600]
+        if len(seg) < 2:
+            continue
+        d = seg[-1] - seg[0]; col = C.GREEN if d >= 0 else C.RED
+        bh = int(min(half, abs(d) * 8) + 2); bx = x + b * (bw + gap)
+        if d >= 0:
+            pygame.draw.rect(surf, col, (bx, base - bh, bw, bh), border_radius=3)
+            draw_text(surf, f'{d:+.1f}', fl, col, bx + bw // 2, base + 3, 'tc')
+        else:
+            pygame.draw.rect(surf, col, (bx, base + 1, bw, bh), border_radius=3)
+            draw_text(surf, f'{d:+.1f}', fl, col, bx + bw // 2, base - 2, 'bc')
+
 def _b_gauge(surf, rect, p, data):
+    """v6.38: значення під віссю стрілки — стрілка ніколи не перекреслює цифри."""
     key = p.get('key', 'pressure')
     card(surf, rect, META.get(key, ('',))[0] + ' — шкала', C.PURPLE)
     x, y, w, h = rect
     v = data.get(key)
     th = META.get(key, (None, None, None, None))[3]
-    cx = x + w // 2; cy = y + h - int(h * 0.18); R = int(min(w / 2 - 24, h - 70)); R = max(40, R)
+    vf = font(max(20, min(int(h * 0.13), 40)), True)
+    below = vf.get_height() + 26
+    cx = x + w // 2
+    cy = y + h - below - 10
+    R = int(min(w / 2 - 44, cy - (y + 70)))
+    R = max(36, R)
     def pt(fr, rad):
         a = math.radians(180 + 180 * max(0, min(1, fr))); return (cx + int(math.cos(a) * rad), cy + int(math.sin(a) * rad))
-    if key == 'pressure':
-        lo, hi = 980, 1030
+    auto = (data.get('gauge_range') or {}).get(key)
+    if key in ('pressure', 'temperature', 'humidity'):
+        lo, hi = auto or {'pressure': (980, 1030), 'temperature': (0, 40), 'humidity': (0, 100)}[key]
+        if hi - lo < 1e-6: hi = lo + 1
         for i in range(60):
             t = i / 60; c = tuple(int(C.GREEN[j] + (C.BLUE[j] - C.GREEN[j]) * t) for j in range(3))
-            pygame.draw.line(surf, c, pt(t, R), pt((i + 1) / 60, R), 8)
-        for mv in (980, 1000, 1020, 1030):
-            draw_text(surf, str(mv), font(12), C.MUTED, *pt((mv - lo) / (hi - lo), R + 14), 'mc')
+            pygame.draw.line(surf, c, pt(t, R), pt((i + 1) / 60, R), 9)
+        marks = (lo, round((lo + hi) / 2, 1), hi)
     else:
         lo, hi = 0, (th[1] * 1.6 if th else 100)
         gf = (th[0] - lo) / (hi - lo) if th else .5; wf = (th[1] - lo) / (hi - lo) if th else .8
         for i in range(60):
             t = i / 60; col = C.GREEN if t < gf else (C.YELLOW if t < wf else C.RED)
-            pygame.draw.line(surf, col, pt(t, R), pt((i + 1) / 60, R), 8)
+            pygame.draw.line(surf, col, pt(t, R), pt((i + 1) / 60, R), 9)
+        marks = (lo, th[0], th[1], hi) if th else (lo, hi)
+    for mv in marks:
+        fr = (mv - lo) / (hi - lo)
+        a = 180 + 180 * fr
+        anc = 'mr' if a < 250 else ('ml' if a > 290 else 'bc')
+        draw_text(surf, f'{mv:g}', font(13), C.MUTED, *pt(fr, R + 12), anc)
     try: fr = (float(v) - lo) / (hi - lo)
     except Exception: fr = 0
-    e = pt(max(0, min(1, fr)), R - 12)
-    pygame.draw.line(surf, C.WHITE, (cx, cy), e, 4); pygame.draw.circle(surf, C.WHITE, (cx, cy), 6)
+    e = pt(max(0, min(1, fr)), R - 16)
+    pygame.draw.line(surf, C.WHITE, (cx, cy), e, 4); pygame.draw.circle(surf, C.WHITE, (cx, cy), 7)
     unit = data.get('press_unit', 'hPa') if key == 'pressure' else META.get(key, ('', ''))[1]
-    draw_text(surf, _fmt(v, 1 if key == 'pressure' else 0), font(min(int(R*0.5), 30), True), C.WHITE, cx, cy - int(R * 0.34), 'mc')
+    vr = draw_text(surf, _fmt(v, 1 if key == 'pressure' else 0), vf, C.WHITE, cx, cy + 14, 'tc')
+    if unit:
+        draw_text(surf, unit, font(15), C.TEXT2, vr.right + 6, vr.bottom - 4, 'bl')
 
 def _b_forecast(surf, rect, p, data):
     card(surf, rect, 'Прогноз', C.PURPLE)
     x, y, w, h = rect
-    wx_icon(surf, x + 56, y + h // 2 + 6, min(int(h*0.4), 48), data.get('forecast_icon', 'cloud'))
+    prev = surf.get_clip(); surf.set_clip(pygame.Rect(rect))
     txt = data.get('forecast_text', 'Прогноз недоступний')
-    words = txt.split(' '); lines = ['']
-    fnt = font(min(int(h*0.16), 21))
-    for wd in words:
-        if fnt.size(lines[-1] + ' ' + wd)[0] > w - 130:
-            lines.append(wd)
-        else:
-            lines[-1] = (lines[-1] + ' ' + wd).strip()
-    for i, ln in enumerate(lines[:3]):
-        draw_text(surf, ln, fnt, C.TEXT2, x + 118, y + h // 2 - 20 + i * 26, 'ml')
+    narrow = w < 300
+    if narrow:
+        s = 15
+        wx_icon(surf, x + w - 30, y + 22, s, data.get('forecast_icon', 'cloud'))
+        tx = x + 16
+    else:
+        s = min(int((h - 44) * 0.42), 48)
+        wx_icon(surf, x + 22 + s, y + 44 + (h - 44) // 2 - 6, s, data.get('forecast_icon', 'cloud'))
+        tx = x + 44 + 2 * s
+    tw = x + w - 14 - tx
+    for sz in range(min(int(h * 0.16), 22), 11, -1):
+        fnt = font(sz); lines = wrap_lines(txt, fnt, tw)
+        if len(lines) * int(sz * 1.3) <= h - 54 and all(fnt.size(l)[0] <= tw for l in lines):
+            break
+    lh = int(sz * 1.3)
+    yy = y + 44 + max(0, (h - 50 - len(lines) * lh) // 2)
+    for ln in lines:
+        draw_text(surf, ln, fnt, C.TEXT, tx, yy, 'tl'); yy += lh
+    surf.set_clip(prev)
 
 def _b_moon(surf, rect, p, data):
     x, y, w, h = rect
@@ -369,23 +469,32 @@ def _b_suntimes(surf, rect, p, data):
 def _b_uv(surf, rect, p, data):
     card(surf, rect, 'Індекс УФ', C.ORANGE)
     x, y, w, h = rect
-    for lo, hi, col in [(0, 2, C.GREEN), (3, 5, C.YELLOW), (6, 7, C.ORANGE), (8, 10, C.RED), (11, 13, C.PURPLE)]:
-        bx = x + 18; bw = w - 36
-        pygame.draw.rect(surf, col, (bx + int(bw*lo/13), y + h - 28, int(bw*(hi+1)/13)-int(bw*lo/13)-3, 14), border_radius=4)
+    bx = x + 18; bw = w - 36; by = y + h - 26
+    for lo, hi, col in [(0, 3, C.GREEN), (3, 6, C.YELLOW), (6, 8, C.ORANGE), (8, 11, C.RED), (11, 14, C.PURPLE)]:
+        x0 = bx + int(bw * lo / 14); x1 = bx + int(bw * hi / 14)
+        pygame.draw.rect(surf, col, (x0, by, x1 - x0 - 3, 12), border_radius=4)
     uv = data.get('uv')
     if uv is not None:
-        px = x + 18 + int((w - 36) * (uv + 0.5) / 13)
-        pygame.draw.polygon(surf, C.WHITE, [(px, y + h - 34), (px - 6, y + h - 44), (px + 6, y + h - 44)])
+        px = bx + int(bw * min(13.5, uv + 0.5) / 14)
+        pygame.draw.polygon(surf, C.WHITE, [(px, by - 3), (px - 6, by - 12), (px + 6, by - 12)])
+    avail = by - 16 - (y + 44)
+    vf = font(max(16, min(avail, 46)), True)
     draw_text(surf, ('—' if uv is None else str(uv)) + ('~' if data.get('uv_est') else ''),
-              font(min(int(h*0.4), 46), True), C.WHITE, x + 18, y + int(h*0.30), 'tl')
+              vf, C.WHITE, x + 18, y + 44 + max(0, (avail - vf.get_height()) // 2), 'tl')
 
 def _b_outdoor(surf, rect, p, data):
-    card(surf, rect, 'Надворі · BLE', C.BORDER)
+    live = data.get('out_live', False)
+    card(surf, rect, 'Надворі · BLE', C.GREEN if live else C.BORDER)
     x, y, w, h = rect
-    pygame.draw.circle(surf, C.MUTED, (x + w - 28, y + 22), 7)
-    ic_thermo(surf, x + 34, y + h // 2 + 4, C.MUTED)
-    draw_num_unit(surf, data.get('out_temp', '13.3'), '°C', x + 64, y + h // 2 - 22, h * 0.45, 18, C.MUTED, C.MUTED, w * 0.5)
-    draw_text(surf, 'заглушка BLE', font(14), C.MUTED, x + 16, y + h - 22, 'tl')
+    pygame.draw.circle(surf, C.GREEN if live else C.MUTED, (x + w - 28, y + 22), 7)
+    ic_thermo(surf, x + 34, y + h // 2 + 4, C.CYAN if live else C.MUTED)
+    r = draw_num_unit(surf, data.get('out_temp', '13.3'), data.get('temp_unit', '°C'), x + 64, y + h // 2 - 22, h * 0.45, 18,
+                      C.WHITE if live else C.MUTED, C.TEXT2 if live else C.MUTED, w * 0.5)
+    if w > 300 and data.get('out_hum') is not None:
+        draw_num_unit(surf, str(data.get('out_hum')), '%', r.right + 28, y + h // 2 - 12, h * 0.30, 16,
+                      C.WHITE if live else C.MUTED, C.TEXT2 if live else C.MUTED, w - (r.right - x) - 40)
+    if not live:
+        draw_text(surf, 'заглушка BLE', font(14), C.MUTED, x + w - 14, y + h - 10, 'br')
 
 def _b_kp_storms(surf, rect, p, data):
     card(surf, rect, 'Магнітні бурі — Kp за добу', C.PURPLE)
@@ -402,7 +511,7 @@ def _b_kp_storms(surf, rect, p, data):
     elif data.get('kp_ts'):
         draw_text(surf, 'оновлено ' + _t.strftime('%H:%M', _t.localtime(data['kp_ts'])), font(13), C.MUTED, x + w - 54, y + 24, 'mr')
     hist = data.get('kp_hist', [])[-8:]
-    gx, gy, gw, gh = x + 20, y + 46, w - 40, int(h * 0.42)
+    gx, gy, gw, gh = x + 36, y + 52, w - 56, int(h * 0.36)
     for i in range(4):
         yy = gy + gh - int(gh * i / 3)
         pygame.draw.line(surf, (60, 55, 90), (gx, yy), (gx + gw, yy), 1)
@@ -437,16 +546,16 @@ def _b_kp_storms(surf, rect, p, data):
     # 3-денний прогноз (міні-стовпчики)
     days = data.get('kp_days', [])
     if days and h > 150:
-        draw_text(surf, 'Прогноз (3 дні):', font(15), C.MUTED, x + 20, y + h - 30, 'ml')
-        base = y + h - 14; maxh = 30; cw = 58
-        bx0 = x + 150
+        draw_text(surf, 'Прогноз (3 дні):', font(15), C.MUTED, x + 20, y + h - 34, 'ml')
+        base = y + h - 24; maxh = 26; cw = 58
+        bx0 = x + 160
         for i, d in enumerate(days[:3]):
             lab = _weekday_short(d.get('date', '')); mx = d.get('max', 0)
             bx = bx0 + i * cw
             bh = max(3, int(maxh * min(1.0, mx / 9.0)))
             pygame.draw.rect(surf, _kp_col(mx), (bx, base - bh, 26, bh), border_radius=3)
             draw_text(surf, f'{mx:.0f}', font(13, True), _kp_col(mx), bx + 13, base - bh - 9, 'mc')
-            draw_text(surf, lab, font(13), C.TEXT2, bx + 13, base + 2, 'tc')
+            draw_text(surf, lab, font(13), C.TEXT2, bx + 13, base + 1, 'tc')
     surf.set_clip(prev)
 
 def _weekday_short(datestr):
@@ -463,22 +572,25 @@ def _b_retro(surf, rect, p, data):
     prev = surf.get_clip(); surf.set_clip(pygame.Rect(rect))
     retro = data.get('retro_detail', [])
     if not retro:
-        draw_text(surf, 'Усі планети в прямому русі ✦', font(20), C.GREEN, x + w // 2, y + h // 2, 'mc')
+        draw_text(surf, 'Усі планети в прямому русі', font(20), C.GREEN, x + w // 2, y + h // 2, 'mc')
         surf.set_clip(prev); return
-    rowh = min(46, (h - 52) // max(len(retro), 1))
+    rowh = min(52, (h - 72) // max(len(retro), 1))
     yy = y + 48
     for d in retro:
         row_rect = pygame.Rect(x + 6, yy, w - 12, rowh)
         HITS.append(('planet:' + d['planet'], row_rect))
-        draw_text(surf, d.get('glyph', '•'), font(min(rowh, 30)), C.PURPLE, x + 24, yy + rowh // 2, 'mc')
-        draw_text(surf, d['planet'], font(min(int(rowh*0.5), 20), True), C.WHITE, x + 50, yy + rowh // 2 - 8, 'ml')
-        draw_text(surf, f"{d['start']}–{d['end']} · ще {d['days_left']} дн ({d['phase']})",
-                  font(13), C.TEXT2, x + 50, yy + rowh // 2 + 12, 'ml')
-        # прогрес-смуга періоду
-        bx = x + w - 180; bw = 160
-        pygame.draw.rect(surf, C.PANEL2, (bx, yy + rowh // 2 - 6, bw, 12), border_radius=6)
-        pygame.draw.rect(surf, C.PURPLE, (bx, yy + rowh // 2 - 6, int(bw * d['progress']), 12), border_radius=6)
-        draw_text(surf, 'ⓘ', font(16), C.CYAN, x + w - 16, yy + rowh // 2, 'mr')
+        g = d.get('glyph', '•')
+        if not has_glyph(g):
+            g = d['planet'][:1]
+        draw_text(surf, g, font(min(rowh, 30) if g != d['planet'][:1] else min(rowh - 8, 24), True), C.PURPLE, x + 24, yy + rowh // 2, 'mc')
+        draw_text(surf, d['planet'], font(min(int(rowh*0.5), 20), True), C.WHITE, x + 50, yy + rowh // 2 - 10, 'ml')
+        dt = f"{d['start']}–{d['end']} · ще {d['days_left']} дн ({d['phase']})"
+        draw_text(surf, dt, fit_font(dt, w - 50 - 46, 13), C.TEXT2, x + 50, yy + rowh // 2 + 9, 'ml')
+        # прогрес-смуга періоду — тонка лінія під текстом (не перекриває дати)
+        bx = x + 50; bw = w - 50 - 46; by = yy + rowh - 5
+        pygame.draw.rect(surf, C.PANEL2, (bx, by, bw, 4), border_radius=2)
+        pygame.draw.rect(surf, C.PURPLE, (bx, by, max(4, int(bw * d['progress'])), 4), border_radius=2)
+        info_icon(surf, x + w - 22, yy + rowh // 2, 9, C.CYAN)
         yy += rowh
     draw_text(surf, 'тап по планеті — деталі', font(12), C.MUTED, x + 16, y + h - 14, 'ml')
     surf.set_clip(prev)
@@ -501,7 +613,7 @@ def _b_astro_moon(surf, rect, p, data):
               cx, cy + r + 48, 'mc')
 
 def _b_astro_forecast(surf, rect, p, data):
-    card(surf, rect, 'Прогноз дня ✨', C.PURPLE)
+    card(surf, rect, 'Прогноз дня', C.PURPLE)
     x, y, w, h = rect
     prev = surf.get_clip(); surf.set_clip(pygame.Rect(rect))
     txt = data.get('astro_forecast', '') or data.get('advice', '')
@@ -589,7 +701,7 @@ def _b_astro(surf, rect, p, data):
                 lines.append(wd)
             else:
                 lines[-1] = (lines[-1] + ' ' + wd).strip()
-        draw_text(surf, '💡 Порада дня:', font(15), C.YELLOW, x + 24, y + h - 24 - 22 * min(len(lines), 2), 'tl')
+        draw_text(surf, 'Порада дня:', font(15), C.YELLOW, x + 24, y + h - 24 - 22 * min(len(lines), 2), 'tl')
         for i, ln in enumerate(lines[:2]):
             draw_text(surf, ln, af, C.TEXT2, x + 24, y + h - 22 * (min(len(lines), 2) - i) - 2, 'tl')
     surf.set_clip(prev)

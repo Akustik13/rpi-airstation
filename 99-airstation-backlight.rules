@@ -1,0 +1,2 @@
+# AirStation: дозволяє застосунку (без sudo) змінювати яскравість і вимикати підсвітку екрана.
+SUBSYSTEM=="backlight", ACTION=="add", RUN+="/bin/chmod 0666 /sys/class/backlight/%k/brightness /sys/class/backlight/%k/bl_power"
