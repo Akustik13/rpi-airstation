@@ -758,16 +758,20 @@ def _b_uv(surf, rect, p, data):
 
 def _b_outdoor(surf, rect, p, data):
     live = data.get('out_live', False)
-    card(surf, rect, 'Надворі · BLE', C.GREEN if live else C.BORDER)
+    inet = (not live) and data.get('out_src') == 'inet'
+    on = live or inet
+    card(surf, rect, 'Надворі · BLE' if not inet else 'Надворі · інтернет', C.GREEN if live else (C.BLUE if inet else C.BORDER))
     x, y, w, h = rect
-    pygame.draw.circle(surf, C.GREEN if live else C.MUTED, (x + w - 28, y + 22), 7)
-    ic_thermo(surf, x + 34, y + h // 2 + 4, C.CYAN if live else C.MUTED)
-    r = draw_num_unit(surf, data.get('out_temp', '13.3'), data.get('temp_unit', '°C'), x + 64, y + h // 2 - 22, h * 0.45, 18,
-                      C.WHITE if live else C.MUTED, C.TEXT2 if live else C.MUTED, w * 0.5)
+    pygame.draw.circle(surf, C.GREEN if live else (C.BLUE if inet else C.MUTED), (x + w - 28, y + 22), 7)
+    ic_thermo(surf, x + 34, y + h // 2 + 4, C.CYAN if on else C.MUTED)
+    r = draw_num_unit(surf, data.get('out_temp', '—'), data.get('temp_unit', '°C'), x + 64, y + h // 2 - 22, h * 0.45, 18,
+                      C.WHITE if on else C.MUTED, C.TEXT2 if on else C.MUTED, w * 0.5)
     if w > 300 and data.get('out_hum') is not None:
         draw_num_unit(surf, str(data.get('out_hum')), '%', r.right + 28, y + h // 2 - 12, h * 0.30, 16,
-                      C.WHITE if live else C.MUTED, C.TEXT2 if live else C.MUTED, w - (r.right - x) - 40)
-    if not live:
+                      C.WHITE if on else C.MUTED, C.TEXT2 if on else C.MUTED, w - (r.right - x) - 40)
+    if inet:
+        draw_text(surf, data.get('out_note', ''), font(14), C.MUTED, x + w - 14, y + h - 10, 'br')
+    elif not live:
         draw_text(surf, 'заглушка BLE', font(14), C.MUTED, x + w - 14, y + h - 10, 'br')
 
 def _b_kp_storms(surf, rect, p, data):

@@ -90,6 +90,7 @@
 Нові налаштування v6.41: `gauge_p_mode` (`auto`/`manual`), `gauge_p_min`, `gauge_p_max` (hPa),
 `ptrend_h` (`1`/`2`/`3`/`6` — скільки годин в одному стовпчику гістограми тиску),
 `gauge_p_span` (`1`/`24`/`48` — за скільки годин внутрішня дуга барометра показує мін–макс тиску),
+`wx_provider` (`om_best` / `om_icon` DWD ICON / `om_ecmwf` / `om_gfs` / `metno` MET Norway — джерело прогнозу погоди; v6.44),
 `gauge_style` (`needle` — стрілка як у RadiaCode Scan / `arc` — лише сегментована дуга; v6.42).
 
 ## 4. Налаштування, які можна міняти (`settings_*`)

@@ -8165,5 +8165,304 @@ def _hook_astro():
 HOOKS['astro'] = _hook_astro
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v44 — погода з інтернету: вибір джерела (Open-Meteo авто / DWD ICON / ECMWF /
+#        GFS / MET Norway), пошук міста, порівняння джерел, «Надворі» з інтернету,
+#        коли немає BLE-датчика.
+# ══════════════════════════════════════════════════════════════════════════════
+def _wx_provider():
+    p = db.get_setting('wx_provider', 'om_best')
+    return p if p in getattr(net, 'PROVIDERS', {}) else 'om_best'
+
+
+try:
+    net.get_provider = _wx_provider
+except Exception:
+    pass
+
+
+def _prov_name(k):
+    try:
+        return net.PROVIDERS[k][0]
+    except Exception:
+        return k or '—'
+
+
+def _inet_cur():
+    d = net.get()
+    c = d.get('cur') or {}
+    if c.get('temp') is None or time.time() - (d.get('ts') or 0) > 3 * 3600:
+        return None
+    return c, d
+
+
+def _outdoor_vals():
+    """(темп_текст, волога_текст, live). Без BLE-датчика — дані з інтернету."""
+    if _outdoor_live():
+        t = _outdoor.get('temperature'); hmd = _outdoor.get('humidity')
+        t = wx.temp_convert(t, db.get_setting('temp_unit', 'c')) if t is not None else None
+        return _v12_fmt(t, 1), _v12_fmt(hmd, 0), True
+    ic = _inet_cur()
+    if ic and db.get_setting('outdoor_src', 'ble') == 'ble':
+        c, _d = ic
+        t = wx.temp_convert(c['temp'], db.get_setting('temp_unit', 'c'))
+        return _v12_fmt(t, 1), (_v12_fmt(c.get('hum'), 0) if c.get('hum') is not None else '—'), False
+    return '—', '—', False
+
+
+def _inet_note():
+    ic = _inet_cur()
+    if not ic:
+        return ''
+    _c, d = ic
+    return f"{_prov_name(d.get('provider'))} · {datetime.fromtimestamp(d.get('ts', 0)).strftime('%H:%M')}"
+
+
+_outdoor_block_v39 = _outdoor_block
+
+
+def _outdoor_block(x, y, cw, hh, big=56):
+    src = db.get_setting('outdoor_src', 'ble')
+    if _outdoor_live() or src != 'ble' or not _inet_cur():
+        return _outdoor_block_v39(x, y, cw, hh, big)
+    # немає BLE-датчика → показуємо погоду з інтернету (не «заглушку»)
+    _v12_card((x, y, cw, hh), 'Надворі · інтернет' if _uk() else 'Outdoor · internet', C.BLUE)
+    pygame.draw.circle(screen, C.BLUE, (x + cw - 28, y + 25), 6)
+    cy = y + 48 + (hh - 48) // 2
+    tt, hv, _l = _outdoor_vals()
+    _ic_thermo(x + 40, cy, C.CYAN)
+    GUI.draw_num_unit(screen, tt, temp_unit(), x + 70, cy - _wf(big, True).get_height() // 2 - 4, big, 22,
+                      C.WHITE, C.TEXT2, int(cw * 0.50) - 80)
+    hx = x + int(cw * 0.52)
+    _ic_drop(hx + 16, y + 74, C.BLUE)
+    GUI.draw_num_unit(screen, hv, '%', hx + 44, y + 52, max(28, big - 18), 19, C.WHITE, C.TEXT2, cw - (hx - x) - 60)
+    _t(_inet_note(), FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
+
+
+_grid_data_v43 = _grid_data
+
+
+def _grid_data():
+    d = _grid_data_v43()
+    tt, hv, live = _outdoor_vals()
+    d['out_temp'] = tt; d['out_hum'] = hv; d['out_live'] = live
+    if not live and _inet_cur() and db.get_setting('outdoor_src', 'ble') == 'ble':
+        d['out_src'] = 'inet'; d['out_note'] = _inet_note()
+    return d
+
+
+# ── Вкладка «Погода» ──────────────────────────────────────────────────────────
+i18n._TR.setdefault('tab_wx', ('Погода', 'Weather'))
+if not any(k == 'wx' for k, _l in TABS):
+    TABS.insert(max(0, len(TABS) - 2), ('wx', 'Погода'))
+
+_GEO = {'busy': False, 'results': [], 'err': '', 'q': ''}
+
+
+def _geo_search(q):
+    q = (q or '').replace('_', ' ').strip()
+    if len(q) < 2:
+        return
+    _GEO.update(busy=True, results=[], err='', q=q)
+
+    def job():
+        try:
+            _GEO['results'] = net.geocode(q, 'uk' if _uk() else 'en')[:4]
+            if not _GEO['results']:
+                _GEO['err'] = ('нічого не знайдено' if _uk() else 'nothing found')
+        except Exception as e:
+            _GEO['err'] = str(e)[:60]
+        _GEO['busy'] = False
+    import threading
+    threading.Thread(target=job, name='geocode', daemon=True).start()
+
+
+def _fmt_t(v):
+    return '—' if v is None else f'{v:.1f}°'
+
+
+def _draw_menu_wx_v14():
+    uk = _uk()
+    x, y = 150, 156
+    d = net.get()
+    prov = _wx_provider()
+    _v12_card((x, y, 1100, 132), 'Джерело прогнозу погоди' if uk else 'Weather forecast source', C.BLUE)
+    _seg_toggle(x + 24, y + 48, 1052, 44, [(k, _prov_name(k)) for k in net.PROVIDER_ORDER], prov, 'wxprov')
+    if d.get('ts'):
+        st = (('оновлено ' if uk else 'updated ') + datetime.fromtimestamp(d['ts']).strftime('%H:%M') + ' · ' +
+              _prov_name(d.get('provider')))
+    else:
+        st = 'ще не завантажено' if uk else 'not loaded yet'
+    col = C.TEXT2
+    if d.get('wx_error'):
+        st += '  ·  ' + ('помилка: ' if uk else 'error: ') + d['wx_error']; col = C.ORANGE
+    if d.get('loading'):
+        st += '  ·  ' + ('завантажую…' if uk else 'loading…')
+    while FNT_TINY.size(st)[0] > 1040 and len(st) > 10:
+        st = st[:-2] + '…'
+    text_at(screen, st, FNT_TINY, col, x + 24, y + 110, 'ml')
+
+    # Місце
+    y2 = y + 146
+    _v12_card((x, y2, 540, 398), 'Місце' if uk else 'Location', C.PURPLE)
+    loc = db.get_setting('loc_name', 'Munich, Bavaria')
+    text_at(screen, loc, GUI.fit_font(loc, 490, 26, True, minsize=14), C.WHITE, x + 24, y2 + 64, 'ml')
+    text_at(screen, f"lat {db.get_setting('lat', '48.14')}   lon {db.get_setting('lon', '11.68')}",
+            FNT_TINY, C.MUTED, x + 24, y2 + 94, 'ml')
+    _v14_button('wx:search', (x + 24, y2 + 116, 240, 44), C.PURPLE, 'Знайти місто' if uk else 'Find city')
+    _v14_button('wx:refresh', (x + 276, y2 + 116, 240, 44), C.BLUE, 'Оновити зараз' if uk else 'Refresh now')
+    yy = y2 + 178
+    if _GEO['busy']:
+        text_at(screen, ('шукаю «' if uk else 'searching "') + _GEO['q'] + ('»…' if uk else '"…'), FNT_SMALL, C.YELLOW, x + 24, yy, 'tl')
+    elif _GEO['err']:
+        text_at(screen, _GEO['err'], FNT_SMALL, C.ORANGE, x + 24, yy, 'tl')
+    elif _GEO['results']:
+        text_at(screen, 'Виберіть:' if uk else 'Pick one:', FNT_TINY, C.MUTED, x + 24, yy, 'tl')
+        for i, r in enumerate(_GEO['results']):
+            lab = f"{r['name']}, {r['admin']} {r['country']}".strip(', ')
+            rr = pygame.Rect(x + 24, yy + 24 + i * 48, 492, 42)
+            _menu_buttons_v14.append((f'wx:geo:{i}', rr))
+            fill_rect(screen, C.PANEL2, rr, radius=9); stroke_rect(screen, C.BORDER, rr, 1, radius=9)
+            text_at(screen, lab, GUI.fit_font(lab, 340, 18, False, minsize=11), C.WHITE, rr.x + 14, rr.centery, 'ml')
+            text_at(screen, f"{r['lat']:.2f}, {r['lon']:.2f}", FNT_TINY, C.MUTED, rr.right - 12, rr.centery, 'mr')
+    else:
+        ic = _inet_cur()
+        if ic:
+            c, _dd = ic
+            text_at(screen, 'Зараз надворі (інтернет):' if uk else 'Now outside (internet):', FNT_TINY, C.MUTED, x + 24, yy, 'tl')
+            text_at(screen, _fmt_t(c.get('temp')), _wf(44, True), C.WHITE, x + 24, yy + 26, 'tl')
+            bits = []
+            if c.get('hum') is not None: bits.append(f"{c['hum']:.0f}%")
+            if c.get('feels') is not None: bits.append(('відчув. ' if uk else 'feels ') + _fmt_t(c['feels']))
+            if d.get('wind_kmh') is not None: bits.append(f"{d['wind_kmh']:.0f} км/год" if uk else f"{d['wind_kmh']:.0f} km/h")
+            if c.get('pressure') is not None: bits.append(f"{c['pressure']:.0f} hPa")
+            text_at(screen, '  ·  '.join(bits), FNT_SMALL, C.TEXT2, x + 24, yy + 92, 'tl')
+        text_at(screen, ('Пошук — латиницею, напр. kyiv, lviv, muenchen' if uk else 'Search in latin letters'),
+                FNT_TINY, C.MUTED, x + 24, y2 + 398 - 24, 'ml')
+
+    # Порівняння
+    rx = x + 554; rw = 1100 - 554
+    _v12_card((rx, y2, rw, 398), 'Порівняння джерел' if uk else 'Compare sources', C.GREEN)
+    cmp_ = net.COMPARE
+    _v14_button('wx:compare', (rx + rw - 200, y2 + 10, 182, 36), C.GREEN,
+                ('…' if cmp_['busy'] else ('Порівняти' if uk else 'Compare')))
+    cols = [(rx + 20, 'джерело' if uk else 'source', 'tl'), (rx + 290, 'зараз' if uk else 'now', 'tr'),
+            (rx + 360, 'вол.' if uk else 'hum', 'tr'), (rx + 455, 'сьогодні' if uk else 'today', 'tr'),
+            (rx + rw - 18, 'опади' if uk else 'rain', 'tr')]
+    for cx_, lab, a in cols:
+        text_at(screen, lab, FNT_TINY, C.MUTED, cx_, y2 + 62, a)
+    yy = y2 + 92
+    rows = cmp_.get('rows') or {}
+    if not rows:
+        msg = ('Натисніть «Порівняти» — станція завантажить усі джерела, і ви побачите, '
+               'яке ближче до вашого термометра.' if uk else 'Press Compare to load all sources.')
+        for ln in GUI.wrap_lines(msg, FNT_SMALL, rw - 40)[:4]:
+            text_at(screen, ln, FNT_SMALL, C.TEXT2, rx + 20, yy, 'tl'); yy += 30
+    for k in net.PROVIDER_ORDER:
+        if k not in rows:
+            continue
+        r = rows[k]
+        sel = k == prov
+        if sel:
+            fill_rect(screen, C.ACCENT_D, (rx + 10, yy - 6, rw - 20, 40), radius=8)
+        pn = _prov_name(k)
+        text_at(screen, pn, GUI.fit_font(pn, 200, 21, False, minsize=12), C.WHITE if sel else C.TEXT, rx + 20, yy, 'tl')
+        if r.get('error'):
+            text_at(screen, ('помилка' if uk else 'error'), FNT_SMALL, C.ORANGE, rx + 290, yy, 'tr')
+        else:
+            d0 = (r.get('daily') or [{}])[0]
+            text_at(screen, _fmt_t(r.get('temp')), FNT_SMALL, C.WHITE, rx + 290, yy, 'tr')
+            text_at(screen, '—' if r.get('hum') is None else f"{r['hum']:.0f}%", FNT_SMALL, C.TEXT2, rx + 360, yy, 'tr')
+            lo, hi = d0.get('lo'), d0.get('hi')
+            text_at(screen, ('—' if lo is None else f'{lo:.0f}…{hi:.0f}°'), FNT_SMALL, C.TEXT2, rx + 455, yy, 'tr')
+            pop = d0.get('pop')
+            text_at(screen, '—' if pop is None else f'{pop:.0f}%', FNT_SMALL, C.CYAN, rx + rw - 18, yy, 'tr')
+        yy += 46
+    if cmp_.get('ts'):
+        try:
+            tin = cget('temperature')
+        except Exception:
+            tin = None
+        text_at(screen, (('порівняно о ' if uk else 'compared at ') + datetime.fromtimestamp(cmp_['ts']).strftime('%H:%M')),
+                FNT_TINY, C.MUTED, rx + 20, y2 + 398 - 24, 'ml')
+
+
+_MENU_DRAW = {}
+
+
+def draw_menu():
+    global _menu_buttons_v14, _menu_buttons_v13, _menu_source_buttons
+    _menu_buttons_v14 = []; _menu_buttons_v13 = []; _menu_source_buttons = []
+    screen.fill(C.BG)
+    _back_btn()
+    text_at(screen, T('menu_title'), FNT_TITLE, C.WHITE, 176, 16, 'tl')
+    text_at(screen, T('menu_sub'), FNT_TINY, C.MUTED, 176, 52, 'tl')
+    try:
+        _bt_badge(C.W - 20, 34, right=True, reg=False)
+    except Exception:
+        pass
+    tx = 150; n = len(TABS); tw = (C.W - 150 - 16) // n - 8
+    for key, _lab in TABS:
+        rect = pygame.Rect(tx, 92, tw, 50)
+        _menu_buttons_v14.append(('tab:' + key, rect))
+        sel = _menu_tab[0] == key
+        fill_rect(screen, C.ACCENT_D if sel else C.PANEL2, rect, radius=10)
+        stroke_rect(screen, C.ACCENT if sel else C.BORDER, rect, 1, radius=10)
+        lab = T('tab_' + key)
+        text_at(screen, lab, GUI.fit_font(lab, tw - 10, 20, False, minsize=11), C.WHITE if sel else C.TEXT2,
+                rect.centerx, rect.centery, 'mc')
+        tx += tw + 8
+    tab = _menu_tab[0]
+    fn = {'general': _draw_menu_general_v14, 'display': _draw_menu_display_v14, 'screens': _draw_menu_screens_v14,
+          'boxes': _draw_menu_boxes_v14, 'calib': _draw_menu_calib_v14, 'sensors': _draw_menu_sensors_v14,
+          'time': _draw_menu_time_v14, 'power': _draw_menu_power_v14, 'app': _draw_menu_app_v14,
+          'bt': _draw_menu_bt_v14, 'wx': _draw_menu_wx_v14}.get(tab)
+    if fn:
+        fn()
+    if _menu_msg[0]:
+        text_at(screen, _menu_msg[0], FNT_SMALL, C.YELLOW, 150, C.H - 8, 'bl')
+    _draw_dropdown_overlay()
+    if _kbd['active']:
+        draw_keyboard()
+    pygame.display.update()
+    return _menu_buttons_v14
+
+
+_menu_hit_v43 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active']:
+        for label, rect in list(_menu_buttons_v14):
+            if not pygame.Rect(rect).collidepoint(pos):
+                continue
+            if label.startswith('wxprov:'):
+                db.set_setting('wx_provider', label.split(':', 1)[1]); net.force_refresh()
+                _menu_msg[0] = T('saved'); return
+            if label == 'wx:refresh':
+                net.force_refresh(); _menu_msg[0] = 'OK'; return
+            if label == 'wx:compare':
+                try:
+                    lat, lon = _wx_latlon(); net.compare_all(lat, lon)
+                except Exception as e:
+                    _menu_msg[0] = str(e)[:60]
+                return
+            if label == 'wx:search':
+                _GEO.update(results=[], err='')
+                _kbd_open('Місто (латиницею)' if _uk() else 'City', '', _geo_search)
+                _kbd['text'] = ''; return
+            if label.startswith('wx:geo:'):
+                try:
+                    r = _GEO['results'][int(label.rsplit(':', 1)[1])]
+                    nm = r['name'] + (', ' + r['admin'] if r['admin'] and r['admin'] != r['name'] else '')
+                    db.set_setting('loc_name', nm[:40]); db.set_setting('lat', str(r['lat'])); db.set_setting('lon', str(r['lon']))
+                    _GEO['results'] = []; net.COMPARE['rows'] = {}; net.force_refresh(); _menu_msg[0] = T('saved')
+                except Exception as e:
+                    _menu_msg[0] = str(e)[:60]
+                return
+            break
+    _menu_hit_v43(pos, buttons)
+
+
 if __name__ == '__main__':
     main()

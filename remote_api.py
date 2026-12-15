@@ -118,6 +118,7 @@ SETTINGS = {
     'ptrend_h':        _v_choice('1', '2', '3', '6'),
     'gauge_p_span':    _v_choice('1', '24', '48'),
     'gauge_style':     _v_choice('needle', 'arc'),
+    'wx_provider':     _v_choice('om_best', 'om_icon', 'om_ecmwf', 'om_gfs', 'metno'),
     'gauge_p_min':     _v_int(850, 1095),
     'gauge_p_max':     _v_int(855, 1100),
     'pressure_unit':   _v_choice('hPa', 'mmHg', 'inHg'),
@@ -142,7 +143,7 @@ DEFAULTS = {
     'bright_mode': 'const', 'bright_day': '100', 'bright_night': '30',
     'bright_from': '23:00', 'bright_to': '07:00', 'screen_off': '0',
     'screen_off_from': '00:00', 'screen_off_to': '06:00', 'wake_sec': '60',
-    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'needle', 'pressure_unit': 'hPa',
+    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'needle', 'wx_provider': 'om_best', 'pressure_unit': 'hPa',
     'cloud_enabled': '0', 'cloud_port': '8883', 'cloud_tls': '1', 'ble_ctl': '1',
     'ble_name': NAME,
 }
@@ -261,6 +262,12 @@ def _settings_set(values):
             ble_server.restart()
         except Exception as e:
             _log(f'remote_api: BLE restart failed: {e}')
+    if any(k in ('wx_provider', 'lat', 'lon') for k in applied):
+        try:
+            import net
+            net.force_refresh()
+        except Exception:
+            pass
     if any(k.startswith('cloud_') for k in applied):
         try:
             import cloud_link

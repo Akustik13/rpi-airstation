@@ -4,13 +4,14 @@
 Все у фоновому потоці з коротким таймаутом; якщо мережі немає — ONLINE=False,
 дані лишаються None, а UI показує «—» або офлайн-оцінку. Логіку сенсорів не чіпає.
 """
-import threading, time, json, socket
+import threading, time, json, socket, calendar
 from urllib.request import urlopen, Request
 
 ONLINE = [False]
 _LOCK = threading.Lock()
 DATA = {'wind_kmh': None, 'wind_dir': None, 'uv': None, 'daily': [], 'kp': None,
-        'kp_hist': [], 'kp_days': [], 'ts': 0.0, 'kp_ts': 0.0, 'loading': False}
+        'kp_hist': [], 'kp_days': [], 'ts': 0.0, 'kp_ts': 0.0, 'loading': False,
+        'cur': {}, 'provider': '', 'wx_error': '', 'latlon': None}
 _started = [False]
 _wake = threading.Event()
 _UA = {'User-Agent': 'airstation/1.0'}
@@ -38,14 +39,154 @@ def _check_socket():
             continue
     return False
 
-def _fetch(lat, lon):
-    url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-           "&current=wind_speed_10m,wind_direction_10m,uv_index"
-           "&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max"
-           "&timezone=auto&forecast_days=7&wind_speed_unit=kmh")
-    req = Request(url, headers={'User-Agent': 'airstation/1.0'})
-    with urlopen(req, timeout=6) as r:
+# ── Джерела прогнозу (v6.44) ──────────────────────────────────────────────────
+# key: (назва, модель Open-Meteo або None для MET Norway)
+PROVIDERS = {
+    'om_best':  ('Open-Meteo (авто)', None),
+    'om_icon':  ('DWD ICON', 'icon_seamless'),
+    'om_ecmwf': ('ECMWF IFS', 'ecmwf_ifs025'),
+    'om_gfs':   ('NOAA GFS', 'gfs_seamless'),
+    'metno':    ('MET Norway', None),
+}
+PROVIDER_ORDER = ['om_best', 'om_icon', 'om_ecmwf', 'om_gfs', 'metno']
+get_provider = lambda: 'om_best'     # main.py підміняє (читає налаштування wx_provider)
+_UA_METNO = {'User-Agent': 'airstation/1.0 github.com/Akustik13/rpi-airstation'}
+
+
+def _get_json(url, headers=None, timeout=8):
+    with urlopen(Request(url, headers=headers or _UA), timeout=timeout) as r:
         return json.load(r)
+
+
+def _fetch_om(lat, lon, model=None):
+    url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat:.4f}&longitude={lon:.4f}"
+           "&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,"
+           "wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,pressure_msl,precipitation"
+           "&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,"
+           "precipitation_probability_max,precipitation_sum"
+           "&timezone=auto&forecast_days=7&wind_speed_unit=kmh")
+    if model:
+        url += f"&models={model}"
+    j = _get_json(url)
+    cur = j.get('current', {}) or {}
+    d = j.get('daily', {}) or {}
+    def col(k, i):
+        v = d.get(k) or []
+        return v[i] if i < len(v) else None
+    daily = []
+    for i in range(min(7, len(d.get('time') or d.get('weather_code') or []))):
+        daily.append({'date': col('time', i), 'code': col('weather_code', i), 'hi': col('temperature_2m_max', i),
+                      'lo': col('temperature_2m_min', i), 'uv': col('uv_index_max', i),
+                      'pop': col('precipitation_probability_max', i), 'rain': col('precipitation_sum', i)})
+    return {'temp': cur.get('temperature_2m'), 'hum': cur.get('relative_humidity_2m'),
+            'feels': cur.get('apparent_temperature'), 'code': cur.get('weather_code'),
+            'wind_kmh': cur.get('wind_speed_10m'), 'wind_dir': cur.get('wind_direction_10m'),
+            'gust_kmh': cur.get('wind_gusts_10m'), 'uv': cur.get('uv_index'),
+            'pressure': cur.get('pressure_msl'), 'precip': cur.get('precipitation'), 'daily': daily}
+
+
+_METNO_WMO = [('thunder', 95), ('heavysnow', 75), ('snow', 71), ('sleet', 66), ('heavyrain', 65),
+              ('rainshowers', 80), ('lightrain', 61), ('rain', 63), ('fog', 45), ('partlycloudy', 2), ('cloudy', 3),
+              ('fair', 1), ('clearsky', 0)]
+
+
+def _metno_code(sym):
+    sym = (sym or '').split('_')[0]
+    for k, c in _METNO_WMO:
+        if k in sym:
+            return c
+    return 3
+
+
+def _fetch_metno(lat, lon):
+    j = _get_json(f"https://api.met.no/weatherapi/locationforecast/2.0/complete?lat={lat:.4f}&lon={lon:.4f}",
+                  _UA_METNO)
+    ts = (j.get('properties') or {}).get('timeseries') or []
+    if not ts:
+        raise RuntimeError('met.no: empty')
+    det = ts[0]['data']['instant']['details']
+    nxt = ts[0]['data'].get('next_1_hours') or ts[0]['data'].get('next_6_hours') or {}
+    days = {}
+    for t in ts:
+        tt = time.localtime(calendar.timegm(time.strptime(t['time'], '%Y-%m-%dT%H:%M:%SZ')))
+        key = time.strftime('%Y-%m-%d', tt)
+        dd = days.setdefault(key, {'date': key, 'hi': None, 'lo': None, 'uv': None, 'code': None, 'pop': None,
+                                   'rain': 0.0, '_ch': 99})
+        inst = t['data']['instant']['details']
+        at = inst.get('air_temperature')
+        if at is not None:
+            dd['hi'] = at if dd['hi'] is None else max(dd['hi'], at)
+            dd['lo'] = at if dd['lo'] is None else min(dd['lo'], at)
+        uv = inst.get('ultraviolet_index_clear_sky')
+        if uv is not None:
+            dd['uv'] = uv if dd['uv'] is None else max(dd['uv'], uv)
+        n6 = t['data'].get('next_6_hours')
+        if n6:
+            # код дня — прогноз біля полудня
+            ch = abs(tt.tm_hour - 12)
+            if ch < dd['_ch']:
+                dd['_ch'] = ch; dd['code'] = _metno_code((n6.get('summary') or {}).get('symbol_code'))
+            pp = (n6.get('details') or {}).get('probability_of_precipitation')
+            if pp is not None:
+                dd['pop'] = pp if dd['pop'] is None else max(dd['pop'], pp)
+        n1 = t['data'].get('next_1_hours')
+        if n1:
+            dd['rain'] += (n1.get('details') or {}).get('precipitation_amount', 0.0) or 0.0
+    daily = []
+    for k in sorted(days)[:7]:
+        dd = days[k]; dd.pop('_ch', None); dd['rain'] = round(dd['rain'], 1)
+        if dd['code'] is None:
+            dd['code'] = 3
+        daily.append(dd)
+    ws = det.get('wind_speed')
+    gs = det.get('wind_speed_of_gust')
+    return {'temp': det.get('air_temperature'), 'hum': det.get('relative_humidity'), 'feels': None,
+            'code': _metno_code((nxt.get('summary') or {}).get('symbol_code')),
+            'wind_kmh': round(ws * 3.6, 1) if ws is not None else None, 'wind_dir': det.get('wind_from_direction'),
+            'gust_kmh': round(gs * 3.6, 1) if gs is not None else None,
+            'uv': det.get('ultraviolet_index_clear_sky'), 'pressure': det.get('air_pressure_at_sea_level'),
+            'precip': (nxt.get('details') or {}).get('precipitation_amount'), 'daily': daily}
+
+
+def fetch_provider(key, lat, lon):
+    if key == 'metno':
+        return _fetch_metno(lat, lon)
+    return _fetch_om(lat, lon, PROVIDERS.get(key, PROVIDERS['om_best'])[1])
+
+
+def _fetch(lat, lon):     # сумісність зі старим кодом
+    return fetch_provider('om_best', lat, lon)
+
+
+def geocode(name, lang='uk', count=6):
+    """Пошук міста (Open-Meteo geocoding). [{name, admin, country, lat, lon}]"""
+    from urllib.parse import quote
+    j = _get_json(f"https://geocoding-api.open-meteo.com/v1/search?name={quote(name)}&count={count}&language={lang}&format=json")
+    out = []
+    for r in j.get('results') or []:
+        out.append({'name': r.get('name'), 'admin': r.get('admin1') or '', 'country': r.get('country_code') or '',
+                    'lat': round(r.get('latitude'), 4), 'lon': round(r.get('longitude'), 4)})
+    return out
+
+
+COMPARE = {'ts': 0.0, 'busy': False, 'rows': {}}
+
+
+def compare_all(lat, lon):
+    """Тягне всі джерела (у фоні) — для порівняння в меню."""
+    if COMPARE['busy']:
+        return
+    def job():
+        COMPARE['busy'] = True
+        rows = {}
+        for k in PROVIDER_ORDER:
+            try:
+                rows[k] = fetch_provider(k, lat, lon)
+            except Exception as e:
+                rows[k] = {'error': str(e)[:60]}
+        COMPARE.update(rows=rows, ts=time.time(), busy=False)
+    threading.Thread(target=job, name='wx_compare', daemon=True).start()
+
 
 def _row_kp(row):
     """Витягує (time_str, kp) з рядка NOAA — байдуже, це dict чи list."""
@@ -122,27 +263,26 @@ def _worker(get_latlon):
         if on:
             try:
                 lat, lon = get_latlon()
-                j = _fetch(lat, lon)
-                cur = j.get('current', {}) or {}
-                d = j.get('daily', {}) or {}
-                codes = d.get('weather_code', []) or []
-                hi = d.get('temperature_2m_max', []) or []
-                lo = d.get('temperature_2m_min', []) or []
-                uvm = d.get('uv_index_max', []) or []
-                daily = []
-                for i in range(min(7, len(codes))):
-                    daily.append({'code': codes[i],
-                                  'hi': hi[i] if i < len(hi) else None,
-                                  'lo': lo[i] if i < len(lo) else None,
-                                  'uv': uvm[i] if i < len(uvm) else None})
+                prov = get_provider() or 'om_best'
+                try:
+                    w = fetch_provider(prov, lat, lon)
+                    err = ''
+                except Exception as e:
+                    err = f'{prov}: {e}'
+                    if prov == 'om_best':
+                        raise
+                    prov = 'om_best'
+                    w = fetch_provider(prov, lat, lon)     # запасне джерело
                 with _LOCK:
-                    DATA.update({'wind_kmh': cur.get('wind_speed_10m'),
-                                 'wind_dir': cur.get('wind_direction_10m'),
-                                 'uv': cur.get('uv_index'),
-                                 'daily': daily, 'ts': time.time()})
+                    DATA.update({'wind_kmh': w.get('wind_kmh'), 'wind_dir': w.get('wind_dir'), 'uv': w.get('uv'),
+                                 'daily': w.get('daily') or [], 'ts': time.time(),
+                                 'cur': {k: w.get(k) for k in ('temp', 'hum', 'feels', 'code', 'gust_kmh',
+                                                               'pressure', 'precip')},
+                                 'provider': prov, 'wx_error': err, 'latlon': (lat, lon)})
                 got_any = True
-            except Exception:
-                pass
+            except Exception as e:
+                with _LOCK:
+                    DATA['wx_error'] = str(e)[:80]
             try:
                 hist = _fetch_kp_hist()
                 days = _fetch_kp_forecast()
