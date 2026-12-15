@@ -1,0 +1,16 @@
+# Свій хмарний сервер для AirStation: MQTT-брокер Mosquitto у контейнері.
+# Запуск:  docker compose up -d     (деталі — README.md поруч)
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: airstation-mqtt
+    restart: unless-stopped
+    ports:
+      - "1883:1883"   # без шифрування — лише для локальної мережі / тесту
+      - "8883:8883"   # TLS — для інтернету (потрібні сертифікати в ./mosquitto/certs)
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - ./mosquitto/certs:/mosquitto/certs:ro
+      - mqtt-data:/mosquitto/data
+volumes:
+  mqtt-data:

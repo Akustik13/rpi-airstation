@@ -1,0 +1,7 @@
+# Кожен логін бачить лише свою станцію: airstation/<логін>/...
+# (тобто cloud_user на станції = cloud_device_id, а телефон заходить логіном <id>-app)
+pattern readwrite airstation/%u/#
+
+# Телефонні логіни виду "<id>-app" — окремі рядки, наприклад:
+user airstation-pi5-app
+topic readwrite airstation/airstation-pi5/#

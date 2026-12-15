@@ -1,0 +1,95 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Пороги сповіщень (за замовчуванням), ключ -> значення.
+const alertDefaults = <String, double>{'co2': 1200, 'pm2_5': 35, 'pm10': 75, 'voc_index': 250};
+const alertNames = <String, String>{'co2': 'CO₂', 'pm2_5': 'PM2.5', 'pm10': 'PM10', 'voc_index': 'VOC'};
+const alertUnits = <String, String>{'co2': 'ppm', 'pm2_5': 'мкг/м³', 'pm10': 'мкг/м³', 'voc_index': ''};
+
+/// Локальні сповіщення: коли показник перетинає поріг угору (з паузою, щоб не спамити).
+/// Працюють, поки додаток запущений (також у фоні, якщо Android його не закрив).
+/// Для сповіщень, коли телефон далеко, потрібен сервер (хмара) — план у README.
+class Alerts {
+  static final _plugin = FlutterLocalNotificationsPlugin();
+  static bool _ready = false;
+  static bool enabled = true;
+  static final Map<String, double> thresholds = Map.of(alertDefaults);
+  static final Map<String, bool> _above = {};
+  static final Map<String, DateTime> _lastSent = {};
+  static const cooldown = Duration(minutes: 30);
+
+  static Future<void> init() async {
+    final p = await SharedPreferences.getInstance();
+    enabled = p.getBool('alerts_on') ?? true;
+    for (final k in alertDefaults.keys) {
+      thresholds[k] = p.getDouble('alert_$k') ?? alertDefaults[k]!;
+    }
+    if (kIsWeb) return;
+    try {
+      await _plugin.initialize(
+        settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+      );
+      _ready = true;
+    } catch (e) {
+      debugPrint('alerts init: $e');
+    }
+  }
+
+  /// Запит дозволу (Android 13+). Повертає true, якщо дозволено.
+  static Future<bool> requestPermission() async {
+    if (!_ready) return false;
+    final a = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    return await a?.requestNotificationsPermission() ?? true;
+  }
+
+  static Future<void> save() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('alerts_on', enabled);
+    for (final e in thresholds.entries) {
+      await p.setDouble('alert_${e.key}', e.value);
+    }
+  }
+
+  /// Викликається на кожен новий стан станції.
+  static void check(Map<String, dynamic>? sensors) {
+    if (!enabled || sensors == null) return;
+    for (final k in thresholds.keys) {
+      final v = (sensors[k] as num?)?.toDouble();
+      if (v == null) continue;
+      final lim = thresholds[k]!;
+      final wasAbove = _above[k] ?? false;
+      // гістерезис 5%, щоб не мигтіло біля порогу
+      final nowAbove = wasAbove ? v > lim * 0.95 : v > lim;
+      _above[k] = nowAbove;
+      if (nowAbove && !wasAbove) {
+        final last = _lastSent[k];
+        if (last == null || DateTime.now().difference(last) > cooldown) {
+          _lastSent[k] = DateTime.now();
+          _show(k, v, lim);
+        }
+      }
+    }
+  }
+
+  static Future<void> _show(String k, double v, double lim) async {
+    if (!_ready) return;
+    final unit = alertUnits[k]!.isEmpty ? '' : ' ${alertUnits[k]}';
+    final body = k == 'co2'
+        ? 'CO₂ ${v.round()}$unit (поріг ${lim.round()}). Провітріть приміщення.'
+        : '${alertNames[k]} ${v.toStringAsFixed(0)}$unit — вище порогу ${lim.toStringAsFixed(0)}.';
+    await _plugin.show(
+      id: k.hashCode & 0x7fffffff,
+      title: 'AirStation: якість повітря погіршилась',
+      body: body,
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails('air_alerts', 'Якість повітря',
+            channelDescription: 'Сповіщення, коли CO₂, пил чи VOC перевищують поріг',
+            importance: Importance.high, priority: Priority.high),
+      ),
+    );
+  }
+
+  /// Тестове сповіщення з налаштувань.
+  static Future<void> test() => _show('co2', 1350, thresholds['co2']!);
+}
