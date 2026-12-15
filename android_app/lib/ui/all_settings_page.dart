@@ -78,9 +78,13 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
     final st = widget.station;
     final key = '${it['key']}';
     final title = '${it['title'] ?? key}';
-    final hint = it['hint'] == null ? null : Text('${it['hint']}', style: const TextStyle(color: kMuted, fontSize: 12));
+    final hintText = [
+      if (it['hint'] != null && '${it['hint']}'.isNotEmpty) '${it['hint']}',
+      if (it['restart'] == true) 'діє після перезапуску станції',
+    ].join(' · ');
+    final hint = hintText.isEmpty ? null : Text(hintText, style: const TextStyle(color: kMuted, fontSize: 12));
     final unit = it['unit'] == null ? '' : ' ${it['unit']}';
-    final v = st.settings[key] ?? '${it['default'] ?? ''}';
+    final v = st.settings[key] ?? '${it['value'] ?? it['default'] ?? ''}';
     switch ('${it['type']}') {
       case 'bool':
         return SwitchListTile(
@@ -149,13 +153,24 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
               if (ok != true) return;
             }
             final done = await st.command('action', {'name': key});
+            if (done && key == 'ota_check') {
+              try {
+                final r = await st.request('action', {'name': 'ota_check'});
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text('Станція: ${r['local'] ?? '?'} · на GitHub: ${r['remote'] ?? '?'}'
+                          '${r['avail'] == true ? ' — є оновлення' : ''}')));
+                }
+                return;
+              } catch (_) {}
+            }
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done ? 'Готово: $title' : (st.error ?? 'Помилка'))));
             }
           },
         );
       case 'secret':
-        return _textTile(context, key, title, v.isEmpty ? 'не задано' : 'задано', hint, secret: true);
+        return _textTile(context, key, title, (v.isEmpty) ? 'не задано' : 'задано', hint, secret: true);
       default:
         return _textTile(context, key, title, v.isEmpty ? '—' : '$v$unit', hint);
     }

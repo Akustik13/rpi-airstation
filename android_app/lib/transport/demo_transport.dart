@@ -15,7 +15,7 @@ class DemoTransport implements Transport {
     'bright_mode': 'schedule', 'bright_day': '100', 'bright_night': '25',
     'bright_from': '23:00', 'bright_to': '07:00', 'screen_off': '1',
     'screen_off_from': '01:00', 'screen_off_to': '06:00', 'wake_sec': '60',
-    'slideshow': '1', 'slideshow_sec': '20', 'gauge_auto': '1', 'pressure_unit': 'hPa',
+    'slideshow': '1', 'slideshow_sec': '20', 'gauge_auto': '1', 'pressure_unit': 'hpa',
     'loc_name': 'Мюнхен', 'lat': '48.14', 'lon': '11.68', 'altitude_m': '520',
     'gauge_p_mode': 'auto', 'gauge_style': Uri.base.queryParameters['style'] ?? 'needle', 'gauge_p_span': '24', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3',
     'cloud_enabled': '0', 'cloud_host': '', 'cloud_port': '8883', 'cloud_tls': '1',

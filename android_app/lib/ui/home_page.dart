@@ -990,12 +990,14 @@ class SettingsTab extends StatelessWidget {
             leading: const Icon(Icons.compress),
             title: const Text('Одиниці тиску'),
             trailing: DropdownButton<String>(
-              value: const ['hPa', 'mmHg', 'inHg'].contains(s['pressure_unit']) ? s['pressure_unit'] : 'hPa',
+              value: const ['hpa', 'mmhg', 'inhg'].contains((s['pressure_unit'] ?? '').toLowerCase())
+                  ? s['pressure_unit']!.toLowerCase()
+                  : 'hpa',
               underline: const SizedBox(),
               items: const [
-                DropdownMenuItem(value: 'hPa', child: Text('гПа')),
-                DropdownMenuItem(value: 'mmHg', child: Text('мм рт. ст.')),
-                DropdownMenuItem(value: 'inHg', child: Text('inHg')),
+                DropdownMenuItem(value: 'hpa', child: Text('гПа')),
+                DropdownMenuItem(value: 'mmhg', child: Text('мм рт. ст.')),
+                DropdownMenuItem(value: 'inhg', child: Text('inHg')),
               ],
               onChanged: (v) => station.saveSettings({'pressure_unit': v!}),
             ),

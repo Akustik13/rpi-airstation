@@ -36,6 +36,17 @@ class _DiagPageState extends State<DiagPage> {
     if (mounted) setState(() => _busy = false);
   }
 
+  Future<void> _act(String name) async {
+    setState(() => _busy = true);
+    final ok = await widget.station.command('action', {'name': name});
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ok ? 'Виконано на станції' : (widget.station.error ?? 'Помилка'))));
+    }
+    await Future.delayed(const Duration(seconds: 2));
+    await _run(true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final ble = ((_d?['ble'] as Map?) ?? {}).cast<String, dynamic>();
@@ -80,6 +91,19 @@ class _DiagPageState extends State<DiagPage> {
                   ]),
                 ),
               ],
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _act('ble_fix'),
+                  icon: const Icon(Icons.build_outlined),
+                  label: const Text('Виправити'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _act('ble_restart'),
+                  icon: const Icon(Icons.restart_alt),
+                  label: const Text('Перезапустити Bluetooth'),
+                ),
+              ]),
               if (checks.isNotEmpty) ...[
                 const SectionTitle('Перевірки'),
                 Card(
