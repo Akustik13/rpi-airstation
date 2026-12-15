@@ -109,6 +109,8 @@ def download_and_apply(what='all', log=None):
                 shutil.rmtree(d, ignore_errors=True); shutil.copytree(s, d)
             else:
                 shutil.copy2(s, d)
+        # v6.40: доставити бібліотеки, яких бракує (BLE/хмара). Помилка не зриває оновлення.
+        _install_deps(app, _log)
         return (True, 'Оновлено. Перезапуск…')
     except py_compile.PyCompileError as e:
         return (False, 'Помилка коду в оновленні')
@@ -116,6 +118,19 @@ def download_and_apply(what='all', log=None):
         return (False, str(e)[:80])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+def _install_deps(app, _log):
+    try:
+        _log('Встановлення бібліотек…')
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('deps', os.path.join(app, 'deps.py'))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        left = mod.ensure(log=print, force=True)
+        if left:
+            _log('Не встановлено: ' + ', '.join(left))
+    except Exception as e:
+        print('deps install failed:', e)
 
 def restart():
     """Перезапуск застосунку (execv). Якщо запущено як сервіс — вихід, і сервіс

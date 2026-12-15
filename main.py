@@ -7237,13 +7237,24 @@ def _start_integrations():
     """Викликається з main() після старту мережі. Модуль remote_api (BLE-сервер,
     хмара) — необов'язковий: якщо його немає чи він падає, станція працює як раніше."""
     _tick_display(force=True)
-    try:
-        import remote_api
-        remote_api.start(HOOKS)
-    except ImportError:
-        pass
-    except Exception as e:
-        print('remote_api start failed:', e)
+
+    def _bg():
+        # v6.40: спершу доставляємо бібліотеки BLE/хмари (pip, у фоні), потім стартуємо
+        try:
+            import deps
+            deps.ensure(log=print)
+        except Exception as e:
+            print('deps failed:', e)
+        try:
+            import remote_api
+            remote_api.start(HOOKS)
+        except ImportError:
+            pass
+        except Exception as e:
+            print('remote_api start failed:', e)
+
+    import threading
+    threading.Thread(target=_bg, name='integrations', daemon=True).start()
 
 
 # ── Вкладка «Додаток»: QR-код для завантаження Android-додатка ───────────────
@@ -7308,6 +7319,22 @@ def _draw_menu_app_v14():
     yy += 16
     text_at(screen, 'Bluetooth:', FNT_SMALL, C.MUTED, x, yy, 'tl')
     text_at(screen, db.get_setting('ble_name', getattr(C, 'BLE_NAME', 'AirStation')), FNT_SMALL, C.CYAN, x + 130, yy, 'tl')
+    # v6.40: стан BLE-сервера (running / no_lib / error: …)
+    try:
+        import sys as _sys
+        _ra = _sys.modules.get('remote_api')
+        st = (_ra.STATUS.get('ble', 'off') if _ra and hasattr(_ra, 'STATUS') else 'off')
+    except Exception:
+        st = 'off'
+    if st == 'running':
+        st_txt, st_col = ('працює' if uk else 'running'), C.GREEN
+    elif st == 'no_lib':
+        st_txt, st_col = ('немає бібліотек (ставляться…)' if uk else 'libraries missing (installing…)'), C.ORANGE
+    elif st.startswith('error'):
+        st_txt, st_col = (('помилка: ' if uk else 'error: ') + st[6:].strip(' :'))[:60], C.RED
+    else:
+        st_txt, st_col = ('запуск…' if uk else 'starting…'), C.MUTED
+    text_at(screen, st_txt, FNT_TINY, st_col, x + 340, yy + 4, 'tl')
     yy += 40
     text_at(screen, ('Посилання:' if uk else 'Link:'), FNT_TINY, C.MUTED, x, yy, 'tl')
     f = GUI.fit_font(url, C.W - x - 30, 16, False, minsize=10)

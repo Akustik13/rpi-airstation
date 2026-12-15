@@ -6,3 +6,6 @@ sensirion-i2c-scd4x
 sensirion-i2c-sgp4x
 sensirion-i2c-sps30
 sensirion-gas-index-algorithm
+bless
+paho-mqtt
+bleak
