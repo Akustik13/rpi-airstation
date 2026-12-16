@@ -91,7 +91,8 @@ class _AboutPageState extends State<AboutPage> {
           if (_err != null)
             Padding(padding: const EdgeInsets.only(top: 4), child: Text(_err!, style: const TextStyle(color: kBad))),
           const SizedBox(height: 10),
-          Row(children: [
+          // Wrap, а не Row: на вузькому екрані дві кнопки не вміщались і «Оновити» вилазила за край
+          Wrap(spacing: 8, runSpacing: 8, children: [
             OutlinedButton.icon(
               onPressed: _checking ? null : _check,
               icon: _checking
@@ -99,7 +100,6 @@ class _AboutPageState extends State<AboutPage> {
                   : const Icon(Icons.refresh),
               label: const Text('Перевірити оновлення'),
             ),
-            const SizedBox(width: 8),
             if (upd != null)
               FilledButton.icon(
                 onPressed: () => upd.sameKey == false ? Updater.download(upd) : Updater.install(upd),

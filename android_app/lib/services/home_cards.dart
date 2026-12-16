@@ -13,15 +13,15 @@ class HomeCard {
 
 class HomeCards {
   static final cards = ValueNotifier<List<HomeCard>>(_defaults());
-  static List<HomeCard> _defaults() => [for (final k in ['temperature', 'humidity', 'co2', 'pm2_5']) HomeCard(k)];
+  static List<HomeCard> _defaults() => [
+    for (final k in ['temperature', 'humidity', 'co2', 'pm2_5']) HomeCard(k),
+  ];
 
   static Future<void> load() async {
     final raw = (await SharedPreferences.getInstance()).getString('home_cards');
     if (raw == null) return;
     try {
-      cards.value = [
-        for (final e in jsonDecode(raw) as List) HomeCard('${(e as Map)['k']}', '${e['v'] ?? 'gauge'}'),
-      ];
+      cards.value = [for (final e in jsonDecode(raw) as List) HomeCard('${(e as Map)['k']}', '${e['v'] ?? 'gauge'}')];
     } catch (_) {}
   }
 

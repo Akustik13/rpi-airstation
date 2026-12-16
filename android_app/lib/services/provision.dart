@@ -10,8 +10,15 @@ import 'pairing.dart';
 
 /// Дані для підключення станції до нашого сервера.
 class Provision {
-  Provision({required this.host, required this.id, required this.user, required this.pass, this.port = 443, this.tls = true,
-      this.appUser = ''});
+  Provision({
+    required this.host,
+    required this.id,
+    required this.user,
+    required this.pass,
+    this.port = 443,
+    this.tls = true,
+    this.appUser = '',
+  });
   final String host, id, user, pass;
 
   /// Логін додатку на сервері (новий сервер повертає його, щоб вистачало лише пароля).
@@ -20,14 +27,14 @@ class Provision {
   final bool tls;
 
   Map<String, String> toSettings() => {
-        'cloud_enabled': '1',
-        'cloud_host': host,
-        'cloud_port': '$port',
-        'cloud_tls': tls ? '1' : '0',
-        'cloud_user': user,
-        'cloud_pass': pass,
-        'cloud_device_id': id,
-      };
+    'cloud_enabled': '1',
+    'cloud_host': host,
+    'cloud_port': '$port',
+    'cloud_tls': tls ? '1' : '0',
+    'cloud_user': user,
+    'cloud_pass': pass,
+    'cloud_device_id': id,
+  };
 }
 
 /// Сервер ще не вміє віддавати пароль станції (старий образ) — треба ввести вручну.
@@ -43,7 +50,8 @@ class ProvisionAuth implements Exception {
 
 /// Чи станція вже підключена до хмари (за її налаштуваннями).
 bool stationCloudReady(Station st) =>
-    st.settings['cloud_enabled'] == '1' && (st.settings['cloud_pass'] ?? '').isNotEmpty &&
+    st.settings['cloud_enabled'] == '1' &&
+    (st.settings['cloud_pass'] ?? '').isNotEmpty &&
     (st.settings['cloud_host'] ?? '').isNotEmpty;
 
 Uri _base(String host) {
@@ -53,9 +61,12 @@ Uri _base(String host) {
 
 /// `GET /api/<id>/provision` з логіном веб-панелі → логін/пароль станції.
 Future<Provision> fetchProvision(String host, String id, String user, String pass) async {
-  final r = await http.get(_base(host).replace(path: '/api/$id/provision'), headers: {
-    'Authorization': 'Basic ${base64Encode(utf8.encode('$user:$pass'))}',
-  }).timeout(const Duration(seconds: 15));
+  final r = await http
+      .get(
+        _base(host).replace(path: '/api/$id/provision'),
+        headers: {'Authorization': 'Basic ${base64Encode(utf8.encode('$user:$pass'))}'},
+      )
+      .timeout(const Duration(seconds: 15));
   if (r.statusCode == 401 || r.statusCode == 403) throw ProvisionAuth(user.isEmpty);
   if (r.statusCode == 404 || r.statusCode == 405) throw ProvisionUnsupported();
   if (r.statusCode != 200) throw Exception('сервер: HTTP ${r.statusCode}');
@@ -72,7 +83,13 @@ Future<Provision> fetchProvision(String host, String id, String user, String pas
 }
 
 /// Записати все на станцію (якщо [toStation]) і в телефон. Телефон далі ходить під логіном веб-панелі.
-Future<bool> applyProvision(Station st, Provision p, {String appUser = '', String appPass = '', bool toStation = true}) async {
+Future<bool> applyProvision(
+  Station st,
+  Provision p, {
+  String appUser = '',
+  String appPass = '',
+  bool toStation = true,
+}) async {
   if (toStation) {
     final ok = await st.saveSettings(p.toSettings());
     if (!ok) return false;

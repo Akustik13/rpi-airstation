@@ -3,6 +3,7 @@ package com.akustik13.airstation_app
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.view.View
 import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
@@ -23,6 +24,7 @@ class WeatherWidget : HomeWidgetProvider() {
             "snow" -> R.drawable.wbg_snow
             else -> R.drawable.wbg_day
         }
+        val chart = WidgetImg.load(widgetData.getString("x_chart", ""))
         for (id in appWidgetIds) {
             val v = RemoteViews(context.packageName, R.layout.weather_widget)
             v.setInt(R.id.x_root, "setBackgroundResource", bg)
@@ -38,6 +40,12 @@ class WeatherWidget : HomeWidgetProvider() {
             v.setTextViewText(R.id.x_h, widgetData.getString("x_h", "—"))
             v.setTextViewText(R.id.x_astro, widgetData.getString("x_astro", ""))
             v.setTextViewText(R.id.x_fc, widgetData.getString("x_fc", "Відкрийте додаток, щоб підключити станцію"))
+            if (chart != null) {
+                v.setImageViewBitmap(R.id.x_chart, chart)
+                v.setViewVisibility(R.id.x_chart, View.VISIBLE)
+            } else {
+                v.setViewVisibility(R.id.x_chart, View.GONE)
+            }
             v.setOnClickPendingIntent(R.id.x_root, HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java))
             appWidgetManager.updateAppWidget(id, v)
         }

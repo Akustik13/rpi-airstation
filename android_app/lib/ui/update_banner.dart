@@ -28,11 +28,15 @@ class UpdateBanner extends StatelessWidget {
                     child: Text('Нова версія додатку (збірка ${info.build})',
                         style: const TextStyle(fontWeight: FontWeight.w600)),
                   ),
-                  if (pr == null || pr.error) ...[
-                    TextButton(onPressed: () => Updater.skip(info), child: const Text('Пізніше')),
-                    FilledButton(onPressed: _install, child: const Text('Оновити')),
-                  ],
                 ]),
+                if (pr == null || pr.error)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(spacing: 4, children: [
+                      TextButton(onPressed: () => Updater.skip(info), child: const Text('Пізніше')),
+                      FilledButton(onPressed: _install, child: const Text('Оновити')),
+                    ]),
+                  ),
                 if (info.sameKey == false)
                   const Padding(
                     padding: EdgeInsets.only(left: 36, top: 2),

@@ -18,7 +18,7 @@ const framePresets = <(String, String, IconData, Map<String, String>)>[
     'clock',
     'Фото + годинник',
     Icons.schedule,
-    {'photo_info': '1', 'photo_alerts': '0', 'photo_caption': '0', 'photo_wx': '0'},
+    {'photo_info': '1', 'photo_clock': '1', 'photo_alerts': '0', 'photo_caption': '0', 'photo_wx': '0'},
   ),
   (
     'temp',
@@ -26,6 +26,7 @@ const framePresets = <(String, String, IconData, Map<String, String>)>[
     Icons.thermostat,
     {
       'photo_info': '2',
+      'photo_clock': '1',
       'photo_sensors': 'temperature',
       'photo_layout': 'row',
       'photo_alerts': '0',
@@ -39,6 +40,7 @@ const framePresets = <(String, String, IconData, Map<String, String>)>[
     Icons.dashboard_outlined,
     {
       'photo_info': '2',
+      'photo_clock': '1',
       'photo_sensors': 'temperature,humidity,co2',
       'photo_layout': 'big',
       'photo_alerts': '1',
@@ -57,6 +59,11 @@ String? currentPreset(Map<String, String> s) {
 }
 
 const _def = {
+  'photo_clock': '1',
+  'photo_time_fmt': '24',
+  'photo_date_fmt': 'full',
+  'photo_clock_size': 'm',
+  'photo_caption_pos': 'tc',
   'photo_info': '1',
   'photo_alerts': '1',
   'photo_caption': '1',
@@ -123,6 +130,9 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
   Widget build(BuildContext context) {
     final v = s;
     final info = v['photo_info']!;
+    // станція 6.80+: годинник окремо від даних (photo_clock)
+    final sep = st.settings.containsKey('photo_clock');
+    final clockOn = info != '0' && (!sep || v['photo_clock'] != '0');
     final preset = currentPreset(st.settings);
     return Scaffold(
       appBar: AppBar(title: const Text('Що показувати на рамці')),
@@ -159,12 +169,59 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
             _Section(
               icon: Icons.schedule,
               title: 'Годинник і дата',
-              on: info != '0',
-              onChanged: (x) => _set({'photo_info': x ? '1' : '0'}),
-              child: _PosPicker(
-                value: v['photo_info_pos']!,
-                options: const ['tl', 'tr', 'bl', 'br'],
-                onChanged: (p) => _set({'photo_info_pos': p}),
+              on: clockOn,
+              onChanged: (x) => _set(
+                sep
+                    ? (x
+                          ? {'photo_clock': '1', if (info == '0') 'photo_info': '1'}
+                          : (info == '2' ? {'photo_clock': '0'} : {'photo_info': '0'}))
+                    : {'photo_info': x ? '1' : '0'},
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _PosPicker(
+                    value: v['photo_info_pos']!,
+                    options: const ['tl', 'tr', 'bl', 'br'],
+                    onChanged: (p) => _set({'photo_info_pos': p}),
+                  ),
+                  if (st.settings.containsKey('photo_clock_size')) ...[
+                    _label('Розмір'),
+                    _Choice(
+                      value: v['photo_clock_size']!,
+                      options: const [('s', 'Малий'), ('m', 'Середній'), ('l', 'Великий')],
+                      onChanged: (x) => _set({'photo_clock_size': x}),
+                    ),
+                  ],
+                  if (st.settings.containsKey('photo_time_fmt')) ...[
+                    _label('Час'),
+                    _Choice(
+                      value: v['photo_time_fmt']!,
+                      options: const [('24', '14:05'), ('12', '2:05')],
+                      onChanged: (x) => _set({'photo_time_fmt': x}),
+                    ),
+                  ],
+                  if (st.settings.containsKey('photo_date_fmt')) ...[
+                    _label('Дата'),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final (k, l) in const [
+                          ('full', 'Середа, 16.12.2026'),
+                          ('short', 'Ср, 16.12'),
+                          ('date', '16.12.2026'),
+                          ('off', 'Без дати'),
+                        ])
+                          ChoiceChip(
+                            label: Text(l),
+                            selected: v['photo_date_fmt'] == k,
+                            onSelected: (_) => _set({'photo_date_fmt': k}),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
             // ── Дані ──
@@ -172,9 +229,15 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
               icon: Icons.thermostat,
               title: 'Дані датчиків',
               on: info == '2',
-              enabled: info != '0',
-              hint: info == '0' ? 'Спершу увімкніть годинник' : null,
-              onChanged: (x) => _set({'photo_info': x ? '2' : '1'}),
+              enabled: sep || info != '0',
+              hint: !sep && info == '0' ? 'Спершу увімкніть годинник' : null,
+              onChanged: (x) => _set(
+                sep
+                    ? (x
+                          ? {'photo_info': '2', if (info == '0') 'photo_clock': '0'}
+                          : {'photo_info': clockOn ? '1' : '0'})
+                    : {'photo_info': x ? '2' : '1'},
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -261,15 +324,32 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
             _Section(
               icon: Icons.subtitles_outlined,
               title: 'Підпис: дата й місце зйомки',
-              subtitle: 'Вгорі по центру; назви тем і альбомів — теж тут',
+              subtitle: 'Коли зроблено фото і де (GPS); назви тем і спогадів — теж тут',
               on: v['photo_caption'] != '0',
               onChanged: (x) => _set({'photo_caption': x ? '1' : '0'}),
-              child: SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                value: st.settings['photo_geo'] != '0',
-                onChanged: (x) => _set({'photo_geo': x ? '1' : '0'}),
-                title: const Text('Назви місць за GPS'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: st.settings['photo_geo'] != '0',
+                    onChanged: (x) => _set({'photo_geo': x ? '1' : '0'}),
+                    title: const Text('Місце зйомки (назва за GPS)'),
+                  ),
+                  _label('Де'),
+                  if (st.settings.containsKey('photo_caption_pos'))
+                    _PosPicker(
+                      value: st.settings['photo_caption_pos'] ?? 'tc',
+                      options: const ['tl', 'tc', 'tr', 'bl', 'bc', 'br'],
+                      onChanged: (p) => _set({'photo_caption_pos': p}),
+                    )
+                  else
+                    const Text(
+                      'Вгорі по центру. Щоб вибрати інше місце — оновіть станцію.',
+                      style: TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                ],
               ),
             ),
             // ── Показ ──
@@ -463,11 +543,13 @@ class _PosPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 8,
       children: [
         SizedBox(
-          width: 160,
+          width: 150,
           height: 90,
           child: DecoratedBox(
             decoration: BoxDecoration(
@@ -501,7 +583,6 @@ class _PosPicker extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 12),
         if (options.contains('auto'))
           ChoiceChip(
             label: const Text('Авто'),
@@ -536,11 +617,12 @@ class FrameOverlayPreview extends StatelessWidget {
     final s = {..._def, ...settings};
     final info = s['photo_info']!;
     final (cpos, dpos, apos) = positions(s);
+    final capPos = s['photo_caption_pos'] ?? 'tc';
     const sh = [Shadow(blurRadius: 6, color: Colors.black87)];
     final now = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    const days = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд'];
-    const mons = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
+    const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+    const fullDays = ['Понеділок', 'Вівторок', 'Середа', 'Четвер', 'Пʼятниця', 'Субота', 'Неділя'];
 
     String val(String k) {
       final v = sensors[k];
@@ -671,16 +753,19 @@ class FrameOverlayPreview extends StatelessWidget {
             ),
             if (bg != null)
               Image.memory(bg!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox()),
-            if (s['photo_caption'] != '0' && !(apos == 'tc' && s['photo_alerts'] != '0'))
+            if (s['photo_caption'] != '0' && !(apos == capPos && s['photo_alerts'] != '0'))
               at(
-                'tc',
+                capPos,
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                   decoration: BoxDecoration(color: const Color(0x96081018), borderRadius: BorderRadius.circular(10)),
-                  child: const Text('16 груд 2023 · Яремче', style: TextStyle(color: Colors.white, fontSize: 10)),
+                  child: Text(
+                    s['photo_geo'] == '0' ? '16 груд 2023' : '16 груд 2023 · Яремче',
+                    style: const TextStyle(color: Colors.white, fontSize: 10),
+                  ),
                 ),
               ),
-            if (info != '0')
+            if (info != '0' && s['photo_clock'] != '0')
               at(
                 cpos,
                 Column(
@@ -688,18 +773,26 @@ class FrameOverlayPreview extends StatelessWidget {
                   crossAxisAlignment: cpos[1] == 'r' ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${two(now.hour)}:${two(now.minute)}',
-                      style: const TextStyle(
+                      s['photo_time_fmt'] == '12'
+                          ? '${(now.hour + 11) % 12 + 1}:${two(now.minute)}'
+                          : '${two(now.hour)}:${two(now.minute)}',
+                      style: TextStyle(
                         color: Colors.white,
-                        fontSize: 22,
+                        fontSize: switch (s['photo_clock_size']) {
+                          's' => 16.0,
+                          'l' => 30.0,
+                          _ => 22.0,
+                        },
                         fontWeight: FontWeight.w600,
                         shadows: sh,
                       ),
                     ),
-                    Text(
-                      '${days[now.weekday - 1]}, ${now.day} ${mons[now.month - 1]}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 10, shadows: sh),
-                    ),
+                    if (s['photo_date_fmt'] != 'off')
+                      Text(switch (s['photo_date_fmt']) {
+                        'short' => '${days[now.weekday - 1]}, ${two(now.day)}.${two(now.month)}',
+                        'date' => '${two(now.day)}.${two(now.month)}.${now.year}',
+                        _ => '${fullDays[now.weekday - 1]}, ${two(now.day)}.${two(now.month)}.${now.year}',
+                      }, style: const TextStyle(color: Colors.white70, fontSize: 10, shadows: sh)),
                   ],
                 ),
               ),

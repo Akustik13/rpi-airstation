@@ -31,6 +31,7 @@ class Connector {
     final c = await savedCloud();
     phoneCloudReady.value = c != null && c.pass.isNotEmpty;
   }
+
   bool get busy => _busy;
   bool _busy = false;
   Timer? _retry, _lostTimer;
@@ -67,7 +68,14 @@ class Connector {
     final p = await SharedPreferences.getInstance();
     final u = p.getString('hub_user') ?? '';
     if (u.isEmpty) return c;
-    return CloudConfig(host: c.host, port: c.port, tls: c.tls, user: u, pass: p.getString('hub_pass') ?? '', deviceId: c.deviceId);
+    return CloudConfig(
+      host: c.host,
+      port: c.port,
+      tls: c.tls,
+      user: u,
+      pass: p.getString('hub_pass') ?? '',
+      deviceId: c.deviceId,
+    );
   }
 
   Future<String?> _pin() async => (await SharedPreferences.getInstance()).getString('pin');
@@ -94,8 +102,10 @@ class Connector {
         debugPrint('[conn] хмара: ${cfg.host} без пароля — пропускаю');
         cloudError.value = 'на телефоні не збережено пароль сервера';
       } else {
-        debugPrint('[conn] хмара: ${cfg.host} → ${wsUrl(cfg.host) ?? cfg.host}'
-            '${wsUrl(cfg.host) != null ? ' порт ${wsPort(cfg.host)}' : ':${cfg.port}'} id=${cfg.deviceId}');
+        debugPrint(
+          '[conn] хмара: ${cfg.host} → ${wsUrl(cfg.host) ?? cfg.host}'
+          '${wsUrl(cfg.host) != null ? ' порт ${wsPort(cfg.host)}' : ':${cfg.port}'} id=${cfg.deviceId}',
+        );
         status.value = 'Підключення через інтернет…';
         final e = await _tryErr(() => st.connect(CloudTransport(cfg), pin: pin), const Duration(seconds: 15));
         if (e == null) {
@@ -134,7 +144,9 @@ class Connector {
           return _ok();
         }
       }
-      debugPrint('[conn] нічого не вдалося — архівні дані, повтор через ${const [30, 60, 120, 300][_fails.clamp(0, 3)]} с');
+      debugPrint(
+        '[conn] нічого не вдалося — архівні дані, повтор через ${const [30, 60, 120, 300][_fails.clamp(0, 3)]} с',
+      );
       // нічого не доступно — архів і повтор у фоні
       if (st.offline) st.clearError();
       if (!st.offline && !st.connected) await st.loadCache();
@@ -194,10 +206,12 @@ class Connector {
       final seen = <String, ScanResult>{};
       final sub = FlutterBluePlus.onScanResults.listen((rs) {
         for (final r in rs) {
-          final isSt = r.advertisementData.serviceUuids.contains(nusService) ||
+          final isSt =
+              r.advertisementData.serviceUuids.contains(nusService) ||
               r.advertisementData.advName.toLowerCase().contains('airstation');
           final nm = r.advertisementData.advName;
-          final known = r.device.remoteId.str.toUpperCase() == last?.toUpperCase() ||
+          final known =
+              r.device.remoteId.str.toUpperCase() == last?.toUpperCase() ||
               (lastName != null && lastName.isNotEmpty && nm == lastName);
           if (known && !done.isCompleted) {
             done.complete((r.device, r.advertisementData.advName));
@@ -206,13 +220,16 @@ class Connector {
         }
       });
       await FlutterBluePlus.startScan(timeout: const Duration(seconds: 8));
-      final res = await done.future.timeout(const Duration(seconds: 9), onTimeout: () {
-        if (last == null && seen.length == 1) {
-          final r = seen.values.first;
-          return (r.device, r.advertisementData.advName);
-        }
-        return null;
-      });
+      final res = await done.future.timeout(
+        const Duration(seconds: 9),
+        onTimeout: () {
+          if (last == null && seen.length == 1) {
+            final r = seen.values.first;
+            return (r.device, r.advertisementData.advName);
+          }
+          return null;
+        },
+      );
       await sub.cancel();
       await FlutterBluePlus.stopScan();
       return res;

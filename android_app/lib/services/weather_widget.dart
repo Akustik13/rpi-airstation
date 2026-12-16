@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
@@ -7,7 +8,12 @@ import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:path_provider/path_provider.dart';
+
 import '../station.dart';
+import '../transport/cloud_transport.dart';
+import 'connector.dart';
+import 'widget_charts.dart';
 
 /// Прогноз з Open-Meteo (той самий провайдер/модель, що вибрано на станції: wx_provider).
 class Forecast {
@@ -19,9 +25,13 @@ class Forecast {
     this.days = const [],
     this.sunrise,
     this.sunset,
+    this.hours = const [],
     required this.at,
   });
   final DateTime? sunrise, sunset;
+
+  /// Погодинно: (час, t°, ймовірність опадів %) — для графіка у віджеті
+  final List<(DateTime, double, int?)> hours;
   final double? t, h;
   final int? code;
 
@@ -37,6 +47,8 @@ class Forecast {
     final hr = (j['hourly'] as Map?) ?? {};
     final times = ((hr['time'] as List?) ?? []).map((e) => DateTime.tryParse('$e')).toList();
     final ps = (hr['pressure_msl'] as List?) ?? [];
+    final tt = (hr['temperature_2m'] as List?) ?? [];
+    final pp = (hr['precipitation_probability'] as List?) ?? [];
     final d = (j['daily'] as Map?) ?? {};
     List<dynamic> col(String k) => (d[k] as List?) ?? const [];
     final n = col('weather_code').length;
@@ -57,6 +69,11 @@ class Forecast {
             (col('precipitation_probability_max').elementAtOrNull(i) as num?)?.toInt(),
           ),
       ],
+      hours: [
+        for (var i = 0; i < times.length && i < tt.length; i++)
+          if (times[i] != null && tt[i] is num)
+            (times[i]!, (tt[i] as num).toDouble(), (pp.elementAtOrNull(i) as num?)?.toInt()),
+      ],
       sunrise: DateTime.tryParse('${col('sunrise').firstOrNull ?? ''}'),
       sunset: DateTime.tryParse('${col('sunset').firstOrNull ?? ''}'),
       at: at ?? DateTime.now(),
@@ -73,6 +90,17 @@ class Forecast {
   final illum = ((1 - cos(2 * pi * ph)) / 2 * 100).round();
   return (ph, illum);
 }
+
+String moonName(double ph) => const [
+  'Молодик',
+  'Молодий місяць',
+  'Перша чверть',
+  'Прибуває',
+  'Повня',
+  'Спадає',
+  'Остання чверть',
+  'Старий місяць',
+][((ph * 8) + 0.5).floor() % 8];
 
 String moonIcon(double ph) => const ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘'][((ph * 8) + 0.5).floor() % 8];
 
@@ -125,10 +153,10 @@ class WeatherSync {
       'latitude': lat.toStringAsFixed(3),
       'longitude': lon.toStringAsFixed(3),
       'current': 'temperature_2m,relative_humidity_2m,weather_code',
-      'hourly': 'pressure_msl',
+      'hourly': 'pressure_msl,temperature_2m,precipitation_probability',
       'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',
       'past_hours': '6',
-      'forecast_hours': '1',
+      'forecast_hours': '25',
       'forecast_days': '2',
       'timezone': 'auto',
       'models': ?m,
@@ -236,8 +264,114 @@ class WeatherSync {
     final p = await SharedPreferences.getInstance();
     await p.setString(
       _astroKey,
-      jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'kp': kp?['now'], 'status': kp?['status'] ?? ''}),
+      jsonEncode({
+        'at': DateTime.now().millisecondsSinceEpoch,
+        'kp': kp?['now'],
+        'status': kp?['status'] ?? '',
+        'storm': kp?['storm'],
+        'hist': kp?['hist'] ?? [],
+        'days': kp?['days'] ?? [],
+        'aurora': (a['aurora'] as Map?)?['text'] ?? '',
+        'retro': a['retro'] ?? [],
+        'tip': a['tip'] ?? '',
+        'forecast': a['forecast'] ?? '',
+      }),
     );
+  }
+
+  /// Вік кешу астро (для фонового оновлення).
+  static Future<Duration> astroAge() async {
+    final p = await SharedPreferences.getInstance();
+    try {
+      final at = ((jsonDecode(p.getString(_astroKey) ?? '{}') as Map)['at'] as num?)?.toInt() ?? 0;
+      return DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(at));
+    } catch (_) {
+      return const Duration(days: 1);
+    }
+  }
+
+  /// Рядки віджета «Магнітні бурі».
+  static Map<String, String> composeStorm(Map<String, dynamic> astro, {DateTime? at}) {
+    final kp = (astro['kp'] as num?)?.toDouble();
+    final t = at ?? DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final days = ((astro['days'] as List?) ?? []).cast<Map>();
+    final today = '${t.year}-${two(t.month)}-${two(t.day)}';
+    final next = days.where((d) => '${d['date']}'.compareTo(today) > 0).toList();
+    String level(double k) => k >= 7 ? 'severe' : (k >= 5 ? 'storm' : (k >= 4 ? 'active' : 'calm'));
+    final aur = '${astro['aurora'] ?? ''}';
+    return {
+      'k_kp': kp == null ? '—' : kp.toStringAsFixed(1),
+      'k_status': kp == null
+          ? 'Немає даних — відкрийте додаток'
+          : '${astro['status'] ?? ''}'.isNotEmpty
+          ? '${astro['status']}'[0].toUpperCase() + '${astro['status']}'.substring(1)
+          : switch (level(kp)) {
+              'calm' => 'Спокійно',
+              'active' => 'Збурено',
+              _ => 'Магнітна буря',
+            },
+      'k_emoji': kp == null
+          ? '🧲'
+          : switch (level(kp)) {
+              'calm' => '🟢',
+              'active' => '🟡',
+              'storm' => '🟠',
+              _ => '🔴',
+            },
+      'k_bg': kp == null ? 'calm' : level(kp),
+      'k_note': [
+        if (next.isNotEmpty) 'Завтра до Kp ${((next.first['max'] as num?) ?? 0).toStringAsFixed(1)}',
+        if (aur.isNotEmpty) aur,
+      ].join(' · '),
+      'k_time': '${two(t.hour)}:${two(t.minute)}',
+      'k_moon': () {
+        final (ph, il) = moonPhase(t);
+        return '${moonIcon(ph)} ${moonName(ph)} · $il%';
+      }(),
+      'k_retro': retroLine(astro),
+      'k_tip': () {
+        final f = '${astro['forecast'] ?? ''}', tip = '${astro['tip'] ?? ''}';
+        if (f.isNotEmpty) return '💡 $f';
+        if (tip.isNotEmpty) return '💡 $tip';
+        return kp != null && kp >= 5 ? '💡 Магнітна буря: менше кави, більше води й сну' : '';
+      }(),
+    };
+  }
+
+  /// Ретроградні планети: «♃ Юпітер ℞ до 31.12 · ☿ Меркурій ℞ ще 5 дн».
+  static String retroLine(Map<String, dynamic> astro) {
+    final r = ((astro['retro'] as List?) ?? []).cast<Map>();
+    if (r.isEmpty) return '✨ Ретроградних планет немає';
+    return r
+        .take(3)
+        .map(
+          (p) => '${p['glyph'] ?? ''} ${p['planet']} ℞ ${'${p['to'] ?? ''}'.isNotEmpty ? 'до ${p['to']}' : ''}'.trim(),
+        )
+        .join(' · ');
+  }
+
+  /// Дані для графіка Kp: остання доба (по 3 год) + прогноз на наступні дні.
+  static (List<(DateTime, double)>, List<(String, double)>) stormSeries(Map<String, dynamic> astro, {DateTime? at}) {
+    final t = at ?? DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final today = '${t.year}-${two(t.month)}-${two(t.day)}';
+    final hist = [
+      for (final e in (astro['hist'] as List?) ?? [])
+        if (e is List && e.length >= 2 && e[0] is num && e[1] is num)
+          (DateTime.fromMillisecondsSinceEpoch(((e[0] as num) * 1000).round()), (e[1] as num).toDouble()),
+    ];
+    final days = [
+      for (final d in ((astro['days'] as List?) ?? []).cast<Map>())
+        if ('${d['date']}'.compareTo(today) > 0 && d['max'] is num)
+          (
+            '${d['date']}'.length >= 10
+                ? '${'${d['date']}'.substring(8, 10)}.${'${d['date']}'.substring(5, 7)}'
+                : '${d['date']}',
+            (d['max'] as num).toDouble(),
+          ),
+    ];
+    return (hist.length > 8 ? hist.sublist(hist.length - 8) : hist, days.take(3).toList());
   }
 
   static Future<Map<String, dynamic>> _astro() async {
@@ -348,13 +482,55 @@ class WeatherSync {
     try {
       final s = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
       final plog = await logPressure((s['pressure'] as num?)?.toDouble());
-      final vals = compose(state, await _cfg(), await forecast(), plog, astro: await _astro());
+      final fc = await forecast();
+      final astro = await _astro();
+      final vals = compose(state, await _cfg(), fc, plog, astro: astro);
+      final dir = Directory('${(await getApplicationSupportDirectory()).path}/widgets');
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      // графік: t° на наступну добу
+      final now = DateTime.now();
+      final hours =
+          fc?.hours.where((e) => !e.$1.isBefore(now.subtract(const Duration(hours: 1)))).take(24).toList() ?? [];
+      if (hours.length >= 2) {
+        final f = File('${dir.path}/wx_chart.png');
+        await f.writeAsBytes(tempChart(hours));
+        vals['x_chart'] = f.path;
+      }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
       }
       await HomeWidget.updateWidget(qualifiedAndroidName: _android);
+      // «Магнітні бурі»
+      final storm = composeStorm(astro);
+      final (hist, days) = stormSeries(astro);
+      if (hist.isNotEmpty || days.isNotEmpty) {
+        final f = File('${dir.path}/kp_chart.png');
+        await f.writeAsBytes(kpChart(hist, days));
+        storm['k_chart'] = f.path;
+      }
+      for (final e in storm.entries) {
+        await HomeWidget.saveWidgetData<String>(e.key, e.value);
+      }
+      await HomeWidget.updateWidget(qualifiedAndroidName: 'com.akustik13.airstation_app.StormWidget');
     } catch (e) {
       debugPrint('[wx] widget: $e');
+    }
+  }
+
+  /// Фон: астро (Kp) старше 3 год — взяти зі станції через сервер.
+  static Future<void> refreshAstroBackground() async {
+    if (await astroAge() < const Duration(hours: 3)) return;
+    final cfg = await Connector.savedCloud();
+    if (cfg == null || cfg.pass.isEmpty) return;
+    final p = await SharedPreferences.getInstance();
+    final st = Station();
+    try {
+      await st.connect(CloudTransport(cfg), pin: p.getString('pin'));
+      if (st.connected) await rememberAstro(await st.request('astro', null, const Duration(seconds: 25)));
+    } catch (e) {
+      debugPrint('[wx] astro bg: $e');
+    } finally {
+      await st.disconnect();
     }
   }
 

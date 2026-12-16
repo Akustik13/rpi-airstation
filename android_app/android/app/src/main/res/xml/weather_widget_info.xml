@@ -3,7 +3,7 @@
     android:initialLayout="@layout/weather_widget"
     android:previewLayout="@layout/weather_widget"
     android:minWidth="250dp"
-    android:minHeight="160dp"
+    android:minHeight="200dp"
     android:minResizeWidth="180dp"
     android:minResizeHeight="90dp"
     android:targetCellWidth="4"

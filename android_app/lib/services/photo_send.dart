@@ -43,8 +43,12 @@ Uint8List _prepare(Uint8List raw) {
   final k = [1280 / im.width, 1710 / im.height, 1.0].reduce((a, b) => a < b ? a : b);
   // average (а не типовий nearest!) — інакше зменшення дає «сходинки» й шум на дрібних деталях
   if (k < 1) {
-    im = img.copyResize(im,
-        width: (im.width * k).round(), height: (im.height * k).round(), interpolation: img.Interpolation.average);
+    im = img.copyResize(
+      im,
+      width: (im.width * k).round(),
+      height: (im.height * k).round(),
+      interpolation: img.Interpolation.average,
+    );
   }
   return withExif(img.encodeJpg(im, quality: 92), readPhotoExif(raw));
 }
@@ -82,9 +86,14 @@ Future<List<String>> sendViaServer(CloudConfig c, List<(String, Uint8List)> file
 
 /// Запит, який переживає обрив: якщо зв'язок упав (згорнули додаток, відкрили галерею) —
 /// перепідключаємось і повторюємо той самий запит (повтор шматка станція ігнорує).
-Future<Map<String, dynamic>> _robust(Station st, String op, Map<String, dynamic> args, Duration t,
-    {void Function(String)? onStatus}) async {
-  for (var attempt = 0;; attempt++) {
+Future<Map<String, dynamic>> _robust(
+  Station st,
+  String op,
+  Map<String, dynamic> args,
+  Duration t, {
+  void Function(String)? onStatus,
+}) async {
+  for (var attempt = 0; ; attempt++) {
     try {
       if (!st.connected || st.lost) throw Exception('немає зв\'язку');
       return await st.request(op, args, t);
@@ -102,12 +111,24 @@ Future<Map<String, dynamic>> _robust(Station st, String op, Map<String, dynamic>
 /// Надіслати через підключену станцію (BLE або MQTT): photo_begin → chunk × N → end.
 /// Обрив зв'язку посередині — перепідключення й продовження з того ж шматка
 /// (станція тримає незавершену передачу 5 хв).
-Future<String?> sendViaStation(Station st, String name, Uint8List bytes,
-    {bool show = false, void Function(double)? progress, bool Function()? cancelled, void Function(String)? onStatus}) async {
+Future<String?> sendViaStation(
+  Station st,
+  String name,
+  Uint8List bytes, {
+  bool show = false,
+  void Function(double)? progress,
+  bool Function()? cancelled,
+  void Function(String)? onStatus,
+}) async {
   // дата/GPS ще й окремо — станція збереже їх, навіть якщо сама перекодує фото
   final info = readPhotoExif(bytes).toArgs();
-  final b = await _robust(st, 'photo_begin', {'name': name, 'size': bytes.length, ...info}, const Duration(seconds: 15),
-      onStatus: onStatus);
+  final b = await _robust(
+    st,
+    'photo_begin',
+    {'name': name, 'size': bytes.length, ...info},
+    const Duration(seconds: 15),
+    onStatus: onStatus,
+  );
   final tid = '${b['tid']}';
   final chunk = ((b['chunk'] as num?) ?? 3072).toInt();
   var seq = 0;
@@ -115,7 +136,13 @@ Future<String?> sendViaStation(Station st, String name, Uint8List bytes,
     if (cancelled?.call() ?? false) return null;
     final end = (off + chunk < bytes.length) ? off + chunk : bytes.length;
     final b64 = base64Encode(bytes.sublist(off, end));
-    await _robust(st, 'photo_chunk', {'tid': tid, 'seq': seq, 'b64': b64}, const Duration(seconds: 15), onStatus: onStatus);
+    await _robust(
+      st,
+      'photo_chunk',
+      {'tid': tid, 'seq': seq, 'b64': b64},
+      const Duration(seconds: 15),
+      onStatus: onStatus,
+    );
     seq++;
     progress?.call(end / bytes.length);
   }
@@ -134,7 +161,9 @@ Future<void> showWhenSynced(Station st, String name) async {
     try {
       await st.request('photo_show', {'name': name, 'frame': true});
       return;
-    } catch (_) {/* ще не синхронізовано */}
+    } catch (_) {
+      /* ще не синхронізовано */
+    }
   }
 }
 

@@ -25,16 +25,25 @@ class ShareIn {
       ReceiveSharingIntent.instance.reset();
       // Сторінка «Фото на рамку» вже відкрита — додаємо туди, а не відкриваємо ще одну.
       if (SendPhotosPage.addToOpen(files)) return;
-      nav.currentState?.push(MaterialPageRoute(builder: (_) => SendPhotosPage(station: st, files: files)));
+      nav.currentState?.push(
+        MaterialPageRoute(
+          builder: (_) => SendPhotosPage(station: st, files: files),
+        ),
+      );
     }
 
     try {
       _sub = ReceiveSharingIntent.instance.getMediaStream().listen(handle, onError: (_) {});
-      ReceiveSharingIntent.instance.getInitialMedia().then((l) {
-        // дати MaterialApp побудуватися
-        WidgetsBinding.instance.addPostFrameCallback((_) => handle(l));
-      }).catchError((_) {});
-    } catch (_) {/* платформа без share-intent */}
+      ReceiveSharingIntent.instance
+          .getInitialMedia()
+          .then((l) {
+            // дати MaterialApp побудуватися
+            WidgetsBinding.instance.addPostFrameCallback((_) => handle(l));
+          })
+          .catchError((_) {});
+    } catch (_) {
+      /* платформа без share-intent */
+    }
   }
 
   static void dispose() => _sub?.cancel();

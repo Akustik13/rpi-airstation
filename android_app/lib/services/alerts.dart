@@ -92,9 +92,13 @@ class Alerts {
       title: 'AirStation: якість повітря погіршилась',
       body: body,
       notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails('air_alerts', 'Якість повітря',
-            channelDescription: 'Сповіщення, коли CO₂, пил чи VOC перевищують поріг',
-            importance: Importance.high, priority: Priority.high),
+        android: AndroidNotificationDetails(
+          'air_alerts',
+          'Якість повітря',
+          channelDescription: 'Сповіщення, коли CO₂, пил чи VOC перевищують поріг',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
       ),
     );
   }
@@ -120,7 +124,13 @@ class Alerts {
   };
 
   /// Звичайне сповіщення (результат відправки фото, ранковий альбом…).
-  static Future<void> notify(int id, String title, String body, {String channel = 'photo_send', String? payload}) async {
+  static Future<void> notify(
+    int id,
+    String title,
+    String body, {
+    String channel = 'photo_send',
+    String? payload,
+  }) async {
     if (!await _ensure()) return;
     final (name, desc) = _channels[channel] ?? (channel, '');
     try {
@@ -130,7 +140,12 @@ class Alerts {
         body: body,
         payload: payload,
         notificationDetails: NotificationDetails(
-          android: AndroidNotificationDetails(channel, name, channelDescription: desc, importance: Importance.defaultImportance),
+          android: AndroidNotificationDetails(
+            channel,
+            name,
+            channelDescription: desc,
+            importance: Importance.defaultImportance,
+          ),
         ),
       );
     } catch (e) {
@@ -147,16 +162,19 @@ class Alerts {
         title: title,
         body: body,
         notificationDetails: NotificationDetails(
-          android: AndroidNotificationDetails('photo_send_progress', 'Надсилання фото',
-              channelDescription: 'Хід відправки фото на рамку',
-              importance: Importance.low,
-              priority: Priority.low,
-              ongoing: true,
-              onlyAlertOnce: true,
-              showProgress: p != null,
-              maxProgress: p?.$2 ?? 0,
-              progress: p?.$1 ?? 0,
-              indeterminate: p == null),
+          android: AndroidNotificationDetails(
+            'photo_send_progress',
+            'Надсилання фото',
+            channelDescription: 'Хід відправки фото на рамку',
+            importance: Importance.low,
+            priority: Priority.low,
+            ongoing: true,
+            onlyAlertOnce: true,
+            showProgress: p != null,
+            maxProgress: p?.$2 ?? 0,
+            progress: p?.$1 ?? 0,
+            indeterminate: p == null,
+          ),
         ),
       );
     } catch (e) {

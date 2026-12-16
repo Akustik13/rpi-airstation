@@ -33,10 +33,10 @@ class PairInfo {
 
   /// Що знайдено — коротко для показу.
   List<String> summary() => [
-        if (hasBle) 'Bluetooth: ${name.isNotEmpty ? name : mac}',
-        if (q.containsKey('pin')) pin.isEmpty ? 'PIN не потрібен' : 'PIN: збережено',
-        if (hasCloud) 'Інтернет: ${Uri.tryParse(host)?.host ?? host} · $id',
-      ];
+    if (hasBle) 'Bluetooth: ${name.isNotEmpty ? name : mac}',
+    if (q.containsKey('pin')) pin.isEmpty ? 'PIN не потрібен' : 'PIN: збережено',
+    if (hasCloud) 'Інтернет: ${Uri.tryParse(host)?.host ?? host} · $id',
+  ];
 
   /// Зберегти все в налаштування телефона (далі Connector підключиться сам).
   Future<void> save() async {

@@ -18,10 +18,10 @@ class PhotoExif {
 
   /// Аргументи для photo_begin.
   Map<String, dynamic> toArgs() => {
-        if (taken != null) 'taken': _fmt(taken!, 'T', '-'),
-        if (hasGps) 'lat': lat,
-        if (hasGps) 'lon': lon,
-      };
+    if (taken != null) 'taken': _fmt(taken!, 'T', '-'),
+    if (hasGps) 'lat': lat,
+    if (hasGps) 'lon': lon,
+  };
 
   @override
   String toString() => 'PhotoExif($taken, $lat, $lon, $make $model)';
@@ -90,10 +90,10 @@ PhotoExif readPhotoExif(Uint8List b) {
 
     int uint((int, int, int) v) => v.$1 == 3 ? u16(v.$3) : u32(v.$3);
     List<double> rats((int, int, int) v) => [
-          for (var i = 0; i < v.$2; i++)
-            if (v.$3 + 8 * i + 8 <= t.lengthInBytes)
-              (u32(v.$3 + 8 * i + 4) == 0 ? 0.0 : u32(v.$3 + 8 * i) / u32(v.$3 + 8 * i + 4))
-        ];
+      for (var i = 0; i < v.$2; i++)
+        if (v.$3 + 8 * i + 8 <= t.lengthInBytes)
+          (u32(v.$3 + 8 * i + 4) == 0 ? 0.0 : u32(v.$3 + 8 * i) / u32(v.$3 + 8 * i + 4)),
+    ];
 
     final i0 = ifd(u32(4));
     final make = i0[0x010F] != null ? str(i0[0x010F]!) : '';
@@ -164,7 +164,9 @@ Uint8List _buildApp1(PhotoExif e) {
     return [...rat(d, 1), ...rat(m, 1), ...rat(s, 1000)];
   }
 
-  final exifIfd = <(int, int, int, List<int>)>[if (dt != null) (0x9003, 2, dt.length + 1, [...dt, 0])];
+  final exifIfd = <(int, int, int, List<int>)>[
+    if (dt != null) (0x9003, 2, dt.length + 1, [...dt, 0]),
+  ];
   final gpsIfd = <(int, int, int, List<int>)>[
     if (gps) (0x0000, 1, 4, [2, 3, 0, 0]),
     if (gps) (0x0001, 2, 2, [e.lat! >= 0 ? 0x4E : 0x53, 0]),

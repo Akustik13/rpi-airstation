@@ -151,7 +151,7 @@ void widgetBackground() {
     (task, _) => switch (task) {
       SendQueue.task => SendQueue.runBackground(),
       PhotoToday.task => PhotoToday.runBackground(),
-      _ => HomeWidgetSync.refreshFromCloud().then((ok) async {
+      _ => WeatherSync.refreshAstroBackground().then((_) => HomeWidgetSync.refreshFromCloud()).then((ok) async {
         await PhotoToday.ensureBackground(); // «Спогад дня» не порожній одразу після додавання
         return ok;
       }),

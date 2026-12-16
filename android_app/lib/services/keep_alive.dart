@@ -34,7 +34,10 @@ class BleKeeper {
 
   Future<void> _sync() async {
     if (_busy) return;
-    final want = st.connected && st.label.startsWith('BLE') && ((await SharedPreferences.getInstance()).getBool('keep_ble') ?? true);
+    final want =
+        st.connected &&
+        st.label.startsWith('BLE') &&
+        ((await SharedPreferences.getInstance()).getBool('keep_ble') ?? true);
     if (want == _running) return;
     _busy = true;
     try {

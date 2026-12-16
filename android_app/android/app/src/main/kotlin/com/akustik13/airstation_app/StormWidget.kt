@@ -1,0 +1,48 @@
+package com.akustik13.airstation_app
+
+import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.content.SharedPreferences
+import android.view.View
+import android.widget.RemoteViews
+import es.antonborri.home_widget.HomeWidgetLaunchIntent
+import es.antonborri.home_widget.HomeWidgetProvider
+
+/** Віджет «Астро»: магнітні бурі (Kp зараз, графік за добу + прогноз), Місяць, ретроградні планети, порада.
+ *  Дані пише Dart (WeatherSync.push / composeStorm). */
+class StormWidget : HomeWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        widgetData: SharedPreferences,
+    ) {
+        val bg = when (widgetData.getString("k_bg", "calm")) {
+            "active" -> R.drawable.wbg_active
+            "storm" -> R.drawable.wbg_storm
+            "severe" -> R.drawable.wbg_severe
+            else -> R.drawable.wbg_calm
+        }
+        val chart = WidgetImg.load(widgetData.getString("k_chart", ""))
+        for (id in appWidgetIds) {
+            val v = RemoteViews(context.packageName, R.layout.storm_widget)
+            v.setInt(R.id.k_root, "setBackgroundResource", bg)
+            v.setTextViewText(R.id.k_time, widgetData.getString("k_time", ""))
+            v.setTextViewText(R.id.k_emoji, widgetData.getString("k_emoji", "🧲"))
+            v.setTextViewText(R.id.k_kp, widgetData.getString("k_kp", "—"))
+            v.setTextViewText(R.id.k_status, widgetData.getString("k_status", "Відкрийте додаток"))
+            v.setTextViewText(R.id.k_moon, widgetData.getString("k_moon", ""))
+            v.setTextViewText(R.id.k_retro, widgetData.getString("k_retro", ""))
+            v.setTextViewText(R.id.k_tip, widgetData.getString("k_tip", ""))
+            v.setTextViewText(R.id.k_note, widgetData.getString("k_note", ""))
+            if (chart != null) {
+                v.setImageViewBitmap(R.id.k_chart, chart)
+                v.setViewVisibility(R.id.k_chart, View.VISIBLE)
+            } else {
+                v.setViewVisibility(R.id.k_chart, View.GONE)
+            }
+            v.setOnClickPendingIntent(R.id.k_root, HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java))
+            appWidgetManager.updateAppWidget(id, v)
+        }
+    }
+}

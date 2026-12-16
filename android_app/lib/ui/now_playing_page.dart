@@ -293,25 +293,33 @@ class _NowPlayingPageState extends State<NowPlayingPage> {
           onPressed: next == null ? null : () => _show(next),
           icon: const Icon(Icons.skip_next),
         ),
-        const Spacer(),
-        if (d['frame'] != true)
-          FilledButton.icon(
-            onPressed: () async {
-              await st.command('photo_show', {'frame': true});
-              await _load();
-            },
-            icon: const Icon(Icons.tv),
-            label: const Text('Увімкнути рамку'),
-          )
-        else
-          OutlinedButton.icon(
-            onPressed: () async {
-              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AlbumsPage(station: st)));
-              if (mounted) _load();
-            },
-            icon: const Icon(Icons.auto_awesome),
-            label: const Text('Змінити підбірку'),
+        const SizedBox(width: 8),
+        // на вузькому екрані кнопка стискається, а не вилазить за край
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: d['frame'] != true
+                  ? FilledButton.icon(
+                      onPressed: () async {
+                        await st.command('photo_show', {'frame': true});
+                        await _load();
+                      },
+                      icon: const Icon(Icons.tv),
+                      label: const Text('Увімкнути рамку'),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: () async {
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AlbumsPage(station: st)));
+                        if (mounted) _load();
+                      },
+                      icon: const Icon(Icons.auto_awesome),
+                      label: const Text('Змінити підбірку'),
+                    ),
+            ),
           ),
+        ),
       ],
     );
   }

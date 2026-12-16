@@ -52,6 +52,7 @@ class Updater {
     mySig = info.buildSignature.replaceAll(':', '').toUpperCase();
     current = '${info.version} (збірка ${info.buildNumber})';
   }
+
   static final progress = ValueNotifier<UpdateProgress?>(null);
 
   /// [force] — ігнорувати інтервал 6 год між перевірками.
@@ -65,8 +66,10 @@ class Updater {
     if (!force && now - last < 3600 * 1000) return available.value;
     await p.setInt('upd_checked', now);
     final r = await http
-        .get(Uri.parse('https://api.github.com/repos/$repo/releases/latest'),
-            headers: {'Accept': 'application/vnd.github+json'})
+        .get(
+          Uri.parse('https://api.github.com/repos/$repo/releases/latest'),
+          headers: {'Accept': 'application/vnd.github+json'},
+        )
         .timeout(const Duration(seconds: 10));
     if (r.statusCode != 200) throw Exception('GitHub: HTTP ${r.statusCode}');
     final j = jsonDecode(r.body) as Map<String, dynamic>;
@@ -92,38 +95,43 @@ class Updater {
     return available.value;
   }
 
-  static Future<void> download(UpdateInfo u) =>
-      launchUrl(Uri.parse(u.url), mode: LaunchMode.externalApplication);
+  static Future<void> download(UpdateInfo u) => launchUrl(Uri.parse(u.url), mode: LaunchMode.externalApplication);
 
   /// Завантажити APK у додатку і відкрити встановлення. Якщо не вдалося — через браузер.
   static void install(UpdateInfo u) {
     if (progress.value != null && !progress.value!.error) return;
     progress.value = const UpdateProgress('Завантажую оновлення…', frac: 0);
     try {
-      OtaUpdate().execute(u.url, destinationFilename: 'airstation.apk').listen(
-        (e) {
-          switch (e.status) {
-            case OtaStatus.DOWNLOADING:
-              final pc = double.tryParse(e.value ?? '') ?? 0;
-              progress.value = UpdateProgress('Завантажую оновлення… ${pc.round()}%', frac: pc / 100);
-            case OtaStatus.INSTALLING:
-              progress.value = const UpdateProgress('Відкриваю встановлення — натисніть «Оновити» / «Встановити»');
-            case OtaStatus.INSTALLATION_DONE:
-              progress.value = null;
-            case OtaStatus.PERMISSION_NOT_GRANTED_ERROR:
-              progress.value = const UpdateProgress(
-                  'Дозвольте AirStation встановлювати додатки (Android спитає) і натисніть «Оновити» ще раз',
-                  error: true);
-            default:
-              progress.value = UpdateProgress('Не вдалося (${e.status.name}) — відкриваю завантаження в браузері', error: true);
+      OtaUpdate()
+          .execute(u.url, destinationFilename: 'airstation.apk')
+          .listen(
+            (e) {
+              switch (e.status) {
+                case OtaStatus.DOWNLOADING:
+                  final pc = double.tryParse(e.value ?? '') ?? 0;
+                  progress.value = UpdateProgress('Завантажую оновлення… ${pc.round()}%', frac: pc / 100);
+                case OtaStatus.INSTALLING:
+                  progress.value = const UpdateProgress('Відкриваю встановлення — натисніть «Оновити» / «Встановити»');
+                case OtaStatus.INSTALLATION_DONE:
+                  progress.value = null;
+                case OtaStatus.PERMISSION_NOT_GRANTED_ERROR:
+                  progress.value = const UpdateProgress(
+                    'Дозвольте AirStation встановлювати додатки (Android спитає) і натисніть «Оновити» ще раз',
+                    error: true,
+                  );
+                default:
+                  progress.value = UpdateProgress(
+                    'Не вдалося (${e.status.name}) — відкриваю завантаження в браузері',
+                    error: true,
+                  );
+                  download(u);
+              }
+            },
+            onError: (Object e) {
+              progress.value = const UpdateProgress('Не вдалося завантажити — відкриваю в браузері', error: true);
               download(u);
-          }
-        },
-        onError: (Object e) {
-          progress.value = const UpdateProgress('Не вдалося завантажити — відкриваю в браузері', error: true);
-          download(u);
-        },
-      );
+            },
+          );
     } catch (_) {
       progress.value = null;
       download(u);
