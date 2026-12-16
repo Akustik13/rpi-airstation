@@ -128,20 +128,34 @@ class Characteristic(dbus.service.Object):
 
 
 class Advertisement(dbus.service.Object):
+    # Варіанти реклами від повного до мінімального. 128-бітний UUID (18 байт) + flags (3) +
+    # ім'я "AirStation" (12) = 33 > 31 байт — BlueZ 5.8x відповідає просто
+    # "Failed to register advertisement". Тоді пробуємо далі: ім'я — у scan response
+    # (Includes local-name), без Discoverable, лише UUID.
+    VARIANTS = ('full', 'no_disc', 'name_in_rsp', 'uuid_only')
+
     def __init__(self, bus, name):
         self.path = f'{BASE}/advertisement0'
         self.name = name
-        self.discoverable = True   # старі BlueZ (<5.50) не знають цього параметра — тоді без нього
+        self.variant = 0
         super().__init__(bus, self.path)
 
+    @property
+    def discoverable(self):
+        return self.VARIANTS[self.variant] == 'full'
+
     def props(self):
+        v = self.VARIANTS[self.variant]
         p = {
             'Type': 'peripheral',
             'ServiceUUIDs': dbus.Array([SERVICE_UUID], signature='s'),
-            'LocalName': dbus.String(self.name),   # BlueZ сам перенесе в scan response, якщо не влізе
         }
-        if self.discoverable:
+        if v in ('full', 'no_disc'):
+            p['LocalName'] = dbus.String(self.name)
+        if v == 'full':
             p['Discoverable'] = dbus.Boolean(True)
+        if v == 'name_in_rsp':
+            p['Includes'] = dbus.Array(['local-name'], signature='s')
         return {ADV_IFACE: p}
 
     @dbus.service.method(PROP_IFACE, in_signature='s', out_signature='a{sv}')
@@ -154,6 +168,11 @@ class Advertisement(dbus.service.Object):
     def Release(self):
         pass
 
+
+
+def short_err(s, n=60):
+    s = str(s).split(':')[-1].strip()
+    return s[:n]
 
 
 def _close_bus(bus):
@@ -300,16 +319,17 @@ class Server:
 
             def adv_ok():
                 self.advertising = True
-                self.log(f'ble: advertising as "{name}"' + ('' if adv.discoverable else ' (без Discoverable)'))
+                self.log(f'ble: advertising as "{name}" (варіант {adv.VARIANTS[adv.variant]})')
                 self._update_state(force=True)
 
             def adv_err(e):
                 s = str(e)
-                if adv.discoverable and ('Failed to parse' in s or 'InvalidArgs' in s or 'Invalid' in s):
-                    self.log('ble: BlueZ не прийняв Discoverable — повтор без нього')
-                    adv.discoverable = False
+                if adv.variant + 1 < len(adv.VARIANTS) and ('Failed' in s or 'Invalid' in s or 'parse' in s):
+                    adv.variant += 1
+                    self.log(f'ble: BlueZ не прийняв рекламу ({short_err(s)}) — пробую варіант '
+                             f'"{adv.VARIANTS[adv.variant]}"')
                     adv_mgr.RegisterAdvertisement(dbus.ObjectPath(adv.path), {}, reply_handler=adv_ok,
-                                                  error_handler=fail('RegisterAdvertisement'))
+                                                  error_handler=adv_err)
                 else:
                     fail('RegisterAdvertisement')(e)
 

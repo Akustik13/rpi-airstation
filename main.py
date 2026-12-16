@@ -1093,7 +1093,11 @@ def main():
                     dx = up_pos[0] - sx
                     dy = up_pos[1] - sy
                     SW = 70
-                    if abs(dx) > SW and abs(dx) > abs(dy):
+                    if (time.time() - _st >= LONG_PRESS_SEC and abs(dx) <= SW and abs(dy) <= SW
+                            and _lp_open_at(up_pos)):
+                        # v6.51: довге натискання, розпізнане на відпусканні (надійно на будь-якому тачі)
+                        _dirty = True
+                    elif abs(dx) > SW and abs(dx) > abs(dy):
                         # свайп → перелистування дизайнів. Бокова панель НЕ виїжджає.
                         _astro_detail[0] = None
                         _page_screen(1 if dx < 0 else -1)
@@ -8883,6 +8887,20 @@ def _lp_due():
         if r.collidepoint(_LP['pos']):
             _LP['open'] = eid
             return True
+    return False
+
+
+def _lp_open_at(pos):
+    if db.get_setting('screen_id', 'air').startswith('grid:'):
+        print('[lp] довге натискання: на grid-екранах вигляд блоків змінюється в редакторі')
+        return False
+    for eid, r in reversed(_LP_ELEMS):
+        if r.collidepoint(pos):
+            _LP['open'] = eid
+            _LP['t0'] = None
+            print('[lp] open', eid, pos)
+            return True
+    print('[lp] no element at', pos, len(_LP_ELEMS))
     return False
 
 
