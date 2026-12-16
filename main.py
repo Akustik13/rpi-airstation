@@ -11092,5 +11092,169 @@ def menu_hit(pos, buttons):
     _menu_hit_v74(pos, buttons)
 
 
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.76 — альбоми, категорії й спогади (photo_albums.py): рамка показує джерело
+#  photo_src (усі / спогади дня / категорія / альбом / спогад). Особлива дата чи свято
+#  сьогодні (або завтра) — крутиться його підбірка; теми інколи вставляються в показ.
+#  Угорі по центру — тема й підпис фото («3 роки тому · 16 грудня 2023»).
+# ══════════════════════════════════════════════════════════════════════════════
+try:
+    import photo_albums as PA
+except Exception as _e:
+    PA = None
+    print('photo_albums:', _e)
+
+
+def _pa_home():
+    try:
+        return float(db.get_setting('lat', '48.14')), float(db.get_setting('lon', '11.68'))
+    except Exception:
+        return None
+
+
+def _pa_every():
+    try:
+        return max(0, min(200, int(db.get_setting('photo_theme_every', '20'))))
+    except Exception:
+        return 20
+
+
+def _pf_refresh():
+    """Список фото = плейлист джерела photo_src; перечитується, коли змінились фото, альбоми,
+    джерело або настав новий день (спогади дня, свята)."""
+    if PF is None:
+        return
+    if _PF['sig'] is None:
+        PF.ensure_dir()
+    src = db.get_setting('photo_src', 'all')
+    occ = db.get_setting('photo_occasion', '1') == '1'
+    sig = (PF.signature(), src, occ, _pa_every(), time.strftime('%Y-%m-%d'), PA.rev() if PA else 0, _uk())
+    if sig == _PF['sig']:
+        return
+    _PF['sig'] = sig
+    lst = None
+    if PA is not None:
+        try:
+            PA._GEO['enabled'] = lambda: db.get_setting('photo_geo', '1') == '1'
+            PA._GEO['lang'] = lambda: 'uk' if _uk() else 'en'
+            lst, _caps, title = PA.playlist(src, _pa_home(), _uk(), occasion=occ, every=_pa_every())
+            _PF['src_title'] = title
+        except Exception as e:
+            print('photo_albums: playlist', e)
+            lst = None
+    if lst is None:
+        lst = PF.photos()
+    _PF['list'] = lst
+    cur = _PF['name'] or db.get_setting('photo_cur', '')
+    _PF['idx'] = lst.index(cur) if cur in lst else (0 if lst else -1)
+    if _PF['name'] not in lst:
+        _PF['name'] = None
+
+
+def _pa_caption(name):
+    """(тема, опис, підпис фото) для поточного фото."""
+    if PA is None or not name:
+        return '', '', ''
+    tp = PA.topic(name) or ('', '')
+    cap = PA.caption(name)
+    if not cap and db.get_setting('photo_caption', '1') == '1':
+        try:
+            cap = PA.date_caption(name, _uk())
+        except Exception:
+            cap = ''
+    if cap and tp[0] and cap.startswith(tp[0]):
+        cap = cap[len(tp[0]):].lstrip(' ·')
+    return tp[0], tp[1], cap
+
+
+def _pa_draw_caption():
+    lst = _PF['list']
+    if not lst or not (0 <= _PF['idx'] < len(lst)) or _PF.get('surf') is None:
+        return
+    title, desc, cap = _pa_caption(lst[_PF['idx']])
+    lines = []
+    if title:
+        lines.append((title, GUI.fit_font(title, 760, 30, True, minsize=16), C.WHITE))
+    if desc:
+        lines.append((desc, GUI.fit_font(desc, 760, 21, False, minsize=13), (225, 225, 235)))
+    if cap:
+        lines.append((cap, GUI.fit_font(cap, 760, 20 if title else 22, False, minsize=12), (200, 210, 225)))
+    if not lines:
+        return
+    w = max(f.size(t)[0] for t, f, _c in lines) + 44
+    h = sum(f.get_height() for _t, f, _c in lines) + 16 + 4 * (len(lines) - 1)
+    r = pygame.Rect((C.W - w) // 2, 16, w, h)
+    sf = pygame.Surface(r.size, pygame.SRCALPHA)
+    pygame.draw.rect(sf, (8, 12, 20, 150), sf.get_rect(), border_radius=16)
+    screen.blit(sf, r.topleft)
+    y = r.y + 8
+    for t, f, col in lines:
+        text_at(screen, t, f, col, r.centerx, y, 'tc')
+        y += f.get_height() + 4
+    try:
+        _PF.setdefault('busy', []).append(r)
+    except Exception:
+        pass
+
+
+_pf_info_v76 = _pf_info
+
+
+def _pf_info(x0=40):
+    _pf_info_v76(x0)
+    if x0 <= 60:                     # панель керування сховано — показуємо тему й підпис
+        try:
+            _pa_draw_caption()
+        except Exception as e:
+            print('photo caption:', e)
+
+
+def _pa_src_label():
+    src = db.get_setting('photo_src', 'all')
+    try:
+        t = PA.src_title(src, _uk(), _pa_home()) if PA else src
+    except Exception:
+        t = src
+    return ('Показ: ' if _uk() else 'Show: ') + t
+
+
+_pf_controls_v76 = _pf_controls
+
+
+def _pf_controls(left):
+    _pf_controls_v76(left)
+    if PA is None or not _PF['list']:
+        return
+    x = max(left, 0) + 20
+    lab = _pa_src_label()
+    _pf_btn('photo:src', (x, 140, min(420, max(240, GUI.fit_font(lab, 420, 22).size(lab)[0] + 40)), 52), lab,
+            db.get_setting('photo_src', 'all') != 'all')
+    title, desc, cap = _pa_caption(_PF['list'][_PF['idx']] if 0 <= _PF['idx'] < len(_PF['list']) else '')
+    info = ' · '.join(x for x in (title, cap) if x)
+    if info:
+        _pf_text(info, GUI.fit_font(info, C.W - x - 460, 20, False, minsize=12), C.TEXT2, x + 440, 166, 'ml')
+
+
+_photo_tap_v76 = _photo_tap
+
+
+def _photo_tap(act):
+    if act == 'photo:src' and PA is not None:
+        _reveal_ui()
+        try:
+            opts = [s for s, _t in PA.sources(_uk(), _pa_home())]
+        except Exception:
+            opts = ['all', 'memories']
+        cur = db.get_setting('photo_src', 'all')
+        nxt = opts[(opts.index(cur) + 1) % len(opts)] if cur in opts else 'all'
+        db.set_setting('photo_src', nxt)
+        _PF['sig'] = None
+        _PF['name'] = None
+        _PF['shown_at'] = time.time()
+        return
+    return _photo_tap_v76(act)
+
+
 if __name__ == '__main__':
     main()

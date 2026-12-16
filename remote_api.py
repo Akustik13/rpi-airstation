@@ -201,6 +201,12 @@ SETTINGS = {
     'photo_info':      _v_choice('0', '1', '2'),
     'photo_order':     _v_choice('seq', 'shuffle'),
     'photo_fx':        _v_choice('fade', 'none'),
+    # v6.76: альбоми і спогади (photo_albums.py)
+    'photo_src':       lambda v: __import__('photo_albums').valid_src(v),
+    'photo_occasion':  _v_bool,
+    'photo_theme_every': _v_int(0, 200),
+    'photo_caption':   _v_bool,
+    'photo_geo':       _v_bool,
 }
 # Налаштування, що застосовуються лише після перезапуску програми станції
 RESTART_KEYS = {'i2c_bus', 'temp_source', 'poll_sec', 'time_mode'}
@@ -217,6 +223,7 @@ DEFAULTS = {
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
     'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
+    'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_geo': '1',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 # v6.69: власний сервер на Synology (server/docker-compose.nas.yml). Записуються в налаштування
@@ -464,6 +471,14 @@ SCHEMA = [
     _S('photo_info_pos', 'Фоторамка', 'Де годинник і дата', 'choice', options=[['bl', 'Знизу ліворуч'], ['br', 'Знизу праворуч'], ['tl', 'Вгорі ліворуч'], ['tr', 'Вгорі праворуч']], hint='датчики — у протилежному куті'),
     _S('photo_order', 'Фоторамка', 'Порядок', 'choice', options=[['seq', 'По черзі'], ['shuffle', 'Випадково']]),
     _S('photo_fx', 'Фоторамка', 'Перехід', 'choice', options=[['fade', 'Плавний'], ['none', 'Миттєвий']]),
+    # v6.76: альбоми і спогади
+    _S('photo_occasion', 'Фоторамка', 'Особливі дні й свята — показувати їхню підбірку', 'bool',
+       hint='у день дати (і напередодні) рамка крутить лише цю підбірку'),
+    _S('photo_theme_every', 'Фоторамка', 'Вставляти фото тем кожні', 'int', min=0, max=200, step=5, unit='фото',
+       hint='0 = не вставляти'),
+    _S('photo_caption', 'Фоторамка', 'Підпис: дата й місце зйомки', 'bool'),
+    _S('photo_geo', 'Фоторамка', 'Назви місць за GPS (OpenStreetMap)', 'bool',
+       hint='координати центру поїздки надсилаються на nominatim.openstreetmap.org'),
     # Погода і місце
     _S('wx_provider', 'Погода', 'Джерело прогнозу', 'choice',
        options=[['om_best', 'Open-Meteo (авто)'], ['om_icon', 'DWD ICON'], ['om_ecmwf', 'ECMWF IFS'],
@@ -539,8 +554,8 @@ def settings_schema():
 
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
              'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
-             'wifi_connect', 'wifi_forget'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi']
+             'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget'}
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums']
 
 
 class Session:

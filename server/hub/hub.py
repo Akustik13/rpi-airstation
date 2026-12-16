@@ -211,6 +211,21 @@ def _photo_limit(w, h):
     return k
 
 
+def _keep_exif(im):
+    """EXIF для перекодованого фото: дата зйомки, GPS, камера — для альбомів і спогадів на
+    станції (photo_albums.py). Поворот уже застосовано, тож Orientation=1."""
+    try:
+        ex = im.getexif()
+        if not ex:
+            return None
+        ex.get_ifd(0x8769)
+        ex.get_ifd(0x8825)
+        ex[0x0112] = 1
+        return ex.tobytes()
+    except Exception:
+        return None
+
+
 def prepare_photo(raw):
     """Готує фото для станції. Якщо це JPEG, що вже влазить у межі і не повернутий
     EXIF-ом, — байти як є (без втрати якості). Інакше: поворот з EXIF, зменшення,
@@ -223,6 +238,7 @@ def prepare_photo(raw):
     if im.format == 'JPEG' and orient in (0, 1) and _photo_limit(*im.size) >= 1.0:
         data = raw
     else:
+        exif = _keep_exif(im)
         im = ImageOps.exif_transpose(im)
         if im.mode not in ('RGB', 'L'):
             im = im.convert('RGB')
@@ -230,7 +246,8 @@ def prepare_photo(raw):
         if k < 1.0:
             im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
         out = io.BytesIO()
-        im.save(out, 'JPEG', quality=PHOTO_QUALITY, subsampling=0, optimize=True, progressive=True)
+        kw = {'exif': exif} if exif else {}
+        im.save(out, 'JPEG', quality=PHOTO_QUALITY, subsampling=0, optimize=True, progressive=True, **kw)
         data = out.getvalue()
     return hashlib.sha1(data).hexdigest()[:16] + '.jpg', data
 
