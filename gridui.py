@@ -1070,14 +1070,15 @@ def scan_gauge(surf, cx, cy, R, value, lo, hi, zones=None, unit='', text=None,
                 return c
         return zones[-1][1]
 
-    # клин від початку шкали до стрілки (градієнт прозорості до стрілки)
+    # v6.56: затінення лише вузьким сектором біля стрілки (а не від початку шкали)
     if fv is not None and fv > 0.002:
         wc = zcol(value)
         lay = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
-        n = max(3, int(fv * 40))
+        fs = max(0.0, fv - 0.14)
+        n = 12
         rr = R * 0.86
         for i in range(n):
-            f0, f1 = fv * i / n, fv * (i + 1) / n
+            f0, f1 = fs + (fv - fs) * i / n, fs + (fv - fs) * (i + 1) / n
             al = int(18 + 92 * ((i + 1) / n) ** 1.6)
             pts = [(cx, cy)] + [_scan_pt(cx, cy, rr, f0 + (f1 - f0) * k / 3) for k in range(4)]
             pygame.draw.polygon(lay, (*wc, al), [(int(x), int(y)) for x, y in pts])
