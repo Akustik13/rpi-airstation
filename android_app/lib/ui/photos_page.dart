@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../station.dart';
 import 'all_settings_page.dart';
 import 'common.dart';
+import 'frame_preview.dart';
+import 'send_photos_page.dart';
 
 /// Фоторамка: фото на станції (docs/PROTOCOL.md §8).
 /// Вибір фото з галереї → стиснення на телефоні до ~1280 px → передача шматками
@@ -35,15 +37,10 @@ class _PhotosPageState extends State<PhotosPage> {
   String? _err;
 
   final Map<String, Uint8List> _thumbs = {};
-  bool _thumbBusy = false;
 
-  // передача
-  bool _sending = false;
-  bool _cancel = false;
-  int _fileIdx = 0, _fileCnt = 0;
-  double _frac = 0;
-  String _sendName = '';
-  DateTime? _sendStart;
+  /// Вибрані фото (довге натискання) — для спільних дій.
+  final Set<String> _sel = {};
+  bool _thumbBusy = false;
 
   @override
   void initState() {
@@ -53,7 +50,6 @@ class _PhotosPageState extends State<PhotosPage> {
 
   @override
   void dispose() {
-    _cancel = true;
     super.dispose();
   }
 
@@ -85,7 +81,7 @@ class _PhotosPageState extends State<PhotosPage> {
     _thumbBusy = true;
     try {
       for (final p in List.of(_photos)) {
-        if (!mounted || _sending) break;
+        if (!mounted) break;
         final n = '${p['name']}';
         if (_thumbs.containsKey(n)) continue;
         try {
@@ -102,78 +98,15 @@ class _PhotosPageState extends State<PhotosPage> {
   Future<void> _pick() async {
     final List<XFile> files;
     try {
-      // 1280 по ширині вистачає екрану станції 1280×720; портретні — до 1710 по висоті,
-      // щоб «на весь екран» не втрачало різкості.
-      files = await ImagePicker().pickMultiImage(maxWidth: 1280, maxHeight: 1710, imageQuality: 82, limit: 20);
+      // фото надсилаються вже зменшеними (див. SendPhotosPage) — тут беремо оригінали
+      files = await ImagePicker().pickMultiImage(limit: 20);
     } catch (e) {
       _snack('Не вдалося відкрити галерею: $e');
       return;
     }
-    if (files.isEmpty) return;
-    setState(() {
-      _sending = true;
-      _cancel = false;
-      _fileCnt = files.length;
-      _fileIdx = 0;
-      _sendStart = DateTime.now();
-    });
-    var ok = 0;
-    String? lastName;
-    for (final (i, f) in files.indexed) {
-      if (_cancel || !mounted) break;
-      setState(() {
-        _fileIdx = i;
-        _frac = 0;
-        _sendName = f.name;
-      });
-      try {
-        final bytes = await f.readAsBytes();
-        final r = await _send(_jpgName(f.name), bytes, show: i == files.length - 1);
-        if (r != null) {
-          ok++;
-          lastName = '${r['name']}';
-        }
-      } catch (e) {
-        _snack('${f.name}: ${'$e'.replaceFirst('Exception: ', '')}');
-      }
-    }
-    if (!mounted) return;
-    setState(() => _sending = false);
-    if (ok > 0) {
-      _snack(ok == 1 ? 'Фото на станції' : 'Надіслано фото: $ok');
-      if (lastName != null) _current = lastName;
-    }
-    _load();
-  }
-
-  String _jpgName(String n) {
-    final dot = n.lastIndexOf('.');
-    final stem = dot > 0 ? n.substring(0, dot) : n;
-    return '$stem.jpg';
-  }
-
-  /// photo_begin → photo_chunk × N → photo_end. Повтор шматка безпечний (станція ігнорує дубль).
-  Future<Map<String, dynamic>?> _send(String name, Uint8List bytes, {bool show = false}) async {
-    final b = await st.request('photo_begin', {'name': name, 'size': bytes.length}, const Duration(seconds: 15));
-    final tid = '${b['tid']}';
-    final chunk = ((b['chunk'] as num?) ?? 3072).toInt();
-    var seq = 0;
-    for (var off = 0; off < bytes.length; off += chunk) {
-      if (_cancel || !mounted) return null;
-      final end = (off + chunk < bytes.length) ? off + chunk : bytes.length;
-      final b64 = base64Encode(bytes.sublist(off, end));
-      for (var attempt = 0;; attempt++) {
-        try {
-          await st.request('photo_chunk', {'tid': tid, 'seq': seq, 'b64': b64}, const Duration(seconds: 15));
-          break;
-        } on TimeoutException {
-          if (attempt >= 2) rethrow;
-        }
-      }
-      seq++;
-      if (mounted) setState(() => _frac = end / bytes.length);
-    }
-    return await st.request('photo_end', {'tid': tid, 'show': show}, const Duration(seconds: 40));
+    if (files.isEmpty || !mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SendPhotosPage(station: st, files: files)));
+    if (mounted) _load();
   }
 
   Future<void> _setFrame(bool on) async {
@@ -254,17 +187,15 @@ class _PhotosPageState extends State<PhotosPage> {
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (_thumbs[name] != null)
                 Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Center(
-                    child: Opacity(
-                      opacity: m['hidden'] == true ? 0.4 : 1,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: RotatedBox(
-                            quarterTurns: ((rot - thumbRot) ~/ 90) % 4,
-                            child: Image.memory(_thumbs[name]!, height: 150, gaplessPlayback: true)),
-                      ),
-                    ),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: FramePreview(
+                    bytes: _thumbs[name]!,
+                    rot: rot,
+                    baseRot: thumbRot,
+                    fit: '${m['fit']}',
+                    align: '${m['align']}',
+                    settings: st.settings,
+                    dim: m['hidden'] == true,
                   ),
                 ),
               Text(_title(name), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -354,6 +285,99 @@ class _PhotosPageState extends State<PhotosPage> {
           ),
         );
       }),
+    );
+  }
+
+  String _settingsSummary() {
+    final x = st.settings;
+    final sec = int.tryParse(x['photo_sec'] ?? '') ?? 20;
+    final info = switch (x['photo_info']) { '0' => 'без написів', '2' => 'годинник і дані', _ => 'годинник' };
+    return 'кожні ${sec < 60 ? '$sec с' : '${sec ~/ 60} хв'} · $info · ${x['photo_order'] == 'shuffle' ? 'випадково' : 'по черзі'}';
+  }
+
+  Widget _selectionBar() {
+    final ps = _photos.where((p) => _sel.contains('${p['name']}')).toList();
+    final own = ps.where((p) => p['cloud'] != true).toList();
+    Future<void> each(Map<String, dynamic> change) async {
+      var ok = 0;
+      for (final p in ps) {
+        try {
+          final r = await st.request('photo_meta', {'name': p['name'], ...change}, const Duration(seconds: 15));
+          p['meta'] = r['meta'];
+          ok++;
+        } catch (_) {}
+      }
+      if (change.containsKey('rot')) {
+        for (final p in ps) {
+          _thumbs.remove('${p['name']}');
+        }
+        _loadThumbs();
+      }
+      if (mounted) setState(() {});
+      _snack('Змінено фото: $ok');
+    }
+
+    Future<void> delete() async {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Видалити ${own.length} фото зі станції?'),
+          content: own.length < ps.length ? const Text('Фото з хмари видаляються на сервері — їх пропущу.') : null,
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Скасувати')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Видалити')),
+          ],
+        ),
+      );
+      if (yes != true) return;
+      for (final p in own) {
+        if (await st.command('photo_delete', {'name': p['name']})) _thumbs.remove('${p['name']}');
+      }
+      _sel.clear();
+      _load();
+    }
+
+    return Card(
+      color: const Color(0xFF16324A),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text('Вибрано: ${_sel.length}', style: const TextStyle(fontWeight: FontWeight.w600))),
+            TextButton(
+                onPressed: () => setState(() => _sel
+                  ..clear()
+                  ..addAll(_photos.map((p) => '${p['name']}'))),
+                child: const Text('Усі')),
+            IconButton(tooltip: 'Скасувати вибір', onPressed: () => setState(_sel.clear), icon: const Icon(Icons.close)),
+          ]),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            ActionChip(avatar: const Icon(Icons.visibility, size: 18), label: const Text('Показувати'), onPressed: () => each({'hidden': false})),
+            ActionChip(avatar: const Icon(Icons.visibility_off, size: 18), label: const Text('Сховати'), onPressed: () => each({'hidden': true})),
+            ActionChip(avatar: const Icon(Icons.fit_screen, size: 18), label: const Text('Повністю'), onPressed: () => each({'fit': 'fit'})),
+            ActionChip(avatar: const Icon(Icons.crop, size: 18), label: const Text('На весь екран'), onPressed: () => each({'fit': 'cover'})),
+            ActionChip(avatar: const Icon(Icons.auto_awesome, size: 18), label: const Text('Як усі'), onPressed: () => each({'fit': ''})),
+            ActionChip(avatar: const Icon(Icons.rotate_right, size: 18), label: const Text('Повернути'), onPressed: () async {
+              for (final p in ps) {
+                final r = (((p['meta'] as Map?)?['rot'] as num?) ?? 0).toInt();
+                try {
+                  final res = await st.request('photo_meta', {'name': p['name'], 'rot': (r + 90) % 360}, const Duration(seconds: 15));
+                  p['meta'] = res['meta'];
+                  _thumbs.remove('${p['name']}');
+                } catch (_) {}
+              }
+              _loadThumbs();
+              if (mounted) setState(() {});
+            }),
+            if (own.isNotEmpty)
+              ActionChip(
+                avatar: const Icon(Icons.delete_outline, size: 18, color: kBad),
+                label: Text('Видалити (${own.length})'),
+                onPressed: delete,
+              ),
+          ]),
+        ]),
+      ),
     );
   }
 
@@ -558,31 +582,6 @@ class _PhotosPageState extends State<PhotosPage> {
     );
   }
 
-  Widget _sendingCard() {
-    final el = _sendStart == null ? 0 : DateTime.now().difference(_sendStart!).inSeconds;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            const Icon(Icons.upload, color: kAccent),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text('Надсилаю ${_fileIdx + 1} з $_fileCnt · $_sendName',
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            TextButton(onPressed: () => setState(() => _cancel = true), child: const Text('Стоп')),
-          ]),
-          const SizedBox(height: 8),
-          LinearProgressIndicator(value: (_fileIdx + _frac) / (_fileCnt == 0 ? 1 : _fileCnt), minHeight: 6),
-          const SizedBox(height: 6),
-          Text('${(_frac * 100).round()} % · $el с · по Bluetooth одне фото ≈ 10–20 с',
-              style: const TextStyle(color: kMuted, fontSize: 12)),
-        ]),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final actions = [
@@ -592,14 +591,14 @@ class _PhotosPageState extends State<PhotosPage> {
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => AllSettingsPage(station: st, groups: const ['Фоторамка'], title: 'Фоторамка'))),
           ),
-          IconButton(tooltip: 'Оновити', icon: const Icon(Icons.refresh), onPressed: _sending ? null : _load),
+          IconButton(tooltip: 'Оновити', icon: const Icon(Icons.refresh), onPressed: _load),
     ];
     return Scaffold(
       appBar: widget.embedded ? null : AppBar(title: const Text('Фоторамка'), actions: actions),
       floatingActionButton: _unsupported
           ? null
           : FloatingActionButton.extended(
-              onPressed: _sending ? null : _pick,
+              onPressed: _pick,
               icon: const Icon(Icons.add_photo_alternate_outlined),
               label: const Text('Додати фото'),
             ),
@@ -623,8 +622,35 @@ class _PhotosPageState extends State<PhotosPage> {
                 ),
               )
             else ...[
-              if (_sending) _sendingCard(),
-              _settingsCard(),
+              Card(
+                child: Column(children: [
+                  SwitchListTile(
+                    value: _frame,
+                    onChanged: _setFrame,
+                    secondary: Icon(Icons.photo_size_select_actual_outlined, color: _frame ? kAccent : kMuted),
+                    title: const Text('Режим фоторамки'),
+                    subtitle: Text(_frame ? 'Станція показує лише фото' : 'Фото — звичайний екран у каруселі',
+                        style: const TextStyle(color: kMuted, fontSize: 12)),
+                  ),
+                  const Divider(height: 1, indent: 56),
+                  ListTile(
+                    leading: const Icon(Icons.tune, color: kAccent),
+                    title: const Text('Налаштування рамки'),
+                    subtitle: Text(_settingsSummary(), style: const TextStyle(color: kMuted, fontSize: 12)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Налаштування рамки')),
+                        body: ListenableBuilder(
+                          listenable: st,
+                          builder: (_, _) => ListView(padding: const EdgeInsets.all(16), children: [_settingsCard()]),
+                        ),
+                      ),
+                    )),
+                  ),
+                ]),
+              ),
+              if (_sel.isNotEmpty) _selectionBar(),
               SectionTitle('Фото на станції${_photos.isEmpty ? '' : ' · ${_photos.length}'}'
                   '${_freeMb == null ? '' : ' · вільно ${_freeMb! >= 1024 ? '${(_freeMb! / 1024).toStringAsFixed(1)} ГБ' : '$_freeMb МБ'}'}'),
               if (_loading && _photos.isEmpty)
@@ -662,12 +688,15 @@ class _PhotosPageState extends State<PhotosPage> {
     final cur = n == _current;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
-      onTap: () => _photoMenu(p),
+      onTap: () => _sel.isEmpty ? _photoMenu(p) : setState(() => _sel.contains(n) ? _sel.remove(n) : _sel.add(n)),
+      onLongPress: () => setState(() => _sel.contains(n) ? _sel.remove(n) : _sel.add(n)),
       child: Container(
         decoration: BoxDecoration(
           color: kCard,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: cur ? kAccent : const Color(0x22FFFFFF), width: cur ? 2 : 1),
+          border: Border.all(
+              color: _sel.contains(n) ? kAccent : (cur ? kAccent : const Color(0x22FFFFFF)),
+              width: _sel.contains(n) ? 3 : (cur ? 2 : 1)),
         ),
         clipBehavior: Clip.antiAlias,
         child: Stack(fit: StackFit.expand, children: [
@@ -679,6 +708,13 @@ class _PhotosPageState extends State<PhotosPage> {
             const Positioned(right: 4, top: 4, child: Icon(Icons.cloud_outlined, size: 16, color: Colors.white)),
           if (cur)
             const Positioned(left: 4, top: 4, child: Icon(Icons.tv, size: 16, color: kAccent)),
+          if (_sel.isNotEmpty)
+            Positioned(
+              right: 4,
+              bottom: 4,
+              child: Icon(_sel.contains(n) ? Icons.check_circle : Icons.radio_button_unchecked,
+                  size: 22, color: _sel.contains(n) ? kAccent : Colors.white),
+            ),
           if (_meta(p)['hidden'] == true)
             const Center(child: Icon(Icons.visibility_off_outlined, color: Colors.white)),
           if (_meta(p)['hidden'] != true && (_meta(p)['rot'] != 0 || _meta(p)['fit'] != '' || _meta(p)['align'] != 'center'))

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'services/alerts.dart';
 import 'services/connector.dart';
+import 'services/home_cards.dart';
+import 'services/keep_alive.dart';
 import 'services/share_in.dart';
 import 'ui/settings_home.dart' show loadMenuLevel;
 import 'services/update_check.dart';
@@ -15,6 +17,7 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   Alerts.init();
   loadMenuLevel();
+  HomeCards.load();
   runApp(const AirStationApp());
 }
 
@@ -45,6 +48,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
         }
       });
     } else {
+      BleKeeper(station);
       // Спершу показуємо архів (якщо є), паралельно шукаємо станцію: сервер → Bluetooth.
       station.loadCache().then((_) => connector.run());
     }

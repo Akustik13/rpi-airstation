@@ -1,10 +1,15 @@
+import 'dart:math';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../station.dart';
 import 'common.dart';
 import 'astro_page.dart';
 import '../services/connector.dart';
+import '../services/home_cards.dart';
+import '../services/keep_alive.dart';
 import 'gauge.dart';
+import 'chart.dart';
 import 'charts_page.dart';
 import 'photos_page.dart';
 import 'screens.dart';
@@ -36,34 +41,42 @@ class _HomePageState extends State<HomePage> {
           'schedule' => ('Яскравість і розклад', () => ScheduleTab(station: st)),
           _ => ('Налаштування', () => SettingsHome(station: st)),
         };
-        Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => Scaffold(
-            appBar: AppBar(title: Text(title)),
-            body: ListenableBuilder(listenable: st, builder: (_, _) => body()),
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => Scaffold(
+              appBar: AppBar(title: Text(title)),
+              body: ListenableBuilder(listenable: st, builder: (_, _) => body()),
+            ),
           ),
-        ));
+        );
       });
     }
   }
 
   void _openChart(String k) => setState(() {
-        _chartKey = k;
-        _chartGen++;
-        _tab = 1;
-      });
+    _chartKey = k;
+    _chartGen++;
+    _tab = 1;
+  });
 
-  void _openSensors() => Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Усі датчики')),
-          body: ListenableBuilder(
-            listenable: widget.station,
-            builder: (_, _) => DashboardTab(station: widget.station, onOpenChart: (k) {
+  void _openSensors() => Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('Усі датчики')),
+        body: ListenableBuilder(
+          listenable: widget.station,
+          builder: (_, _) => DashboardTab(
+            station: widget.station,
+            onOpenChart: (k) {
               Navigator.of(context).pop();
               _openChart(k);
-            }, full: true),
+            },
+            full: true,
           ),
         ),
-      ));
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -78,55 +91,77 @@ class _HomePageState extends State<HomePage> {
           AstroTab(station: st),
           ControlTab(station: st),
         ];
-        return Scaffold(
-          appBar: AppBar(
-            title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(st.state?['name']?.toString() ?? 'AirStation'),
-              Text(
-                '${st.label}${st.state?['ver'] != null ? ' · v${st.state!['ver']}' : ''}',
-                style: const TextStyle(fontSize: 12, color: kMuted),
-              ),
-            ]),
-            actions: [
-              if (st.lost || st.offline)
-                IconButton(
-                  tooltip: 'Підключити зараз',
-                  onPressed: () => connector.run(manual: true),
-                  icon: const Icon(Icons.link_off, color: kBad),
-                ),
-              IconButton(tooltip: 'Оновити', onPressed: () => st.refreshAll().catchError((_) {}), icon: const Icon(Icons.refresh)),
-              IconButton(
-                tooltip: 'Налаштування',
-                icon: const Icon(Icons.settings_outlined),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => Scaffold(
-                    appBar: AppBar(title: const Text('Налаштування')),
-                    body: ListenableBuilder(listenable: st, builder: (_, _) => SettingsHome(station: st)),
+        return PopScope(
+          canPop: false,
+          // «Назад» на головному згортає додаток (а не закриває) — Bluetooth не рветься
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (_tab != 0) {
+              setState(() => _tab = 0);
+            } else {
+              BleKeeper.minimize();
+            }
+          },
+          child: Scaffold(
+            appBar: AppBar(
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(st.state?['name']?.toString() ?? 'AirStation'),
+                  Text(
+                    '${st.label}${st.state?['ver'] != null ? ' · v${st.state!['ver']}' : ''}',
+                    style: const TextStyle(fontSize: 12, color: kMuted),
                   ),
-                )),
+                ],
               ),
-            ],
-          ),
-          body: Column(children: [
-            if (st.offline) _OfflineBanner(station: st),
-            if (st.error != null && !st.offline)
-              MaterialBanner(
-                backgroundColor: const Color(0xFF3B1D24),
-                content: Text(st.error!),
-                actions: [TextButton(onPressed: st.clearError, child: const Text('OK'))],
-              ),
-            Expanded(child: pages[_tab]),
-          ]),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tab,
-            onDestinationSelected: (i) => setState(() => _tab = i),
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Головна'),
-              NavigationDestination(icon: Icon(Icons.show_chart), label: 'Графіки'),
-              NavigationDestination(icon: Icon(Icons.photo_library_outlined), label: 'Фото'),
-              NavigationDestination(icon: Icon(Icons.nightlight_outlined), label: 'Астро'),
-              NavigationDestination(icon: Icon(Icons.tune), label: 'Керування'),
-            ],
+              actions: [
+                if (st.lost || st.offline)
+                  IconButton(
+                    tooltip: 'Підключити зараз',
+                    onPressed: () => connector.run(manual: true),
+                    icon: const Icon(Icons.link_off, color: kBad),
+                  ),
+                IconButton(tooltip: 'Оновити', onPressed: () => st.refreshAll().catchError((_) {}), icon: const Icon(Icons.refresh)),
+                IconButton(
+                  tooltip: 'Налаштування',
+                  icon: const Icon(Icons.settings_outlined),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Налаштування')),
+                        body: ListenableBuilder(
+                          listenable: st,
+                          builder: (_, _) => SettingsHome(station: st),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            body: Column(
+              children: [
+                if (st.offline) _OfflineBanner(station: st),
+                if (st.error != null && !st.offline)
+                  MaterialBanner(
+                    backgroundColor: const Color(0xFF3B1D24),
+                    content: Text(st.error!),
+                    actions: [TextButton(onPressed: st.clearError, child: const Text('OK'))],
+                  ),
+                Expanded(child: pages[_tab]),
+              ],
+            ),
+            bottomNavigationBar: NavigationBar(
+              selectedIndex: _tab,
+              onDestinationSelected: (i) => setState(() => _tab = i),
+              destinations: const [
+                NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Головна'),
+                NavigationDestination(icon: Icon(Icons.show_chart), label: 'Графіки'),
+                NavigationDestination(icon: Icon(Icons.photo_library_outlined), label: 'Фото'),
+                NavigationDestination(icon: Icon(Icons.nightlight_outlined), label: 'Астро'),
+                NavigationDestination(icon: Icon(Icons.tune), label: 'Керування'),
+              ],
+            ),
           ),
         );
       },
@@ -146,37 +181,45 @@ class _OfflineBanner extends StatelessWidget {
     final when = at == null
         ? ''
         : (at.day == now.day && at.month == now.month
-            ? ' від ${two(at.hour)}:${two(at.minute)}'
-            : ' від ${two(at.day)}.${two(at.month)} ${two(at.hour)}:${two(at.minute)}');
+              ? ' від ${two(at.hour)}:${two(at.minute)}'
+              : ' від ${two(at.day)}.${two(at.month)} ${two(at.hour)}:${two(at.minute)}');
     return Material(
       color: const Color(0xFF3A2A12),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
         child: ValueListenableBuilder<String?>(
           valueListenable: connector.status,
-          builder: (_, s, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Icon(Icons.cloud_off, color: kWarn, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text('Немає зв\'язку зі станцією. Показано дані$when.',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
+          builder: (_, s, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.cloud_off, color: kWarn, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('Немає зв\'язку зі станцією. Показано дані$when.', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ],
               ),
-            ]),
-            Row(children: [
-              if (s != null) ...[
-                const SizedBox(width: 30),
-                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-                const SizedBox(width: 8),
-                Expanded(child: Text(s, style: const TextStyle(color: kMuted, fontSize: 12))),
-              ] else ...[
-                const Spacer(),
-                TextButton(onPressed: station.leaveOffline, child: const Text('Вибрати станцію')),
-                const SizedBox(width: 4),
-                FilledButton.tonal(onPressed: () => connector.run(manual: true), child: const Text('Підключити')),
-              ],
-            ]),
-          ]),
+              Row(
+                children: [
+                  if (s != null) ...[
+                    const SizedBox(width: 30),
+                    const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(s, style: const TextStyle(color: kMuted, fontSize: 12)),
+                    ),
+                  ] else ...[
+                    const Spacer(),
+                    TextButton(onPressed: station.leaveOffline, child: const Text('Вибрати станцію')),
+                    const SizedBox(width: 4),
+                    FilledButton.tonal(onPressed: () => connector.run(manual: true), child: const Text('Підключити')),
+                  ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -195,29 +238,32 @@ class DashboardTab extends StatelessWidget {
 
   static const keyMetrics = ['temperature', 'humidity', 'co2', 'pm2_5'];
 
-  Widget _tile(Metric m, Map<String, dynamic> s) => _MetricTile(
-        m: m,
-        v: s[m.key] as num?,
-        spark: station.sparks[m.key],
-        fixed: m.key == 'pressure' ? _pressureScale(station.settings) : null,
-        style: gaugeStyleOf(station.settings['gauge_style']),
-        band: m.key == 'pressure' ? station.pressureBand : null,
-        bandLabel: m.key == 'pressure' && station.pressureBand != null
-            ? '${station.pressureBand!.$1.toStringAsFixed(0)}–${station.pressureBand!.$2.toStringAsFixed(0)} / ${_spanName(station.pressureSpan)}'
-            : null,
-        ranges: station.scanRanges(m.key),
-        onTap: () => onOpenChart(m.key),
-      );
+  Widget _tile(Metric m, Map<String, dynamic> s, {String view = 'gauge', VoidCallback? onLongPress}) => _MetricTile(
+    m: m,
+    view: view,
+    day: (station.day[m.key] ?? const []).map((p) => p[1]).toList(),
+    onLongPress: onLongPress,
+    v: s[m.key] as num?,
+    spark: station.sparks[m.key],
+    fixed: m.key == 'pressure' ? _pressureScale(station.settings) : null,
+    style: gaugeStyleOf(station.settings['gauge_style']),
+    band: m.key == 'pressure' ? station.pressureBand : null,
+    bandLabel: m.key == 'pressure' && station.pressureBand != null
+        ? '${station.pressureBand!.$1.toStringAsFixed(0)}–${station.pressureBand!.$2.toStringAsFixed(0)} / ${_spanName(station.pressureSpan)}'
+        : null,
+    ranges: station.scanRanges(m.key),
+    onTap: () => onOpenChart(m.key),
+  );
 
   Widget _grid(List<Widget> children) => GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-        childAspectRatio: 0.98,
-        children: children,
-      );
+    crossAxisCount: 2,
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    mainAxisSpacing: 10,
+    crossAxisSpacing: 10,
+    childAspectRatio: 0.98,
+    children: children,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -233,9 +279,6 @@ class DashboardTab extends StatelessWidget {
   }
 
   List<Widget> _home(Map<String, dynamic> s, Map<String, dynamic>? out) {
-    var keys = keyMetrics.where((k) => s[k] != null).toList();
-    if (keys.length < 4 && s['pressure'] != null) keys.add('pressure');
-    keys = keys.take(4).toList();
     return [
       _StatusRow(station: station),
       const SizedBox(height: 12),
@@ -245,30 +288,149 @@ class DashboardTab extends StatelessWidget {
       const SizedBox(height: 12),
       _DayBarsCard(station: station, onTap: onOpenChart),
       const SizedBox(height: 12),
-      _grid([for (final k in keys) _tile(metricByKey(k)!, s)]),
+      ValueListenableBuilder<List<HomeCard>>(
+        valueListenable: HomeCards.cards,
+        builder: (context, cards, _) => _grid([
+          for (final (i, c) in cards.indexed)
+            if (metricByKey(c.key) != null)
+              _tile(metricByKey(c.key)!, s, view: c.view, onLongPress: () => _cardMenu(context, i, s)),
+          _AddCard(onTap: () => _addCard(context, s)),
+        ]),
+      ),
+      const Padding(
+        padding: EdgeInsets.only(top: 4),
+        child: Text('Затисніть картку, щоб змінити показник, вигляд чи порядок',
+            textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 11)),
+      ),
       const SizedBox(height: 12),
       _OutdoorCard(out: out),
       const SizedBox(height: 8),
-      if (onAll != null)
-        TextButton.icon(onPressed: onAll, icon: const Icon(Icons.sensors), label: const Text('Усі датчики')),
-      Text(_ago(station.state?['ts']), style: const TextStyle(color: kMuted, fontSize: 12), textAlign: TextAlign.center),
+      if (onAll != null) TextButton.icon(onPressed: onAll, icon: const Icon(Icons.sensors), label: const Text('Усі датчики')),
+      Text(
+        _ago(station.state?['ts']),
+        style: const TextStyle(color: kMuted, fontSize: 12),
+        textAlign: TextAlign.center,
+      ),
     ];
   }
 
   List<Widget> _full(Map<String, dynamic> s) => [
-        for (final g in Group.values)
-          if (metrics.any((m) => m.group == g && s[m.key] != null)) ...[
-            SectionTitle(groupTitles[g]!),
-            if (g == Group.dust)
-              _DustCard(sensors: s, onTap: onOpenChart)
-            else
-              _grid([for (final m in metrics.where((m) => m.group == g && s[m.key] != null)) _tile(m, s)]),
-          ],
-        const SizedBox(height: 14),
-        Text(_ago(station.state?['ts']), style: const TextStyle(color: kMuted, fontSize: 12), textAlign: TextAlign.center),
-      ];
+    for (final g in Group.values)
+      if (metrics.any((m) => m.group == g && s[m.key] != null)) ...[
+        SectionTitle(groupTitles[g]!),
+        if (g == Group.dust)
+          _DustCard(sensors: s, onTap: onOpenChart)
+        else
+          _grid([for (final m in metrics.where((m) => m.group == g && s[m.key] != null)) _tile(m, s)]),
+      ],
+    const SizedBox(height: 14),
+    Text(
+      _ago(station.state?['ts']),
+      style: const TextStyle(color: kMuted, fontSize: 12),
+      textAlign: TextAlign.center,
+    ),
+  ];
 
-  static String _spanName(int h) => switch (h) { 1 => 'год', 48 => '2 доби', _ => 'доба' };
+  static const _views = [('gauge', 'Шкала', Icons.speed), ('bars', 'Стовпчики', Icons.bar_chart), ('line', 'Графік', Icons.show_chart), ('number', 'Число', Icons.pin_outlined)];
+
+  void _cardMenu(BuildContext context, int i, Map<String, dynamic> s) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => ValueListenableBuilder<List<HomeCard>>(
+        valueListenable: HomeCards.cards,
+        builder: (ctx, cards, _) {
+          if (i >= cards.length) return const SizedBox.shrink();
+          final c = cards[i];
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Картка: ${metricByKey(c.key)?.title ?? c.key}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 12),
+                const Text('Що показувати', style: TextStyle(color: kMuted, fontSize: 12)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final m in metrics.where((m) => s[m.key] != null))
+                    ChoiceChip(label: Text(m.label), selected: m.key == c.key, onSelected: (_) => HomeCards.update(i, key: m.key)),
+                ]),
+                const SizedBox(height: 12),
+                const Text('Вигляд', style: TextStyle(color: kMuted, fontSize: 12)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final (v, l, ic) in _views)
+                    ChoiceChip(avatar: Icon(ic, size: 16), label: Text(l), selected: c.view == v, onSelected: (_) => HomeCards.update(i, view: v)),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  OutlinedButton.icon(
+                    onPressed: i == 0 ? null : () { Navigator.pop(ctx); HomeCards.move(i, -1); },
+                    icon: const Icon(Icons.arrow_back),
+                    label: const Text('Раніше'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: i == cards.length - 1 ? null : () { Navigator.pop(ctx); HomeCards.move(i, 1); },
+                    icon: const Icon(Icons.arrow_forward),
+                    label: const Text('Пізніше'),
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: () {
+                      HomeCards.remove(i);
+                      Navigator.pop(ctx);
+                    },
+                    icon: const Icon(Icons.visibility_off_outlined, color: kBad),
+                    label: const Text('Сховати', style: TextStyle(color: kBad)),
+                  ),
+                ]),
+                TextButton(
+                  onPressed: () {
+                    HomeCards.reset();
+                    Navigator.pop(ctx);
+                  },
+                  child: const Text('Повернути картки як було спочатку'),
+                ),
+              ]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _addCard(BuildContext context, Map<String, dynamic> s) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Додати картку', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final m in metrics.where((m) => s[m.key] != null))
+                ActionChip(
+                  avatar: Icon(m.icon, size: 16, color: m.line),
+                  label: Text(m.label),
+                  onPressed: () {
+                    HomeCards.add(m.key);
+                    Navigator.pop(ctx);
+                  },
+                ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  static String _spanName(int h) => switch (h) {
+    1 => 'год',
+    48 => '2 доби',
+    _ => 'доба',
+  };
 
   static (double, double)? _pressureScale(Map<String, String> st) {
     if (st['gauge_p_mode'] != 'manual') return null;
@@ -295,38 +457,54 @@ class _StatusRow extends StatelessWidget {
     final viaCloud = station.label.startsWith('Хмара');
     final chips = <Widget>[];
     if (station.offline) {
-      return const Wrap(children: [StatusChip(text: 'Немає зв\'язку', color: kBad, icon: Icons.cloud_off)]);
+      return const Wrap(
+        children: [StatusChip(text: 'Немає зв\'язку', color: kBad, icon: Icons.cloud_off)],
+      );
     }
     if (station.lost) {
       chips.add(const StatusChip(text: 'Зв\'язок втрачено', color: kBad, icon: Icons.link_off));
     } else {
-      chips.add(StatusChip(
-        text: viaBle ? 'Телефон: Bluetooth' : viaCloud ? 'Телефон: хмара' : 'Демо',
-        color: kGood,
-        icon: viaBle ? Icons.bluetooth_connected : viaCloud ? Icons.cloud_done_outlined : Icons.play_circle_outline,
-      ));
+      chips.add(
+        StatusChip(
+          text: viaBle
+              ? 'Телефон: Bluetooth'
+              : viaCloud
+              ? 'Телефон: хмара'
+              : 'Демо',
+          color: kGood,
+          icon: viaBle
+              ? Icons.bluetooth_connected
+              : viaCloud
+              ? Icons.cloud_done_outlined
+              : Icons.play_circle_outline,
+        ),
+      );
     }
     for (final mod in ['ble', 'cloud']) {
       if (!st.containsKey(mod)) continue;
       // якщо ми зараз по BLE — станційний BLE точно підключений
       final v = (mod == 'ble' && viaBle && !station.lost) ? 'connected' : st[mod];
       final (text, color, icon) = moduleBadge(mod, v);
-      chips.add(StatusChip(
-        text: text,
-        color: color,
-        icon: icon,
-        onTap: (st[mod] ?? '').startsWith('error')
-            ? () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(st[mod]!)))
-            : null,
-      ));
+      chips.add(
+        StatusChip(
+          text: text,
+          color: color,
+          icon: icon,
+          onTap: (st[mod] ?? '').startsWith('error')
+              ? () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(st[mod]!)))
+              : null,
+        ),
+      );
     }
     final on = station.state?['display_on'] != false;
     final br = station.state?['brightness'];
-    chips.add(StatusChip(
-      text: on ? 'Екран${br != null ? ' $br%' : ''}' : 'Екран вимкнено',
-      color: on ? kAccent : kMuted,
-      icon: on ? Icons.monitor : Icons.desktop_access_disabled,
-    ));
+    chips.add(
+      StatusChip(
+        text: on ? 'Екран${br != null ? ' $br%' : ''}' : 'Екран вимкнено',
+        color: on ? kAccent : kMuted,
+        icon: on ? Icons.monitor : Icons.desktop_access_disabled,
+      ),
+    );
     return Wrap(spacing: 8, runSpacing: 8, children: chips);
   }
 }
@@ -359,28 +537,61 @@ class _SummaryCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         gradient: LinearGradient(colors: [color.withValues(alpha: 0.28), kCard], begin: Alignment.topLeft, end: Alignment.bottomRight),
       ),
-      child: Row(children: [
-        Icon(icon, size: 46, color: color),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: color)),
-            const SizedBox(height: 2),
-            Text(hint, style: const TextStyle(color: kMuted)),
-          ]),
-        ),
-        if (t != null)
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text('${t.toStringAsFixed(1)}°', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
-            if (h != null) Text('${h.toStringAsFixed(0)} %', style: const TextStyle(color: kMuted)),
-          ]),
-      ]),
+      child: Row(
+        children: [
+          Icon(icon, size: 46, color: color),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: color),
+                ),
+                const SizedBox(height: 2),
+                Text(hint, style: const TextStyle(color: kMuted)),
+              ],
+            ),
+          ),
+          if (t != null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text('${t.toStringAsFixed(1)}°', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
+                if (h != null) Text('${h.toStringAsFixed(0)} %', style: const TextStyle(color: kMuted)),
+              ],
+            ),
+        ],
+      ),
     );
   }
 }
 
+class _AddCard extends StatelessWidget {
+  const _AddCard({required this.onTap});
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => Card(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: const Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.add_circle_outline, size: 32, color: kMuted),
+              SizedBox(height: 6),
+              Text('Додати картку', style: TextStyle(color: kMuted)),
+            ]),
+          ),
+        ),
+      );
+}
+
 class _MetricTile extends StatelessWidget {
   const _MetricTile({
+    this.view = 'gauge',
+    this.day = const [],
+    this.onLongPress,
     required this.m,
     required this.v,
     required this.spark,
@@ -400,9 +611,57 @@ class _MetricTile extends StatelessWidget {
   final num? v;
   final List<double>? spark;
   final VoidCallback onTap;
+  final String view;
+  final List<double> day;
+  final VoidCallback? onLongPress;
+
+  Widget _body() {
+    final lv = normLevel(m.key, v) ?? 0;
+    final col = m.key == 'pressure' ? Colors.white : normColors[lv];
+    final num = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text.rich(TextSpan(children: [
+        TextSpan(text: m.fmt(v), style: TextStyle(fontSize: view == 'number' ? 40 : 26, fontWeight: FontWeight.w700, color: col)),
+        if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unit}', style: const TextStyle(fontSize: 13, color: kMuted)),
+      ])),
+    );
+    switch (view) {
+      case 'bars':
+        return Column(children: [
+          num,
+          const SizedBox(height: 6),
+          Expanded(child: day.length > 1 ? MiniBars(values: day, metric: m.key) : const SizedBox()),
+          const Text('за добу', style: TextStyle(color: kMuted, fontSize: 10)),
+        ]);
+      case 'line':
+        final sp = spark ?? const <double>[];
+        return Column(children: [
+          num,
+          const SizedBox(height: 6),
+          Expanded(child: sp.length > 1 ? Sparkline(sp, color: m.line) : const SizedBox()),
+          const Text('за 6 год', style: TextStyle(color: kMuted, fontSize: 10)),
+        ]);
+      case 'number':
+        final zi = m.zone(v);
+        return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          num,
+          if (zi != null) ...[
+            const SizedBox(height: 6),
+            Text(zoneNames[zi], style: TextStyle(color: zoneColors[zi], fontWeight: FontWeight.w600)),
+          ],
+          if (day.length > 1) ...[
+            const SizedBox(height: 6),
+            Text('доба: ${m.fmt(day.reduce(min))}–${m.fmt(day.reduce(max))}', style: const TextStyle(color: kMuted, fontSize: 11)),
+          ],
+        ]);
+      default:
+        return ArcGauge(m: m, value: v, history: spark, fixed: fixed, style: style, band: band, bandLabel: bandLabel, ranges: ranges);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-        final sp = spark;
+    final sp = spark;
     String? trend;
     if (sp != null && sp.length > 3 && v != null) {
       final d = v! - sp[sp.length ~/ 2];
@@ -413,18 +672,29 @@ class _MetricTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-          child: Column(children: [
-            Row(children: [
-              Icon(m.icon, size: 16, color: m.line),
-              const SizedBox(width: 6),
-              Expanded(child: Text(m.label, style: const TextStyle(color: kMuted, fontSize: 13), overflow: TextOverflow.ellipsis)),
-              if (trend != null) Text(trend, style: const TextStyle(color: kMuted)),
-            ]),
-            const SizedBox(height: 4),
-            Expanded(child: ArcGauge(m: m, value: v, history: sp, fixed: fixed, style: style, band: band, bandLabel: bandLabel, ranges: ranges)),
-          ]),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Icon(m.icon, size: 16, color: m.line),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      m.label,
+                      style: const TextStyle(color: kMuted, fontSize: 13),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (trend != null) Text(trend, style: const TextStyle(color: kMuted)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Expanded(child: _body()),
+            ],
+          ),
         ),
       ),
     );
@@ -443,40 +713,58 @@ class _NormStrip extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Icon(bad == 0 ? Icons.verified_outlined : Icons.info_outline, size: 18, color: bad == 0 ? kGood : kWarn),
-            const SizedBox(width: 6),
-            Text(bad == 0 ? 'Усе в нормі' : 'Поза нормою: $bad з ${ms.length}',
-                style: TextStyle(fontWeight: FontWeight.w600, color: bad == 0 ? kGood : kWarn)),
-          ]),
-          const SizedBox(height: 10),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final m in ms)
-              () {
-                final lv = normLevel(m.key, sensors[m.key] as num?) ?? 0;
-                final c = normColors[lv];
-                return InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => onTap(m.key),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: c.withValues(alpha: lv == 0 ? 0.08 : 0.16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(bad == 0 ? Icons.verified_outlined : Icons.info_outline, size: 18, color: bad == 0 ? kGood : kWarn),
+                const SizedBox(width: 6),
+                Text(
+                  bad == 0 ? 'Усе в нормі' : 'Поза нормою: $bad з ${ms.length}',
+                  style: TextStyle(fontWeight: FontWeight.w600, color: bad == 0 ? kGood : kWarn),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final m in ms)
+                  () {
+                    final lv = normLevel(m.key, sensors[m.key] as num?) ?? 0;
+                    final c = normColors[lv];
+                    return InkWell(
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: c.withValues(alpha: lv == 0 ? 0.25 : 0.6)),
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
-                      const SizedBox(width: 6),
-                      Text('${m.label} ', style: const TextStyle(color: kMuted, fontSize: 12)),
-                      Text(m.fmt(sensors[m.key] as num?), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                    ]),
-                  ),
-                );
-              }(),
-          ]),
-        ]),
+                      onTap: () => onTap(m.key),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: c.withValues(alpha: lv == 0 ? 0.08 : 0.16),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: c.withValues(alpha: lv == 0 ? 0.25 : 0.6)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+                            ),
+                            const SizedBox(width: 6),
+                            Text('${m.label} ', style: const TextStyle(color: kMuted, fontSize: 12)),
+                            Text(m.fmt(sensors[m.key] as num?), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    );
+                  }(),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -493,74 +781,133 @@ class _DayBarsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = (station.state?['sensors'] as Map?) ?? {};
-    final rows = [for (final k in keys) if (s[k] != null && (station.day[k]?.length ?? 0) > 2) k];
+    final rows = [
+      for (final k in keys)
+        if (s[k] != null && (station.day[k]?.length ?? 0) > 2) k,
+    ];
     if (rows.isEmpty) return const SizedBox.shrink();
+    final first = station.day[rows.first]!.first[0];
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [
-            Icon(Icons.bar_chart, size: 18, color: kAccent),
-            SizedBox(width: 6),
-            Expanded(child: Text('Остання доба', style: TextStyle(fontWeight: FontWeight.w600))),
-            Text('у нормі', style: TextStyle(color: kMuted, fontSize: 12)),
-          ]),
-          const SizedBox(height: 8),
-          for (final k in rows) _row(k, (s[k] as num).toDouble()),
-          Padding(
-            padding: const EdgeInsets.only(top: 2, left: 92, right: 52),
-            child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              Text(_hh(station.day[rows.first]!.first[0]), style: const TextStyle(color: kMuted, fontSize: 10)),
-              const Text('зараз', style: TextStyle(color: kMuted, fontSize: 10)),
-            ]),
-          ),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.bar_chart, size: 18, color: kAccent),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text('Остання доба', style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                _Dot(kGood, 'норма'),
+                SizedBox(width: 8),
+                _Dot(kWarn, 'увага'),
+                SizedBox(width: 8),
+                _Dot(kBad, 'погано'),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final k in rows) _row(k, (s[k] as num).toDouble()),
+            Padding(
+              padding: const EdgeInsets.only(top: 2, left: _lw, right: _vw),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(_hh(first), style: const TextStyle(color: kMuted, fontSize: 10)),
+                  const Text('зараз', style: TextStyle(color: kMuted, fontSize: 10)),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  static String _hh(double ts) =>
-      '${DateTime.fromMillisecondsSinceEpoch((ts * 1000).round()).hour.toString().padLeft(2, '0')}:00';
+  static const double _lw = 78, _vw = 84;
+
+  static String _hh(double ts) => '${DateTime.fromMillisecondsSinceEpoch((ts * 1000).round()).hour.toString().padLeft(2, '0')}:00';
 
   Widget _row(String k, double v) {
     final m = metricByKey(k)!;
     final vals = station.day[k]!.map((p) => p[1]).toList();
-    final ok = k == 'pressure' ? null : vals.where((x) => (normLevel(k, x) ?? 0) == 0).length * 100 ~/ vals.length;
     final lv = normLevel(k, v) ?? 0;
+    final lo = vals.reduce(min), hi = vals.reduce(max);
     return InkWell(
       onTap: () => onTap(k),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(children: [
-          SizedBox(
-            width: 88,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(m.label, style: const TextStyle(color: kMuted, fontSize: 11), overflow: TextOverflow.ellipsis),
-              Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: m.fmt(v), style: TextStyle(fontWeight: FontWeight.w700, color: k == 'pressure' ? null : normColors[lv])),
-                  TextSpan(text: ' ${m.unit}', style: const TextStyle(color: kMuted, fontSize: 10)),
-                ]),
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: _lw,
+              child: Text(
+                m.label,
+                style: const TextStyle(color: kMuted, fontSize: 12),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-            ]),
-          ),
-          const SizedBox(width: 4),
-          Expanded(child: SizedBox(height: 30, child: MiniBars(values: vals, metric: k))),
-          SizedBox(
-            width: 48,
-            child: Text(ok == null ? '' : '$ok%',
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: ok == null ? kMuted : (ok >= 80 ? kGood : (ok >= 50 ? kWarn : kBad)))),
-          ),
-        ]),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: MiniBars(values: vals, metric: k),
+              ),
+            ),
+            SizedBox(
+              width: _vw,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: m.fmt(v),
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: k == 'pressure' ? null : normColors[lv]),
+                        ),
+                        if (m.unit.isNotEmpty)
+                          TextSpan(
+                            text: ' ${m.unit}',
+                            style: const TextStyle(color: kMuted, fontSize: 10),
+                          ),
+                      ],
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.fade,
+                    softWrap: false,
+                  ),
+                  Text('${m.fmt(lo)}–${m.fmt(hi)}', maxLines: 1, softWrap: false, style: const TextStyle(color: kMuted, fontSize: 10)),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _Dot extends StatelessWidget {
+  const _Dot(this.c, this.t);
+  final Color c;
+  final String t;
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+      ),
+      const SizedBox(width: 3),
+      Text(t, style: const TextStyle(color: kMuted, fontSize: 10)),
+    ],
+  );
 }
 
 /// Пил: усі фракції однією карткою зі шкалами.
@@ -574,34 +921,44 @@ class _DustCard extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Column(children: [
-          for (final m in ms)
-            InkWell(
-              onTap: () => onTap(m.key),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                child: Row(children: [
-                  SizedBox(width: 56, child: Text(m.label, style: const TextStyle(color: kMuted))),
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: (((sensors[m.key] as num).toDouble()) / (m.levels![1] * 1.4)).clamp(0.02, 1.0),
-                        minHeight: 8,
-                        color: m.color(sensors[m.key] as num),
-                        backgroundColor: const Color(0x22FFFFFF),
+        child: Column(
+          children: [
+            for (final m in ms)
+              InkWell(
+                onTap: () => onTap(m.key),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 56,
+                        child: Text(m.label, style: const TextStyle(color: kMuted)),
                       ),
-                    ),
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: (((sensors[m.key] as num).toDouble()) / (m.levels![1] * 1.4)).clamp(0.02, 1.0),
+                            minHeight: 8,
+                            color: m.color(sensors[m.key] as num),
+                            backgroundColor: const Color(0x22FFFFFF),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 96,
+                        child: Text(
+                          '${m.fmt(sensors[m.key] as num)} ${m.unit}',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
                   ),
-                  SizedBox(
-                    width: 96,
-                    child: Text('${m.fmt(sensors[m.key] as num)} ${m.unit}',
-                        textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  ),
-                ]),
+                ),
               ),
-            ),
-        ]),
+          ],
+        ),
       ),
     );
   }
@@ -616,31 +973,36 @@ class _OutdoorCard extends StatelessWidget {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Row(children: [
-          Icon(Icons.park_outlined, size: 34, color: o == null ? kMuted : kGood),
-          const SizedBox(width: 14),
-          Expanded(
-            child: o == null
-                ? const Text('Надворі: зовнішній датчик ще не підключено', style: TextStyle(color: kMuted))
-                : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('Надворі', style: TextStyle(color: kMuted)),
-                    Text(
-                      '${(o['temperature'] as num?)?.toStringAsFixed(1) ?? '—'} °C   '
-                      '${(o['humidity'] as num?)?.toStringAsFixed(0) ?? '—'} %',
-                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+        child: Row(
+          children: [
+            Icon(Icons.park_outlined, size: 34, color: o == null ? kMuted : kGood),
+            const SizedBox(width: 14),
+            Expanded(
+              child: o == null
+                  ? const Text('Надворі: зовнішній датчик ще не підключено', style: TextStyle(color: kMuted))
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Надворі', style: TextStyle(color: kMuted)),
+                        Text(
+                          '${(o['temperature'] as num?)?.toStringAsFixed(1) ?? '—'} °C   '
+                          '${(o['humidity'] as num?)?.toStringAsFixed(0) ?? '—'} %',
+                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          [
+                            if (o['pressure'] != null) '${(o['pressure'] as num).toStringAsFixed(0)} гПа',
+                            if (o['battery'] != null) 'батарея ${o['battery']}%',
+                            if (o['rssi'] != null) '${o['rssi']} dBm',
+                            if (o['age'] != null) '${o['age']} с тому',
+                          ].join(' · '),
+                          style: const TextStyle(color: kMuted, fontSize: 12),
+                        ),
+                      ],
                     ),
-                    Text(
-                      [
-                        if (o['pressure'] != null) '${(o['pressure'] as num).toStringAsFixed(0)} гПа',
-                        if (o['battery'] != null) 'батарея ${o['battery']}%',
-                        if (o['rssi'] != null) '${o['rssi']} dBm',
-                        if (o['age'] != null) '${o['age']} с тому',
-                      ].join(' · '),
-                      style: const TextStyle(color: kMuted, fontSize: 12),
-                    ),
-                  ]),
-          ),
-        ]),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -656,7 +1018,8 @@ class ControlTab extends StatefulWidget {
 
 String _schedSummary(Map<String, String> s) {
   final b = switch (s['bright_mode']) {
-    'schedule' => 'яскравість ${s['bright_day'] ?? 100}% / ${s['bright_night'] ?? 30}% вночі ${s['bright_from'] ?? '23:00'}–${s['bright_to'] ?? '07:00'}',
+    'schedule' =>
+      'яскравість ${s['bright_day'] ?? 100}% / ${s['bright_night'] ?? 30}% вночі ${s['bright_from'] ?? '23:00'}–${s['bright_to'] ?? '07:00'}',
     'daynight' => 'яскравість за сходом/заходом',
     _ => 'яскравість постійна',
   };
@@ -673,109 +1036,131 @@ class _ControlTabState extends State<ControlTab> {
     final on = st.state?['display_on'] != false;
     final br = (_drag ?? (st.state?['brightness'] as num?)?.toDouble() ?? 80).clamp(5, 100).toDouble();
     final cur = st.state?['screen']?.toString();
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      const SectionTitle('Екран'),
-      Card(
-        child: SwitchListTile(
-          secondary: Icon(on ? Icons.monitor : Icons.desktop_access_disabled, color: on ? kAccent : kMuted),
-          title: Text(on ? 'Екран увімкнено' : 'Екран вимкнено'),
-          subtitle: const Text('Розклад продовжить діяти з наступного вікна'),
-          value: on,
-          onChanged: (v) => st.command('display', {'on': v}),
-        ),
-      ),
-      const SizedBox(height: 10),
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Icon(Icons.brightness_6, color: kAccent),
-              const SizedBox(width: 12),
-              const Expanded(child: Text('Яскравість')),
-              Text('${br.round()} %', style: const TextStyle(fontWeight: FontWeight.w600)),
-            ]),
-            Slider(
-              value: br,
-              min: 5,
-              max: 100,
-              divisions: 19,
-              label: '${br.round()} %',
-              onChanged: (v) => setState(() => _drag = v),
-              onChangeEnd: (v) async {
-                await st.command('brightness', {'v': v.round()});
-                if (mounted) setState(() => _drag = null);
-              },
-            ),
-            const Text('Ручне значення вмикає режим «постійна». Розклад — нижче.',
-                style: TextStyle(color: kMuted, fontSize: 12)),
-          ]),
-        ),
-      ),
-      const SizedBox(height: 10),
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.schedule, color: kAccent),
-          title: const Text('Розклад яскравості та екрана'),
-          subtitle: Text(_schedSummary(st.settings), style: const TextStyle(color: kMuted)),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => Scaffold(
-              appBar: AppBar(title: const Text('Розклад')),
-              body: ListenableBuilder(listenable: st, builder: (_, _) => ScheduleTab(station: st)),
-            ),
-          )),
-        ),
-      ),
-      const SectionTitle('Екрани станції'),
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(children: [
-            IconButton.filledTonal(onPressed: () => st.command('screen', {'to': 'prev'}), icon: const Icon(Icons.chevron_left)),
-            Expanded(
-              child: Text(cur == null ? '—' : screenName(cur),
-                  textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-            ),
-            IconButton.filledTonal(onPressed: () => st.command('screen', {'to': 'next'}), icon: const Icon(Icons.chevron_right)),
-          ]),
-        ),
-      ),
-      const SizedBox(height: 10),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final s in st.allScreenIds)
-          ChoiceChip(
-            label: Text(screenName(s)),
-            selected: s == cur,
-            onSelected: (_) => st.command('screen', {'to': s}),
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const SectionTitle('Екран'),
+        Card(
+          child: SwitchListTile(
+            secondary: Icon(on ? Icons.monitor : Icons.desktop_access_disabled, color: on ? kAccent : kMuted),
+            title: Text(on ? 'Екран увімкнено' : 'Екран вимкнено'),
+            subtitle: const Text('Розклад продовжить діяти з наступного вікна'),
+            value: on,
+            onChanged: (v) => st.command('display', {'on': v}),
           ),
-      ]),
-      const SizedBox(height: 10),
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.view_carousel_outlined, color: kAccent),
-          title: const Text('Керувати екранами'),
-          subtitle: const Text('Мініатюри, приховані екрани, порядок', style: TextStyle(color: kMuted)),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(
-            builder: (_) => Scaffold(
-              appBar: AppBar(title: const Text('Екрани станції')),
-              body: ListenableBuilder(listenable: st, builder: (_, _) => ScreensPage(station: st)),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.brightness_6, color: kAccent),
+                    const SizedBox(width: 12),
+                    const Expanded(child: Text('Яскравість')),
+                    Text('${br.round()} %', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ],
+                ),
+                Slider(
+                  value: br,
+                  min: 5,
+                  max: 100,
+                  divisions: 19,
+                  label: '${br.round()} %',
+                  onChanged: (v) => setState(() => _drag = v),
+                  onChangeEnd: (v) async {
+                    await st.command('brightness', {'v': v.round()});
+                    if (mounted) setState(() => _drag = null);
+                  },
+                ),
+                const Text('Ручне значення вмикає режим «постійна». Розклад — нижче.', style: TextStyle(color: kMuted, fontSize: 12)),
+              ],
             ),
-          )),
+          ),
         ),
-      ),
-      const SectionTitle('Автопрокрутка'),
-      Card(
-        child: SwitchListTile(
-          secondary: const Icon(Icons.slideshow, color: kAccent),
-          title: const Text('Перемикати екрани автоматично'),
-          subtitle: Text('кожні ${st.settings['slideshow_sec'] ?? '15'} с'),
-          value: st.settings['slideshow'] == '1',
-          onChanged: (v) => st.saveSettings({'slideshow': v ? '1' : '0'}),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.schedule, color: kAccent),
+            title: const Text('Розклад яскравості та екрана'),
+            subtitle: Text(_schedSummary(st.settings), style: const TextStyle(color: kMuted)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('Розклад')),
+                  body: ListenableBuilder(
+                    listenable: st,
+                    builder: (_, _) => ScheduleTab(station: st),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
-    ]);
+        const SectionTitle('Екрани станції'),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                IconButton.filledTonal(onPressed: () => st.command('screen', {'to': 'prev'}), icon: const Icon(Icons.chevron_left)),
+                Expanded(
+                  child: Text(
+                    cur == null ? '—' : screenName(cur),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                IconButton.filledTonal(onPressed: () => st.command('screen', {'to': 'next'}), icon: const Icon(Icons.chevron_right)),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final s in st.allScreenIds)
+              ChoiceChip(label: Text(screenName(s)), selected: s == cur, onSelected: (_) => st.command('screen', {'to': s})),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.view_carousel_outlined, color: kAccent),
+            title: const Text('Керувати екранами'),
+            subtitle: const Text('Мініатюри, приховані екрани, порядок', style: TextStyle(color: kMuted)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('Екрани станції')),
+                  body: ListenableBuilder(
+                    listenable: st,
+                    builder: (_, _) => ScreensPage(station: st),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SectionTitle('Автопрокрутка'),
+        Card(
+          child: SwitchListTile(
+            secondary: const Icon(Icons.slideshow, color: kAccent),
+            title: const Text('Перемикати екрани автоматично'),
+            subtitle: Text('кожні ${st.settings['slideshow_sec'] ?? '15'} с'),
+            value: st.settings['slideshow'] == '1',
+            onChanged: (v) => st.saveSettings({'slideshow': v ? '1' : '0'}),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -793,121 +1178,138 @@ class ScheduleTab extends StatelessWidget {
       if (t != null) await station.saveSettings({key: hhmm(t)});
     }
 
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      const SectionTitle('Яскравість'),
-      SegmentedButton<String>(
-        showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(value: 'const', label: FittedBox(child: Text('Постійна'))),
-          ButtonSegment(value: 'daynight', label: FittedBox(child: Text('День/ніч'))),
-          ButtonSegment(value: 'schedule', label: FittedBox(child: Text('Розклад'))),
-        ],
-        selected: {mode},
-        onSelectionChanged: (v) => station.saveSettings({'bright_mode': v.first}),
-      ),
-      const SizedBox(height: 10),
-      Card(
-        child: Column(children: [
-          _PercentTile(
-            icon: Icons.wb_sunny_outlined,
-            title: mode == 'const' ? 'Яскравість' : 'Вдень',
-            value: int.tryParse(s['bright_day'] ?? '') ?? 100,
-            onChanged: (v) => station.saveSettings(mode == 'const' ? {'bright_day': '$v', 'bright_night': '$v'} : {'bright_day': '$v'}),
-          ),
-          if (mode != 'const')
-            _PercentTile(
-              icon: Icons.nightlight_outlined,
-              title: 'Вночі',
-              value: int.tryParse(s['bright_night'] ?? '') ?? 30,
-              onChanged: (v) => station.saveSettings({'bright_night': '$v'}),
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const SectionTitle('Яскравість'),
+        SegmentedButton<String>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(
+              value: 'const',
+              label: FittedBox(child: Text('Постійна')),
             ),
-          if (mode == 'schedule') ...[
-            ListTile(
-              leading: const Icon(Icons.bedtime_outlined),
-              title: const Text('Нічна яскравість з'),
-              trailing: Text(s['bright_from'] ?? '23:00', style: const TextStyle(fontSize: 18)),
-              onTap: () => time('bright_from'),
+            ButtonSegment(
+              value: 'daynight',
+              label: FittedBox(child: Text('День/ніч')),
             ),
-            ListTile(
-              leading: const Icon(Icons.alarm),
-              title: const Text('до'),
-              trailing: Text(s['bright_to'] ?? '07:00', style: const TextStyle(fontSize: 18)),
-              onTap: () => time('bright_to'),
+            ButtonSegment(
+              value: 'schedule',
+              label: FittedBox(child: Text('Розклад')),
             ),
           ],
-          if (mode == 'daynight')
-            const ListTile(
-              dense: true,
-              title: Text('Ніч — від заходу до сходу сонця (за координатами станції)', style: TextStyle(color: kMuted)),
-            ),
-        ]),
-      ),
-      const SectionTitle('Вимикати екран'),
-      Card(
-        child: Column(children: [
-          SwitchListTile(
-            secondary: const Icon(Icons.power_settings_new),
-            title: const Text('Вимикати за розкладом'),
-            value: s['screen_off'] == '1',
-            onChanged: (v) => station.saveSettings({'screen_off': v ? '1' : '0'}),
-          ),
-          if (s['screen_off'] == '1') ...[
-            ListTile(
-              leading: const Icon(Icons.bedtime_outlined),
-              title: const Text('Вимкнути о'),
-              trailing: Text(s['screen_off_from'] ?? '00:00', style: const TextStyle(fontSize: 18)),
-              onTap: () => time('screen_off_from'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.alarm),
-              title: const Text('Увімкнути о'),
-              trailing: Text(s['screen_off_to'] ?? '06:00', style: const TextStyle(fontSize: 18)),
-              onTap: () => time('screen_off_to'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.touch_app_outlined),
-              title: const Text('Дотик будить на'),
-              trailing: DropdownButton<String>(
-                value: const ['15', '30', '60', '120', '300'].contains(s['wake_sec']) ? s['wake_sec'] : '60',
-                underline: const SizedBox(),
-                items: const [
-                  DropdownMenuItem(value: '15', child: Text('15 с')),
-                  DropdownMenuItem(value: '30', child: Text('30 с')),
-                  DropdownMenuItem(value: '60', child: Text('1 хв')),
-                  DropdownMenuItem(value: '120', child: Text('2 хв')),
-                  DropdownMenuItem(value: '300', child: Text('5 хв')),
-                ],
-                onChanged: (v) => station.saveSettings({'wake_sec': v!}),
+          selected: {mode},
+          onSelectionChanged: (v) => station.saveSettings({'bright_mode': v.first}),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Column(
+            children: [
+              _PercentTile(
+                icon: Icons.wb_sunny_outlined,
+                title: mode == 'const' ? 'Яскравість' : 'Вдень',
+                value: int.tryParse(s['bright_day'] ?? '') ?? 100,
+                onChanged: (v) => station.saveSettings(mode == 'const' ? {'bright_day': '$v', 'bright_night': '$v'} : {'bright_day': '$v'}),
               ),
-            ),
-          ],
-        ]),
-      ),
-      const SectionTitle('Автопрокрутка екранів'),
-      Card(
-        child: Column(children: [
-          SwitchListTile(
-            secondary: const Icon(Icons.slideshow),
-            title: const Text('Увімкнена'),
-            value: s['slideshow'] == '1',
-            onChanged: (v) => station.saveSettings({'slideshow': v ? '1' : '0'}),
-          ),
-          ListTile(
-            leading: const Icon(Icons.timer_outlined),
-            title: const Text('Інтервал'),
-            trailing: DropdownButton<String>(
-              value: const ['5', '10', '15', '20', '30', '60', '120'].contains(s['slideshow_sec']) ? s['slideshow_sec'] : '15',
-              underline: const SizedBox(),
-              items: [
-                for (final v in const ['5', '10', '15', '20', '30', '60', '120'])
-                  DropdownMenuItem(value: v, child: Text('$v с')),
+              if (mode != 'const')
+                _PercentTile(
+                  icon: Icons.nightlight_outlined,
+                  title: 'Вночі',
+                  value: int.tryParse(s['bright_night'] ?? '') ?? 30,
+                  onChanged: (v) => station.saveSettings({'bright_night': '$v'}),
+                ),
+              if (mode == 'schedule') ...[
+                ListTile(
+                  leading: const Icon(Icons.bedtime_outlined),
+                  title: const Text('Нічна яскравість з'),
+                  trailing: Text(s['bright_from'] ?? '23:00', style: const TextStyle(fontSize: 18)),
+                  onTap: () => time('bright_from'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.alarm),
+                  title: const Text('до'),
+                  trailing: Text(s['bright_to'] ?? '07:00', style: const TextStyle(fontSize: 18)),
+                  onTap: () => time('bright_to'),
+                ),
               ],
-              onChanged: (v) => station.saveSettings({'slideshow_sec': v!}),
-            ),
+              if (mode == 'daynight')
+                const ListTile(
+                  dense: true,
+                  title: Text('Ніч — від заходу до сходу сонця (за координатами станції)', style: TextStyle(color: kMuted)),
+                ),
+            ],
           ),
-        ]),
-      ),
-    ]);
+        ),
+        const SectionTitle('Вимикати екран'),
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.power_settings_new),
+                title: const Text('Вимикати за розкладом'),
+                value: s['screen_off'] == '1',
+                onChanged: (v) => station.saveSettings({'screen_off': v ? '1' : '0'}),
+              ),
+              if (s['screen_off'] == '1') ...[
+                ListTile(
+                  leading: const Icon(Icons.bedtime_outlined),
+                  title: const Text('Вимкнути о'),
+                  trailing: Text(s['screen_off_from'] ?? '00:00', style: const TextStyle(fontSize: 18)),
+                  onTap: () => time('screen_off_from'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.alarm),
+                  title: const Text('Увімкнути о'),
+                  trailing: Text(s['screen_off_to'] ?? '06:00', style: const TextStyle(fontSize: 18)),
+                  onTap: () => time('screen_off_to'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.touch_app_outlined),
+                  title: const Text('Дотик будить на'),
+                  trailing: DropdownButton<String>(
+                    value: const ['15', '30', '60', '120', '300'].contains(s['wake_sec']) ? s['wake_sec'] : '60',
+                    underline: const SizedBox(),
+                    items: const [
+                      DropdownMenuItem(value: '15', child: Text('15 с')),
+                      DropdownMenuItem(value: '30', child: Text('30 с')),
+                      DropdownMenuItem(value: '60', child: Text('1 хв')),
+                      DropdownMenuItem(value: '120', child: Text('2 хв')),
+                      DropdownMenuItem(value: '300', child: Text('5 хв')),
+                    ],
+                    onChanged: (v) => station.saveSettings({'wake_sec': v!}),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SectionTitle('Автопрокрутка екранів'),
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.slideshow),
+                title: const Text('Увімкнена'),
+                value: s['slideshow'] == '1',
+                onChanged: (v) => station.saveSettings({'slideshow': v ? '1' : '0'}),
+              ),
+              ListTile(
+                leading: const Icon(Icons.timer_outlined),
+                title: const Text('Інтервал'),
+                trailing: DropdownButton<String>(
+                  value: const ['5', '10', '15', '20', '30', '60', '120'].contains(s['slideshow_sec']) ? s['slideshow_sec'] : '15',
+                  underline: const SizedBox(),
+                  items: [
+                    for (final v in const ['5', '10', '15', '20', '30', '60', '120']) DropdownMenuItem(value: v, child: Text('$v с')),
+                  ],
+                  onChanged: (v) => station.saveSettings({'slideshow_sec': v!}),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -928,25 +1330,27 @@ class _PercentTileState extends State<_PercentTile> {
     final v = (_v ?? widget.value.toDouble()).clamp(5, 100).toDouble();
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: Row(children: [
-        Icon(widget.icon, color: kAccent),
-        const SizedBox(width: 12),
-        SizedBox(width: 82, child: Text(widget.title)),
-        Expanded(
-          child: Slider(
-            value: v,
-            min: 5,
-            max: 100,
-            divisions: 19,
-            onChanged: (x) => setState(() => _v = x),
-            onChangeEnd: (x) {
-              widget.onChanged(x.round());
-              setState(() => _v = null);
-            },
+      child: Row(
+        children: [
+          Icon(widget.icon, color: kAccent),
+          const SizedBox(width: 12),
+          SizedBox(width: 82, child: Text(widget.title)),
+          Expanded(
+            child: Slider(
+              value: v,
+              min: 5,
+              max: 100,
+              divisions: 19,
+              onChanged: (x) => setState(() => _v = x),
+              onChangeEnd: (x) {
+                widget.onChanged(x.round());
+                setState(() => _v = null);
+              },
+            ),
           ),
-        ),
-        SizedBox(width: 44, child: Text('${v.round()}%', textAlign: TextAlign.right)),
-      ]),
+          SizedBox(width: 44, child: Text('${v.round()}%', textAlign: TextAlign.right)),
+        ],
+      ),
     );
   }
 }

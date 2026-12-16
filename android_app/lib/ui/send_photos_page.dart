@@ -7,6 +7,7 @@ import '../services/connector.dart';
 import '../services/photo_send.dart';
 import '../station.dart';
 import 'common.dart';
+import 'frame_preview.dart';
 
 /// «Поділитися → AirStation»: фото з галереї одразу на рамку.
 /// Канал: інтернет-сервер (якщо хмара задана як https://домен), інакше — Bluetooth / MQTT.
@@ -20,6 +21,8 @@ class SendPhotosPage extends StatefulWidget {
 
 class _SendPhotosPageState extends State<SendPhotosPage> {
   final List<Uint8List?> _thumbs = [];
+  final List<Map<String, dynamic>> _look = [];
+  int _page = 0;
   bool _show = true, _busy = false, _cancel = false, _done = false;
   String _status = '';
   double? _frac;
@@ -30,6 +33,7 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
   void initState() {
     super.initState();
     _thumbs.addAll(List.filled(widget.files.length, null));
+    _look.addAll(List.generate(widget.files.length, (_) => {'rot': 0, 'fit': '', 'align': 'center'}));
     for (final (i, f) in widget.files.indexed) {
       f.readAsBytes().then((b) {
         if (mounted) setState(() => _thumbs[i] = b);
@@ -58,6 +62,9 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
         try {
           setState(() => _status = 'Надсилаю через інтернет…');
           final names = await sendViaServer(cfg, prepared);
+          for (final (i, n) in names.indexed) {
+            if (i < _look.length && _changed(_look[i])) applyMetaWhenSynced(st, n, _look[i]);
+          }
           if (_show && names.isNotEmpty) showWhenSynced(st, names.last);
           _finish('Надіслано через інтернет: ${names.length}. На рамці за кілька секунд.');
           return;
@@ -83,8 +90,18 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
             progress: (f) {
               if (mounted) setState(() => _frac = f);
             },
+            onStatus: (m) {
+              if (mounted) setState(() => _status = m);
+            },
             cancelled: () => _cancel || !mounted);
-        if (r != null) ok++;
+        if (r != null) {
+          ok++;
+          if (_changed(_look[i])) {
+            try {
+              await st.request('photo_meta', {'name': r, ..._look[i], if (_show && i == prepared.length - 1) 'show': true});
+            } catch (_) {/* станція до 6.64 — без налаштувань фото */}
+          }
+        }
       }
       if (_show && ok > 0) await st.command('photo_show', {'frame': true});
       _finish(_cancel ? 'Скасовано. Надіслано: $ok' : 'Готово: $ok фото на рамці');
@@ -97,6 +114,8 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
       }
     }
   }
+
+  bool _changed(Map<String, dynamic> m) => m['rot'] != 0 || m['fit'] != '' || m['align'] != 'center';
 
   void _finish(String msg) {
     if (!mounted) return;
@@ -114,23 +133,45 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
     return Scaffold(
       appBar: AppBar(title: Text(n == 1 ? 'Фото на рамку' : '$n фото на рамку')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        GridView.count(
-          crossAxisCount: n == 1 ? 1 : 3,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 6,
-          crossAxisSpacing: 6,
-          childAspectRatio: n == 1 ? 16 / 10 : 1,
-          children: [
-            for (final t in _thumbs)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: t == null
-                    ? Container(color: kCard, child: const Center(child: CircularProgressIndicator(strokeWidth: 2)))
-                    : Image.memory(t, fit: BoxFit.cover, cacheWidth: 400),
+        ListenableBuilder(
+          listenable: st,
+          builder: (context, _) => SizedBox(
+            height: (MediaQuery.of(context).size.width - 32) * 9 / 16,
+            child: PageView.builder(
+              itemCount: n,
+              onPageChanged: (i) => setState(() => _page = i),
+              itemBuilder: (_, i) => Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: _thumbs[i] == null
+                    ? Container(
+                        decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(10)),
+                        child: const Center(child: CircularProgressIndicator(strokeWidth: 2)))
+                    : FramePreview(
+                        bytes: _thumbs[i]!,
+                        rot: _look[i]['rot'] as int,
+                        fit: '${_look[i]['fit']}',
+                        align: '${_look[i]['align']}',
+                        settings: st.settings,
+                      ),
               ),
-          ],
+            ),
+          ),
         ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 4),
+          child: Text(
+            n > 1 ? 'Так фото ${_page + 1} з $n виглядатиме на рамці · гортайте вбік' : 'Так фото виглядатиме на рамці',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: kMuted, fontSize: 12),
+          ),
+        ),
+        if (!_busy && !_done)
+          PhotoLookControls(
+            rot: _look[_page]['rot'] as int,
+            fit: '${_look[_page]['fit']}',
+            align: '${_look[_page]['align']}',
+            onChange: (c) => setState(() => _look[_page].addAll(c)),
+          ),
         const SizedBox(height: 12),
         Card(
           child: SwitchListTile(

@@ -13,14 +13,17 @@ class AppSettingsCard extends StatefulWidget {
 }
 
 class _AppSettingsCardState extends State<AppSettingsCard> {
-  bool _auto = true;
+  bool _auto = true, _keep = true;
   String _updMsg = '';
   bool _checking = false;
 
   @override
   void initState() {
     super.initState();
-    SharedPreferences.getInstance().then((p) => setState(() => _auto = p.getBool('auto_connect') ?? true));
+    SharedPreferences.getInstance().then((p) => setState(() {
+          _auto = p.getBool('auto_connect') ?? true;
+          _keep = p.getBool('keep_ble') ?? true;
+        }));
   }
 
   Future<void> _checkUpdate() async {
@@ -98,6 +101,16 @@ class _AppSettingsCardState extends State<AppSettingsCard> {
           onChanged: (v) async {
             setState(() => _auto = v);
             (await SharedPreferences.getInstance()).setBool('auto_connect', v);
+          },
+        ),
+        SwitchListTile(
+          secondary: const Icon(Icons.bluetooth_connected),
+          title: const Text('Тримати Bluetooth у фоні'),
+          subtitle: const Text('Зв\'язок не рветься, коли додаток згорнуто чи відкрито галерею (видно сповіщення)'),
+          value: _keep,
+          onChanged: (v) async {
+            setState(() => _keep = v);
+            (await SharedPreferences.getInstance()).setBool('keep_ble', v);
           },
         ),
         ListTile(

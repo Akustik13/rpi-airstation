@@ -54,10 +54,31 @@ Future<List<String>> sendViaServer(CloudConfig c, List<(String, Uint8List)> file
   return added;
 }
 
+/// Запит, який переживає обрив: якщо зв'язок упав (згорнули додаток, відкрили галерею) —
+/// перепідключаємось і повторюємо той самий запит (повтор шматка станція ігнорує).
+Future<Map<String, dynamic>> _robust(Station st, String op, Map<String, dynamic> args, Duration t,
+    {void Function(String)? onStatus}) async {
+  for (var attempt = 0;; attempt++) {
+    try {
+      if (!st.connected || st.lost) throw Exception('немає зв\'язку');
+      return await st.request(op, args, t);
+    } catch (e) {
+      if (attempt >= 5 || e is StationError) rethrow;
+      if (!st.connected || st.lost || e is TimeoutException) {
+        onStatus?.call('Зв\'язок перервався — перепідключаюсь…');
+        await connector.run(manual: true);
+        if (!st.connected) await Future.delayed(const Duration(seconds: 3));
+      }
+    }
+  }
+}
+
 /// Надіслати через підключену станцію (BLE або MQTT): photo_begin → chunk × N → end.
+/// Обрив зв'язку посередині — перепідключення й продовження з того ж шматка
+/// (станція тримає незавершену передачу 5 хв).
 Future<String?> sendViaStation(Station st, String name, Uint8List bytes,
-    {bool show = false, void Function(double)? progress, bool Function()? cancelled}) async {
-  final b = await st.request('photo_begin', {'name': name, 'size': bytes.length}, const Duration(seconds: 15));
+    {bool show = false, void Function(double)? progress, bool Function()? cancelled, void Function(String)? onStatus}) async {
+  final b = await _robust(st, 'photo_begin', {'name': name, 'size': bytes.length}, const Duration(seconds: 15), onStatus: onStatus);
   final tid = '${b['tid']}';
   final chunk = ((b['chunk'] as num?) ?? 3072).toInt();
   var seq = 0;
@@ -65,18 +86,11 @@ Future<String?> sendViaStation(Station st, String name, Uint8List bytes,
     if (cancelled?.call() ?? false) return null;
     final end = (off + chunk < bytes.length) ? off + chunk : bytes.length;
     final b64 = base64Encode(bytes.sublist(off, end));
-    for (var attempt = 0;; attempt++) {
-      try {
-        await st.request('photo_chunk', {'tid': tid, 'seq': seq, 'b64': b64}, const Duration(seconds: 15));
-        break;
-      } on TimeoutException {
-        if (attempt >= 2) rethrow;
-      }
-    }
+    await _robust(st, 'photo_chunk', {'tid': tid, 'seq': seq, 'b64': b64}, const Duration(seconds: 15), onStatus: onStatus);
     seq++;
     progress?.call(end / bytes.length);
   }
-  final r = await st.request('photo_end', {'tid': tid, 'show': show}, const Duration(seconds: 40));
+  final r = await _robust(st, 'photo_end', {'tid': tid, 'show': show}, const Duration(seconds: 40), onStatus: onStatus);
   return '${r['name'] ?? name}';
 }
 
@@ -92,5 +106,17 @@ Future<void> showWhenSynced(Station st, String name) async {
       await st.request('photo_show', {'name': name, 'frame': true});
       return;
     } catch (_) {/* ще не синхронізовано */}
+  }
+}
+
+/// Налаштування фото з сервера (поворот, вписування) — коли станція його синхронізує.
+Future<void> applyMetaWhenSynced(Station st, String name, Map<String, dynamic> meta) async {
+  for (var i = 0; i < 6; i++) {
+    await Future.delayed(Duration(seconds: i == 0 ? 4 : 5));
+    if (!st.connected) continue;
+    try {
+      await st.request('photo_meta', {'name': name, ...meta});
+      return;
+    } catch (_) {}
   }
 }

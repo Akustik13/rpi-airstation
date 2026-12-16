@@ -138,10 +138,10 @@ class Connector {
     }
   }
 
-  /// Зв'язок «втрачено» понад 20 с — перепідключаємось сам.
+  /// Зв'язок «втрачено» понад 6 с — перепідключаємось сам.
   void _watchLost() {
     if (st.connected && st.lost) {
-      _lostTimer ??= Timer(const Duration(seconds: 20), () {
+      _lostTimer ??= Timer(const Duration(seconds: 6), () {
         _lostTimer = null;
         if (st.connected && st.lost) run();
       });
