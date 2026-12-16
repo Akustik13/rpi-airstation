@@ -67,7 +67,8 @@ Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 
   }
   // підписи
   final font = img.arial14;
-  for (var i = 0; i < hours.length; i += 3) {
+  final step = hours.length > 30 ? 6 : 3; // 2 доби — підпис кожні 6 год
+  for (var i = 0; i < hours.length; i += step) {
     final (t, v, _) = hours[i];
     img.fillCircle(im, x: x(i).round(), y: y(v).round(), radius: 4, color: _c(255, 255, 255));
     final s = '${v.round()}';

@@ -21,6 +21,12 @@ class AstroPage extends StatelessWidget {
       title: const Text('Астро'),
       actions: [
         IconButton(
+          tooltip: 'Довідка',
+          icon: const Icon(Icons.help_outline),
+          onPressed: () =>
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => AstroHelpPage(help: astroHelp(const {})))),
+        ),
+        IconButton(
           tooltip: 'Налаштування Астро',
           icon: const Icon(Icons.tune),
           onPressed: () => openAstroSettings(context, station),
@@ -41,8 +47,14 @@ List<Widget> astroExtras(BuildContext context, Station st, Map<String, dynamic> 
   final next = _maps(sky['next_retro']);
   final src = ((a['sources'] as Map?) ?? {}).cast<String, dynamic>();
   return [
-    if (bodies.isNotEmpty) ...[const SectionTitle('Небо зараз · сузір\'я'), SkyCard(bodies: bodies)],
-    if (next.isNotEmpty) ...[const SectionTitle('Наступні ретрогради'), NextRetroCard(items: next)],
+    if (bodies.isNotEmpty) ...[
+      const SectionTitle('Небо зараз · сузір\'я'),
+      SkyCard(bodies: bodies, onTap: (k) => showPlanetSheet(context, a, k)),
+    ],
+    if (next.isNotEmpty) ...[
+      const SectionTitle('Наступні ретрогради'),
+      NextRetroCard(items: next, onTap: (k) => showPlanetSheet(context, a, k)),
+    ],
     if (sky['astrology'] == true) ...[const SectionTitle('Астрологія'), AstrologyCard(sky: sky)],
     const SectionTitle('Дані й налаштування'),
     SourcesCard(src: src, astrology: sky['astrology'] == true, onSettings: () => openAstroSettings(context, st)),
@@ -51,8 +63,9 @@ List<Widget> astroExtras(BuildContext context, Station st, Map<String, dynamic> 
 
 /// Сонце, Місяць і планети: у якому сузір'ї, напрям руху.
 class SkyCard extends StatelessWidget {
-  const SkyCard({super.key, required this.bodies});
+  const SkyCard({super.key, required this.bodies, this.onTap});
   final List<Map<String, dynamic>> bodies;
+  final void Function(String key)? onTap;
   @override
   Widget build(BuildContext context) => Card(
     child: Padding(
@@ -60,44 +73,48 @@ class SkyCard extends StatelessWidget {
       child: Column(
         children: [
           for (final b in bodies)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 30,
-                    child: Text(
-                      '${b['glyph'] ?? ''}',
-                      style: TextStyle(fontSize: 20, color: b['retro'] == true ? _violet : _gold),
+            InkWell(
+              onTap: onTap == null ? null : () => onTap!('${b['key']}'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 30,
+                      child: Text(
+                        '${b['glyph'] ?? ''}',
+                        style: TextStyle(fontSize: 20, color: b['retro'] == true ? _violet : _gold),
+                      ),
                     ),
-                  ),
-                  Expanded(
-                    child: Text('${b['name'] ?? b['key']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                  ),
-                  Flexible(
-                    child: Text(
-                      '${b['constellation'] ?? ''}',
-                      textAlign: TextAlign.end,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: kMuted),
+                    Expanded(
+                      child: Text('${b['name'] ?? b['key']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 26,
-                    child: Text(
-                      b['retro'] == true ? '℞' : '→',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: b['retro'] == true ? _violet : kMuted, fontWeight: FontWeight.w700),
+                    Flexible(
+                      child: Text(
+                        '${b['constellation'] ?? ''}',
+                        textAlign: TextAlign.end,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: kMuted),
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 26,
+                      child: Text(
+                        b['retro'] == true ? '℞' : '→',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: b['retro'] == true ? _violet : kMuted, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           const Padding(
             padding: EdgeInsets.fromLTRB(14, 6, 14, 6),
             child: Text(
-              'Справжні сузір\'я на небі (з Змієносцем), не знаки зодіаку. ℞ — видимий зворотний рух.',
+              'Справжні сузір\'я на небі (з Змієносцем), не знаки зодіаку. ℞ — видимий зворотний рух. '
+              'Торкніться планети — деталі.',
               style: TextStyle(color: kMuted, fontSize: 11),
             ),
           ),
@@ -108,8 +125,9 @@ class SkyCard extends StatelessWidget {
 }
 
 class NextRetroCard extends StatelessWidget {
-  const NextRetroCard({super.key, required this.items});
+  const NextRetroCard({super.key, required this.items, this.onTap});
   final List<Map<String, dynamic>> items;
+  final void Function(String key)? onTap;
 
   static String date(String iso) {
     final p = iso.split('-');
@@ -123,6 +141,7 @@ class NextRetroCard extends StatelessWidget {
         for (final r in items)
           ListTile(
             dense: true,
+            onTap: onTap == null ? null : () => onTap!('${r['key']}'),
             leading: CircleAvatar(
               radius: 16,
               backgroundColor: _violet.withValues(alpha: 0.15),
@@ -454,6 +473,567 @@ class _AstroSettingsPageState extends State<AstroSettingsPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ───────────── b40: локація, магнітні бурі, деталі по тапу, довідка ─────────────
+
+/// Що таке кожне світило: (астрономія, що з ним пов'язує астрологія).
+const planetInfo = <String, (String, String)>{
+  'sun': ('Наша зоря. Видимий шлях Сонця небом за рік — екліптика.', 'Особистість, енергія, воля.'),
+  'moon': ('Супутник Землі, обходить небо за ~27 днів, фаза повторюється кожні 29,5 дня.', 'Емоції, настрій, дім.'),
+  'mercury': (
+    'Найближча до Сонця планета, рік — 88 днів. Ретроград ~3 рази на рік.',
+    'Мислення, розмови, документи, дороги.',
+  ),
+  'venus': ('Найяскравіша «зірка» вечора чи ранку, рік — 225 днів.', 'Любов, краса, гроші, стосунки.'),
+  'mars': ('Червона планета, рік — 687 днів. Ретроград раз на ~2 роки.', 'Дія, сміливість, суперечки, спорт.'),
+  'jupiter': ('Найбільша планета, обходить небо за ~12 років.', 'Зростання, навчання, подорожі, удача.'),
+  'saturn': ('Планета з кільцями, обходить небо за ~29 років.', 'Обов\'язки, дисципліна, межі, терпіння.'),
+  'uranus': ('Крижаний гігант, ледь видно неозброєним оком, період ~84 роки.', 'Зміни, несподіванки, технології.'),
+  'neptune': ('Найдальша планета, видно лише в телескоп, період ~165 років.', 'Мрії, інтуїція, ілюзії.'),
+  'pluto': ('Карликова планета, період ~248 років.', 'Глибокі перетворення.'),
+};
+
+/// Запасна довідка, якщо станція її не надіслала (до 6.83).
+const _helpFallback = [
+  {
+    'key': 'kp',
+    'title': 'Магнітні бурі (Kp)',
+    'text':
+        'Kp — наскільки збурене магнітне поле Землі, від 0 до 9, рахують кожні 3 години. '
+        'До 3 — спокійно, 4 — неспокійно, від 5 — буря (G1 слабка … G5 екстремальна). '
+        'Метеочутливі люди в бурю можуть відчувати головний біль чи втому; за сильної бурі видно полярне сяйво далеко на південь.',
+  },
+  {
+    'key': 'retro',
+    'title': 'Ретроградна планета',
+    'text':
+        'Земля й планета рухаються з різною швидкістю, тож кілька тижнів здається, що планета на небі йде назад. '
+        'Це лише оптичний ефект. В астрології такі періоди радять для перегляду й завершення справ, а не для нових починань.',
+  },
+  {
+    'key': 'constellation',
+    'title': 'Сузір\'я і знаки зодіаку',
+    'text':
+        'Сузір\'я — справжні ділянки неба, де зараз видно планету (13 уздовж екліптики, разом зі Змієносцем). '
+        'Знаки — астрологічна шкала з 12 рівних частин по 30°, вони не збігаються із сузір\'ями.',
+  },
+  {
+    'key': 'asc',
+    'title': 'Асцендент і MC',
+    'text':
+        'Асцендент — знак, що саме сходить на сході для вашого місця; MC — найвища точка екліптики. '
+        'Обидва залежать від місця й часу, тому для телефону й станції можуть різнитися.',
+  },
+  {
+    'key': 'aspects',
+    'title': 'Аспекти',
+    'text':
+        'Кути між планетами. З\'єднання 0° — злиття, секстиль 60° і тригон 120° — гармонія (зелені), '
+        'квадрат 90° і опозиція 180° — напруга (червоні). Орб — допустиме відхилення від точного кута.',
+  },
+  {
+    'key': 'note',
+    'title': 'Важливо',
+    'text': 'Положення планет, фази й Kp — точні розрахунки й вимірювання. Астрологічні тлумачення — для настрою, не наукова чи медична порада.',
+  },
+];
+
+List<Map<String, dynamic>> astroHelp(Map<String, dynamic> a) {
+  final h = _maps(a['help']);
+  return h.isNotEmpty ? h : [for (final e in _helpFallback) Map<String, dynamic>.from(e)];
+}
+
+String? helpText(Map<String, dynamic> a, String key) {
+  for (final h in astroHelp(a)) {
+    if (h['key'] == key) return '${h['text']}';
+  }
+  return null;
+}
+
+/// Нижня шторка з деталями.
+Future<void> showAstroSheet(BuildContext context, {required String title, String? glyph, required List<Widget> body}) =>
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.55,
+        maxChildSize: 0.92,
+        builder: (_, sc) => ListView(
+          controller: sc,
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          children: [
+            Row(
+              children: [
+                if (glyph != null) ...[
+                  Text(glyph, style: const TextStyle(fontSize: 30, color: _gold)),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ...body,
+          ],
+        ),
+      ),
+    );
+
+Widget _para(String head, String text, {Color? color}) => Padding(
+  padding: const EdgeInsets.only(bottom: 12),
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        head,
+        style: TextStyle(color: color ?? kMuted, fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 3),
+      Text(text, style: const TextStyle(height: 1.35)),
+    ],
+  ),
+);
+
+/// Деталі планети: де на небі, чи ретроград, знак (з астрологією), що означає.
+void showPlanetSheet(BuildContext context, Map<String, dynamic> a, String key) {
+  final sky = ((a['sky'] as Map?) ?? {}).cast<String, dynamic>();
+  Map<String, dynamic>? find(Object? list) {
+    for (final e in _maps(list)) {
+      if (e['key'] == key) return e;
+    }
+    return null;
+  }
+
+  final b = find(sky['bodies']) ?? {};
+  final p = find(sky['planets']);
+  final nr = find(sky['next_retro']);
+  final name = '${b['name'] ?? p?['name'] ?? key}';
+  Map<String, dynamic>? retro;
+  for (final r in _maps(a['retro'])) {
+    if (r['planet'] == name) retro = r;
+  }
+  final info = planetInfo[key];
+  final aspects = [
+    for (final x in _maps(sky['aspects']))
+      if (x['a'] == key || x['b'] == key || x['a_name'] == name || x['b_name'] == name) x,
+  ];
+  showAstroSheet(
+    context,
+    title: name,
+    glyph: '${b['glyph'] ?? p?['glyph'] ?? ''}',
+    body: [
+      if (b['constellation'] != null)
+        _para(
+          'На небі',
+          'У сузір\'ї ${b['constellation']}'
+              '${b['speed'] is num && key != 'sun' && key != 'moon' ? ' · ${(b['speed'] as num).abs().toStringAsFixed(2)}°/добу' : ''}'
+              '${b['retro'] == true ? ' · рухається назад (ретроград)' : ''}.',
+        ),
+      if (retro != null)
+        _para(
+          'Ретроград',
+          '${retro['from']} – ${retro['to']}, ${retro['phase'] ?? ''}, лишилось ${retro['days_left']} дн.'
+              '${'${retro['area'] ?? ''}'.isNotEmpty ? '\nСфери: ${retro['area']}' : ''}'
+              '${'${retro['advice'] ?? ''}'.isNotEmpty ? '\nПорада: ${retro['advice']}' : ''}',
+          color: _violet,
+        ),
+      if (nr != null)
+        _para('Наступний ретроград', 'з ${NextRetroCard.date('${nr['start_date']}')} (за ${nr['in_days']} дн.)'),
+      if (p != null) _para('Знак зодіаку', '${p['sign_glyph'] ?? ''} ${p['sign'] ?? ''} ${p['deg'] ?? ''}'),
+      if (aspects.isNotEmpty)
+        _para(
+          'Аспекти сьогодні',
+          [
+            for (final x in aspects)
+              '${x['a_name']} ${x['glyph'] ?? ''} ${x['b_name']} — ${x['name']}: ${x['text'] ?? ''}',
+          ].join('\n'),
+        ),
+      if (info != null) ...[_para('Що це', info.$1), _para('В астрології', info.$2)],
+      if (b['retro'] == true || retro != null) _para('Що таке ретроград', helpText(a, 'retro') ?? '', color: kMuted),
+    ],
+  );
+}
+
+/// Деталі магнітних бур: шкала, прогноз по 3 години, що робити.
+void showKpSheet(BuildContext context, Map<String, dynamic> a) {
+  final kp = ((a['kp'] as Map?) ?? {}).cast<String, dynamic>();
+  final storm = (a['storm'] as Map?)?.cast<String, dynamic>();
+  final days = _maps(kp['days']);
+  String hm(int ts) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+    return '${d.hour.toString().padLeft(2, '0')}:00';
+  }
+
+  showAstroSheet(
+    context,
+    title: 'Магнітні бурі',
+    glyph: '🧲',
+    body: [
+      _para(
+        'Зараз',
+        'Kp ${(kp['now'] as num?)?.toStringAsFixed(1) ?? '—'} — ${kp['status'] ?? 'немає даних'}'
+            '${kp['source'] == 'phone' ? ' (дані NOAA напряму з телефону)' : ''}.',
+      ),
+      if (storm != null) ...[
+        if ('${storm['expect'] ?? ''}'.isNotEmpty) _para('Чого чекати', '${storm['expect']}', color: kWarn),
+        if ('${storm['advice'] ?? ''}'.isNotEmpty) _para('Що робити', '${storm['advice']}', color: kGood),
+      ],
+      for (final d in days)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${NextRetroCard.date('${d['date']}')} · макс. Kp ${((d['max'] as num?) ?? 0).toStringAsFixed(1)}',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              if (_maps(d['slots']).isNotEmpty) ...[
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 54,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final s in _maps(d['slots']))
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Flexible(
+                                child: FractionallySizedBox(
+                                  heightFactor: (((s['kp'] as num?) ?? 0) / 9).clamp(0.08, 1.0).toDouble(),
+                                  widthFactor: 0.7,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: kpColor(((s['kp'] as num?) ?? 0).toDouble()),
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                s['ts'] is num ? hm((s['ts'] as num).toInt()) : '',
+                                style: const TextStyle(color: kMuted, fontSize: 9),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              if (d['storm'] is Map && '${(d['storm'] as Map)['advice'] ?? ''}'.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '⚠️ ${(d['storm'] as Map)['label'] ?? ''}: ${(d['storm'] as Map)['advice']}',
+                    style: const TextStyle(color: kWarn, height: 1.3),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      _para('Шкала', helpText(a, 'kp') ?? ''),
+      const Text(
+        'Kp однаковий для всієї Землі, від місця залежить лише, чи видно полярне сяйво.',
+        style: TextStyle(color: kMuted, fontSize: 12),
+      ),
+    ],
+  );
+}
+
+Color kpColor(double kp) => kp < 4 ? kGood : (kp < 5 ? kWarn : (kp < 7 ? const Color(0xFFFB923C) : kBad));
+
+/// Поради на випадок бурі (зараз чи в прогнозі) — помітна картка над Kp.
+class StormAdviceCard extends StatelessWidget {
+  const StormAdviceCard({super.key, required this.a});
+  final Map<String, dynamic> a;
+  @override
+  Widget build(BuildContext context) {
+    final storm = (a['storm'] as Map?)?.cast<String, dynamic>();
+    final kp = ((a['kp'] as Map?) ?? {}).cast<String, dynamic>();
+    final ahead = [
+      for (final d in _maps(kp['days']))
+        if (d['storm'] is Map) d,
+    ];
+    if (storm == null && ahead.isEmpty) return const SizedBox.shrink();
+    final s = storm ?? (ahead.first['storm'] as Map).cast<String, dynamic>();
+    final when = storm != null ? 'зараз' : NextRetroCard.date('${ahead.first['date']}');
+    final c = '${s['level']}'.startsWith('G') ? kBad : kWarn;
+    return Card(
+      color: c.withValues(alpha: 0.12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => showKpSheet(context, a),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '⚠️ ${s['label'] ?? 'Магнітна буря'} · $when',
+                style: TextStyle(color: c, fontWeight: FontWeight.w700),
+              ),
+              if ('${s['expect'] ?? ''}'.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text('${s['expect']}', style: const TextStyle(height: 1.3)),
+              ],
+              if ('${s['advice'] ?? ''}'.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text('💡 ${s['advice']}', style: const TextStyle(height: 1.3)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Рядок «для якого місця» + перемикач станція / телефон.
+class AstroLocationBar extends StatelessWidget {
+  const AstroLocationBar({super.key, required this.label, required this.phone, required this.onMode});
+  final String label;
+  final bool phone;
+  final ValueChanged<String> onMode;
+  @override
+  Widget build(BuildContext context) => Card(
+    child: ListTile(
+      dense: true,
+      leading: Icon(phone ? Icons.smartphone : Icons.router_outlined, color: kAccent),
+      title: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: const Text('Схід/захід, аврора й асцендент — для цього місця'),
+      trailing: const Icon(Icons.swap_horiz),
+      onTap: () => showModalBottomSheet(
+        context: context,
+        showDragHandle: true,
+        builder: (c) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text('Для якого місця рахувати', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              ListTile(
+                leading: const Icon(Icons.router_outlined),
+                title: const Text('Місце станції'),
+                subtitle: const Text('Координати з налаштувань станції'),
+                trailing: phone ? null : const Icon(Icons.check, color: kGood),
+                onTap: () {
+                  Navigator.pop(c);
+                  onMode('station');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.smartphone),
+                title: const Text('Де зараз телефон'),
+                subtitle: const Text('Приблизне місце телефону (попросить дозвіл). Для подорожей'),
+                trailing: phone ? const Icon(Icons.check, color: kGood) : null,
+                onTap: () {
+                  Navigator.pop(c);
+                  onMode('phone');
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// «Що це і для чого»: усі пояснення + що означає кожна планета.
+class AstroHelpPage extends StatelessWidget {
+  const AstroHelpPage({super.key, required this.help});
+  final List<Map<String, dynamic>> help;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Довідка: що це і для чого')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        for (final h in help)
+          Card(
+            child: ExpansionTile(
+              shape: const Border(),
+              title: Text('${h['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              children: [Text('${h['text']}', style: const TextStyle(height: 1.4))],
+            ),
+          ),
+        const SectionTitle('Планети'),
+        Card(
+          child: Column(
+            children: [
+              for (final e in planetInfo.entries)
+                ListTile(
+                  dense: true,
+                  title: Text(_planetName[e.key] ?? e.key, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text('${e.value.$1}\nАстрологія: ${e.value.$2}'),
+                  isThreeLine: true,
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Торкніться планети, ретрограду чи картки бурі на сторінці «Астро», щоб побачити деталі саме для неї.',
+          style: TextStyle(color: kMuted, fontSize: 12),
+        ),
+      ],
+    ),
+  );
+}
+
+const _planetName = {
+  'sun': '☉ Сонце',
+  'moon': '☽ Місяць',
+  'mercury': '☿ Меркурій',
+  'venus': '♀ Венера',
+  'mars': '♂ Марс',
+  'jupiter': '♃ Юпітер',
+  'saturn': '♄ Сатурн',
+  'uranus': '♅ Уран',
+  'neptune': '♆ Нептун',
+  'pluto': '♇ Плутон',
+};
+
+/// Ключ планети за українською назвою (у `retro` станція дає лише назву).
+String? planetKey(String name) {
+  for (final e in _planetName.entries) {
+    if (e.value.endsWith(name)) return e.key;
+  }
+  return null;
+}
+
+/// Рядок про бурю для «Поради дня»: зараз або найближча в прогнозі.
+String stormTip(Map<String, dynamic> a) {
+  final s = (a['storm'] as Map?)?.cast<String, dynamic>();
+  if (s != null && '${s['advice'] ?? ''}'.isNotEmpty) return '🧲 ${s['label'] ?? 'Магнітна буря'}: ${s['advice']}';
+  final kp = ((a['kp'] as Map?) ?? {}).cast<String, dynamic>();
+  for (final d in _maps(kp['days'])) {
+    final st = (d['storm'] as Map?)?.cast<String, dynamic>();
+    if (st != null && '${st['level']}'.startsWith('G')) {
+      return '🧲 ${NextRetroCard.date('${d['date']}')} очікується ${'${st['label'] ?? 'буря'}'.toLowerCase()}'
+          '${'${st['advice'] ?? ''}'.isNotEmpty ? ': ${st['advice']}' : ''}';
+    }
+  }
+  final now = (kp['now'] as num?)?.toDouble();
+  if (now != null && now < 4) return '🧲 Магнітне поле спокійне.';
+  return '';
+}
+
+/// Звідки Kp: «NOAA SWPC» / «GFZ Потсдам» / «NOAA (з телефону)».
+String kpSourceLabel(Map<String, dynamic> a) {
+  final kp = ((a['kp'] as Map?) ?? {}).cast<String, dynamic>();
+  if (kp['source'] == 'phone') return 'NOAA SWPC (напряму з телефону)';
+  if (kp['source'] == 'phone_gfz') return 'GFZ Потсдам (напряму з телефону)';
+  final s = ((((a['sources'] as Map?) ?? {})['kp'] as Map?) ?? {}).cast<String, dynamic>();
+  final u = '${s['used'] ?? ''}';
+  if (u.isEmpty) return 'станція';
+  return '${SourcesCard.kpName(u)}${s['selected'] != null && s['selected'] != u ? ' (обране джерело не відповіло)' : ''}';
+}
+
+/// Kp: минула доба (суцільні) + прогноз по 3 год (прозорі), лінія «зараз» і межа бурі Kp 5.
+class KpTimeline extends StatelessWidget {
+  const KpTimeline({super.key, required this.kp, this.height = 96});
+  final Map<String, dynamic> kp;
+  final double height;
+
+  static List<(DateTime, double, bool)> series(Map<String, dynamic> kp, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final out = <(DateTime, double, bool)>[];
+    for (final e in (kp['hist'] as List?) ?? []) {
+      if (e is List && e.length >= 2 && e[0] is num && e[1] is num) {
+        out.add((DateTime.fromMillisecondsSinceEpoch(((e[0] as num) * 1000).round()), (e[1] as num).toDouble(), false));
+      }
+    }
+    final past = out.length > 8 ? out.sublist(out.length - 8) : out;
+    final last = past.isEmpty ? n.subtract(const Duration(hours: 3)) : past.last.$1;
+    final fut = <(DateTime, double, bool)>[];
+    for (final d in _maps(kp['days'])) {
+      for (final s in _maps(d['slots'])) {
+        if (s['ts'] is! num || s['kp'] is! num) continue;
+        final t = DateTime.fromMillisecondsSinceEpoch(((s['ts'] as num) * 1000).round());
+        if (t.isAfter(last)) fut.add((t, (s['kp'] as num).toDouble(), true));
+      }
+    }
+    fut.sort((a, b) => a.$1.compareTo(b.$1));
+    return [...past, ...fut.take(16)];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = series(kp);
+    if (s.isEmpty) return const SizedBox.shrink();
+    String hh(DateTime t) => t.hour.toString().padLeft(2, '0');
+    final firstFut = s.indexWhere((e) => e.$3);
+    return SizedBox(
+      height: height,
+      child: LayoutBuilder(
+        builder: (_, c) {
+          final bw = c.maxWidth / s.length;
+          return Stack(
+            children: [
+              // межа бурі
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 14 + (height - 14) * 5 / 9,
+                child: Container(height: 1, color: kBad.withValues(alpha: 0.45)),
+              ),
+              if (firstFut > 0)
+                Positioned(
+                  left: bw * firstFut - 1,
+                  top: 0,
+                  bottom: 14,
+                  child: Container(width: 2, color: Colors.white54),
+                ),
+              if (firstFut > 0)
+                Positioned(
+                  left: bw * firstFut + 3,
+                  top: 0,
+                  child: const Text('прогноз →', style: TextStyle(color: kMuted, fontSize: 9)),
+                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final (i, (t, k, fut)) in s.indexed)
+                    SizedBox(
+                      width: bw,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Container(
+                            height: (height - 14) * (k / 9).clamp(0.05, 1.0),
+                            margin: EdgeInsets.symmetric(horizontal: bw * 0.15),
+                            decoration: BoxDecoration(
+                              color: kpColor(k).withValues(alpha: fut ? 0.45 : 1),
+                              border: fut ? Border.all(color: kpColor(k)) : null,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                          SizedBox(
+                            height: 14,
+                            child: i % 2 == 0 ? Text(hh(t), style: const TextStyle(color: kMuted, fontSize: 9)) : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }

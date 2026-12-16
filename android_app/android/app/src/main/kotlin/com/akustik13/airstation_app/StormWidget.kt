@@ -34,7 +34,7 @@ class StormWidget : HomeWidgetProvider() {
             v.setTextViewText(R.id.k_kp, widgetData.getString("k_kp", "—"))
             v.setTextViewText(R.id.k_status, widgetData.getString("k_status", "Відкрийте додаток"))
             v.setTextViewText(R.id.k_moon, widgetData.getString("k_moon", ""))
-            for ((vid, key) in listOf(R.id.k_retro to "k_retro", R.id.k_tip to "k_tip")) {
+            for ((vid, key) in listOf(R.id.k_retro to "k_retro", R.id.k_tip to "k_tip", R.id.k_loc to "k_loc")) {
                 val t = widgetData.getString(key, "") ?: ""
                 v.setTextViewText(vid, t)
                 v.setViewVisibility(vid, if (t.isEmpty()) View.GONE else View.VISIBLE)

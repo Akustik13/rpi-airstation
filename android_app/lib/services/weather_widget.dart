@@ -12,7 +12,9 @@ import 'package:path_provider/path_provider.dart';
 
 import '../station.dart';
 import '../transport/cloud_transport.dart';
+import 'astro_loc.dart';
 import 'connector.dart';
+import 'kp_phone.dart';
 import 'widget_charts.dart';
 import 'widget_prefs.dart';
 
@@ -24,6 +26,8 @@ class Forecast {
     this.code,
     this.pressure = const [],
     this.days = const [],
+    this.dates = const [],
+    this.rain = const [],
     this.sunrise,
     this.sunset,
     this.hours = const [],
@@ -41,6 +45,10 @@ class Forecast {
 
   /// (код погоди, мін, макс, ймовірність опадів %) — сьогодні, завтра
   final List<(int?, double?, double?, int?)> days;
+
+  /// Дати днів прогнозу й сума опадів, мм (для клітинок «4 дні»).
+  final List<DateTime?> dates;
+  final List<double?> rain;
   final DateTime at;
 
   static Forecast parse(Map<String, dynamic> j, {DateTime? at}) {
@@ -70,6 +78,8 @@ class Forecast {
             (col('precipitation_probability_max').elementAtOrNull(i) as num?)?.toInt(),
           ),
       ],
+      dates: [for (var i = 0; i < n; i++) DateTime.tryParse('${col('time').elementAtOrNull(i) ?? ''}')],
+      rain: [for (var i = 0; i < n; i++) (col('precipitation_sum').elementAtOrNull(i) as num?)?.toDouble()],
       hours: [
         for (var i = 0; i < times.length && i < tt.length; i++)
           if (times[i] != null && tt[i] is num)
@@ -155,10 +165,10 @@ class WeatherSync {
       'longitude': lon.toStringAsFixed(3),
       'current': 'temperature_2m,relative_humidity_2m,weather_code',
       'hourly': 'pressure_msl,temperature_2m,precipitation_probability',
-      'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',
+      'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset',
       'past_hours': '6',
-      'forecast_hours': '25',
-      'forecast_days': '2',
+      'forecast_hours': '49',
+      'forecast_days': '5',
       'timezone': 'auto',
       'models': ?m,
     });
@@ -260,6 +270,21 @@ class WeatherSync {
   static String _t(double? v) => v == null ? '—' : '${v.round() == 0 ? 0 : v.round()}°'.replaceFirst('-', '−');
 
   /// Kp з астромодуля станції (op astro) — запам'ятати для віджета.
+  /// op astro для вибраного місця (станція / телефон) + Kp з NOAA напряму, якщо станція його не дала.
+  static Future<Map<String, dynamic>> fetchAstro(Station st, {bool ask = true}) async {
+    final args = await AstroLoc.args(ask: ask);
+    var a = await st.request('astro', args, const Duration(seconds: 25));
+    if ('${a['error'] ?? ''}' == 'bad_latlon' && args != null) {
+      a = await st.request('astro', null, const Duration(seconds: 25));
+    }
+    final kp = (a['kp'] as Map?) ?? {};
+    if (kp['now'] == null && ((kp['hist'] as List?) ?? []).isEmpty) {
+      final ph = await KpPhone.fetch();
+      if (ph != null) a = {...a, 'kp': ph};
+    }
+    return a;
+  }
+
   static Future<void> rememberAstro(Map<String, dynamic> a) async {
     final kp = (a['kp'] as Map?)?.cast<String, dynamic>();
     final p = await SharedPreferences.getInstance();
@@ -277,6 +302,14 @@ class WeatherSync {
         'retro': a['retro'] ?? [],
         'tip': a['tip'] ?? '',
         'forecast': a['forecast'] ?? '',
+        'loc': AstroLoc.label(a),
+        'kpsrc': kp?['source'] == 'phone'
+            ? 'NOAA'
+            : switch ('${(((a['sources'] as Map?) ?? {})['kp'] as Map?)?['used'] ?? ''}') {
+                'gfz' => 'GFZ',
+                'noaa' => 'NOAA',
+                _ => '',
+              },
       }),
     );
   }
@@ -343,14 +376,23 @@ class WeatherSync {
         return '${moonIcon(ph)} ${moonName(ph)} · $il%';
       }(),
       'k_retro': retroLine(astro),
+      'k_loc': [
+        '${astro['loc'] ?? ''}',
+        if ('${astro['kpsrc'] ?? ''}'.isNotEmpty) 'Kp: ${astro['kpsrc']}',
+      ].where((e) => e.isNotEmpty).join(' · '),
       'k_tip': () {
-        if (sx != null) {
+        // спершу буря (зараз або в прогнозі), потім порада дня (з гороскопом, якщо ввімкнено)
+        if (sx != null && '${sx['level']}'.startsWith('G')) {
           final t = [sx['expect'], sx['advice']].where((e) => '${e ?? ''}'.isNotEmpty).join(' ');
           if (t.isNotEmpty) return '⚠️ $t';
         }
-        final f = '${astro['forecast'] ?? ''}', tip = '${astro['tip'] ?? ''}';
-        if (f.isNotEmpty) return '💡 $f';
-        if (tip.isNotEmpty) return '💡 $tip';
+        final sd = (stormDay?['storm'] as Map?);
+        final tip = '${astro['tip'] ?? ''}', f = '${astro['forecast'] ?? ''}';
+        final base = tip.isNotEmpty ? tip : f;
+        if (sd != null && '${sd['advice'] ?? ''}'.isNotEmpty) {
+          return '⚠️ ${_dm('${stormDay!['date']}')}: ${sd['advice']}${base.isEmpty ? '' : ' 💡 $base'}';
+        }
+        if (base.isNotEmpty) return '💡 $base';
         return kp != null && kp >= 5 ? '💡 Магнітна буря: менше кави, більше води й сну' : '';
       }(),
     };
@@ -472,6 +514,7 @@ class WeatherSync {
 
     final fcLine = [day(0, 'Сьогодні'), day(1, 'Завтра')].where((e) => e.isNotEmpty).join('   ');
     return {
+      ...dayCells(fc, t),
       'x_place':
           '📍 ${(cfg['loc_name'] ?? '').split(',').first.trim().isEmpty ? 'Погода' : (cfg['loc_name'] ?? '').split(',').first.trim()}',
       'x_time': '${two(t.hour)}:${two(t.minute)}',
@@ -495,6 +538,54 @@ class WeatherSync {
     };
   }
 
+  /// Куди йде тиск у найближчі 12 год (з прогнозу): «росте» / «падає» / «стабільний».
+  static String pressureOutlook(List<(DateTime, double)> pp, DateTime now) {
+    (DateTime, double)? at(Duration d) {
+      final want = now.add(d);
+      (DateTime, double)? best;
+      for (final e in pp) {
+        if (best == null || (e.$1.difference(want).abs() < best.$1.difference(want).abs())) best = e;
+      }
+      return best;
+    }
+
+    final a = at(Duration.zero), b = at(const Duration(hours: 12));
+    if (a == null || b == null || a == b) return '';
+    final d = (b.$2 - a.$2) / (pp.first.$2 > 100 ? 1 : 0.02953); // inHg → ~гПа для порогу
+    return d > 2 ? 'росте ↗' : (d < -2 ? 'падає ↘' : 'стабільний →');
+  }
+
+  static const _wd = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+
+  /// Клітинки «4 дні»: x_d{i}_name / icon / max / min / pr (опади: мм або ймовірність).
+  static Map<String, String> dayCells(Forecast? fc, DateTime now) {
+    final out = <String, String>{};
+    for (var i = 0; i < 4; i++) {
+      final ok = fc != null && fc.days.length > i;
+      final (c, mn, mx, pr) = ok ? fc.days[i] : (null, null, null, null);
+      final d = ok ? fc.dates.elementAtOrNull(i) : null;
+      final mm = ok ? fc.rain.elementAtOrNull(i) : null;
+      out['x_d${i}_name'] = !ok
+          ? ''
+          : i == 0
+          ? 'Сьог.'
+          : d == null
+          ? '+$i'
+          : '${_wd[d.weekday - 1]} ${d.day}';
+      out['x_d${i}_icon'] = ok ? wmo(c).$1 : '';
+      out['x_d${i}_max'] = ok ? _t(mx) : '';
+      out['x_d${i}_min'] = ok ? _t(mn) : '';
+      out['x_d${i}_pr'] = !ok
+          ? ''
+          : mm != null && mm >= 0.5
+          ? '💧${mm >= 10 ? mm.round() : mm.toStringAsFixed(1)} мм'
+          : pr != null && pr >= 20
+          ? '💧$pr%'
+          : '';
+    }
+    return out;
+  }
+
   /// Оновити віджет «Погода» (з додатку або з фонової задачі).
   static Future<void> push(Map<String, dynamic> state) async {
     if (kIsWeb) return;
@@ -510,12 +601,30 @@ class WeatherSync {
       // графік: t° на наступну добу
       final now = DateTime.now();
       final hours =
-          fc?.hours.where((e) => !e.$1.isBefore(now.subtract(const Duration(hours: 1)))).take(24).toList() ?? [];
+          fc?.hours.where((e) => !e.$1.isBefore(now.subtract(const Duration(hours: 1)))).take(48).toList() ?? [];
       if (!wp.wxChart) vals['x_chart'] = '';
       if (wp.wxChart && hours.length >= 2) {
         final f = File('${dir.path}/wx_chart.png');
         await f.writeAsBytes(tempChart(hours));
         vals['x_chart'] = f.path;
+      }
+      // графік тиску: 6 год тому → 2 доби вперед (видно, куди йде), в одиницях станції
+      final cfg = await _cfg();
+      final (pk, pu, pd) = switch (cfg['pressure_unit'] ?? 'hpa') {
+        'mmhg' => (0.750062, 'мм рт. ст.', 0),
+        'inhg' => (0.02953, 'inHg', 2),
+        _ => (1.0, 'гПа', 0),
+      };
+      final pp = [
+        for (final e in fc?.pressure ?? const <(DateTime, double)>[])
+          if (!e.$1.isBefore(now.subtract(const Duration(hours: 6)))) (e.$1, e.$2 * pk),
+      ];
+      vals['x_pchart'] = '';
+      if (wp.wxChart && pp.length >= 2) {
+        final f = File('${dir.path}/wx_pchart.png');
+        await f.writeAsBytes(lineChart(pp, decimals: pd));
+        vals['x_pchart'] = f.path;
+        vals['x_plbl'] = '🧭 Тиск, $pu · ${pressureOutlook(pp, now)}';
       }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
@@ -549,7 +658,7 @@ class WeatherSync {
     final st = Station();
     try {
       await st.connect(CloudTransport(cfg), pin: p.getString('pin'));
-      if (st.connected) await rememberAstro(await st.request('astro', null, const Duration(seconds: 25)));
+      if (st.connected) await rememberAstro(await fetchAstro(st, ask: false));
     } catch (e) {
       debugPrint('[wx] astro bg: $e');
     } finally {
@@ -567,7 +676,7 @@ class WeatherSync {
       final now = DateTime.now();
       if (astroAt == null || now.difference(astroAt!) > const Duration(hours: 3)) {
         astroAt = now;
-        st.request('astro', null, const Duration(seconds: 20)).then(rememberAstro).catchError((_) {});
+        fetchAstro(st, ask: false).then(rememberAstro).catchError((_) {});
       }
       if (st.settings['lat'] == null) return;
       final k =

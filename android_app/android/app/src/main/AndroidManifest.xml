@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <!-- Хмара (MQTT) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Астро «для місця телефону»: достатньо приблизного місця -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Сповіщення про якість повітря (Android 13+) -->
     <!-- тримати Bluetooth-зв'язок зі станцією, коли додаток згорнуто -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../station.dart';
+import '../services/astro_loc.dart';
+import '../services/kp_phone.dart';
 import 'astro_more.dart';
 import 'common.dart';
 
@@ -39,13 +41,27 @@ class _AstroTabState extends State<AstroTab> {
     if (_a == null && !_busy && st.connected && !st.offline) _load();
   }
 
+  bool _askedPhone = false;
+
   Future<void> _load() async {
     setState(() {
       _busy = true;
       _err = null;
     });
     try {
-      _a = await widget.station.request('astro');
+      final args = await AstroLoc.args();
+      _askedPhone = args != null;
+      var a = await widget.station.request('astro', args, const Duration(seconds: 25));
+      if ('${a['error'] ?? ''}' == 'bad_latlon' && args != null) {
+        a = await widget.station.request('astro', null, const Duration(seconds: 25));
+      }
+      // станція без Kp (немає інтернету / стара) — беремо NOAA напряму з телефону
+      final kp = (a['kp'] as Map?) ?? {};
+      if (kp['now'] == null && ((kp['hist'] as List?) ?? []).isEmpty) {
+        final ph = await KpPhone.fetch();
+        if (ph != null) a = {...a, 'kp': ph};
+      }
+      _a = a;
     } catch (e) {
       _err = '$e'.contains('unknown_op') ? 'Оновіть станцію до v6.43+, щоб бачити астродані' : '$e';
     }
@@ -77,15 +93,35 @@ class _AstroTabState extends State<AstroTab> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.all(16), children: [
-        if ((a['tip'] ?? '').toString().isNotEmpty) _TipCard(text: '${a['tip']}', forecast: '${a['forecast'] ?? ''}', disclaimer: '${a['disclaimer'] ?? ''}'),
+        ValueListenableBuilder<String>(
+          valueListenable: AstroLoc.mode,
+          builder: (_, m, _) => AstroLocationBar(
+            label: AstroLoc.label(a, askedPhone: _askedPhone),
+            phone: m == 'phone',
+            onMode: (v) async {
+              await AstroLoc.setMode(v);
+              _load();
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        if ((a['tip'] ?? '').toString().isNotEmpty || stormTip(a).isNotEmpty)
+          _TipCard(
+              text: [if ('${a['tip'] ?? ''}'.isNotEmpty) '${a['tip']}', if (stormTip(a).isNotEmpty) stormTip(a)].join('\n\n'),
+              forecast: '${a['forecast'] ?? ''}',
+              disclaimer: '${a['disclaimer'] ?? ''}'),
+        const SectionTitle('Магнітні бурі (Kp)'),
+        StormAdviceCard(a: a),
+        GestureDetector(
+          onTap: () => showKpSheet(context, a),
+          child: _KpCard(kp: kp, aurora: aur, source: kpSourceLabel(a)),
+        ),
         const SizedBox(height: 12),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: _MoonCard(moon: moon)),
           const SizedBox(width: 10),
           Expanded(child: _SunCard(sun: sun)),
         ]),
-        const SectionTitle('Магнітні бурі (Kp)'),
-        _KpCard(kp: kp, aurora: aur),
         const SectionTitle('Ретроградні планети'),
         if (retro.isEmpty)
           const Card(
@@ -94,8 +130,25 @@ class _AstroTabState extends State<AstroTab> {
               title: Text('Зараз жодна планета не ретроградна'),
             ),
           ),
-        for (final r in retro) ...[_RetroCard(r: r.cast<String, dynamic>()), const SizedBox(height: 10)],
+        for (final r in retro) ...[
+          GestureDetector(
+            onTap: () => showPlanetSheet(context, a, planetKey('${r['planet']}') ?? ''),
+            child: _RetroCard(r: r.cast<String, dynamic>()),
+          ),
+          const SizedBox(height: 10),
+        ],
         ...astroExtras(context, widget.station, a),
+        const SizedBox(height: 8),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.help_outline, color: kAccent),
+            title: const Text('Довідка: що це і для чого'),
+            subtitle: const Text('Kp і бурі, ретрогради, сузір\'я і знаки, асцендент, аспекти, планети'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => AstroHelpPage(help: astroHelp(a)))),
+          ),
+        ),
       ]),
     );
   }
@@ -213,8 +266,9 @@ class _SunCard extends StatelessWidget {
 Color _kpColor(double kp) => kp < 4 ? kGood : (kp < 5 ? kWarn : (kp < 7 ? const Color(0xFFFB923C) : kBad));
 
 class _KpCard extends StatelessWidget {
-  const _KpCard({required this.kp, required this.aurora});
+  const _KpCard({required this.kp, required this.aurora, this.source = ''});
   final Map<String, dynamic> kp, aurora;
+  final String source;
   @override
   Widget build(BuildContext context) {
     final now = (kp['now'] as num?)?.toDouble();
@@ -235,11 +289,11 @@ class _KpCard extends StatelessWidget {
               ]),
             ),
           ]),
-          if (hist.isNotEmpty) ...[
+          if (hist.isNotEmpty || KpTimeline.series(kp).isNotEmpty) ...[
             const SizedBox(height: 10),
-            const Text('Остання доба', style: TextStyle(color: kMuted, fontSize: 12)),
+            const Text('Остання доба і прогноз по 3 год', style: TextStyle(color: kMuted, fontSize: 12)),
             const SizedBox(height: 6),
-            SizedBox(height: 60, child: _Bars(hist)),
+            KpTimeline(kp: kp),
           ],
           if (days.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -264,6 +318,14 @@ class _KpCard extends StatelessWidget {
               Expanded(child: Text('${aurora['text']}', style: const TextStyle(color: kMuted))),
             ]),
           ],
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: Text(source.isEmpty ? '' : 'Джерело: $source',
+                  style: const TextStyle(color: kMuted, fontSize: 11)),
+            ),
+            const Text('деталі ›', style: TextStyle(color: kAccent, fontSize: 12)),
+          ]),
         ]),
       ),
     );
@@ -273,26 +335,6 @@ class _KpCard extends StatelessWidget {
     final p = iso.split('-');
     return p.length == 3 ? '${p[2]}.${p[1]}' : iso;
   }
-}
-
-class _Bars extends StatelessWidget {
-  const _Bars(this.v);
-  final List<double> v;
-  @override
-  Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        for (final x in v)
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: FractionallySizedBox(
-                heightFactor: (x / 9).clamp(0.06, 1.0),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(color: _kpColor(x), borderRadius: BorderRadius.circular(3)),
-                ),
-              ),
-            ),
-          ),
-      ]);
 }
 
 class _RetroCard extends StatelessWidget {

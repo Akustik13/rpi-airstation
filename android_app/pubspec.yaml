@@ -52,6 +52,7 @@ dependencies:
   home_widget: ^0.11.0
   workmanager: ^0.10.10
   path_provider: ^2.1.6
+  geolocator: ^14.2.0
 
 dev_dependencies:
   flutter_test:

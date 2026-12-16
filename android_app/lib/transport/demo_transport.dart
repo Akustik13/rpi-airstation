@@ -239,7 +239,19 @@ class DemoTransport implements Transport {
             'now': 3.7, 'status': 'спокійно', 'storm': null,
             'hist': List.generate(8, (i) => [now - (7 - i) * 10800, [2.0, 2.3, 3.0, 4.3, 3.7, 2.7, 3.3, 3.7][i]]),
             'days': [
-              {'date': '2026-12-15', 'max': 5.0}, {'date': '2026-12-16', 'max': 3.7}, {'date': '2026-12-17', 'max': 2.7},
+              for (final (i, mx) in [3.7, 5.3, 2.7].indexed)
+                {
+                  'date': DateTime.now().add(Duration(days: i)).toIso8601String().substring(0, 10),
+                  'max': mx,
+                  'slots': [
+                    for (var h = 0; h < 8; h++)
+                      {
+                        'ts': DateTime.now().add(Duration(days: i)).copyWith(hour: h * 3, minute: 0).millisecondsSinceEpoch ~/ 1000,
+                        'kp': (mx - (h - 4).abs() * 0.4).clamp(1.0, 9.0),
+                      },
+                  ],
+                  'storm': mx >= 5 ? {'level': 'G1', 'label': 'Слабка буря', 'expect': 'Можлива втома, головний біль у метеочутливих.', 'advice': 'Більше води й сну, менше кави.'} : null,
+                },
             ],
           },
           'aurora': {'possible': false, 'need_kp': 8, 'text': 'Аврора — за Kp ≥ 8 (зараз 4)'},
@@ -253,6 +265,9 @@ class DemoTransport implements Transport {
           'forecast': 'Спокійний день: магнітне поле стабільне, тиск без різких змін.',
           'tip': 'Провітрюйте вранці: CO₂ за ніч зростає, а свіже повітря додає бадьорості.',
           'disclaimer': 'для настрою, не медична порада',
+          'location': a['lat'] is num
+              ? {'name': '${a['name'] ?? 'Телефон'}', 'lat': a['lat'], 'lon': a['lon'], 'source': 'args'}
+              : {'name': 'Київ', 'lat': 50.45, 'lon': 30.52, 'source': 'station'},
           'sky': {
             'astrology': _set['astro_astrology'] == '1',
             'bodies': [

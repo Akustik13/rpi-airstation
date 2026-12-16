@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Погода: зверху місце й час; ліворуч зараз (t°, іконка, тиск, вологість), праворуч 4 дні прогнозу;
+     коли віджет розтягнути по висоті — графіки t° і тиску (x_charts, керує WeatherWidget.kt). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/x_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/wbg_day"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="10dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -33,30 +35,39 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
-        <TextView
-            android:id="@+id/x_icon"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="6dp"
-            android:text="⛅"
-            android:textSize="40sp" />
+
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
+            android:layout_weight="1.15"
+            android:layout_marginEnd="6dp"
             android:orientation="vertical">
-            <TextView
-                android:id="@+id/x_out"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="—"
-                android:textColor="#FFFFFF"
-                android:textSize="34sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <TextView
+                    android:id="@+id/x_icon"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:text="⛅"
+                    android:textSize="30sp" />
+                <TextView
+                    android:id="@+id/x_out"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxLines="1"
+                    android:text="—"
+                    android:textColor="#FFFFFF"
+                    android:textSize="30sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
             <TextView
                 android:id="@+id/x_desc"
                 android:layout_width="wrap_content"
@@ -74,123 +85,232 @@
                 android:text="надворі"
                 android:textColor="#B3FFFFFF"
                 android:textSize="10sp" />
-        </LinearLayout>
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
             <LinearLayout
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/wchip"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="8dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="8dp"
-                android:paddingBottom="3dp">
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="🧭 "
-                    android:textSize="12sp" />
-                <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:gravity="bottom"
-                        android:orientation="horizontal">
-                        <TextView
-                            android:id="@+id/x_p"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="—"
-                            android:textColor="#FFFFFF"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
-                        <TextView
-                            android:id="@+id/x_punit"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="3dp"
-                            android:text="гПа"
-                            android:textColor="#B3FFFFFF"
-                            android:textSize="10sp" />
-                    </LinearLayout>
-                    <TextView
-                        android:id="@+id/x_ptrend"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:textColor="#FFFFFF"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-            </LinearLayout>
-            <LinearLayout
-                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:background="@drawable/wchip"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="8dp"
-                android:paddingTop="3dp"
-                android:paddingEnd="8dp"
-                android:paddingBottom="3dp">
+                android:paddingStart="6dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="2dp">
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="💧 "
-                    android:textSize="12sp" />
+                    android:text="🧭"
+                    android:textSize="11sp" />
+                <TextView
+                    android:id="@+id/x_p"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:text="—"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+                <TextView
+                    android:id="@+id/x_punit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
+                    android:text="гПа"
+                    android:textColor="#B3FFFFFF"
+                    android:textSize="10sp" />
+                <TextView
+                    android:id="@+id/x_ptrend"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:maxLines="1"
+                    android:textColor="#FFFFFF"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:background="@drawable/wchip"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="6dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="2dp">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="💧"
+                    android:textSize="11sp" />
                 <TextView
                     android:id="@+id/x_h"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
                     android:text="—"
                     android:textColor="#FFFFFF"
-                    android:textSize="15sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/x_days"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1.85"
+            android:orientation="horizontal">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="0dp"
+            android:background="@drawable/wchip"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
+            <TextView android:id="@+id/x_d0_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="—" android:textColor="#E6FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+            <TextView android:id="@+id/x_d0_icon" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="" android:textSize="20sp" />
+            <TextView android:id="@+id/x_d0_max" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:id="@+id/x_d0_min" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#B3FFFFFF" android:textSize="11sp" />
+            <TextView android:id="@+id/x_d0_pr" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#BFE3FF" android:textSize="10sp" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/wchip"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
+            <TextView android:id="@+id/x_d1_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="—" android:textColor="#E6FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+            <TextView android:id="@+id/x_d1_icon" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="" android:textSize="20sp" />
+            <TextView android:id="@+id/x_d1_max" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:id="@+id/x_d1_min" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#B3FFFFFF" android:textSize="11sp" />
+            <TextView android:id="@+id/x_d1_pr" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#BFE3FF" android:textSize="10sp" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/wchip"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
+            <TextView android:id="@+id/x_d2_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="—" android:textColor="#E6FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+            <TextView android:id="@+id/x_d2_icon" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="" android:textSize="20sp" />
+            <TextView android:id="@+id/x_d2_max" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:id="@+id/x_d2_min" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#B3FFFFFF" android:textSize="11sp" />
+            <TextView android:id="@+id/x_d2_pr" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#BFE3FF" android:textSize="10sp" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/wchip"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
+            <TextView android:id="@+id/x_d3_name" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="—" android:textColor="#E6FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+            <TextView android:id="@+id/x_d3_icon" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="" android:textSize="20sp" />
+            <TextView android:id="@+id/x_d3_max" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:id="@+id/x_d3_min" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#B3FFFFFF" android:textSize="11sp" />
+            <TextView android:id="@+id/x_d3_pr" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxLines="1" android:text="" android:textColor="#BFE3FF" android:textSize="10sp" />
+        </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 
-    <ImageView
-        android:id="@+id/x_chart"
+    <TextView
+        android:id="@+id/x_fc"
         android:layout_width="match_parent"
-        android:layout_height="58dp"
-        android:layout_marginBottom="4dp"
-        android:contentDescription="Температура на добу"
-        android:scaleType="fitXY"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Відкрийте додаток, щоб підключити станцію"
+        android:textColor="#FFFFFF"
+        android:textSize="11sp"
         android:visibility="gone" />
 
     <LinearLayout
+        android:id="@+id/x_charts"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="6dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🌡 Температура · 2 доби"
+            android:textColor="#D9FFFFFF"
+            android:textSize="10sp" />
+        <ImageView
+            android:id="@+id/x_chart"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:contentDescription="Температура"
+            android:scaleType="fitXY" />
+        <TextView
+            android:id="@+id/x_plbl"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="🧭 Тиск"
+            android:textColor="#D9FFFFFF"
+            android:textSize="10sp" />
+        <ImageView
+            android:id="@+id/x_pchart"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:contentDescription="Тиск"
+            android:scaleType="fitXY" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/x_astro"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
         android:background="@drawable/wglass"
-        android:orientation="vertical"
-        android:paddingStart="10dp"
-        android:paddingTop="4dp"
-        android:paddingEnd="10dp"
-        android:paddingBottom="4dp">
-        <TextView
-            android:id="@+id/x_fc"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="Відкрийте додаток, щоб підключити станцію"
-            android:textColor="#FFFFFF"
-            android:textSize="12sp" />
-        <TextView
-            android:id="@+id/x_astro"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="#CCFFFFFF"
-            android:textSize="11sp" />
-    </LinearLayout>
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingStart="8dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="2dp"
+        android:textColor="#CCFFFFFF"
+        android:textSize="11sp" />
 </LinearLayout>

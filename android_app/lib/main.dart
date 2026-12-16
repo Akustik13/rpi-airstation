@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'services/astro_loc.dart';
 import 'services/widget_prefs.dart';
 import 'ui/astro_more.dart';
 import 'services/alerts.dart';
@@ -71,6 +72,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       // Спершу показуємо архів (якщо є), паралельно шукаємо станцію: сервер → Bluetooth.
       station.loadCache().then((_) => connector.run());
     }
+    AstroLoc.init();
     ShareIn.init(nav, station);
     // «Що за день»: свято / особлива дата / у цей день — раз на день після підключення
     PhotoToday.onOpen = _openDay;
