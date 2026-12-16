@@ -25,6 +25,7 @@ OPTIONAL = {
 APT = {
     'dbus': 'python3-dbus',
     'gi': 'python3-gi',
+    'PIL': 'python3-pil',      # v6.75: якісне перекодування фото (photoframe)
 }
 
 RETRY_SEC = 3600           # не частіше разу на годину, якщо встановлення не вдалось

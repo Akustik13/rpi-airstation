@@ -334,10 +334,25 @@ def _pg():
     return pygame
 
 
-def _save_jpeg(surf, path):
+JPEG_Q = 92                     # v6.75: якість перекодування фото (PIL)
+
+
+def _save_jpeg(surf, path, quality=None):
+    """quality задано → через PIL (quality, без субдискретизації кольору), якщо PIL є;
+    інакше pygame (~85, не налаштовується)."""
     pg = _pg()
     tmp = path + '.tmp.jpg'
-    pg.image.save(surf, tmp)
+    done = False
+    if quality:
+        try:
+            from PIL import Image
+            img = Image.frombytes('RGB', surf.get_size(), pg.image.tostring(surf, 'RGB'))
+            img.save(tmp, 'JPEG', quality=int(quality), subsampling=0, optimize=True)
+            done = True
+        except Exception:
+            done = False
+    if not done:
+        pg.image.save(surf, tmp)
     os.replace(tmp, path)
 
 
@@ -360,7 +375,7 @@ def normalize(path):
             flat = pg.Surface(surf.get_size())
             flat.fill((0, 0, 0)); flat.blit(surf, (0, 0)); surf = flat
         new = os.path.splitext(path)[0] + '.jpg'
-        _save_jpeg(surf, new)
+        _save_jpeg(surf, new, quality=JPEG_Q)
         if new != path:
             try:
                 os.remove(path)

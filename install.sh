@@ -23,6 +23,7 @@ sudo apt-get install -y \
   python3-pip \
   python3-pygame \
   python3-smbus \
+  python3-pil \
   i2c-tools \
   lxterminal \
   unclutter \
