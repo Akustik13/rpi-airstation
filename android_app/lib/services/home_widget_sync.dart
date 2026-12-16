@@ -10,6 +10,7 @@ import '../ui/common.dart';
 import 'connector.dart';
 import 'photo_today.dart';
 import 'send_queue.dart';
+import 'weather_widget.dart';
 
 /// Віджет на домашньому екрані Android (AirWidget.kt): короткий підсумок + CO₂, t°, вологість.
 /// Оновлюється з додатку (коли приходять дані) і у фоні кожні ~15 хв через сервер (MQTT, retained state).
@@ -67,11 +68,13 @@ class HomeWidgetSync {
     } catch (e) {
       debugPrint('[widget] $e');
     }
+    await WeatherSync.push(state);
   }
 
   /// Із додатку: щойно приходять нові дані — оновити віджет (не частіше ніж раз на хвилину).
   static void attach(Station st) {
     if (kIsWeb) return;
+    WeatherSync.attach(st);
     st.addListener(() {
       final s = st.state;
       if (s == null || st.offline || !st.connected) return;

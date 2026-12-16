@@ -1,0 +1,298 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:home_widget/home_widget.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../station.dart';
+
+/// Прогноз з Open-Meteo (той самий провайдер/модель, що вибрано на станції: wx_provider).
+class Forecast {
+  const Forecast({this.t, this.h, this.code, this.pressure = const [], this.days = const [], required this.at});
+  final double? t, h;
+  final int? code;
+
+  /// (час, тиск на рівні моря) — щогодини, включно з минулими годинами (для тренду)
+  final List<(DateTime, double)> pressure;
+
+  /// (код погоди, мін, макс, ймовірність опадів %) — сьогодні, завтра
+  final List<(int?, double?, double?, int?)> days;
+  final DateTime at;
+
+  static Forecast parse(Map<String, dynamic> j, {DateTime? at}) {
+    final c = (j['current'] as Map?) ?? {};
+    final hr = (j['hourly'] as Map?) ?? {};
+    final times = ((hr['time'] as List?) ?? []).map((e) => DateTime.tryParse('$e')).toList();
+    final ps = (hr['pressure_msl'] as List?) ?? [];
+    final d = (j['daily'] as Map?) ?? {};
+    List<dynamic> col(String k) => (d[k] as List?) ?? const [];
+    final n = col('weather_code').length;
+    return Forecast(
+      t: (c['temperature_2m'] as num?)?.toDouble(),
+      h: (c['relative_humidity_2m'] as num?)?.toDouble(),
+      code: (c['weather_code'] as num?)?.toInt(),
+      pressure: [
+        for (var i = 0; i < times.length && i < ps.length; i++)
+          if (times[i] != null && ps[i] is num) (times[i]!, (ps[i] as num).toDouble()),
+      ],
+      days: [
+        for (var i = 0; i < n; i++)
+          (
+            (col('weather_code')[i] as num?)?.toInt(),
+            (col('temperature_2m_min').elementAtOrNull(i) as num?)?.toDouble(),
+            (col('temperature_2m_max').elementAtOrNull(i) as num?)?.toDouble(),
+            (col('precipitation_probability_max').elementAtOrNull(i) as num?)?.toInt(),
+          ),
+      ],
+      at: at ?? DateTime.now(),
+    );
+  }
+}
+
+/// Віджет «Погода» (WeatherWidget.kt): надворі (BLE-датчик станції або інтернет), тиск з трендом,
+/// вологість, іконка й прогноз на сьогодні/завтра, час оновлення.
+/// Дані станції — з того ж стану, що й віджет повітря; прогноз телефон бере сам з Open-Meteo
+/// (раз на 30 хв), за координатами й провайдером зі станції.
+class WeatherSync {
+  static const _android = 'com.akustik13.airstation_app.WeatherWidget';
+  static const _cfgKey = 'wx_cfg';
+  static const _fcKey = 'wx_fc';
+  static const _pKey = 'wx_plog';
+
+  static const models = {
+    'om_icon': 'icon_seamless',
+    'om_ecmwf': 'ecmwf_ifs025',
+    'om_gfs': 'gfs_seamless',
+    'metno': 'metno_seamless',
+  };
+
+  /// Запам'ятати координати/провайдера зі станції (у фоні налаштувань немає — лише стан).
+  static Future<void> rememberSettings(Map<String, String> s) async {
+    if (s['lat'] == null || s['lon'] == null) return;
+    final cfg = {
+      for (final k in ['lat', 'lon', 'wx_provider', 'loc_name', 'ptrend_h', 'pressure_unit']) k: s[k] ?? '',
+    };
+    final p = await SharedPreferences.getInstance();
+    final enc = jsonEncode(cfg);
+    if (p.getString(_cfgKey) != enc) {
+      await p.setString(_cfgKey, enc);
+      await p.remove(_fcKey); // нове місце чи провайдер — новий прогноз
+    }
+  }
+
+  static Future<Map<String, String>> _cfg() async {
+    final p = await SharedPreferences.getInstance();
+    try {
+      return (jsonDecode(p.getString(_cfgKey) ?? '{}') as Map).map((k, v) => MapEntry('$k', '$v'));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Uri? url(Map<String, String> cfg) {
+    final lat = double.tryParse(cfg['lat'] ?? ''), lon = double.tryParse(cfg['lon'] ?? '');
+    if (lat == null || lon == null) return null;
+    final m = models[cfg['wx_provider']];
+    return Uri.https('api.open-meteo.com', '/v1/forecast', {
+      'latitude': lat.toStringAsFixed(3),
+      'longitude': lon.toStringAsFixed(3),
+      'current': 'temperature_2m,relative_humidity_2m,weather_code',
+      'hourly': 'pressure_msl',
+      'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+      'past_hours': '6',
+      'forecast_hours': '1',
+      'forecast_days': '2',
+      'timezone': 'auto',
+      'models': ?m,
+    });
+  }
+
+  /// Прогноз з кешу (до 30 хв) або свіжий.
+  static Future<Forecast?> forecast({bool force = false}) async {
+    final p = await SharedPreferences.getInstance();
+    final raw = p.getString(_fcKey);
+    Forecast? old;
+    if (raw != null) {
+      try {
+        final j = jsonDecode(raw) as Map<String, dynamic>;
+        old = Forecast.parse(
+          (j['data'] as Map).cast(),
+          at: DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt()),
+        );
+        if (!force && DateTime.now().difference(old.at) < const Duration(minutes: 30)) return old;
+      } catch (_) {}
+    }
+    final u = url(await _cfg());
+    if (u == null) return old;
+    try {
+      final r = await http.get(u).timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+      final j = jsonDecode(r.body) as Map<String, dynamic>;
+      await p.setString(_fcKey, jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'data': j}));
+      return Forecast.parse(j);
+    } catch (e) {
+      debugPrint('[wx] прогноз: $e');
+      return old; // старий кращий, ніж нічого
+    }
+  }
+
+  /// Журнал тиску станції (для тренду, ~12 год).
+  static Future<List<(DateTime, double)>> logPressure(double? v, {DateTime? at}) async {
+    final p = await SharedPreferences.getInstance();
+    var l = <(DateTime, double)>[];
+    try {
+      l = [
+        for (final e in jsonDecode(p.getString(_pKey) ?? '[]') as List)
+          (DateTime.fromMillisecondsSinceEpoch(((e as List)[0] as num).toInt()), (e[1] as num).toDouble()),
+      ];
+    } catch (_) {}
+    final now = at ?? DateTime.now();
+    if (v != null && (l.isEmpty || now.difference(l.last.$1) >= const Duration(minutes: 10))) l.add((now, v));
+    l = l.where((e) => now.difference(e.$1) < const Duration(hours: 12)).toList();
+    await p.setString(
+      _pKey,
+      jsonEncode([
+        for (final e in l) [e.$1.millisecondsSinceEpoch, e.$2],
+      ]),
+    );
+    return l;
+  }
+
+  /// Зміна тиску за [hours] год (гПа) або null, якщо даних замало.
+  static double? trend(List<(DateTime, double)> l, int hours, {DateTime? now}) {
+    if (l.length < 2) return null;
+    final n = now ?? l.last.$1;
+    final want = n.subtract(Duration(hours: hours));
+    // найближча точка до «hours тому», але не новіша за половину періоду
+    (DateTime, double)? best;
+    for (final e in l) {
+      if (e.$1.isAfter(n.subtract(Duration(minutes: hours * 30)))) continue;
+      if (best == null || (e.$1.difference(want).abs() < best.$1.difference(want).abs())) best = e;
+    }
+    if (best == null) return null;
+    return l.last.$2 - best.$2;
+  }
+
+  static String arrow(double? d) => switch (d) {
+    null => '',
+    >= 2 => '⇈',
+    >= 0.5 => '↑',
+    <= -2 => '⇊',
+    <= -0.5 => '↓',
+    _ => '→',
+  };
+
+  /// WMO weather code → (іконка, опис).
+  static (String, String) wmo(int? c) => switch (c) {
+    null => ('·', ''),
+    0 => ('☀', 'Ясно'),
+    1 => ('🌤', 'Переважно ясно'),
+    2 => ('⛅', 'Мінлива хмарність'),
+    3 => ('☁', 'Хмарно'),
+    45 || 48 => ('🌫', 'Туман'),
+    51 || 53 || 55 || 56 || 57 => ('🌦', 'Мряка'),
+    61 || 63 || 80 || 81 => ('🌧', 'Дощ'),
+    65 || 82 => ('🌧', 'Злива'),
+    66 || 67 => ('🌧', 'Крижаний дощ'),
+    71 || 73 || 77 || 85 => ('🌨', 'Сніг'),
+    75 || 86 => ('❄', 'Сильний сніг'),
+    95 || 96 || 99 => ('⛈', 'Гроза'),
+    _ => ('☁', ''),
+  };
+
+  static String _t(double? v) => v == null ? '—' : '${v.round() == 0 ? 0 : v.round()}°'.replaceFirst('-', '−');
+
+  /// Рядки віджета.
+  static Map<String, String> compose(
+    Map<String, dynamic> state,
+    Map<String, String> cfg,
+    Forecast? fc,
+    List<(DateTime, double)> plog, {
+    DateTime? at,
+  }) {
+    final s = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
+    final out = (state['outdoor'] as Map?)?.cast<String, dynamic>();
+    final sensorOk = out != null && out['temperature'] is num && ((out['age'] as num?) ?? 0) < 1800;
+    final tOut = sensorOk ? (out['temperature'] as num).toDouble() : fc?.t;
+    final hOut = sensorOk && out['humidity'] is num ? (out['humidity'] as num).toDouble() : fc?.h;
+    final p = (s['pressure'] as num?)?.toDouble();
+    final hours = int.tryParse(cfg['ptrend_h'] ?? '') ?? 3;
+    var d = trend(plog, hours);
+    if (d == null && fc != null && fc.pressure.length >= 2) {
+      // мало власних даних — тренд з прогнозу (тиск на рівні моря за останні години)
+      final now = at ?? DateTime.now();
+      final past = fc.pressure.where((e) => !e.$1.isAfter(now)).toList();
+      d = trend(past.isEmpty ? fc.pressure : past, hours, now: past.isEmpty ? null : now);
+    }
+    final unit = cfg['pressure_unit'] ?? 'hpa';
+    final k = switch (unit) {
+      'mmhg' => 0.750062,
+      'inhg' => 0.02953,
+      _ => 1.0,
+    };
+    final (icon, desc) = wmo(fc?.code);
+    final t = at ?? DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    String day(int i, String name) {
+      if (fc == null || fc.days.length <= i) return '';
+      final (c, mn, mx, pr) = fc.days[i];
+      final w = wmo(c);
+      return '$name ${w.$1} ${_t(mn)}…${_t(mx)}${pr != null && pr >= 20 ? ' · опади $pr%' : ''}';
+    }
+
+    final fcLine = [day(0, 'Сьогодні'), day(1, 'Завтра')].where((e) => e.isNotEmpty).join('   ');
+    return {
+      'x_place': (cfg['loc_name'] ?? '').split(',').first.trim().isEmpty
+          ? 'Погода'
+          : (cfg['loc_name'] ?? '').split(',').first.trim(),
+      'x_time': '${two(t.hour)}:${two(t.minute)}',
+      'x_icon': icon,
+      'x_desc': desc,
+      'x_out': _t(tOut),
+      'x_src': tOut == null ? 'надворі: немає даних' : (sensorOk ? 'надворі · датчик' : 'надворі · інтернет'),
+      'x_p': p == null ? '—' : (p * k).toStringAsFixed(unit == 'inhg' ? 2 : 0),
+      'x_punit': switch (unit) {
+        'mmhg' => 'мм',
+        'inhg' => 'inHg',
+        _ => 'гПа',
+      },
+      'x_ptrend': d == null
+          ? ''
+          : '${arrow(d)} ${d >= 0 ? '+' : '−'}${(d.abs() * k).toStringAsFixed(unit == 'inhg' ? 2 : 1)} за $hours год',
+      'x_h': hOut == null ? '—' : '${hOut.round()} %',
+      'x_fc': fcLine.isEmpty ? 'Прогноз з\'явиться, коли буде інтернет' : fcLine,
+    };
+  }
+
+  /// Оновити віджет «Погода» (з додатку або з фонової задачі).
+  static Future<void> push(Map<String, dynamic> state) async {
+    if (kIsWeb) return;
+    try {
+      final s = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
+      final plog = await logPressure((s['pressure'] as num?)?.toDouble());
+      final vals = compose(state, await _cfg(), await forecast(), plog);
+      for (final e in vals.entries) {
+        await HomeWidget.saveWidgetData<String>(e.key, e.value);
+      }
+      await HomeWidget.updateWidget(qualifiedAndroidName: _android);
+    } catch (e) {
+      debugPrint('[wx] widget: $e');
+    }
+  }
+
+  /// З додатку: запам'ятати налаштування погоди станції, щойно вони відомі.
+  static void attach(Station st) {
+    if (kIsWeb) return;
+    String? last;
+    st.addListener(() {
+      if (st.offline || !st.connected || st.settings['lat'] == null) return;
+      final k =
+          '${st.settings['lat']}|${st.settings['lon']}|${st.settings['wx_provider']}|${st.settings['loc_name']}|${st.settings['ptrend_h']}';
+      if (k == last) return;
+      last = k;
+      rememberSettings(st.settings);
+    });
+  }
+}
