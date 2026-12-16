@@ -8,6 +8,7 @@ import 'transport.dart';
 
 /// Імітація станції без заліза — щоб подивитися додаток.
 class DemoTransport implements Transport {
+  String _wifiState = 'idle';
   final _msgs = StreamController<Map<String, dynamic>>.broadcast();
   final _rnd = Random(7);
   Timer? _sub;
@@ -244,6 +245,21 @@ class DemoTransport implements Transport {
       case 'photo_end':
         _photos.add('Нове фото ${_photos.length + 1}.jpg');
         data = {'name': _photos.last, 'w': 1280, 'h': 960, 'size': 150000};
+      case 'wifi_status':
+        data = {'available': true, 'connected': true, 'ssid': 'Home-5G', 'ip': '192.168.2.201', 'signal': 78,
+          'last': {'state': _wifiState, 'ssid': 'Home-5G'}};
+      case 'wifi_scan':
+        data = {'nets': [
+          {'ssid': 'Home-5G', 'signal': 78, 'security': 'WPA2', 'open': false, 'saved': true, 'active': true},
+          {'ssid': 'Home', 'signal': 64, 'security': 'WPA2', 'open': false, 'saved': true, 'active': false},
+          {'ssid': 'Dacha_WiFi', 'signal': 41, 'security': 'WPA2/WPA3', 'open': false, 'saved': false, 'active': false},
+          {'ssid': 'Guest', 'signal': 22, 'security': '', 'open': true, 'saved': false, 'active': false},
+        ]};
+      case 'wifi_connect':
+        _wifiState = 'ok';
+        data = {'started': true};
+      case 'wifi_forget':
+        data = {};
       case 'subscribe':
         _sub?.cancel();
         final iv = (a['interval'] as num?)?.toInt() ?? 5;

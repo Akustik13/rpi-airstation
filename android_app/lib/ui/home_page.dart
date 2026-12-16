@@ -11,6 +11,7 @@ import '../services/keep_alive.dart';
 import 'gauge.dart';
 import 'chart.dart';
 import 'cloud_link_page.dart';
+import 'wifi_page.dart';
 import 'charts_page.dart';
 import 'photos_page.dart';
 import 'screens.dart';
@@ -33,7 +34,10 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     // ?page=settings|look|screens|schedule — для скріншотів демо
     final pg = Uri.base.queryParameters['page'];
-    if (pg != null) {
+    if (pg == 'wifi') {
+      WidgetsBinding.instance.addPostFrameCallback(
+          (_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WifiPage(station: widget.station))));
+    } else if (pg != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final st = widget.station;
         final (title, Widget Function() body) = switch (pg) {
@@ -213,7 +217,11 @@ class _OfflineBanner extends StatelessWidget {
                     ),
                   ] else ...[
                     const Spacer(),
-                    TextButton(onPressed: station.leaveOffline, child: const Text('Вибрати станцію')),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WifiPage(station: station))),
+                      child: const Text('Wi-Fi'),
+                    ),
+                    TextButton(onPressed: station.leaveOffline, child: const Text('Інша станція')),
                     const SizedBox(width: 4),
                     FilledButton.tonal(onPressed: () => connector.run(manual: true), child: const Text('Підключити')),
                   ],
@@ -1130,6 +1138,16 @@ class _ControlTabState extends State<ControlTab> {
             for (final s in st.allScreenIds)
               ChoiceChip(label: Text(screenName(s)), selected: s == cur, onSelected: (_) => st.command('screen', {'to': s})),
           ],
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.wifi, color: kAccent),
+            title: const Text('Wi-Fi станції'),
+            subtitle: const Text('Підключити станцію до нової мережі (по Bluetooth)', style: TextStyle(color: kMuted)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WifiPage(station: st))),
+          ),
         ),
         const SizedBox(height: 10),
         Card(
