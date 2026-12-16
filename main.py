@@ -9768,7 +9768,18 @@ def _sidebar(active_key):
         return left
     try:
         on = _pf_active()
-        rect = pygame.Rect(14, 94 + 5 * 68, left - 28, 56)
+        # v6.68: «Фоторамка» на 4-й позиції (над «Про пристрій») — перемальовуємо обидва пункти
+        fill_rect(screen, C.SIDEBAR, (0, 94 + 4 * 68 - 4, left - 1, 2 * 68), radius=0)
+        ar = pygame.Rect(14, 94 + 5 * 68, left - 28, 56)
+        a_on = active_key == '__about__'
+        fill_rect(screen, C.ACCENT_D if a_on else C.SIDEBAR, ar, radius=12)
+        if a_on:
+            stroke_rect(screen, C.ACCENT, ar, 1, radius=12)
+        pygame.draw.circle(screen, C.BLUE if a_on else C.TEXT2, (42, ar.centery), 10, 2)
+        text_at(screen, 'i', FNT_TINY, C.BLUE if a_on else C.TEXT2, 42, ar.centery, 'mc')
+        text_at(screen, T('nav_about'), FNT_SMALL, C.WHITE if a_on else C.TEXT2, 72, ar.centery, 'ml')
+        MAIN_RECTS['__about__'] = ar
+        rect = pygame.Rect(14, 94 + 4 * 68, left - 28, 56)
         fill_rect(screen, C.ACCENT_D if on else C.SIDEBAR, rect, radius=12)
         if on:
             stroke_rect(screen, C.ACCENT, rect, 1, radius=12)
