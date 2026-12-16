@@ -263,7 +263,8 @@ class _PhotosPageState extends State<PhotosPage> {
   Widget _settingsCard() {
     final s = st.settings;
     final sec = int.tryParse(s['photo_sec'] ?? '') ?? 20;
-    final fit = s['photo_fit'] ?? 'cover';
+    final fit = s['photo_fit'] ?? 'auto';
+    final pos = s['photo_info_pos'] ?? 'bl';
     final info = s['photo_info'] ?? '1';
     final shuffle = s['photo_order'] == 'shuffle';
     const secs = [10, 20, 30, 60, 300, 900, 3600];
@@ -300,7 +301,8 @@ class _PhotosPageState extends State<PhotosPage> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: SegmentedButton<String>(
               segments: const [
-                ButtonSegment(value: 'cover', label: Text('На весь екран'), icon: Icon(Icons.crop)),
+                ButtonSegment(value: 'auto', label: Text('Авто'), icon: Icon(Icons.auto_awesome)),
+                ButtonSegment(value: 'cover', label: Text('Весь екран'), icon: Icon(Icons.crop)),
                 ButtonSegment(value: 'fit', label: Text('Повністю'), icon: Icon(Icons.fit_screen)),
               ],
               selected: {fit},
@@ -322,6 +324,29 @@ class _PhotosPageState extends State<PhotosPage> {
               onSelectionChanged: (v) => st.saveSettings({'photo_info': v.first}).then((_) => setState(() {})),
             ),
           ),
+          if (info != '0') ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
+              child: Text('Де годинник і дата (датчики — у протилежному куті)', style: TextStyle(color: kMuted, fontSize: 12)),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final (v, l, ic) in const [
+                  ('tl', 'Вгорі ліворуч', Icons.north_west),
+                  ('tr', 'Вгорі праворуч', Icons.north_east),
+                  ('bl', 'Знизу ліворуч', Icons.south_west),
+                  ('br', 'Знизу праворуч', Icons.south_east),
+                ])
+                  ChoiceChip(
+                    avatar: Icon(ic, size: 16),
+                    label: Text(l),
+                    selected: v == pos,
+                    onSelected: (_) => st.saveSettings({'photo_info_pos': v}).then((_) => setState(() {})),
+                  ),
+              ]),
+            ),
+          ],
           SwitchListTile(
             value: shuffle,
             onChanged: (v) => st.saveSettings({'photo_order': v ? 'shuffle' : 'seq'}).then((_) => setState(() {})),
@@ -390,7 +415,7 @@ class _PhotosPageState extends State<PhotosPage> {
                 child: ListTile(
                   leading: Icon(Icons.system_update, color: kWarn),
                   title: Text('Станція ще не вміє фоторамку'),
-                  subtitle: Text('Оновіть станцію до версії 6.61 або новішої (Налаштування → Система → Оновити станцію).',
+                  subtitle: Text('Оновіть станцію до версії 6.62 або новішої (Налаштування → Система → Оновити станцію).',
                       style: TextStyle(color: kMuted)),
                 ),
               )
