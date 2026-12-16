@@ -12,6 +12,7 @@ import 'ui/settings_home.dart' show loadMenuLevel;
 import 'services/update_check.dart';
 import 'station.dart';
 import 'transport/demo_transport.dart';
+import 'services/home_widget_sync.dart';
 import 'ui/common.dart';
 import 'ui/update_banner.dart';
 import 'ui/albums_page.dart';
@@ -55,6 +56,8 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       });
     } else {
       BleKeeper(station);
+      HomeWidgetSync.attach(station);
+      HomeWidgetSync.schedule();
       // Спершу показуємо архів (якщо є), паралельно шукаємо станцію: сервер → Bluetooth.
       station.loadCache().then((_) => connector.run());
     }
@@ -63,7 +66,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     PhotoToday.onOpen = () => nav.currentState?.push(MaterialPageRoute(builder: (_) => AlbumsPage(station: station)));
     station.addListener(_photoToday);
     WidgetsBinding.instance.addObserver(this);
-    Updater.check().catchError((_) => null);
+    Updater.check(force: true).catchError((_) => null); // холодний старт — завжди
     _updTimer = Timer.periodic(const Duration(hours: 3), (_) => Updater.check().catchError((_) => null));
   }
 

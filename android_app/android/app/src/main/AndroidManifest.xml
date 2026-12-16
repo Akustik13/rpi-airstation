@@ -68,6 +68,13 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Віджет на домашній екран -->
+        <receiver android:name=".AirWidget" android:exported="true" android:label="AirStation">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/air_widget_info" />
+        </receiver>
         <provider
             android:name="sk.fourq.otaupdate.OtaUpdateFileProvider"
             android:authorities="${applicationId}.ota_update_provider"
