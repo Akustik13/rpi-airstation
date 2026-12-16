@@ -41,8 +41,8 @@ APP_PASS = os.environ.get('APP_PASS', '')
 STATION_ID = os.environ.get('STATION_ID', '')
 STATION_PASS = os.environ.get('STATION_PASS', '')
 HISTORY_DAYS = float(os.environ.get('HISTORY_DAYS', '0') or 0)
-PHOTO_MAX = int(os.environ.get('PHOTO_MAX', '1280'))      # довга сторона, px
-PHOTO_QUALITY = int(os.environ.get('PHOTO_QUALITY', '85'))
+PHOTO_MAX = int(os.environ.get('PHOTO_MAX', '1280'))      # коротка сторона, px (довга ≤ 2×)
+PHOTO_QUALITY = int(os.environ.get('PHOTO_QUALITY', '92'))
 PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/')   # напр. https://akustik.synology.me:567
 CMD_TIMEOUT = 15
 
@@ -204,16 +204,34 @@ def photo_list(dev):
     return items
 
 
+def _photo_limit(w, h):
+    """Межа розміру: коротка сторона ≤ PHOTO_MAX, довга ≤ 2×PHOTO_MAX.
+    Так вертикальне фото, обрізане рамкою «на весь екран», лишається різким."""
+    k = min(1.0, PHOTO_MAX / max(1, min(w, h)), 2 * PHOTO_MAX / max(1, max(w, h)))
+    return k
+
+
 def prepare_photo(raw):
-    """Зменшує фото під екран станції: JPEG, довга сторона PHOTO_MAX, орієнтація з EXIF."""
+    """Готує фото для станції. Якщо це JPEG, що вже влазить у межі і не повернутий
+    EXIF-ом, — байти як є (без втрати якості). Інакше: поворот з EXIF, зменшення,
+    JPEG quality=PHOTO_QUALITY без субдискретизації кольору."""
     im = Image.open(io.BytesIO(raw))
-    im = ImageOps.exif_transpose(im)
-    if im.mode not in ('RGB', 'L'):
-        im = im.convert('RGB')
-    im.thumbnail((PHOTO_MAX, PHOTO_MAX), Image.LANCZOS)
-    out = io.BytesIO()
-    im.save(out, 'JPEG', quality=PHOTO_QUALITY, optimize=True, progressive=True)
-    data = out.getvalue()
+    try:
+        orient = im.getexif().get(0x0112, 1)
+    except Exception:
+        orient = 1
+    if im.format == 'JPEG' and orient in (0, 1) and _photo_limit(*im.size) >= 1.0:
+        data = raw
+    else:
+        im = ImageOps.exif_transpose(im)
+        if im.mode not in ('RGB', 'L'):
+            im = im.convert('RGB')
+        k = _photo_limit(*im.size)
+        if k < 1.0:
+            im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+        out = io.BytesIO()
+        im.save(out, 'JPEG', quality=PHOTO_QUALITY, subsampling=0, optimize=True, progressive=True)
+        data = out.getvalue()
     return hashlib.sha1(data).hexdigest()[:16] + '.jpg', data
 
 
