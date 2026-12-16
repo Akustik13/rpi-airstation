@@ -185,8 +185,8 @@ def _make_connectable(props, log):
     try:
         import subprocess
         for cmd in (['btmgmt', 'connectable', 'on'], ['btmgmt', 'le', 'on']):
-            r = subprocess.run(['sudo', '-n', 'btmgmt', '--timeout', '5'] + cmd[1:], capture_output=True, text=True, timeout=8,
-                           stdin=subprocess.DEVNULL)   # без цього btmgmt чекає stdin і висить
+            r = subprocess.run(['sudo', '-n', 'btmgmt'] + cmd[1:], capture_output=True, text=True, timeout=8,
+                           input='')   # btmgmt 5.82 висить і з успадкованим stdin, і з /dev/null; pipe з EOF — ні
             if r.returncode == 0:
                 ok = True
             else:
@@ -212,10 +212,10 @@ def _mgmt_adv_start(name, log):
     import subprocess
     adv, rsp = _mgmt_adv_data(name)
     try:
-        subprocess.run(['sudo', '-n', 'btmgmt', '--timeout', '5', 'rm-adv', MGMT_INSTANCE], capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
-        r = subprocess.run(['sudo', '-n', 'btmgmt', '--timeout', '5', 'add-adv', '-c', '-d', adv, '-s', rsp, MGMT_INSTANCE],
+        subprocess.run(['sudo', '-n', 'btmgmt', 'rm-adv', MGMT_INSTANCE], capture_output=True, timeout=8, input=b'')
+        r = subprocess.run(['sudo', '-n', 'btmgmt', 'add-adv', '-c', '-d', adv, '-s', rsp, MGMT_INSTANCE],
                            capture_output=True, text=True, timeout=8,
-                           stdin=subprocess.DEVNULL)   # без цього btmgmt чекає stdin і висить
+                           input='')   # btmgmt 5.82 висить і з успадкованим stdin, і з /dev/null; pipe з EOF — ні
         out = (r.stdout + r.stderr).strip()
         if r.returncode == 0 and 'added' in out.lower():
             log('ble: реклама через btmgmt (обхід помилки BlueZ 5.82 Ext Advertising)')
@@ -229,7 +229,7 @@ def _mgmt_adv_start(name, log):
 def _mgmt_adv_stop(log):
     import subprocess
     try:
-        subprocess.run(['sudo', '-n', 'btmgmt', '--timeout', '5', 'rm-adv', MGMT_INSTANCE], capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
+        subprocess.run(['sudo', '-n', 'btmgmt', 'rm-adv', MGMT_INSTANCE], capture_output=True, timeout=8, input=b'')
     except Exception as e:
         log(f'ble: btmgmt rm-adv: {short_err(e)}')
 

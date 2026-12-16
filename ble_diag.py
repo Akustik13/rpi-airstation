@@ -145,7 +145,7 @@ def status_text(uk=True):
 def _run(cmd, timeout=6):
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
-                           stdin=subprocess.DEVNULL)
+                           input=b'')   # btmgmt висить з /dev/null; pipe з EOF — ні
         return r.returncode, r.stdout.decode('utf-8', 'replace').strip()
     except FileNotFoundError:
         return 127, 'not found'
