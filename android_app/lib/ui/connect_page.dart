@@ -4,6 +4,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/connector.dart';
 import '../station.dart';
 import '../transport/ble_transport.dart';
 import '../transport/cloud_transport.dart';
@@ -33,7 +34,8 @@ class _ConnectPageState extends State<ConnectPage> {
     super.initState();
     SharedPreferences.getInstance().then((p) {
       _lastBle = p.getString('last_ble');
-      _auto = p.getBool('auto_connect') ?? true;
+      // автопідключення робить Connector (сервер → Bluetooth); тут — ручний вибір
+      _auto = false;
     });
     _scanSub = FlutterBluePlus.onScanResults.listen((r) {
       if (!mounted) return;
@@ -43,7 +45,9 @@ class _ConnectPageState extends State<ConnectPage> {
     _scanState = FlutterBluePlus.isScanning.listen((s) {
       if (mounted) setState(() => _scanning = s);
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!connector.busy) _scan();
+    });
   }
 
   @override
@@ -190,6 +194,19 @@ class _ConnectPageState extends State<ConnectPage> {
                 subtitle: const Text('Подивитися додаток без станції'),
                 onTap: _busyId != null ? null : () => _connect(DemoTransport(), 'demo'),
               ),
+            ),
+            ValueListenableBuilder<String?>(
+              valueListenable: connector.status,
+              builder: (_, s, _) => s == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(children: [
+                        const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(s, style: const TextStyle(color: kMuted))),
+                      ]),
+                    ),
             ),
             if (_auto && _busyId == null && _scanning)
               const Padding(

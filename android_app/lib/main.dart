@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'services/alerts.dart';
+import 'services/connector.dart';
+import 'services/share_in.dart';
 import 'ui/settings_home.dart' show loadMenuLevel;
 import 'services/update_check.dart';
 import 'station.dart';
@@ -22,20 +24,52 @@ class AirStationApp extends StatefulWidget {
   State<AirStationApp> createState() => _AirStationAppState();
 }
 
-class _AirStationAppState extends State<AirStationApp> {
+class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserver {
   final station = Station();
+  final nav = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
-    // Веб-перегляд: ?demo=1 одразу відкриває демо-режим.
-    if (Uri.base.queryParameters.containsKey('demo')) station.connect(DemoTransport());
+    connector = Connector(station);
+    final q = Uri.base.queryParameters;
+    // Веб-перегляд: ?demo=1 одразу відкриває демо-режим, ?offline=1 — архівний режим.
+    if (q.containsKey('demo')) {
+      connector.stop();
+      station.connect(DemoTransport()).then((_) async {
+        if (q.containsKey('offline')) {
+          await Future.delayed(const Duration(seconds: 2));
+          await station.saveCache(force: true);
+          await station.disconnect();
+          await station.loadCache();
+        }
+      });
+    } else {
+      // Спершу показуємо архів (якщо є), паралельно шукаємо станцію: сервер → Bluetooth.
+      station.loadCache().then((_) => connector.run());
+    }
+    ShareIn.init(nav, station);
+    WidgetsBinding.instance.addObserver(this);
     Updater.check().catchError((_) => null);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    // повернулись у додаток без зв'язку — пробуємо одразу
+    if (s == AppLifecycleState.resumed && connector.enabled && (station.offline || station.lost)) connector.run();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    ShareIn.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: nav,
       title: 'AirStation',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
@@ -65,7 +99,7 @@ class _AirStationAppState extends State<AirStationApp> {
       home: ListenableBuilder(
         listenable: station,
         builder: (context, _) =>
-            station.connected ? HomePage(station: station) : ConnectPage(station: station),
+            station.showHome ? HomePage(station: station) : ConnectPage(station: station),
       ),
     );
   }

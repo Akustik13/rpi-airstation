@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../station.dart';
 import 'common.dart';
 import 'astro_page.dart';
+import '../services/connector.dart';
 import 'gauge.dart';
 import 'charts_page.dart';
 import 'photos_page.dart';
@@ -87,8 +88,12 @@ class _HomePageState extends State<HomePage> {
               ),
             ]),
             actions: [
-              if (st.lost)
-                const Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.link_off, color: kBad)),
+              if (st.lost || st.offline)
+                IconButton(
+                  tooltip: 'Підключити зараз',
+                  onPressed: () => connector.run(manual: true),
+                  icon: const Icon(Icons.link_off, color: kBad),
+                ),
               IconButton(tooltip: 'Оновити', onPressed: () => st.refreshAll().catchError((_) {}), icon: const Icon(Icons.refresh)),
               IconButton(
                 tooltip: 'Налаштування',
@@ -103,7 +108,8 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
           body: Column(children: [
-            if (st.error != null)
+            if (st.offline) _OfflineBanner(station: st),
+            if (st.error != null && !st.offline)
               MaterialBanner(
                 backgroundColor: const Color(0xFF3B1D24),
                 content: Text(st.error!),
@@ -124,6 +130,55 @@ class _HomePageState extends State<HomePage> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Немає зв'язку: показано архівні дані, підключення пробується у фоні.
+class _OfflineBanner extends StatelessWidget {
+  const _OfflineBanner({required this.station});
+  final Station station;
+  @override
+  Widget build(BuildContext context) {
+    final at = station.cachedAt;
+    String two(int v) => v.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    final when = at == null
+        ? ''
+        : (at.day == now.day && at.month == now.month
+            ? ' від ${two(at.hour)}:${two(at.minute)}'
+            : ' від ${two(at.day)}.${two(at.month)} ${two(at.hour)}:${two(at.minute)}');
+    return Material(
+      color: const Color(0xFF3A2A12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
+        child: ValueListenableBuilder<String?>(
+          valueListenable: connector.status,
+          builder: (_, s, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.cloud_off, color: kWarn, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text('Немає зв\'язку зі станцією. Показано дані$when.',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ]),
+            Row(children: [
+              if (s != null) ...[
+                const SizedBox(width: 30),
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 8),
+                Expanded(child: Text(s, style: const TextStyle(color: kMuted, fontSize: 12))),
+              ] else ...[
+                const Spacer(),
+                TextButton(onPressed: station.leaveOffline, child: const Text('Вибрати станцію')),
+                const SizedBox(width: 4),
+                FilledButton.tonal(onPressed: () => connector.run(manual: true), child: const Text('Підключити')),
+              ],
+            ]),
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -239,6 +294,9 @@ class _StatusRow extends StatelessWidget {
     final viaBle = station.label.startsWith('BLE');
     final viaCloud = station.label.startsWith('Хмара');
     final chips = <Widget>[];
+    if (station.offline) {
+      return const Wrap(children: [StatusChip(text: 'Немає зв\'язку', color: kBad, icon: Icons.cloud_off)]);
+    }
     if (station.lost) {
       chips.add(const StatusChip(text: 'Зв\'язок втрачено', color: kBad, icon: Icons.link_off));
     } else {

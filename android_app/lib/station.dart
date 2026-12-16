@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'services/alerts.dart';
+import 'transport/demo_transport.dart';
 import 'transport/transport.dart';
 
 /// Підключена станція: запити з id, підписка на стан, кеш налаштувань.
@@ -73,10 +75,64 @@ class Station extends ChangeNotifier {
       ((state?['status'] as Map?) ?? {}).map((k, v) => MapEntry('$k', '$v'));
 
   bool get connected => _t != null && !connecting;
-  String get label => _t?.label ?? '';
+  String get label => offline ? 'Немає зв\'язку' : (_t?.label ?? '');
+
+  /// Немає зв'язку: показуємо збережені (архівні) дані, підключення пробується у фоні.
+  bool offline = false;
+  DateTime? cachedAt;
+  bool get showHome => connected || offline;
+  DateTime? _cacheSaved;
+
+  /// Зберегти останній знімок (стан, налаштування, графіки) — для показу без зв'язку.
+  Future<void> saveCache({bool force = false}) async {
+    if (state == null || offline || (_t is DemoTransport && !force)) return;
+    final now = DateTime.now();
+    if (!force && _cacheSaved != null && now.difference(_cacheSaved!).inSeconds < 60) return;
+    _cacheSaved = now;
+    final p = await SharedPreferences.getInstance();
+    await p.setString(
+        'cache_v1',
+        jsonEncode({
+          'at': now.millisecondsSinceEpoch,
+          'state': state,
+          'settings': settings,
+          'sparks': sparks,
+          'day': day,
+          'pband': pressureBand == null ? null : [pressureBand!.$1, pressureBand!.$2],
+        }));
+  }
+
+  /// Показати архівні дані без зв'язку. false — архіву немає.
+  Future<bool> loadCache() async {
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString('cache_v1');
+      if (raw == null) return false;
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      state = (j['state'] as Map).cast<String, dynamic>();
+      settings = ((j['settings'] as Map?) ?? {}).map((k, v) => MapEntry('$k', '$v'));
+      sparks = ((j['sparks'] as Map?) ?? {})
+          .map((k, v) => MapEntry('$k', (v as List).map((e) => (e as num).toDouble()).toList()));
+      day = ((j['day'] as Map?) ?? {}).map((k, v) => MapEntry(
+          '$k', (v as List).map((e) => (e as List).map((x) => (x as num).toDouble()).toList()).toList()));
+      final pb = j['pband'] as List?;
+      pressureBand = pb == null ? null : ((pb[0] as num).toDouble(), (pb[1] as num).toDouble());
+      cachedAt = DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt());
+      offline = true;
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Вийти з режиму «без зв'язку» до екрана вибору станції.
+  void leaveOffline() {
+    offline = false;
+    notifyListeners();
+  }
 
   Future<void> connect(Transport t, {String? pin}) async {
-    await disconnect();
+    await disconnect(keepData: offline || state != null);
     connecting = true;
     error = null;
     lost = false;
@@ -95,6 +151,8 @@ class Station extends ChangeNotifier {
       if (authRequired && this.pin != null) await request('auth', {'pin': this.pin});
       await refreshAll();
       await request('subscribe', {'interval': 3});
+      offline = false;
+      saveCache();
       loadSparks();
       _ping = Timer.periodic(const Duration(seconds: 30), (_) {
         request('subscribe', {'interval': 3}).catchError((_) => <String, dynamic>{});
@@ -231,7 +289,8 @@ class Station extends ChangeNotifier {
     }
   }
 
-  Future<void> disconnect() async {
+  /// keepData — не стирати показані дані (перепідключення з архівного режиму).
+  Future<void> disconnect({bool keepData = false}) async {
     _ping?.cancel();
     await _msgSub?.cancel();
     await _aliveSub?.cancel();
@@ -241,10 +300,13 @@ class Station extends ChangeNotifier {
     _pending.clear();
     final t = _t;
     _t = null;
-    state = null;
-    sparks = {};
-    pressureBand = null;
-    day = {};
+    if (!keepData) {
+      state = null;
+      sparks = {};
+      pressureBand = null;
+      day = {};
+      offline = false;
+    }
     schema = null;
     shots.clear();
     _shotMissing.clear();
@@ -261,6 +323,7 @@ class Station extends ChangeNotifier {
       lost = false;
       Alerts.check((state!['sensors'] as Map?)?.cast<String, dynamic>());
       if (_sparkAt != null && DateTime.now().difference(_sparkAt!).inMinutes >= 5) loadSparks();
+      saveCache();
       notifyListeners();
       return;
     }
