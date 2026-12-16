@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../station.dart';
+import 'albums_page.dart';
 import 'all_settings_page.dart';
 import 'common.dart';
 import 'crop_photo_page.dart';
@@ -31,6 +32,7 @@ class _PhotosPageState extends State<PhotosPage> {
 
   List<Map<String, dynamic>> _photos = [];
   String _current = '';
+  String _source = 'all';
   bool _frame = false;
   int? _freeMb;
   bool _loading = true;
@@ -64,6 +66,7 @@ class _PhotosPageState extends State<PhotosPage> {
       _photos = ((r['list'] as List?) ?? []).map((e) => (e as Map).cast<String, dynamic>()).toList().reversed.toList();
       _current = '${r['current'] ?? ''}';
       _frame = r['frame'] == true;
+      _source = '${r['source'] ?? 'all'}';
       _freeMb = (r['free_mb'] as num?)?.toInt();
       _unsupported = false;
     } catch (e) {
@@ -205,7 +208,7 @@ class _PhotosPageState extends State<PhotosPage> {
                   ),
                 ),
               Text(_title(name), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text('${_kb(p['size'])}${cloud ? ' · з хмари' : ''}',
+              Text('${_kb(p['size'])}${cloud ? ' · з хмари' : ''} · ${photoDateLabel(p)}',
                   textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 12)),
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
@@ -299,6 +302,14 @@ class _PhotosPageState extends State<PhotosPage> {
               ),
               const Divider(height: 1),
               ListTile(
+                leading: const Icon(Icons.photo_album_outlined, color: kAccent),
+                title: const Text('Додати в альбом'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _toAlbum([name]);
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.tv, color: kAccent),
                 title: const Text('Показати на станції зараз'),
                 onTap: () {
@@ -387,6 +398,10 @@ class _PhotosPageState extends State<PhotosPage> {
             IconButton(tooltip: 'Скасувати вибір', onPressed: () => setState(_sel.clear), icon: const Icon(Icons.close)),
           ]),
           Wrap(spacing: 6, runSpacing: 6, children: [
+            ActionChip(
+                avatar: const Icon(Icons.photo_album_outlined, size: 18),
+                label: const Text('В альбом'),
+                onPressed: () => _toAlbum(ps.map((p) => '${p['name']}').toList())),
             ActionChip(avatar: const Icon(Icons.visibility, size: 18), label: const Text('Показувати'), onPressed: () => each({'hidden': false})),
             ActionChip(avatar: const Icon(Icons.visibility_off, size: 18), label: const Text('Сховати'), onPressed: () => each({'hidden': true})),
             ActionChip(avatar: const Icon(Icons.fit_screen, size: 18), label: const Text('Повністю'), onPressed: () => each({'fit': 'fit'})),
@@ -414,6 +429,61 @@ class _PhotosPageState extends State<PhotosPage> {
         ]),
       ),
     );
+  }
+
+  String _sourceLabel(String s) {
+    if (s == 'memories') return 'спогади дня';
+    if (s.startsWith('cat:')) return 'категорія';
+    if (s.startsWith('album:')) return 'альбом';
+    if (s.startsWith('mem:')) return 'спогад';
+    return s;
+  }
+
+  Future<void> _toAlbum(List<String> names) async {
+    Map<String, dynamic> r;
+    try {
+      r = await st.request('photo_albums', {'photos': false}, const Duration(seconds: 20));
+    } catch (e) {
+      _snack('$e'.contains('unknown_op') ? 'Оновіть станцію до 6.76 — там є альбоми' : '$e'.replaceFirst('Exception: ', ''));
+      return;
+    }
+    if (!mounted) return;
+    final albums = ((r['albums'] as List?) ?? []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+    final cats = ((r['cats'] as List?) ?? []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          ListTile(title: Text('Додати ${names.length} фото в альбом', style: const TextStyle(fontWeight: FontWeight.w600))),
+          ListTile(
+            leading: const Icon(Icons.create_new_folder_outlined, color: kAccent),
+            title: const Text('Новий альбом…'),
+            onTap: () => Navigator.pop(ctx, ''),
+          ),
+          for (final a in albums)
+            ListTile(
+              leading: Icon(kCatIcons['${a['cat']}'] ?? Icons.photo_album_outlined),
+              title: Text('${a['name']}'),
+              subtitle: Text('${a['count']} фото', style: const TextStyle(color: kMuted)),
+              onTap: () => Navigator.pop(ctx, '${a['id']}'),
+            ),
+        ]),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    try {
+      if (pick.isEmpty) {
+        final f = await showAlbumEditor(context, null, cats);
+        if (f == null) return;
+        await st.request('photo_album', {'action': 'create', ...f, 'photos': names}, const Duration(seconds: 15));
+      } else {
+        await st.request('photo_album', {'action': 'add', 'id': pick, 'photos': names}, const Duration(seconds: 15));
+      }
+      setState(_sel.clear);
+      _snack('Додано в альбом: ${names.length}');
+    } catch (e) {
+      _snack('$e'.replaceFirst('Exception: ', ''));
+    }
   }
 
   String _title(String n) {
@@ -666,6 +736,21 @@ class _PhotosPageState extends State<PhotosPage> {
                     title: const Text('Режим фоторамки'),
                     subtitle: Text(_frame ? 'Станція показує лише фото' : 'Фото — звичайний екран у каруселі',
                         style: const TextStyle(color: kMuted, fontSize: 12)),
+                  ),
+                  const Divider(height: 1, indent: 56),
+                  ListTile(
+                    leading: const Icon(Icons.auto_awesome, color: kAccent),
+                    title: const Text('Альбоми й спогади'),
+                    subtitle: Text(
+                        _source == 'all'
+                            ? 'Відпустки, свята, особливі дати, «у цей день»…'
+                            : 'Зараз на рамці: ${_sourceLabel(_source)}',
+                        style: const TextStyle(color: kMuted, fontSize: 12)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AlbumsPage(station: st)));
+                      if (mounted) _load();
+                    },
                   ),
                   const Divider(height: 1, indent: 56),
                   ListTile(

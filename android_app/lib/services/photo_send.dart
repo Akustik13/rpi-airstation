@@ -9,6 +9,7 @@ import 'package:image/image.dart' as img;
 import '../station.dart';
 import '../transport/cloud_transport.dart';
 import 'connector.dart';
+import 'exif_lite.dart';
 
 /// Зменшити фото до розміру екрана станції (1280 по ширині / 1710 по висоті), JPEG 82 %,
 /// з урахуванням EXIF-повороту. Важкі фото по BLE йшли б хвилинами.
@@ -31,7 +32,8 @@ Uint8List _crop((Uint8List, int, double, double, double) a) {
   final x = (cx * w - cw / 2).clamp(0.0, w - cw), y = (cy * h - ch / 2).clamp(0.0, h - ch);
   im = img.copyCrop(im, x: x.round(), y: y.round(), width: cw.round(), height: ch.round());
   im = img.copyResize(im, width: 1280, height: 720, interpolation: img.Interpolation.average);
-  return img.encodeJpg(im, quality: 92);
+  // дата зйомки й GPS — для альбомів і спогадів на станції (кодування їх губить)
+  return withExif(img.encodeJpg(im, quality: 92), readPhotoExif(raw));
 }
 
 Uint8List _prepare(Uint8List raw) {
@@ -44,7 +46,7 @@ Uint8List _prepare(Uint8List raw) {
     im = img.copyResize(im,
         width: (im.width * k).round(), height: (im.height * k).round(), interpolation: img.Interpolation.average);
   }
-  return img.encodeJpg(im, quality: 92);
+  return withExif(img.encodeJpg(im, quality: 92), readPhotoExif(raw));
 }
 
 String jpgName(String n) {
@@ -102,7 +104,10 @@ Future<Map<String, dynamic>> _robust(Station st, String op, Map<String, dynamic>
 /// (станція тримає незавершену передачу 5 хв).
 Future<String?> sendViaStation(Station st, String name, Uint8List bytes,
     {bool show = false, void Function(double)? progress, bool Function()? cancelled, void Function(String)? onStatus}) async {
-  final b = await _robust(st, 'photo_begin', {'name': name, 'size': bytes.length}, const Duration(seconds: 15), onStatus: onStatus);
+  // дата/GPS ще й окремо — станція збереже їх, навіть якщо сама перекодує фото
+  final info = readPhotoExif(bytes).toArgs();
+  final b = await _robust(st, 'photo_begin', {'name': name, 'size': bytes.length, ...info}, const Duration(seconds: 15),
+      onStatus: onStatus);
   final tid = '${b['tid']}';
   final chunk = ((b['chunk'] as num?) ?? 3072).toInt();
   var seq = 0;

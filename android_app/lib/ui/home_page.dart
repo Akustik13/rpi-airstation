@@ -4,6 +4,8 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 
+import 'albums_page.dart';
+
 import '../station.dart';
 import 'common.dart';
 import 'astro_page.dart';
@@ -49,6 +51,10 @@ class _HomePageState extends State<HomePage> {
       final f = XFile.fromData(img.encodeJpg(im), name: 'demo.jpg', mimeType: 'image/jpeg');
       WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context)
           .push(MaterialPageRoute(builder: (_) => SendPhotosPage(station: widget.station, files: [f], demoCrop: true))));
+    } else if (pg == 'albums') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => AlbumsPage(
+              station: widget.station, initialTab: int.tryParse(Uri.base.queryParameters['atab'] ?? '') ?? 0))));
     } else if (pg == 'wifi' || pg == 'cloud') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => pg == 'wifi' ? WifiPage(station: widget.station) : CloudLinkPage(station: widget.station))));

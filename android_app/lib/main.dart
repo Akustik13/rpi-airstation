@@ -6,6 +6,7 @@ import 'services/alerts.dart';
 import 'services/connector.dart';
 import 'services/home_cards.dart';
 import 'services/keep_alive.dart';
+import 'services/photo_today.dart';
 import 'services/share_in.dart';
 import 'ui/settings_home.dart' show loadMenuLevel;
 import 'services/update_check.dart';
@@ -13,12 +14,14 @@ import 'station.dart';
 import 'transport/demo_transport.dart';
 import 'ui/common.dart';
 import 'ui/update_banner.dart';
+import 'ui/albums_page.dart';
 import 'ui/connect_page.dart';
 import 'ui/home_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   Alerts.init();
+  PhotoToday.init();
   loadMenuLevel();
   HomeCards.load();
   runApp(const AirStationApp());
@@ -56,12 +59,19 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       station.loadCache().then((_) => connector.run());
     }
     ShareIn.init(nav, station);
+    // «Що за день»: свято / особлива дата / у цей день — раз на день після підключення
+    PhotoToday.onOpen = () => nav.currentState?.push(MaterialPageRoute(builder: (_) => AlbumsPage(station: station)));
+    station.addListener(_photoToday);
     WidgetsBinding.instance.addObserver(this);
     Updater.check().catchError((_) => null);
     _updTimer = Timer.periodic(const Duration(hours: 3), (_) => Updater.check().catchError((_) => null));
   }
 
   Timer? _updTimer;
+
+  void _photoToday() {
+    if (station.connected && !station.offline) PhotoToday.check(station);
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
@@ -73,6 +83,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    station.removeListener(_photoToday);
     _updTimer?.cancel();
     ShareIn.dispose();
     super.dispose();

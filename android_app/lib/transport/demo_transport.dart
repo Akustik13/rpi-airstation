@@ -73,6 +73,66 @@ class DemoTransport implements Transport {
     '04_foggy_forest.jpg', '05_coast_El_Haouaria.jpg', '06_starry_sky.jpg', 'cloud/Карпати.jpg',
   ];
   String _photoCur = '03_sunset_Halifax.jpg';
+  final Map<String, Map<String, dynamic>> _albums = {
+    'a1': {'id': 'a1', 'name': 'Весілля', 'photos': <String>['03_sunset_Halifax.jpg', '05_coast_El_Haouaria.jpg'],
+      'desc': 'Наш найкращий день', 'date': '2015-12-17', 'theme': false, 'cat': 'dates'},
+    'a2': {'id': 'a2', 'name': 'Перший хліб', 'photos': <String>['04_foggy_forest.jpg'],
+      'desc': 'Як ми вчилися пекти', 'date': '', 'theme': true, 'cat': 'hobby'},
+  };
+
+  Map<String, dynamic> _albumView(Map<String, dynamic> al) {
+    final ps = (al['photos'] as List).cast<String>();
+    return {...al, 'count': ps.length, 'cover': ps.isEmpty ? '' : ps.first, 'photos': List.of(ps)};
+  }
+
+  Map<String, dynamic> _demoAlbums() {
+    Map<String, dynamic> it(String src, String t, String sub, List<String> ps) =>
+        {'src': src, 'title': t, 'sub': sub, 'count': ps.length, 'cover': ps.first, 'photos': ps};
+    final p = _photos;
+    return {
+      'albums': [for (final a in _albums.values) _albumView(a)],
+      'auto': [
+        {'id': 'auto:all', 'name': 'Усі фото', 'count': p.length, 'cover': p.first, 'photos': List.of(p)},
+        {'id': 'auto:y2025', 'name': '2025', 'count': 4, 'cover': p[1], 'photos': p.sublist(0, 4)},
+        {'id': 'auto:y2024', 'name': '2024', 'count': 3, 'cover': p[4], 'photos': p.sublist(4)},
+        {'id': 'auto:gps', 'name': 'З місцем (GPS)', 'count': 3, 'cover': p[0], 'photos': [p[0], p[4], p[6]]},
+      ],
+      'memories': [
+        {'id': 'otd', 'kind': 'otd', 'title': 'У цей день', 'sub': '3 роки тому', 'desc': '', 'count': 2, 'cover': p[5], 'photos': [p[5], p[2]]},
+        {'id': 'trip:20240712', 'kind': 'trip', 'title': 'Яремче', 'sub': '12–16 лип 2024 · 3 фото', 'desc': '', 'count': 3, 'cover': p[6], 'photos': [p[6], p[0], p[3]]},
+        {'id': 'hol:newyear', 'kind': 'holiday', 'title': 'Новий рік', 'sub': '3 р. · 9 фото', 'desc': 'Новорічні фото за різні роки', 'count': 2, 'cover': p[5], 'photos': [p[5], p[1]]},
+        {'id': 'season:2024-w', 'kind': 'season', 'title': 'Зима 2024/25', 'sub': '14 фото', 'desc': '', 'count': 2, 'cover': p[3], 'photos': [p[3], p[5]]},
+      ],
+      'featured': ['otd', 'hol:newyear'],
+      'cats': [
+        {'id': 'vacation', 'title': 'Відпустки'}, {'id': 'holiday', 'title': 'Свята'}, {'id': 'family', 'title': "Сім'я"},
+        {'id': 'dates', 'title': 'Особливі дати'}, {'id': 'hobby', 'title': 'Хобі й теми'}, {'id': 'other', 'title': 'Інше'},
+      ],
+      'categories': [
+        {'id': 'vacation', 'title': 'Відпустки', 'count': 5, 'src': 'cat:vacation', 'cover': p[6], 'years': [
+          {'year': 2025, 'src': 'cat:vacation:2025', 'items': [it('album:a9', 'Італія', 'Альбом · 12 фото', [p[4], p[2]])]},
+          {'year': 2024, 'src': 'cat:vacation:2024', 'items': [
+            it('mem:trip:20240712', 'Яремче', '12–16 лип 2024 · 3 фото', [p[6], p[0], p[3]]),
+            it('mem:trip:20240203', 'Буковель', '3–7 лют 2024 · 8 фото', [p[3], p[5]]),
+          ]},
+        ]},
+        {'id': 'holiday', 'title': 'Свята', 'count': 4, 'src': 'cat:holiday', 'cover': p[5], 'years': [
+          {'year': 2025, 'src': 'cat:holiday:2025', 'items': [
+            it('mem:hol:newyear@2025', 'Новий рік 2025', '5 фото', [p[5]]),
+            it('mem:hol:easter@2025', 'Великдень 2025', '3 фото', [p[1]]),
+          ]},
+          {'year': 2024, 'src': 'cat:holiday:2024', 'items': [it('mem:hol:newyear@2024', 'Новий рік 2024', '4 фото', [p[2]])]},
+        ]},
+      ],
+      'occasions': [
+        {'id': 'date:a1', 'kind': 'date', 'album': 'a1', 'title': 'Весілля', 'desc': 'Наш найкращий день', 'sub': '11 років',
+          'when': 'Завтра', 'eve': true, 'count': 2, 'cover': '03_sunset_Halifax.jpg', 'photos': ['03_sunset_Halifax.jpg', '05_coast_El_Haouaria.jpg']},
+      ],
+      'source': _set['photo_src'] ?? 'all',
+      'source_title': (_set['photo_src'] ?? 'all') == 'all' ? 'Усі фото' : 'Підбірка',
+      'indexed': 6, 'with_gps': 3,
+    };
+  }
   final Map<String, Map<String, dynamic>> _photoMeta = {
     '02_poppies_Edonia.jpg': {'rot': 0, 'fit': '', 'align': 'center', 'hidden': true},
   };
@@ -220,6 +280,25 @@ class DemoTransport implements Transport {
           'free_mb': 21400,
           'chunk': 3072,
         };
+      case 'photo_albums':
+        data = _demoAlbums();
+      case 'photo_album':
+        final id = '${a['id'] ?? 'a${_albums.length + 1}'}';
+        final al = _albums.putIfAbsent(id, () => {'id': id, 'name': '', 'photos': <String>[], 'desc': '', 'date': '', 'theme': false, 'cat': 'other'});
+        for (final k in ['name', 'desc', 'date', 'theme', 'cat', 'cover']) {
+          if (a.containsKey(k)) al[k] = a[k];
+        }
+        final ps = ((a['photos'] as List?) ?? []).map((e) => '$e').toList();
+        final cur = (al['photos'] as List).cast<String>();
+        if (a['action'] == 'add' || a['action'] == 'create') cur.addAll(ps.where((x) => !cur.contains(x)));
+        if (a['action'] == 'remove') cur.removeWhere(ps.contains);
+        if (a['action'] == 'delete') _albums.remove(id);
+        data = {'id': id, 'deleted': a['action'] == 'delete', 'album': a['action'] == 'delete' ? null : _albumView(al)};
+      case 'photo_source':
+        _set['photo_src'] = '${a['src']}';
+        data = {'source': a['src'], 'title': a['src'] == 'all' ? 'Усі фото' : 'Підбірка', 'count': 4};
+      case 'photo_today':
+        data = {'date': '2026-12-16', 'occasions': (_demoAlbums()['occasions'] as List), 'memories': []};
       case 'photo_thumb':
         data = {'name': a['name'], 'b64': base64Encode(_demoBmp(_photos.indexOf('${a['name']}'))), 'bytes': 0};
       case 'photo_show':

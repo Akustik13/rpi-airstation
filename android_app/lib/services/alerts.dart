@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'photo_today.dart';
+
 /// Пороги сповіщень (за замовчуванням), ключ -> значення.
 const alertDefaults = <String, double>{'co2': 1200, 'pm2_5': 35, 'pm10': 75, 'voc_index': 250};
 const alertNames = <String, String>{'co2': 'CO₂', 'pm2_5': 'PM2.5', 'pm10': 'PM10', 'voc_index': 'VOC'};
@@ -29,8 +31,15 @@ class Alerts {
     try {
       await _plugin.initialize(
         settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+        onDidReceiveNotificationResponse: PhotoToday.handle,
       );
       _ready = true;
+      // додаток запустили тапом по сповіщенню «Що за день»
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      final r = launch?.notificationResponse;
+      if ((launch?.didNotificationLaunchApp ?? false) && r != null) {
+        Future.delayed(const Duration(seconds: 2), () => PhotoToday.handle(r));
+      }
     } catch (e) {
       debugPrint('alerts init: $e');
     }
