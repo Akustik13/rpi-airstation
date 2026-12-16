@@ -31,7 +31,7 @@ Uint8List _crop((Uint8List, int, double, double, double) a) {
   final x = (cx * w - cw / 2).clamp(0.0, w - cw), y = (cy * h - ch / 2).clamp(0.0, h - ch);
   im = img.copyCrop(im, x: x.round(), y: y.round(), width: cw.round(), height: ch.round());
   im = img.copyResize(im, width: 1280, height: 720, interpolation: img.Interpolation.average);
-  return img.encodeJpg(im, quality: 85);
+  return img.encodeJpg(im, quality: 92);
 }
 
 Uint8List _prepare(Uint8List raw) {
@@ -39,8 +39,12 @@ Uint8List _prepare(Uint8List raw) {
   if (src == null) return raw;
   var im = img.bakeOrientation(src);
   final k = [1280 / im.width, 1710 / im.height, 1.0].reduce((a, b) => a < b ? a : b);
-  if (k < 1) im = img.copyResize(im, width: (im.width * k).round(), height: (im.height * k).round());
-  return img.encodeJpg(im, quality: 82);
+  // average (а не типовий nearest!) — інакше зменшення дає «сходинки» й шум на дрібних деталях
+  if (k < 1) {
+    im = img.copyResize(im,
+        width: (im.width * k).round(), height: (im.height * k).round(), interpolation: img.Interpolation.average);
+  }
+  return img.encodeJpg(im, quality: 92);
 }
 
 String jpgName(String n) {
