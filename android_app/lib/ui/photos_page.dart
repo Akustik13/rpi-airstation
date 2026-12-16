@@ -302,6 +302,33 @@ class _PhotosPageState extends State<PhotosPage> {
               ),
               const Divider(height: 1),
               ListTile(
+                leading: const Icon(Icons.event, color: kAccent),
+                title: const Text('Дата зйомки'),
+                subtitle: Text(
+                    '${p['taken'] ?? ''}'.length >= 10 ? photoDateLabel(p) : 'невідома — вкажіть, щоб фото потрапило в спогади',
+                    style: const TextStyle(color: kMuted, fontSize: 12)),
+                onTap: () async {
+                  final t = '${p['taken'] ?? ''}';
+                  final d = await showDatePicker(
+                    context: ctx,
+                    initialDate: DateTime.tryParse(t) ?? DateTime.now(),
+                    firstDate: DateTime(1950),
+                    lastDate: DateTime.now(),
+                    helpText: 'Коли зроблено фото',
+                  );
+                  if (d == null) return;
+                  try {
+                    final r = await st.request('photo_info',
+                        {'name': name, 'taken': '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}T12:00:00'},
+                        const Duration(seconds: 15));
+                    p.addAll(((r['info'] as Map?) ?? {}).cast<String, dynamic>());
+                    setSheet(() {});
+                  } catch (e) {
+                    _snack('$e'.contains('unknown_op') ? 'Оновіть станцію до 6.76' : '$e'.replaceFirst('Exception: ', ''));
+                  }
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.photo_album_outlined, color: kAccent),
                 title: const Text('Додати в альбом'),
                 onTap: () {
