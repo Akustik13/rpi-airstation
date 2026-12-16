@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirStation</title>
+<style>
+:root{--bg:#090d18;--card:#121a2c;--card2:#18223a;--line:#243150;--text:#f0f5ff;--text2:#c4d0e6;--mute:#7d8bab;
+--acc:#60a5fa;--accd:#143769;--ok:#34d399;--warn:#fbbf24;--bad:#f87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+header h1{font-size:18px;margin:0;font-weight:600}
+select,input,button{font:inherit;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}button.pri{background:var(--accd);border-color:var(--acc)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mute);display:inline-block}
+.dot.on{background:var(--ok)}.dot.off{background:var(--bad)}
+nav{display:flex;gap:4px;margin-left:auto}nav button.act{background:var(--accd);border-color:var(--acc)}
+main{padding:16px 18px;max-width:1200px;margin:0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.tile .k{color:var(--mute);font-size:13px}.tile .v{font-size:28px;font-weight:600;margin-top:2px}.tile .u{font-size:14px;color:var(--text2);margin-left:3px}
+.tile{cursor:pointer}.tile:hover{border-color:var(--acc)}
+h2{font-size:15px;color:var(--text2);font-weight:600;margin:18px 0 8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.muted{color:var(--mute);font-size:13px}
+canvas{width:100%;height:340px;display:block}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.photos .ph{position:relative;border-radius:10px;overflow:hidden;background:var(--card2);aspect-ratio:4/3}
+.photos img{width:100%;height:100%;object-fit:cover}
+.photos .ph button{position:absolute;top:6px;right:6px;padding:2px 8px;background:#000a}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:26px;text-align:center;color:var(--text2);cursor:pointer}
+.drop.hot{border-color:var(--acc);background:var(--accd)}
+.set{display:grid;grid-template-columns:minmax(160px,1fr) 2fr;gap:6px 12px;align-items:center}
+.set .h{grid-column:1/-1;color:var(--acc);font-weight:600;margin-top:12px}
+.set small{color:var(--mute)}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--card2);border:1px solid var(--line);padding:8px 14px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <span id="dot" class="dot"></span>
+  <h1>AirStation</h1>
+  <select id="dev"></select>
+  <span id="upd" class="muted"></span>
+  <nav>
+    <button data-tab="now" class="act">Зараз</button>
+    <button data-tab="hist">Історія</button>
+    <button data-tab="ctl">Керування</button>
+    <button data-tab="photo">Фото</button>
+  </nav>
+</header>
+<main>
+  <section id="t-now">
+    <div id="tiles" class="grid"></div>
+    <h2>Надворі</h2>
+    <div id="out" class="grid"></div>
+    <p class="muted" id="info"></p>
+  </section>
+
+  <section id="t-hist" class="hide">
+    <div class="row">
+      <select id="hkey"></select>
+      <button data-h="1">1 год</button><button data-h="24" class="pri">Доба</button>
+      <button data-h="168">Тиждень</button><button data-h="720">Місяць</button><button data-h="8760">Рік</button>
+      <a id="csv" class="muted" style="margin-left:auto" href="#">Завантажити CSV (30 днів)</a>
+    </div>
+    <div class="card" style="margin-top:10px"><canvas id="chart"></canvas></div>
+    <p class="muted" id="hinfo"></p>
+  </section>
+
+  <section id="t-ctl" class="hide">
+    <div class="card">
+      <div class="row">
+        <button data-op="screen" data-a='{"to":"prev"}'>◀ Екран</button>
+        <button data-op="screen" data-a='{"to":"next"}'>Екран ▶</button>
+        <button data-op="display" data-a='{"on":true}'>Увімкнути екран</button>
+        <button data-op="display" data-a='{"on":false}'>Вимкнути екран</button>
+        <label class="row">Яскравість <input id="bri" type="range" min="5" max="100" step="5" style="width:160px"></label>
+        <label class="row" style="margin-left:auto">PIN <input id="pin" type="password" size="8" placeholder="якщо заданий"></label>
+      </div>
+    </div>
+    <h2>Налаштування станції</h2>
+    <div class="row"><button id="loadset" class="pri">Завантажити зі станції</button><button id="saveset">Зберегти змінені</button><span id="setmsg" class="muted"></span></div>
+    <div id="sets" class="card set" style="margin-top:10px"></div>
+  </section>
+
+  <section id="t-photo" class="hide">
+    <div id="drop" class="drop">Перетягніть фото сюди або натисніть, щоб вибрати.<br><span class="muted">Сервер зменшить їх під екран і станція сама їх забере.</span></div>
+    <input id="files" type="file" accept="image/*" multiple class="hide">
+    <h2 id="phcount">Фото на станції</h2>
+    <div id="photos" class="photos"></div>
+  </section>
+</main>
+<div id="toast"></div>
+<script>
+const $ = s => document.querySelector(s);
+const NAMES = {temperature:['Температура','°C'],humidity:['Вологість','%'],pressure:['Тиск','hPa'],co2:['CO₂','ppm'],
+  voc_index:['VOC','idx'],nox_index:['NOx','idx'],pm1_0:['PM1.0','µg/m³'],pm2_5:['PM2.5','µg/m³'],pm4_0:['PM4.0','µg/m³'],
+  pm10:['PM10','µg/m³'],eco2:['eCO₂','ppm'],aqi:['AQI',''],iaq:['IAQ',''],tvoc:['TVOC','ppb'],lux:['Світло','lx'],
+  out_temperature:['Надворі t','°C'],out_humidity:['Надворі RH','%'],out_battery:['Батарея датчика','%'],out_pressure:['Надворі тиск','hPa']};
+const nm = k => (NAMES[k]||[k,''])[0], un = k => (NAMES[k]||[k,''])[1];
+let dev = null, ws = null, state = null, hours = 24, schema = null;
+
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),2600)}
+async function api(path, opt={}){const r=await fetch(path,opt);if(!r.ok)throw new Error((await r.text())||r.status);return r.headers.get('content-type')?.includes('json')?r.json():r.text()}
+async function cmd(op,args={}){const pin=$('#pin').value.trim();if(pin)localStorage.pin=pin;
+  const r=await api(`/api/${dev}/cmd`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op,args,pin:pin||undefined})});
+  if(!r.ok)throw new Error(r.err==='bad_pin'?'Невірний або потрібен PIN':r.err);return r.data}
+
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('act',x===b));
+  ['now','hist','ctl','photo'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!==b.dataset.tab));
+  if(b.dataset.tab==='hist')loadHist(); if(b.dataset.tab==='photo')loadPhotos();});
+
+async function loadDevices(){
+  const d=await api('/api/devices');const sel=$('#dev');sel.innerHTML='';
+  d.devices.forEach(x=>sel.add(new Option(x.id,x.id)));
+  if(!d.devices.length){$('#info').textContent='Станція ще не підключалась до сервера. Увімкніть «Хмару» в налаштуваннях станції.';return}
+  dev=localStorage.dev&&d.devices.some(x=>x.id===localStorage.dev)?localStorage.dev:d.devices[0].id;sel.value=dev;connect();
+}
+$('#dev').onchange=e=>{dev=localStorage.dev=e.target.value;connect()};
+
+function connect(){
+  if(ws)ws.close();state=null;render();
+  ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/${dev}/events`);
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.ev==='state'){state=m.data;render()} if(m.ev==='status'){$('#dot').className='dot '+(m.data==='online'?'on':'off')}};
+  ws.onclose=ev=>{if(ws&&ev.target===ws)setTimeout(()=>{if(ev.target===ws)connect()},5000)};
+  loadKeys();
+}
+function fmt(v){return typeof v!=='number'?v:Math.abs(v)>=100?v.toFixed(0):v.toFixed(1)}
+function tile(k,v,key){return `<div class="card tile" data-key="${key}"><div class="k">${nm(k)}</div><div class="v">${fmt(v)}<span class="u">${un(k)}</span></div></div>`}
+function render(){
+  if(!state){$('#tiles').innerHTML='<p class="muted">Чекаю даних від станції…</p>';$('#out').innerHTML='';return}
+  const s=state.sensors||{};$('#tiles').innerHTML=Object.keys(s).map(k=>tile(k,s[k],k)).join('');
+  const o=state.outdoor;$('#out').innerHTML=o?['temperature','humidity','pressure','battery'].filter(k=>o[k]!=null).map(k=>tile('out_'+k,o[k],'out_'+k)).join(''):'<p class="muted">Немає даних зовнішнього датчика</p>';
+  $('#upd').textContent='оновлено '+new Date(state.ts*1000).toLocaleTimeString([], {hour12:false});
+  $('#info').textContent=`${state.name||''} · версія ${state.ver||'?'} · екран ${state.screen||'?'} · ${state.display_on?'екран увімкнено':'екран вимкнено'} · BLE: ${state.status?.ble} · хмара: ${state.status?.cloud}`;
+  if(state.brightness!=null&&document.activeElement!==$('#bri'))$('#bri').value=state.brightness;
+  document.querySelectorAll('.tile').forEach(t=>t.onclick=()=>{$('#hkey').value=t.dataset.key;document.querySelector('nav [data-tab=hist]').click()});
+}
+
+// ── історія ──
+async function loadKeys(){const k=await api(`/api/${dev}/keys`);const sel=$('#hkey'),cur=sel.value;sel.innerHTML='';
+  (k.keys.length?k.keys:['temperature']).forEach(x=>sel.add(new Option(nm(x),x)));if(cur)sel.value=cur;
+  $('#csv').href=`/api/${dev}/export.csv?hours=720`}
+$('#hkey').onchange=loadHist;
+document.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>{hours=+b.dataset.h;document.querySelectorAll('[data-h]').forEach(x=>x.classList.toggle('pri',x===b));loadHist()});
+async function loadHist(){if(!dev)return;const key=$('#hkey').value||'temperature';
+  const d=await api(`/api/${dev}/history?key=${key}&hours=${hours}&points=400`);
+  draw(d.pts,key);const v=d.pts.map(p=>p[1]);
+  $('#hinfo').textContent=v.length?`${nm(key)}: мін ${fmt(Math.min(...d.pts.map(p=>p[2])))} · сер ${fmt(v.reduce((a,b)=>a+b,0)/v.length)} · макс ${fmt(Math.max(...d.pts.map(p=>p[3])))} ${un(key)} · ${d.pts.length} точок`:'Ще немає записів за цей період'}
+function draw(pts,key){
+  const c=$('#chart'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*dpr;c.height=H*dpr;
+  const g=c.getContext('2d');g.scale(dpr,dpr);g.clearRect(0,0,W,H);g.font='12px system-ui';g.fillStyle='#7d8bab';
+  if(!pts.length){g.fillText('Немає даних',W/2-30,H/2);return}
+  const L=48,R=10,T=10,B=26,t0=pts[0][0],t1=pts[pts.length-1][0]||t0+1;
+  let lo=Math.min(...pts.map(p=>p[2])),hi=Math.max(...pts.map(p=>p[3]));if(hi-lo<1e-6){hi+=1;lo-=1}const pad=(hi-lo)*.08;lo-=pad;hi+=pad;
+  const X=t=>L+(W-L-R)*(t-t0)/Math.max(1,t1-t0),Y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo));
+  g.strokeStyle='#243150';g.lineWidth=1;
+  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,y=Y(v);g.beginPath();g.moveTo(L,y);g.lineTo(W-R,y);g.stroke();g.fillText(fmt(v),4,y+4)}
+  const span=t1-t0;for(let i=0;i<=5;i++){const t=t0+span*i/5,d=new Date(t*1000);
+    const s=span>3*86400?d.toLocaleDateString([], {day:'2-digit',month:'2-digit'}):d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false});g.textAlign=i===0?'left':i===5?'right':'center';g.fillText(s,X(t),H-8);g.textAlign='left'}
+  g.fillStyle='rgba(96,165,250,.18)';g.beginPath();pts.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[3])):g.moveTo(X(p[0]),Y(p[3])));
+  for(let i=pts.length-1;i>=0;i--)g.lineTo(X(pts[i][0]),Y(pts[i][2]));g.fill();
+  g.strokeStyle='#60a5fa';g.lineWidth=2;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));g.stroke();
+}
+addEventListener('resize',()=>{if(!$('#t-hist').classList.contains('hide'))loadHist()});
+
+// ── керування ──
+document.querySelectorAll('[data-op]').forEach(b=>b.onclick=async()=>{try{await cmd(b.dataset.op,JSON.parse(b.dataset.a));toast('Готово')}catch(e){toast(e.message)}});
+$('#bri').onchange=async e=>{try{await cmd('brightness',{v:+e.target.value});toast('Яскравість '+e.target.value+'%')}catch(er){toast(er.message)}};
+$('#pin').value=localStorage.pin||'';
+$('#loadset').onclick=async()=>{$('#setmsg').textContent='завантажую…';try{schema=(await cmd('settings_schema')).items;renderSets();$('#setmsg').textContent=''}catch(e){$('#setmsg').textContent=e.message}};
+function renderSets(){let html='',grp='';
+  schema.forEach((it,i)=>{if(it.group!==grp){grp=it.group;html+=`<div class="h">${grp}</div>`}
+    let inp;const v=it.value??'';
+    if(it.type==='action')inp=`<button data-act="${it.key}" data-confirm="${it.confirm||''}">${it.title}</button>`;
+    else if(it.type==='bool')inp=`<input type="checkbox" data-i="${i}" ${v==='1'||v===true?'checked':''}>`;
+    else if(it.type==='choice')inp=`<select data-i="${i}">${(it.options||[]).map(o=>`<option value="${o[0]}" ${String(o[0])===String(v)?'selected':''}>${o[1]}</option>`).join('')}</select>`;
+    else inp=`<input data-i="${i}" type="${it.type==='secret'?'password':it.type==='int'||it.type==='float'?'number':it.type==='time'?'time':'text'}" value="${String(v).replace(/"/g,'&quot;')}" ${it.min!=null?`min="${it.min}"`:''} ${it.max!=null&&it.type!=='text'?`max="${it.max}"`:''} ${it.step?`step="${it.step}"`:''}>`;
+    html+=`<div>${it.type==='action'?'':it.title}${it.hint?`<br><small>${it.hint}</small>`:''}</div><div>${inp} ${it.unit||''}</div>`});
+  $('#sets').innerHTML=html;
+  $('#sets').querySelectorAll('[data-i]').forEach(e=>e.onchange=()=>e.dataset.dirty=1);
+  $('#sets').querySelectorAll('[data-act]').forEach(b=>b.onclick=async()=>{if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;try{await cmd('action',{name:b.dataset.act});toast('Виконано')}catch(e){toast(e.message)}});
+}
+$('#saveset').onclick=async()=>{if(!schema)return;const values={};
+  $('#sets').querySelectorAll('[data-dirty]').forEach(e=>{const it=schema[+e.dataset.i];values[it.key]=e.type==='checkbox'?(e.checked?'1':'0'):e.value});
+  if(!Object.keys(values).length){toast('Нічого не змінено');return}
+  try{const r=await cmd('settings_set',{values});const rej=Object.entries(r.rejected||{});
+    $('#setmsg').textContent=`збережено: ${Object.keys(r.applied||{}).length}`+(rej.length?` · відхилено: ${rej.map(x=>x.join(' — ')).join('; ')}`:'');
+    $('#sets').querySelectorAll('[data-dirty]').forEach(e=>delete e.dataset.dirty)}catch(e){toast(e.message)}};
+
+// ── фото ──
+async function loadPhotos(){if(!dev)return;const d=await api(`/api/${dev}/photos`);
+  $('#phcount').textContent=`Фото на станції (${d.photos.length})`;
+  $('#photos').innerHTML=d.photos.slice().reverse().map(p=>`<div class="ph"><img loading="lazy" src="/api/${dev}/photos/${p.name}"><button data-del="${p.name}">✕</button></div>`).join('');
+  $('#photos').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Видалити фото зі станції?'))return;await api(`/api/${dev}/photos/${b.dataset.del}`,{method:'DELETE'});loadPhotos()})}
+async function upload(files){if(!dev||!files.length)return;const fd=new FormData();[...files].forEach(f=>fd.append('file',f,f.name));
+  toast(`Завантажую ${files.length}…`);try{const r=await api(`/api/${dev}/photos`,{method:'POST',body:fd});
+  toast(`Додано ${r.added.length}`+(r.errors.length?`, помилок ${r.errors.length}`:''));loadPhotos()}catch(e){toast(e.message)}}
+const drop=$('#drop');drop.onclick=()=>$('#files').click();$('#files').onchange=e=>upload(e.target.files);
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('hot')};drop.ondragleave=()=>drop.classList.remove('hot');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('hot');upload(e.dataTransfer.files)};
+
+loadDevices().catch(e=>toast(e.message));
+</script>
+</body>
+</html>
