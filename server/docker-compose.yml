@@ -3,16 +3,13 @@
 # Назовні (через reverse proxy) треба віддати лише hub: http://<ПК>:${HTTP_PORT:-8080}
 services:
   mosquitto:
-    image: eclipse-mosquitto:2
+    build: ./mosquitto
     container_name: airstation-mqtt
     restart: unless-stopped
-    entrypoint: ["/bin/sh", "/mosquitto/entrypoint.sh"]
     env_file: .env
     ports:
       - "1883:1883"   # MQTT без шифрування — лише для локальної мережі
     volumes:
-      - ./mosquitto/config:/mosquitto/config:ro
-      - ./mosquitto/entrypoint.sh:/mosquitto/entrypoint.sh:ro
       - mqtt-data:/mosquitto/data
 
   hub:
