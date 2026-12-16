@@ -11343,5 +11343,16 @@ def _pf_show(name=None):
 HOOKS['photo_show'] = _pf_show
 
 
+
+_pa_draw_caption_v77 = _pa_draw_caption
+
+
+def _pa_draw_caption():
+    """photo_caption=0 — жодних підписів на фото (ні теми, ні дати): менше всього на рамці."""
+    if db.get_setting('photo_caption', '1') == '0':
+        return
+    _pa_draw_caption_v77()
+
+
 if __name__ == '__main__':
     main()
