@@ -684,6 +684,12 @@ def _dispatch(op, a, session, pin):
         if d is None:
             raise ValueError('astro_unavailable')
         return d
+    if op == 'photo_now':
+        # v6.77: що зараз на рамці (рахує main.py — там поточний список показу)
+        r = _hook('photo_now', a.get('limit', 300))
+        if r is None:
+            raise ValueError('photo_now_unavailable')
+        return r
     if op.startswith('photo_'):
         # v6.62: фоторамка — фото з телефона шматками (BLE/хмара), див. PROTOCOL.md §7
         import photoframe

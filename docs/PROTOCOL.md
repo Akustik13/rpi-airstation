@@ -314,3 +314,6 @@ mykolai|easter|valentine|halloween`. Категорії: відпустки = п
 кожне свято за кожен рік + альбоми `holiday`, решта — альбоми за `cat`. Налаштування:
 `photo_occasion` (1), `photo_theme_every` (20, 0 = не вставляти), `photo_caption` (1), `photo_geo` (1 —
 назви місць через nominatim.openstreetmap.org, кеш `.places.json`).
+
+### v6.77: що зараз на рамці
+`photo_now {limit?=300}` → `{source, title, source_title, current, idx, count, list: [{name, caption, topic, desc, hidden}], frame, on_screen, sec, next_in, order}` — список показу саме в тому порядку, як його крутить рамка (особливий день, спогади, вставки тем; ім'я може повторюватись). Приховані фото є в списку з `hidden: true` — рамка їх пропускає.

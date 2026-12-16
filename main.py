@@ -11256,5 +11256,43 @@ def _photo_tap(act):
     return _photo_tap_v76(act)
 
 
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.77 — op photo_now для додатка: що зараз крутиться на рамці (джерело, поточне
+#  фото, увесь список показу з підписами — з урахуванням особливих днів і вставок тем).
+# ══════════════════════════════════════════════════════════════════════════════
+def _hook_photo_now(limit=300):
+    src = db.get_setting('photo_src', 'all')
+    lst = list(_PF['list'])
+    if not lst and PF is not None:            # рамку ще не показували — рахуємо так само, як вона
+        try:
+            if PA is not None:
+                lst = PA.playlist(src, _pa_home(), _uk(), occasion=db.get_setting('photo_occasion', '1') == '1',
+                                  every=_pa_every())[0]
+            else:
+                lst = PF.photos()
+        except Exception:
+            lst = PF.photos()
+    idx = _PF['idx'] if 0 <= _PF['idx'] < len(lst) else (0 if lst else -1)
+    cur = lst[idx] if idx >= 0 else ''
+    items = []
+    for i, n in enumerate(lst[:max(1, min(int(limit or 300), 1000))]):
+        t, d, c = _pa_caption(n) if PA is not None else ('', '', '')
+        hidden = bool(_pf_meta(n).get('hidden'))
+        items.append({'name': n, 'caption': c, 'topic': t, 'desc': d, 'hidden': hidden})
+    try:
+        title = PA.src_title(src, _uk(), _pa_home()) if PA is not None else ''
+    except Exception:
+        title = ''
+    left = max(0, _pf_sec() - int(time.time() - _PF['shown_at'])) if _PF['shown_at'] else _pf_sec()
+    return {'source': src, 'title': _PF.get('src_title') or title, 'source_title': title,
+            'current': cur, 'idx': idx, 'count': len(lst), 'list': items,
+            'frame': _pf_on(), 'on_screen': _pf_active(), 'sec': _pf_sec(), 'next_in': left,
+            'order': db.get_setting('photo_order', 'seq')}
+
+
+HOOKS['photo_now'] = _hook_photo_now
+
+
 if __name__ == '__main__':
     main()
