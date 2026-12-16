@@ -12,9 +12,10 @@ import 'frame_preview.dart';
 /// «Поділитися → AirStation»: фото з галереї одразу на рамку.
 /// Канал: інтернет-сервер (якщо хмара задана як https://домен), інакше — Bluetooth / MQTT.
 class SendPhotosPage extends StatefulWidget {
-  const SendPhotosPage({super.key, required this.station, required this.files});
+  const SendPhotosPage({super.key, required this.station, required this.files, this.demoCrop = false});
   final Station station;
   final List<XFile> files;
+  final bool demoCrop;
   @override
   State<SendPhotosPage> createState() => _SendPhotosPageState();
 }
@@ -22,6 +23,7 @@ class SendPhotosPage extends StatefulWidget {
 class _SendPhotosPageState extends State<SendPhotosPage> {
   final List<Uint8List?> _thumbs = [];
   final List<Map<String, dynamic>> _look = [];
+  final List<Crop?> _crop = []; // кадр пальцями (null — як налаштовано вище)
   int _page = 0;
   bool _show = true, _busy = false, _cancel = false, _done = false;
   String _status = '';
@@ -34,6 +36,7 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
     super.initState();
     _thumbs.addAll(List.filled(widget.files.length, null));
     _look.addAll(List.generate(widget.files.length, (_) => {'rot': 0, 'fit': '', 'align': 'center'}));
+    _crop.addAll(List.filled(widget.files.length, widget.demoCrop ? const Crop(z: 1.6, cx: 0.6, cy: 0.4) : null));
     for (final (i, f) in widget.files.indexed) {
       f.readAsBytes().then((b) {
         if (mounted) setState(() => _thumbs[i] = b);
@@ -52,9 +55,17 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
     });
     try {
       final prepared = <(String, Uint8List)>[];
+      final looks = [for (final l in _look) Map<String, dynamic>.of(l)];
       for (final (i, f) in widget.files.indexed) {
         setState(() => _status = 'Готую фото ${i + 1} з ${widget.files.length}…');
-        prepared.add((jpgName(f.name), await prepareJpeg(await f.readAsBytes())));
+        final c = _crop[i];
+        if (c != null) {
+          // свій кадр: телефон сам вирізає 1280×720, станція показує його на весь екран без обрізки
+          prepared.add((jpgName(f.name), await cropJpeg(await f.readAsBytes(), looks[i]['rot'] as int, c.z, c.cx, c.cy)));
+          looks[i] = {'rot': 0, 'fit': 'cover', 'align': 'center'};
+        } else {
+          prepared.add((jpgName(f.name), await prepareJpeg(await f.readAsBytes())));
+        }
       }
       // 1) інтернет-сервер — найшвидше
       final c0 = await Connector.savedCloud();
@@ -66,7 +77,7 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
           setState(() => _status = c == lan ? 'Надсилаю через сервер у домашній мережі…' : 'Надсилаю через інтернет…');
           final names = await sendViaServer(cfg, prepared);
           for (final (i, n) in names.indexed) {
-            if (i < _look.length && _changed(_look[i])) applyMetaWhenSynced(st, n, _look[i]);
+            if (i < looks.length && _changed(looks[i])) applyMetaWhenSynced(st, n, looks[i]);
           }
           if (_show && names.isNotEmpty) showWhenSynced(st, names.last);
           _finish('Надіслано через сервер: ${names.length}. На рамці за кілька секунд.');
@@ -99,9 +110,9 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
             cancelled: () => _cancel || !mounted);
         if (r != null) {
           ok++;
-          if (_changed(_look[i])) {
+          if (_changed(looks[i])) {
             try {
-              await st.request('photo_meta', {'name': r, ..._look[i], if (_show && i == prepared.length - 1) 'show': true});
+              await st.request('photo_meta', {'name': r, ...looks[i], if (_show && i == prepared.length - 1) 'show': true});
             } catch (_) {/* станція до 6.64 — без налаштувань фото */}
           }
         }
@@ -142,6 +153,7 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
             height: (MediaQuery.of(context).size.width - 32) * 9 / 16,
             child: PageView.builder(
               itemCount: n,
+              physics: _crop[_page] != null ? const NeverScrollableScrollPhysics() : null,
               onPageChanged: (i) => setState(() => _page = i),
               itemBuilder: (_, i) => Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -149,6 +161,13 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
                     ? Container(
                         decoration: BoxDecoration(color: kCard, borderRadius: BorderRadius.circular(10)),
                         child: const Center(child: CircularProgressIndicator(strokeWidth: 2)))
+                    : _crop[i] != null
+                    ? CropBox(
+                        bytes: _thumbs[i]!,
+                        rot: _look[i]['rot'] as int,
+                        crop: _crop[i]!,
+                        onChange: (c) => setState(() => _crop[i] = c),
+                      )
                     : FramePreview(
                         bytes: _thumbs[i]!,
                         rot: _look[i]['rot'] as int,
@@ -163,12 +182,51 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
         Padding(
           padding: const EdgeInsets.only(top: 6, bottom: 4),
           child: Text(
-            n > 1 ? 'Так фото ${_page + 1} з $n виглядатиме на рамці · гортайте вбік' : 'Так фото виглядатиме на рамці',
+            _crop[_page] != null
+                ? 'Тягніть фото пальцем, двома пальцями — зум, подвійний дотик — скинути'
+                : n > 1
+                ? 'Так фото ${_page + 1} з $n виглядатиме на рамці · гортайте вбік'
+                : 'Так фото виглядатиме на рамці',
             textAlign: TextAlign.center,
             style: const TextStyle(color: kMuted, fontSize: 12),
           ),
         ),
         if (!_busy && !_done)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _crop[_page] == null
+                ? OutlinedButton.icon(
+                    onPressed: () => setState(() => _crop[_page] = const Crop()),
+                    icon: const Icon(Icons.crop),
+                    label: const Text('Кадрувати пальцями'),
+                  )
+                : Row(children: [
+                    IconButton.filledTonal(
+                      tooltip: 'Повернути ліворуч',
+                      onPressed: () => setState(() {
+                        _look[_page]['rot'] = ((_look[_page]['rot'] as int) + 270) % 360;
+                        _crop[_page] = const Crop();
+                      }),
+                      icon: const Icon(Icons.rotate_left),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton.filledTonal(
+                      tooltip: 'Повернути праворуч',
+                      onPressed: () => setState(() {
+                        _look[_page]['rot'] = ((_look[_page]['rot'] as int) + 90) % 360;
+                        _crop[_page] = const Crop();
+                      }),
+                      icon: const Icon(Icons.rotate_right),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () => setState(() => _crop[_page] = null),
+                      icon: const Icon(Icons.crop_free),
+                      label: const Text('Без кадрування'),
+                    ),
+                  ]),
+          ),
+        if (!_busy && !_done && _crop[_page] == null)
           PhotoLookControls(
             rot: _look[_page]['rot'] as int,
             fit: '${_look[_page]['fit']}',

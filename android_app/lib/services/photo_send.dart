@@ -14,6 +14,26 @@ import 'connector.dart';
 /// з урахуванням EXIF-повороту. Важкі фото по BLE йшли б хвилинами.
 Future<Uint8List> prepareJpeg(Uint8List raw) => compute(_prepare, raw);
 
+/// Вирізати кадр 16:9 (зум [z], центр [cx],[cy] від картинки, повернутої на [rot]°) → рівно 1280×720.
+Future<Uint8List> cropJpeg(Uint8List raw, int rot, double z, double cx, double cy) =>
+    compute(_crop, (raw, rot, z, cx, cy));
+
+Uint8List _crop((Uint8List, int, double, double, double) a) {
+  final (raw, rot, z, cx, cy) = a;
+  final src = img.decodeImage(raw);
+  if (src == null) return raw;
+  var im = img.bakeOrientation(src);
+  if (rot % 360 != 0) im = img.copyRotate(im, angle: rot % 360);
+  final w = im.width.toDouble(), h = im.height.toDouble();
+  var (cw, ch) = w / h > 16 / 9 ? (h * 16 / 9, h) : (w, w * 9 / 16);
+  cw /= z.clamp(1.0, 8.0);
+  ch /= z.clamp(1.0, 8.0);
+  final x = (cx * w - cw / 2).clamp(0.0, w - cw), y = (cy * h - ch / 2).clamp(0.0, h - ch);
+  im = img.copyCrop(im, x: x.round(), y: y.round(), width: cw.round(), height: ch.round());
+  im = img.copyResize(im, width: 1280, height: 720, interpolation: img.Interpolation.average);
+  return img.encodeJpg(im, quality: 85);
+}
+
 Uint8List _prepare(Uint8List raw) {
   final src = img.decodeImage(raw);
   if (src == null) return raw;

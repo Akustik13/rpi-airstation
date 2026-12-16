@@ -176,3 +176,130 @@ class PhotoLookControls extends StatelessWidget {
         ]),
       ]);
 }
+
+/// Кадр, вибраний пальцями: зум [z] (1 = на весь екран) і центр [cx], [cy] (0..1 від повернутої картинки).
+class Crop {
+  const Crop({this.z = 1, this.cx = 0.5, this.cy = 0.5});
+  final double z, cx, cy;
+  Map<String, double> toJson() => {'z': z, 'cx': cx, 'cy': cy};
+}
+
+/// Розмір вирізу 16:9 у пікселях картинки [w]×[h] для зуму [z] (вписаний у картинку при z=1).
+(double, double) cropSize(double w, double h, double z) {
+  final (cw, ch) = w / h > 16 / 9 ? (h * 16 / 9, h) : (w, w * 9 / 16);
+  return (cw / z, ch / z);
+}
+
+/// Обмежити центр так, щоб виріз не виходив за картинку.
+Crop clampCrop(double w, double h, Crop c) {
+  final z = c.z.clamp(1.0, 8.0);
+  final (cw, ch) = cropSize(w, h, z);
+  final hx = cw / w / 2, hy = ch / h / 2;
+  return Crop(z: z, cx: c.cx.clamp(hx, 1 - hx), cy: c.cy.clamp(hy, 1 - hy));
+}
+
+/// Кадрування пальцями: тягнути — посунути, двома пальцями — зум. Кадр 16:9 = екран станції.
+class CropBox extends StatefulWidget {
+  const CropBox({super.key, required this.bytes, required this.rot, required this.crop, required this.onChange});
+  final Uint8List bytes;
+  final int rot;
+  final Crop crop;
+  final ValueChanged<Crop> onChange;
+  @override
+  State<CropBox> createState() => _CropBoxState();
+}
+
+class _CropBoxState extends State<CropBox> {
+  Size? _size; // розмір картинки без повороту
+  Crop? _start;
+
+  @override
+  void initState() {
+    super.initState();
+    _decode();
+  }
+
+  Future<void> _decode() async {
+    try {
+      final codec = await ui.instantiateImageCodec(widget.bytes, targetWidth: 256);
+      final f = await codec.getNextFrame();
+      if (mounted) setState(() => _size = Size(f.image.width.toDouble(), f.image.height.toDouble()));
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) => AspectRatio(
+        aspectRatio: 16 / 9,
+        child: LayoutBuilder(builder: (context, box) {
+          final s0 = _size;
+          if (s0 == null) {
+            return Container(color: Colors.black, child: const Center(child: CircularProgressIndicator(strokeWidth: 2)));
+          }
+          final q = (widget.rot ~/ 90) % 4;
+          final w = q.isOdd ? s0.height : s0.width, h = q.isOdd ? s0.width : s0.height;
+          final c = clampCrop(w, h, widget.crop);
+          final (cw, _) = cropSize(w, h, c.z);
+          final k = box.maxWidth / cw; // екранних точок на піксель картинки
+          final left = box.maxWidth / 2 - c.cx * w * k, top = box.maxHeight / 2 - c.cy * h * k;
+          return GestureDetector(
+            onScaleStart: (_) => _start = c,
+            onScaleUpdate: (d) {
+              final st = _start ?? c;
+              final z = st.z * d.scale;
+              final (cw2, _) = cropSize(w, h, z.clamp(1.0, 8.0));
+              final k2 = box.maxWidth / cw2;
+              final cur = clampCrop(w, h, widget.crop);
+              final nx = (d.pointerCount > 1 ? st.cx : cur.cx) - d.focalPointDelta.dx / (w * k2);
+              final ny = (d.pointerCount > 1 ? st.cy : cur.cy) - d.focalPointDelta.dy / (h * k2);
+              final n = clampCrop(w, h, Crop(z: z, cx: nx, cy: ny));
+              if (d.pointerCount > 1) _start = Crop(z: st.z, cx: n.cx, cy: n.cy);
+              widget.onChange(n);
+            },
+            onDoubleTap: () => widget.onChange(const Crop()),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Stack(children: [
+                Positioned.fill(child: Container(color: Colors.black)),
+                Positioned(
+                  left: left,
+                  top: top,
+                  width: w * k,
+                  height: h * k,
+                  child: RotatedBox(
+                    quarterTurns: q,
+                    child: Image.memory(widget.bytes, fit: BoxFit.fill, gaplessPlayback: true),
+                  ),
+                ),
+                // сітка третин — легше вирівняти горизонт
+                IgnorePointer(child: CustomPaint(size: Size.infinite, painter: _Thirds())),
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                    child: Text('×${c.z.toStringAsFixed(1)} · 1280×720', style: const TextStyle(fontSize: 11)),
+                  ),
+                ),
+              ]),
+            ),
+          );
+        }),
+      );
+}
+
+class _Thirds extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Paint()
+      ..color = Colors.white24
+      ..strokeWidth = 1;
+    for (final f in [1 / 3, 2 / 3]) {
+      canvas.drawLine(Offset(s.width * f, 0), Offset(s.width * f, s.height), p);
+      canvas.drawLine(Offset(0, s.height * f), Offset(s.width, s.height * f), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Thirds old) => false;
+}

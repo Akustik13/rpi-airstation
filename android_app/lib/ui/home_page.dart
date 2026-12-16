@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 
 import '../station.dart';
@@ -10,6 +12,7 @@ import '../services/home_cards.dart';
 import '../services/keep_alive.dart';
 import 'gauge.dart';
 import 'chart.dart';
+import 'send_photos_page.dart';
 import 'cloud_link_page.dart';
 import 'wifi_page.dart';
 import 'charts_page.dart';
@@ -34,7 +37,19 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     // ?page=settings|look|screens|schedule — для скріншотів демо
     final pg = Uri.base.queryParameters['page'];
-    if (pg == 'wifi' || pg == 'cloud') {
+    if (pg == 'crop') {
+      // демо кадрування: згенероване «фото» 4:3
+      final im = img.Image(width: 1200, height: 900);
+      for (var y = 0; y < 900; y++) {
+        for (var x = 0; x < 1200; x++) {
+          im.setPixelRgb(x, y, y < 500 ? 90 + y ~/ 6 : 40, y < 500 ? 150 + y ~/ 10 : 110 - (y - 500) ~/ 8, y < 500 ? 230 : 50);
+        }
+      }
+      img.fillCircle(im, x: 850, y: 220, radius: 90, color: img.ColorRgb8(255, 210, 90));
+      final f = XFile.fromData(img.encodeJpg(im), name: 'demo.jpg', mimeType: 'image/jpeg');
+      WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => SendPhotosPage(station: widget.station, files: [f], demoCrop: true))));
+    } else if (pg == 'wifi' || pg == 'cloud') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => pg == 'wifi' ? WifiPage(station: widget.station) : CloudLinkPage(station: widget.station))));
     } else if (pg != null) {
