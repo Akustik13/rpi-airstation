@@ -21,7 +21,7 @@ class DemoTransport implements Transport {
     'screen_off_from': '01:00', 'screen_off_to': '06:00', 'wake_sec': '60',
     'slideshow': '1', 'slideshow_sec': '20', 'gauge_auto': '1', 'pressure_unit': 'hpa',
     'loc_name': 'Мюнхен', 'lat': '48.14', 'lon': '11.68', 'altitude_m': '520',
-    'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '2', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_mem_days': '1', 'photo_caption': '1', 'photo_geo': '1', 'photo_caption_pos': 'bc', 'photo_clock': '1', 'photo_time_fmt': '24', 'photo_date_fmt': 'short', 'photo_clock_size': 'l', 'photo_fx': 'fade',
+    'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '2', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_mem_days': '1', 'photo_caption': '1', 'photo_geo': '1', 'photo_caption_pos': 'bc', 'photo_clock': '1', 'photo_time_fmt': '24', 'photo_date_fmt': 'short', 'photo_clock_size': 'l', 'kp_source': 'noaa', 'astro_astrology': '1', 'astro_zodiac': 'tropical', 'astro_retro_src': 'calc', 'astro_aspects': '1', 'astro_orb': '6', 'photo_fx': 'fade',
     'gauge_p_mode': 'auto', 'gauge_style': Uri.base.queryParameters['style'] ?? 'scan', 'gauge_p_span': '24', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3',
     'cloud_enabled': '0', 'cloud_host': '', 'cloud_port': '8883', 'cloud_tls': '1',
     'cloud_user': '', 'cloud_pass': '', 'cloud_device_id': 'airstation-pi5',
@@ -253,6 +253,47 @@ class DemoTransport implements Transport {
           'forecast': 'Спокійний день: магнітне поле стабільне, тиск без різких змін.',
           'tip': 'Провітрюйте вранці: CO₂ за ніч зростає, а свіже повітря додає бадьорості.',
           'disclaimer': 'для настрою, не медична порада',
+          'sky': {
+            'astrology': _set['astro_astrology'] == '1',
+            'bodies': [
+              for (final b in const [
+                ['sun', 'Сонце', '☉', 'Змієносець', false], ['moon', 'Місяць', '☽', 'Водолій', false],
+                ['mercury', 'Меркурій', '☿', 'Стрілець', false], ['venus', 'Венера', '♀', 'Скорпіон', false],
+                ['mars', 'Марс', '♂', 'Козеріг', false], ['jupiter', 'Юпітер', '♃', 'Близнюки', true],
+                ['saturn', 'Сатурн', '♄', 'Риби', false], ['uranus', 'Уран', '♅', 'Телець', true],
+                ['neptune', 'Нептун', '♆', 'Риби', false], ['pluto', 'Плутон', '♇', 'Козеріг', false],
+              ])
+                {'key': b[0], 'name': b[1], 'glyph': b[2], 'constellation': b[3], 'retro': b[4], 'speed': 0.5},
+            ],
+            'next_retro': [
+              {'key': 'mercury', 'planet': 'Меркурій', 'glyph': '☿', 'start_date': '2027-02-26', 'in_days': 72},
+              {'key': 'mars', 'planet': 'Марс', 'glyph': '♂', 'start_date': '2027-01-10', 'in_days': 25},
+            ],
+            if (_set['astro_astrology'] == '1') ...{
+              'zodiac': _set['astro_zodiac'] ?? 'tropical',
+              'sun_sign': {'sign': 'Стрілець', 'glyph': '♐', 'deg': '24°31′'},
+              'moon_sign': {'sign': 'Водолій', 'glyph': '♒', 'deg': '3°10′', 'text': 'час для друзів і нових ідей'},
+              'asc': {'sign': 'Лев', 'glyph': '♌', 'deg': '12°05′'},
+              'mc': {'sign': 'Телець', 'glyph': '♉', 'deg': '2°48′'},
+              'lunar_day': 7,
+              'elements': {'Вогонь': 3, 'Земля': 3, 'Повітря': 2, 'Вода': 2},
+              'planets': [
+                {'key': 'sun', 'name': 'Сонце', 'glyph': '☉', 'sign': 'Стрілець', 'sign_glyph': '♐', 'deg': '24°31′'},
+                {'key': 'moon', 'name': 'Місяць', 'glyph': '☽', 'sign': 'Водолій', 'sign_glyph': '♒', 'deg': '3°10′'},
+                {'key': 'venus', 'name': 'Венера', 'glyph': '♀', 'sign': 'Скорпіон', 'sign_glyph': '♏', 'deg': '18°02′'},
+              ],
+              'aspects': [
+                {'a_name': 'Сонце', 'b_name': 'Марс', 'name': 'секстиль', 'glyph': '⚹', 'kind': 'soft', 'orb': 1.2,
+                  'text': 'енергія йде легко — добре для справ'},
+                {'a_name': 'Місяць', 'b_name': 'Венера', 'name': 'квадрат', 'glyph': '□', 'kind': 'hard', 'orb': 3.4,
+                  'text': 'емоції гостріші — не поспішайте з висновками'},
+              ],
+            },
+          },
+          'sources': {
+            'kp': {'selected': _set['kp_source'] ?? 'noaa', 'used': _set['kp_source'] ?? 'noaa', 'error': null},
+            'kp_forecast': 'NOAA SWPC', 'ephemeris': 'local', 'retro': _set['astro_retro_src'] ?? 'calc',
+          },
         };
       case 'diag':
         data = {

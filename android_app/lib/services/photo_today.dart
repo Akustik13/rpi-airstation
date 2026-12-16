@@ -402,16 +402,58 @@ class PhotoToday {
   static Future<void> pushWidget(DayAlbum a) async {
     if (kIsWeb || a.photos.isEmpty) return;
     try {
-      await HomeWidget.saveWidgetData<String>('m_img', a.files[a.photos.first] ?? '');
-      await HomeWidget.saveWidgetData<String>('m_title', '${a.special ? '🎉' : '✨'} ${a.title}');
-      await HomeWidget.saveWidgetData<String>(
-        'm_sub',
-        [if (a.sub.isNotEmpty) a.sub, '${a.photos.length} фото'].join(' · '),
-      );
+      final w = widgetSlides(a);
+      if (w.isEmpty) return;
+      final sig = [a.date, ...w.map((e) => e.$1)].join('|');
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await HomeWidget.saveWidgetData<String>('m_img', w.first.$1);
+      await HomeWidget.saveWidgetData<String>('m_imgs', w.map((e) => e.$1).join('\n'));
+      await HomeWidget.saveWidgetData<String>('m_titles', w.map((e) => e.$2).join('\n'));
+      await HomeWidget.saveWidgetData<String>('m_subs', w.map((e) => e.$3).join('\n'));
+      await HomeWidget.saveWidgetData<String>('m_title', w.first.$2);
+      await HomeWidget.saveWidgetData<String>('m_sub', w.first.$3);
+      if (await HomeWidget.getWidgetData<String>('m_sig') != sig) {
+        // нова добірка — з першого фото; далі віджет гортає сам (стрілки / за часом)
+        await HomeWidget.saveWidgetData<String>('m_sig', sig);
+        await HomeWidget.saveWidgetData<String>('m_idx', '0');
+        await HomeWidget.saveWidgetData<String>('m_t0', '$now');
+      }
       await HomeWidget.updateWidget(qualifiedAndroidName: 'com.akustik13.airstation_app.MemoryWidget');
     } catch (e) {
       debugPrint('[morning] widget: $e');
     }
+  }
+
+  /// Номер фото в альбомі для кадру віджета [slide] (на віджеті лише вже завантажені фото).
+  static int photoIndexOfSlide(DayAlbum a, int slide) {
+    final withFile = [for (final n in a.photos) if ((a.files[n] ?? '').isNotEmpty) n];
+    if (withFile.isEmpty || slide <= 0) return 0;
+    return a.photos.indexOf(withFile[slide.clamp(0, withFile.length - 1)]);
+  }
+
+  /// Кадри для віджета: (файл, заголовок, підпис) — лише фото, вже завантажені на телефон (до 12).
+  static List<(String, String, String)> widgetSlides(DayAlbum a) {
+    final out = <(String, String, String)>[];
+    final ph = a.photos;
+    final withFile = [
+      for (final n in ph)
+        if ((a.files[n] ?? '').isNotEmpty) n,
+    ];
+    for (var i = 0; i < withFile.length && out.length < 12; i++) {
+      final n = withFile[i];
+      final sec = a.sectionOf(n);
+      final title = '${a.special && sec == a.sections.first ? '🎉' : '✨'} ${sec?.title ?? a.title}';
+      final sub = [if (sec != null && sec.when.isNotEmpty) sec.when, '${ph.indexOf(n) + 1} / ${ph.length}'].join(' · ');
+      out.add((a.files[n]!, title.replaceAll('\n', ' '), sub));
+    }
+    return out;
+  }
+
+  /// Індекс фото на віджеті: стартовий + скільки разів минув інтервал гортання (як у MemoryWidget.kt).
+  static int widgetIndex({required int idx, required int t0, required int now, required int rotMin, required int n}) {
+    if (n <= 0) return 0;
+    final steps = rotMin > 0 && now > t0 ? (now - t0) ~/ (rotMin * 60000) : 0;
+    return ((idx + steps) % n + n) % n;
   }
 
   /// Додаток відкрито й станція на зв'язку: якщо ранок уже настав, а альбом сьогодні ще не готували — зробити.

@@ -78,8 +78,33 @@ class _Painter extends CustomPainter {
       final pad = max((hi - lo) * 0.12, s.metric.digits == 0 ? 1.0 : 0.2);
       ranges.add([lo - pad, hi + pad]);
     }
+    // одна серія з зонами: якщо до межі наступної зони недалеко — показати її краєчок, щоб було видно запас
+    if (!two && ranges.isNotEmpty) {
+      final r = ranges[0], span = r[1] - r[0];
+      final vs = ss[0].pts.map((p) => p[1]);
+      final hi = vs.reduce(max), lo = vs.reduce(min);
+      for (final (a, b, _) in zoneBands(ss[0].metric.key)) {
+        if (a <= hi && b > hi && b - hi < span * 0.6) r[1] = max(r[1], b + span * 0.12);
+        if (b >= lo && a < lo && lo - a < span * 0.6) r[0] = min(r[0], a - span * 0.12);
+      }
+    }
     double xOf(double t) => left + (t - t0) / max(t1 - t0, 1) * w;
     double yOf(double v, List<double> r) => top + h - (v - r[0]) / (r[1] - r[0]) * h;
+
+    // кольорові зони першої серії (норма / посередньо / погано) — видно, в яку зону зайшло
+    {
+      final r = ranges[0], key = ss[0].metric.key;
+      for (final (a, b, l) in zoneBands(key)) {
+        final y1 = yOf(min(b, r[1]), r), y2 = yOf(max(a, r[0]), r);
+        if (y2 - y1 < 0.5) continue;
+        final c = bandColor(l);
+        canvas.drawRect(Rect.fromLTRB(left, y1, left + w, y2), Paint()..color = c.withValues(alpha: 0.13));
+        canvas.drawLine(Offset(left, y1), Offset(left + w, y1), Paint()..color = c.withValues(alpha: 0.35));
+        if (y2 - y1 > 14 && !two) {
+          label(bandName(key, l), Offset(left + w - 4, y1 + 8), c.withValues(alpha: 0.85), alignRight: true);
+        }
+      }
+    }
 
     // сітка + підписи
     final grid = Paint()..color = const Color(0x1FFFFFFF);
@@ -144,7 +169,9 @@ class _Painter extends CustomPainter {
           if ((p[0] - t).abs() < (best[0] - t).abs()) best = p;
         }
         canvas.drawCircle(Offset(xOf(best[0]), yOf(best[1], ranges[k])), 4, Paint()..color = s.color);
-        lines.add('${s.metric.title}: ${s.metric.fmt(best[1])} ${s.metric.unit}');
+        final b = bandOf(s.metric.key, best[1]);
+        final zn = b == null ? '' : ' · ${bandName(s.metric.key, b.$3)}';
+        lines.add('${s.metric.title}: ${s.metric.fmt(best[1])} ${s.metric.unit}$zn');
       }
       tp.text = TextSpan(
           text: lines.join('\n'), style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.35));

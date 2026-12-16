@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'services/widget_prefs.dart';
+import 'ui/astro_more.dart';
 import 'services/alerts.dart';
 import 'services/connector.dart';
 import 'services/home_cards.dart';
@@ -63,7 +65,8 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       HomeWidgetSync.schedule().then((_) => PhotoToday.schedule());
       SendQueue.init(station); // недосланих з минулого разу — дошле
       // тап по віджету «Спогад дня» → альбом дня
-      _widgetSub = HomeWidget.launches<String>((u) => u.host == 'morning' ? 'morning' : null).listen((_) => _openDay(),
+      _widgetSub = HomeWidget.launches<WidgetLaunch>(decodeWidgetLaunch).listen(
+          (l) => l.page == 'astro' ? _openAstro() : _openDay(index: l.index),
           onError: (_) {});
       // Спершу показуємо архів (якщо є), паралельно шукаємо станцію: сервер → Bluetooth.
       station.loadCache().then((_) => connector.run());
@@ -78,9 +81,12 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
   }
 
   Timer? _updTimer;
-  StreamSubscription<String>? _widgetSub;
+  StreamSubscription<WidgetLaunch>? _widgetSub;
 
-  void _openDay() => nav.currentState?.push(MaterialPageRoute(builder: (_) => DayAlbumPage(station: station)));
+  void _openDay({int index = 0}) => nav.currentState
+      ?.push(MaterialPageRoute(builder: (_) => DayAlbumPage(station: station, initialIndex: index)));
+
+  void _openAstro() => nav.currentState?.push(MaterialPageRoute(builder: (_) => AstroPage(station: station)));
 
   void _photoToday() {
     if (station.connected && !station.offline) PhotoToday.check(station);

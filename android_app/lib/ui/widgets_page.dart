@@ -1,0 +1,127 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:home_widget/home_widget.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../services/home_widget_sync.dart';
+import '../services/widget_prefs.dart';
+import '../station.dart';
+import 'common.dart';
+
+/// «Віджети»: як додати на домашній екран і що в кожному показувати.
+class WidgetsPage extends StatefulWidget {
+  const WidgetsPage({super.key, required this.station});
+  final Station station;
+  @override
+  State<WidgetsPage> createState() => _WidgetsPageState();
+}
+
+class _WidgetsPageState extends State<WidgetsPage> {
+  WidgetPrefs? _p;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetPrefs.load().then((p) {
+      if (mounted) setState(() => _p = p);
+    });
+  }
+
+  Future<void> _set(WidgetPrefs p) async {
+    setState(() => _p = p);
+    await p.save();
+    if (kIsWeb) return;
+    final s = widget.station.state;
+    if (s != null) await HomeWidgetSync.push(s, day: widget.station.day.isEmpty ? null : widget.station.day);
+    await HomeWidget.updateWidget(qualifiedAndroidName: 'com.akustik13.airstation_app.MemoryWidget');
+  }
+
+  Widget _chips<T>(Map<T, String> opts, T cur, void Function(T) on) => Wrap(
+    spacing: 8,
+    runSpacing: 6,
+    children: [
+      for (final e in opts.entries)
+        ChoiceChip(label: Text(e.value), selected: cur == e.key, onSelected: (_) => on(e.key)),
+    ],
+  );
+
+  Widget _card(String emoji, String title, String sub, List<Widget> children) => Card(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(emoji, style: const TextStyle(fontSize: 22)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                    Text(sub, style: const TextStyle(color: kMuted, fontSize: 12)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...children,
+        ],
+      ),
+    ),
+  );
+
+  Widget _switch(String t, bool v, void Function(bool) on) =>
+      SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(t), value: v, onChanged: on);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _p;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Віджети')),
+      body: p == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Card(
+                  child: ListTile(
+                    leading: Icon(Icons.widgets_outlined, color: kAccent),
+                    title: Text('Як додати віджет'),
+                    subtitle: Text(
+                      'Затисніть порожнє місце на домашньому екрані → «Віджети» → AirStation → '
+                      'перетягніть потрібний. Розмір можна змінити, затиснувши віджет.',
+                    ),
+                  ),
+                ),
+                const SectionTitle('Що показувати'),
+                _card('🌿', 'Повітря', 'Стан повітря, CO₂ / t° / вологість зі стрілками тренду', [
+                  const Text('Графік за добу (з кольоровими зонами)', style: TextStyle(color: kMuted, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  _chips(WidgetPrefs.airCharts, p.airChart, (v) => _set(p.copyWith(airChart: v))),
+                  _switch('Міні-шкали під числами', p.airBars, (v) => _set(p.copyWith(airBars: v))),
+                ]),
+                _card('⛅', 'Погода', 'Прогноз за координатами станції, тиск, схід/захід', [
+                  _switch('Графік температури на добу', p.wxChart, (v) => _set(p.copyWith(wxChart: v))),
+                ]),
+                _card('🧲', 'Астро · магнітні бурі', 'Kp, прогноз бурі, Місяць. Тап — детальна сторінка', [
+                  _switch('Ретроградні планети', p.astroRetro, (v) => _set(p.copyWith(astroRetro: v))),
+                  _switch('Порада дня', p.astroTip, (v) => _set(p.copyWith(astroTip: v))),
+                ]),
+                _card('✨', 'Спогад дня', 'Фото з альбому дня. Стрілки ‹ › гортають, тап відкриває альбом', [
+                  const Text('Гортати саме', style: TextStyle(color: kMuted, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  _chips(WidgetPrefs.rotations, p.memRotate, (v) => _set(p.copyWith(memRotate: v))),
+                ]),
+                const SizedBox(height: 8),
+                const Text(
+                  'Віджети оновлюються, коли додаток на зв\'язку зі станцією, і у фоні приблизно раз на 15–30 хв '
+                  '(так дозволяє Android).',
+                  style: TextStyle(color: kMuted, fontSize: 12),
+                ),
+              ],
+            ),
+    );
+  }
+}

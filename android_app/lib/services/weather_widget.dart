@@ -14,6 +14,7 @@ import '../station.dart';
 import '../transport/cloud_transport.dart';
 import 'connector.dart';
 import 'widget_charts.dart';
+import 'widget_prefs.dart';
 
 /// Прогноз з Open-Meteo (той самий провайдер/модель, що вибрано на станції: wx_provider).
 class Forecast {
@@ -503,13 +504,15 @@ class WeatherSync {
       final fc = await forecast();
       final astro = await _astro();
       final vals = compose(state, await _cfg(), fc, plog, astro: astro);
+      final wp = await WidgetPrefs.load();
       final dir = Directory('${(await getApplicationSupportDirectory()).path}/widgets');
       if (!dir.existsSync()) dir.createSync(recursive: true);
       // графік: t° на наступну добу
       final now = DateTime.now();
       final hours =
           fc?.hours.where((e) => !e.$1.isBefore(now.subtract(const Duration(hours: 1)))).take(24).toList() ?? [];
-      if (hours.length >= 2) {
+      if (!wp.wxChart) vals['x_chart'] = '';
+      if (wp.wxChart && hours.length >= 2) {
         final f = File('${dir.path}/wx_chart.png');
         await f.writeAsBytes(tempChart(hours));
         vals['x_chart'] = f.path;
@@ -520,6 +523,8 @@ class WeatherSync {
       await HomeWidget.updateWidget(qualifiedAndroidName: _android);
       // «Магнітні бурі»
       final storm = composeStorm(astro);
+      if (!wp.astroRetro) storm['k_retro'] = '';
+      if (!wp.astroTip) storm['k_tip'] = '';
       final (hist, days) = stormSeries(astro);
       if (hist.isNotEmpty || days.isNotEmpty) {
         final f = File('${dir.path}/kp_chart.png');

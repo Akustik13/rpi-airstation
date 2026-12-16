@@ -1,7 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:home_widget/home_widget.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../station.dart';
@@ -11,6 +16,8 @@ import 'connector.dart';
 import 'photo_today.dart';
 import 'send_queue.dart';
 import 'weather_widget.dart';
+import 'widget_charts.dart';
+import 'widget_prefs.dart';
 
 /// Віджет на домашньому екрані Android (AirWidget.kt): короткий підсумок + CO₂, t°, вологість.
 /// Оновлюється з додатку (коли приходять дані) і у фоні кожні ~15 хв через сервер (MQTT, retained state).
@@ -70,10 +77,114 @@ class HomeWidgetSync {
     };
   }
 
-  static Future<void> push(Map<String, dynamic> state) async {
+  static const logKeys = ['co2', 'temperature', 'humidity', 'pm2_5', 'voc_index'];
+
+  /// Історія за добу для графіка віджета: погодинні точки станції (`st.day`, коли додаток на зв'язку)
+  /// + власні записи з кожного оновлення (і у фоні — тоді станція історію не дає).
+  static Map<String, List<List<double>>> mergeLog(
+    Map<String, List<List<double>>> log,
+    Map<String, dynamic> sensors, {
+    Map<String, List<List<double>>>? day,
+    DateTime? now,
+  }) {
+    final t = (now ?? DateTime.now()).millisecondsSinceEpoch / 1000;
+    final out = <String, List<List<double>>>{};
+    for (final k in logKeys) {
+      var pts = [...?log[k]];
+      final d = day?[k];
+      if (d != null && d.length >= 2) {
+        final last = d.last[0];
+        pts = [
+          ...d.map((e) => [e[0], e[1]]),
+          ...pts.where((e) => e[0] > last),
+        ];
+      }
+      final v = sensors[k];
+      if (v is num) {
+        if (pts.isNotEmpty && t - pts.last[0] < 300) pts.removeLast(); // частіше ніж раз на 5 хв — замінюємо
+        pts.add([t, v.toDouble()]);
+      }
+      pts = pts.where((e) => e[0] > t - 86400 && e[0] <= t + 60).toList();
+      if (pts.isNotEmpty) out[k] = pts;
+    }
+    return out;
+  }
+
+  static Future<Map<String, List<List<double>>>> _log(
+    Map<String, dynamic> sensors,
+    Map<String, List<List<double>>>? day,
+  ) async {
+    final p = await SharedPreferences.getInstance();
+    var old = <String, List<List<double>>>{};
+    try {
+      final j = jsonDecode(p.getString('air_log') ?? '{}') as Map;
+      old = j.map(
+        (k, v) => MapEntry('$k', [
+          for (final e in v as List) [((e as List)[0] as num).toDouble(), (e[1] as num).toDouble()],
+        ]),
+      );
+    } catch (_) {}
+    final log = mergeLog(old, sensors, day: day);
+    await p.setString('air_log', jsonEncode(log));
+    return log;
+  }
+
+  /// Стрілка тренду за останню годину: ↑ / ↓ / '' (зміна менша за [eps]).
+  static String trend(List<List<double>>? pts, double eps) {
+    if (pts == null || pts.length < 2) return '';
+    final now = pts.last;
+    List<double>? ago;
+    for (final e in pts.reversed) {
+      if (now[0] - e[0] >= 2700) {
+        ago = e;
+        break;
+      }
+    }
+    if (ago == null || now[0] - ago[0] > 3 * 3600) return '';
+    final d = now[1] - ago[1];
+    return d > eps ? '↑' : (d < -eps ? '↓' : '');
+  }
+
+  /// Підпис над графіком: «CO₂ за добу · 612–1340 ppm».
+  static String chartLabel(String key, List<List<double>> pts) {
+    final m = metricByKey(key);
+    final vs = pts.map((e) => e[1]);
+    final d = m?.digits ?? 1;
+    final name = WidgetPrefs.airCharts[key] ?? key;
+    return '$name за добу · ${vs.reduce(min).toStringAsFixed(d)}–${vs.reduce(max).toStringAsFixed(d)} ${m?.unit ?? ''}'
+        .trim();
+  }
+
+  static Future<void> push(Map<String, dynamic> state, {Map<String, List<List<double>>>? day}) async {
     if (kIsWeb) return;
     try {
-      for (final e in compose(state).entries) {
+      final vals = compose(state);
+      final sensors = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
+      final log = await _log(sensors, day);
+      for (final (k, w, eps) in const [('co2', 'w_co2', 30.0), ('temperature', 'w_t', 0.3), ('humidity', 'w_h', 2.0)]) {
+        final a = trend(log[k], eps);
+        if (a.isNotEmpty && vals[w] != '—') vals[w] = '${vals[w]} $a';
+      }
+      final wp = await WidgetPrefs.load();
+      final pts = log[wp.airChart] ?? const [];
+      vals['w_chart'] = '';
+      vals['w_chart_lbl'] = '';
+      vals['w_bars'] = wp.airBars ? '1' : '0';
+      if (wp.airChart != 'off' && pts.length >= 2) {
+        final dir = Directory('${(await getApplicationSupportDirectory()).path}/widgets');
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        final f = File('${dir.path}/air_chart.png');
+        await f.writeAsBytes(
+          lineChart(
+            [for (final e in pts) (DateTime.fromMillisecondsSinceEpoch((e[0] * 1000).round()), e[1])],
+            zones: zonesFor(wp.airChart),
+            decimals: metricByKey(wp.airChart)?.digits == 0 ? 0 : 1,
+          ),
+        );
+        vals['w_chart'] = f.path;
+        vals['w_chart_lbl'] = chartLabel(wp.airChart, pts);
+      }
+      for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
       }
       await HomeWidget.updateWidget(qualifiedAndroidName: _android);
@@ -93,7 +204,7 @@ class HomeWidgetSync {
       final now = DateTime.now();
       if (_last != null && now.difference(_last!) < const Duration(minutes: 1)) return;
       _last = now;
-      push(s);
+      push(s, day: st.day);
     });
   }
 
@@ -153,6 +264,8 @@ void widgetBackground() {
       PhotoToday.task => PhotoToday.runBackground(),
       _ => WeatherSync.refreshAstroBackground().then((_) => HomeWidgetSync.refreshFromCloud()).then((ok) async {
         await PhotoToday.ensureBackground(); // «Спогад дня» не порожній одразу після додавання
+        // «Спогад дня» гортається сам: віджет перераховує поточне фото за часом при кожному оновленні
+        await HomeWidget.updateWidget(qualifiedAndroidName: 'com.akustik13.airstation_app.MemoryWidget');
         return ok;
       }),
     },

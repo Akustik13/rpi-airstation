@@ -9,8 +9,11 @@ import 'common.dart';
 
 /// Альбом дня: повноекранний перегляд зі свайпом (фото вже на телефоні — відкривається миттєво).
 class DayAlbumPage extends StatefulWidget {
-  const DayAlbumPage({super.key, required this.station});
+  const DayAlbumPage({super.key, required this.station, this.initialIndex = 0});
   final Station station;
+
+  /// З якого фото почати (тап по віджету «Спогад дня» — те, що на ньому зараз).
+  final int initialIndex;
   @override
   State<DayAlbumPage> createState() => _DayAlbumPageState();
 }
@@ -20,6 +23,7 @@ class _DayAlbumPageState extends State<DayAlbumPage> {
   bool _loading = true, _chrome = true;
   String? _msg;
   int _page = 0;
+  PageController _ctl = PageController();
   final Map<String, Future<Uint8List?>> _img = {};
 
   Station get st => widget.station;
@@ -51,9 +55,12 @@ class _DayAlbumPageState extends State<DayAlbumPage> {
     }
     if (!mounted) return;
     _img.clear();
+    final start = a == null || a.photos.isEmpty || fresh ? 0 : PhotoToday.photoIndexOfSlide(a, widget.initialIndex);
+    _ctl.dispose();
     setState(() {
       _a = a;
-      _page = 0;
+      _page = start;
+      _ctl = PageController(initialPage: start);
       _loading = false;
     });
   }
@@ -62,6 +69,12 @@ class _DayAlbumPageState extends State<DayAlbumPage> {
     final b = await PhotoToday.image(_a!, n);
     return b ?? (st.connected ? await Thumbs.get(st, n) : null); // не встигли завантажити — мініатюра наживо
   }();
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -98,6 +111,7 @@ class _DayAlbumPageState extends State<DayAlbumPage> {
       body: Stack(
         children: [
           PageView.builder(
+            controller: _ctl,
             itemCount: photos.length,
             onPageChanged: (i) => setState(() => _page = i),
             itemBuilder: (_, i) => GestureDetector(

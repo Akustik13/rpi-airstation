@@ -8,7 +8,9 @@ import 'albums_page.dart';
 
 import '../station.dart';
 import 'common.dart';
+import 'astro_more.dart';
 import 'astro_page.dart';
+import 'widgets_page.dart';
 import '../services/connector.dart';
 import '../services/home_cards.dart';
 import '../services/keep_alive.dart';
@@ -73,6 +75,16 @@ class _HomePageState extends State<HomePage> {
             if (!mounted) return;
             Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => pg == 'now' ? NowPlayingPage(station: widget.station) : DayAlbumPage(station: widget.station)));
+          }));
+    } else if (pg == 'astro' || pg == 'widgets' || pg == 'astroset') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (!mounted) return;
+            Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => switch (pg) {
+                      'astro' => AstroPage(station: widget.station),
+                      'astroset' => AstroSettingsPage(station: widget.station),
+                      _ => WidgetsPage(station: widget.station),
+                    }));
           }));
     } else if (pg == 'about') {
       WidgetsBinding.instance.addPostFrameCallback(

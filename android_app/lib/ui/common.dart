@@ -186,3 +186,46 @@ class StatusChip extends StatelessWidget {
         ),
       );
 }
+
+/// Кольорова смуга графіка: (від, до, рівень). Рівень 0 — норма, 1 — посередньо, 2 — погано, 3 — дуже погано;
+/// −1 / −2 — «холодно / волого» (сині смуги), щоб на графіку було видно, в яку зону зайшло.
+typedef Band = (double, double, int);
+
+List<Band> zoneBands(String key) {
+  switch (key) {
+    case 'temperature':
+      return const [(-60, 16, -2), (16, 19, -1), (19, 25, 0), (25, 28, 1), (28, 70, 2)];
+    case 'humidity':
+      return const [(0, 20, 2), (20, 30, 1), (30, 60, 0), (60, 70, -1), (70, 100, -2)];
+    case 'pressure':
+      return const [];
+  }
+  final m = metricByKey(key);
+  final z = m?.zones ?? m?.levels;
+  if (z == null) return const [];
+  return [for (var i = 0; i <= z.length; i++) (i == 0 ? -1e9 : z[i - 1], i == z.length ? 1e9 : z[i], i)];
+}
+
+Color bandColor(int level) => switch (level) {
+  -2 => const Color(0xFF3B82F6),
+  -1 => const Color(0xFF7DD3FC),
+  0 => kGood,
+  1 => kWarn,
+  2 => const Color(0xFFFB923C),
+  _ => kBad,
+};
+
+String bandName(String key, int level) => switch (key) {
+  'temperature' => const {-2: 'холодно', -1: 'прохолодно', 0: 'комфорт', 1: 'тепло', 2: 'спекотно'}[level] ?? '',
+  'humidity' => const {2: 'дуже сухо', 1: 'сухо', 0: 'норма', -1: 'волого', -2: 'дуже волого'}[level] ?? '',
+  _ => const {0: 'норма', 1: 'посередньо', 2: 'погано', 3: 'дуже погано'}[level] ?? '',
+};
+
+/// Смуга, в яку потрапляє значення (null — для показника немає зон).
+Band? bandOf(String key, num v) {
+  for (final b in zoneBands(key)) {
+    if (v <= b.$2) return b;
+  }
+  final all = zoneBands(key);
+  return all.isEmpty ? null : all.last;
+}

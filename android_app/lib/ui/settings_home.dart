@@ -17,6 +17,7 @@ import 'gauge.dart';
 import 'home_page.dart' show ScheduleTab;
 import 'pair_scan_page.dart';
 import 'screens.dart';
+import 'widgets_page.dart';
 
 /// Налаштування: короткий список розділів, у кожному — лише своє.
 /// «Як це виглядатиме на станції» — у розділах «Вигляд» та «Екрани» з мініатюрами.
@@ -156,6 +157,13 @@ class SettingsHome extends StatelessWidget {
               'Цей телефон',
               () => ListView(padding: const EdgeInsets.all(16), children: const [AppSettingsCard()]),
             ),
+            false,
+          ),
+          (
+            Icons.widgets_outlined,
+            'Віджети',
+            'Як додати на екран, що показувати, графіки',
+            () => go(() => WidgetsPage(station: station)),
             false,
           ),
           (

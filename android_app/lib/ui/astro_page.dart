@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../station.dart';
+import 'astro_more.dart';
 import 'common.dart';
 
 /// Астро: місяць, сонце, магнітні бурі (Kp), аврора, ретроградні планети, порада дня.
@@ -22,7 +23,20 @@ class _AstroTabState extends State<AstroTab> {
   @override
   void initState() {
     super.initState();
+    widget.station.addListener(_onStation);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.station.removeListener(_onStation);
+    super.dispose();
+  }
+
+  /// Відкрили з віджета до підключення — завантажити, щойно станція на зв'язку.
+  void _onStation() {
+    final st = widget.station;
+    if (_a == null && !_busy && st.connected && !st.offline) _load();
   }
 
   Future<void> _load() async {
@@ -81,6 +95,7 @@ class _AstroTabState extends State<AstroTab> {
             ),
           ),
         for (final r in retro) ...[_RetroCard(r: r.cast<String, dynamic>()), const SizedBox(height: 10)],
+        ...astroExtras(context, widget.station, a),
       ]),
     );
   }
@@ -185,9 +200,13 @@ class _SunCard extends StatelessWidget {
   Widget _row(IconData i, String l, String v) => Row(children: [
         Icon(i, size: 16, color: kMuted),
         const SizedBox(width: 6),
-        Text(l, style: const TextStyle(color: kMuted)),
-        const Spacer(),
-        Text(v, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+        Expanded(child: Text(l, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted))),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(v, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+          ),
+        ),
       ]);
 }
 

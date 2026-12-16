@@ -3,12 +3,14 @@ package com.akustik13.airstation_app
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.view.View
 import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
 
 /** Віджет «Астро»: магнітні бурі (Kp зараз, графік за добу + прогноз), Місяць, ретроградні планети, порада.
+ *  Тап — детальна сторінка «Астро» в додатку (airstation://astro).
  *  Дані пише Dart (WeatherSync.push / composeStorm). */
 class StormWidget : HomeWidgetProvider() {
     override fun onUpdate(
@@ -32,8 +34,11 @@ class StormWidget : HomeWidgetProvider() {
             v.setTextViewText(R.id.k_kp, widgetData.getString("k_kp", "—"))
             v.setTextViewText(R.id.k_status, widgetData.getString("k_status", "Відкрийте додаток"))
             v.setTextViewText(R.id.k_moon, widgetData.getString("k_moon", ""))
-            v.setTextViewText(R.id.k_retro, widgetData.getString("k_retro", ""))
-            v.setTextViewText(R.id.k_tip, widgetData.getString("k_tip", ""))
+            for ((vid, key) in listOf(R.id.k_retro to "k_retro", R.id.k_tip to "k_tip")) {
+                val t = widgetData.getString(key, "") ?: ""
+                v.setTextViewText(vid, t)
+                v.setViewVisibility(vid, if (t.isEmpty()) View.GONE else View.VISIBLE)
+            }
             v.setTextViewText(R.id.k_note, widgetData.getString("k_note", ""))
             if (chart != null) {
                 v.setImageViewBitmap(R.id.k_chart, chart)
@@ -41,7 +46,7 @@ class StormWidget : HomeWidgetProvider() {
             } else {
                 v.setViewVisibility(R.id.k_chart, View.GONE)
             }
-            v.setOnClickPendingIntent(R.id.k_root, HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java))
+            v.setOnClickPendingIntent(R.id.k_root, HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java, Uri.parse("airstation://astro")))
             appWidgetManager.updateAppWidget(id, v)
         }
     }

@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import '../ui/common.dart' show zoneBands, bandColor;
+
 /// Міні-графіки для віджетів (малюються в Dart → PNG, віджет показує картинку).
 /// Працює й у фоновій задачі: лише чистий Dart, без Flutter-рендерингу.
 
@@ -148,6 +150,81 @@ Uint8List kpChart(List<(DateTime, double)> hist, List<(String, double)> days, {i
   }
   for (final (j, (d, k)) in days.indexed) {
     bar(hist.length + j, k, d, true);
+  }
+  return img.encodePng(im);
+}
+
+/// Зони для лінійного графіка: (від, до, колір) — фонові смуги (зелена норма, жовта, червона).
+typedef Zone = (double, double, img.Color);
+
+List<Zone> zonesFor(String key) => [
+  for (final (a, b, l) in zoneBands(key))
+    (
+      a,
+      b,
+      () {
+        final c = bandColor(l);
+        return _c((c.r * 255).round(), (c.g * 255).round(), (c.b * 255).round(), 70);
+      }(),
+    ),
+];
+
+/// Лінійний графік за добу з кольоровими зонами, крапкою «зараз» і підписами годин.
+Uint8List lineChart(
+  List<(DateTime, double)> pts, {
+  List<Zone> zones = const [],
+  int w = 720,
+  int h = 150,
+  int decimals = 0,
+}) {
+  final im = img.Image(width: w, height: h, numChannels: 4);
+  img.fill(im, color: _c(0, 0, 0, 0));
+  if (pts.length < 2) return img.encodePng(im);
+  final vs = pts.map((e) => e.$2).toList();
+  var lo = vs.reduce(min), hi = vs.reduce(max);
+  final pad = max((hi - lo) * 0.15, decimals > 0 ? 0.5 : 5.0);
+  lo -= pad;
+  hi += pad;
+  const top = 8, bottom = 22, padX = 6, right = 56;
+  final ch = h - top - bottom;
+  final t0 = pts.first.$1.millisecondsSinceEpoch, t1 = pts.last.$1.millisecondsSinceEpoch;
+  double x(DateTime t) => padX + (t.millisecondsSinceEpoch - t0) / max(1, t1 - t0) * (w - padX - right);
+  double y(double v) => top + (1 - (v - lo) / (hi - lo)) * ch;
+  // зони
+  for (final (a, b, c) in zones) {
+    final y1 = y(min(b, hi)).round(), y2 = y(max(a, lo)).round();
+    if (y2 <= top || y1 >= h - bottom) continue;
+    _box(im, padX, max(top, y1), w - right, min(h - bottom, y2), c);
+  }
+  // лінія
+  for (var i = 0; i < pts.length - 1; i++) {
+    img.drawLine(
+      im,
+      x1: x(pts[i].$1).round(),
+      y1: y(pts[i].$2).round(),
+      x2: x(pts[i + 1].$1).round(),
+      y2: y(pts[i + 1].$2).round(),
+      color: _c(255, 255, 255),
+      thickness: 3,
+      antialias: true,
+    );
+  }
+  final last = pts.last;
+  img.fillCircle(im, x: x(last.$1).round(), y: y(last.$2).round(), radius: 6, color: _c(255, 255, 255));
+  // мін/макс праворуч
+  final font = img.arial14;
+  String f(double v) => v.toStringAsFixed(decimals);
+  final mx = vs.reduce(max), mn = vs.reduce(min);
+  img.drawString(im, f(mx), font: font, x: w - right + 8, y: y(mx).round() - 8, color: _c(255, 255, 255));
+  img.drawString(im, f(mn), font: font, x: w - right + 8, y: y(mn).round() - 8, color: _c(220, 230, 240, 200));
+  // години
+  var t = DateTime(pts.first.$1.year, pts.first.$1.month, pts.first.$1.day, pts.first.$1.hour + 1);
+  while (t.isBefore(last.$1)) {
+    if (t.hour % 6 == 0) {
+      final s = t.hour.toString().padLeft(2, '0');
+      img.drawString(im, s, font: font, x: x(t).round() - 8, y: h - bottom + 5, color: _c(220, 230, 240, 200));
+    }
+    t = t.add(const Duration(hours: 1));
   }
   return img.encodePng(im);
 }
