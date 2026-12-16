@@ -175,6 +175,26 @@ def short_err(s, n=60):
     return s[:n]
 
 
+def _make_connectable(props, log):
+    ok = False
+    try:
+        props.Set(ADAPTER_IFACE, 'Connectable', dbus.Boolean(True))
+        ok = True
+    except Exception as e:
+        log(f'ble: Adapter.Connectable недоступний ({short_err(e)}), пробую btmgmt')
+    try:
+        import subprocess
+        for cmd in (['btmgmt', 'connectable', 'on'], ['btmgmt', 'le', 'on']):
+            r = subprocess.run(['sudo', '-n'] + cmd, capture_output=True, text=True, timeout=8)
+            if r.returncode == 0:
+                ok = True
+            else:
+                log(f'ble: sudo btmgmt {cmd[1]} on: ' + (r.stderr or r.stdout).strip()[:80])
+    except Exception as e:
+        log(f'ble: btmgmt: {short_err(e)}')
+    return ok
+
+
 def _close_bus(bus):
     """Закрити власне (private) D-Bus з'єднання. УВАГА: libdbus за замовчуванням має
     exit_on_disconnect=TRUE — закриття з'єднання робить _exit(1) усього процесу без
@@ -259,6 +279,9 @@ class Server:
             props.Set(ADAPTER_IFACE, 'Alias', dbus.String(name))
         except Exception:
             pass
+        # Контролер у стані «не connectable» (btmgmt: немає connectable у current settings)
+        # відкидає рекламу peripheral з "Invalid Parameters (0x0d)" — навіть bluetoothctl advertise.
+        _make_connectable(props, self.log)
         D.INFO.update(adapter=str(adapter), address=addr, name=name, backend='dbus', clients=0)
 
         objs = []
