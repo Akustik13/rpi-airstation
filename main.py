@@ -11292,6 +11292,8 @@ def _hook_photo_now(limit=300):
 
 
 HOOKS['photo_now'] = _hook_photo_now
+if PA is not None:
+    PA.MEM_PERIOD['days'] = lambda: db.get_setting('photo_mem_days', '1')
 
 
 if __name__ == '__main__':

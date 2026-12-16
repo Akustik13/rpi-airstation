@@ -40,6 +40,7 @@ DAY_MIN = 5
 SEASON_MIN = 6
 OTD_DAYS = 3          # «у цей день» ± днів
 MEM_PER_DAY = 4       # скільки спогадів у «спогадах дня»
+MEM_PERIOD = {'days': lambda: 1}   # v6.77: добірка змінюється раз на N днів (photo_mem_days)
 
 _lock = threading.RLock()
 _idx = {'d': None, 'mt': None, 'dirty': False}
@@ -764,6 +765,12 @@ def featured(mems, today=None):
     today = today or _dt.date.today()
     if not mems:
         return []
+    try:
+        n = max(1, min(30, int(MEM_PERIOD['days']())))
+    except Exception:
+        n = 1
+    if n > 1:                       # та сама добірка весь період (окрім «у цей день» — він завжди свіжий)
+        today = _dt.date.fromordinal(today.toordinal() - today.toordinal() % n)
     pick = [m for m in mems if m['kind'] == 'otd']
     rest = [m for m in mems if m['kind'] != 'otd']
     seed = int(hashlib.sha1(today.isoformat().encode()).hexdigest()[:8], 16)
@@ -1227,6 +1234,7 @@ def handle_op(op, a, get_setting, set_setting, show=None):
     uk = get_setting('lang', 'uk') != 'en'
     _GEO['enabled'] = lambda: get_setting('photo_geo', '1') == '1'
     _GEO['lang'] = lambda: 'uk' if uk else 'en'
+    MEM_PERIOD['days'] = lambda: get_setting('photo_mem_days', '1')
     home = _home(get_setting)
     if op == 'photo_albums':
         mems = memories(None, home, uk)
