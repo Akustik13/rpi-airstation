@@ -1274,7 +1274,7 @@ def handle_op(op, a, get_setting, set_setting, show=None):
         # для сповіщення в додатку: що за день і яка підбірка
         oc = occasions(None, uk)
         fe = featured(memories(None, home, uk))
-        return {'date': _dt.date.today().isoformat(),
+        return {'date': _dt.date.today().isoformat(), 'photo_of_day': photo_of_day(oc, fe, uk),
                 'occasions': [{k: o.get(k) for k in ('id', 'kind', 'album', 'title', 'desc', 'sub', 'when', 'eve',
                                                      'count', 'cover')} for o in oc],
                 'memories': [{k: m.get(k) for k in ('id', 'kind', 'title', 'sub', 'desc', 'count', 'cover')}
@@ -1286,6 +1286,30 @@ def handle_op(op, a, get_setting, set_setting, show=None):
         PF._path(a['name'])
         return {'name': a['name'], 'info': info(a['name'])}
     raise ValueError('unknown_op')
+
+
+def photo_of_day(occ=None, fe=None, uk=True, today=None):
+    """Одне фото для віджета «Спогад дня» — є завжди, навіть без дат у фото:
+    особливий день → спогад дня → просто фото дня з усіх (щодня інше, з урахуванням photo_mem_days)."""
+    today = today or _dt.date.today()
+    for src in (occ or []) + (fe or []):
+        ps = src.get('photos') or ([src['cover']] if src.get('cover') else [])
+        if ps:
+            n = src.get('cover') if src.get('cover') in ps else ps[0]
+            cap = (src.get('captions') or {}).get(n, '')
+            return {'name': n, 'title': (f"{src['when']}: " if src.get('when') else '') + src.get('title', ''),
+                    'sub': src.get('sub', ''), 'caption': cap, 'id': src.get('id', ''), 'kind': src.get('kind', '')}
+    names = [n for n in PF.photos() if not PF.meta(n).get('hidden')]
+    if not names:
+        return None
+    try:
+        days = max(1, min(30, int(MEM_PERIOD['days']())))
+    except Exception:
+        days = 1
+    day = today.toordinal() // days
+    n = names[int(hashlib.sha1(str(day).encode()).hexdigest()[:8], 16) % len(names)]
+    return {'name': n, 'title': 'Фото дня' if uk else 'Photo of the day', 'sub': '',
+            'caption': date_caption(n, uk), 'id': '', 'kind': 'photo'}
 
 
 OPS = {'photo_albums', 'photo_album', 'photo_source', 'photo_info', 'photo_today'}
