@@ -10740,5 +10740,37 @@ def _tick_display(force=False):
     return r
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.73 — кадрування фото з додатка: meta.crop = {z, cx, cy} (photoframe.crop_rect).
+#          Виріз 16:9 розтягується на весь екран; fit і align тоді не діють.
+# ══════════════════════════════════════════════════════════════════════════════
+_pf_fit_key_v73 = _pf_fit_key
+
+
+def _pf_fit_key(name):
+    c = _pf_meta(name).get('crop')
+    return _pf_fit_key_v73(name) + ((c['z'], c['cx'], c['cy']) if c else None,)
+
+
+_pf_prepare_v73 = _pf_prepare
+
+
+def _pf_prepare(path, fit):
+    if not (isinstance(fit, tuple) and len(fit) > 5 and fit[5] and PF is not None):
+        return _pf_prepare_v73(path, fit[:5] if isinstance(fit, tuple) else fit)
+    z, cx, cy = fit[5]
+    img = PF.load_upright(path)
+    if fit[1]:
+        img = PF.rotate_extra(img, fit[1])
+    try:
+        img = img.convert()
+    except Exception:
+        pass
+    w, h = img.get_size()
+    x, y, cw, ch = PF.crop_rect(w, h, {'z': z, 'cx': cx, 'cy': cy}, C.W / C.H)
+    part = img.subsurface((x, y, min(cw, w - x), min(ch, h - y)))
+    return pygame.transform.smoothscale(part, (C.W, C.H))
+
+
 if __name__ == '__main__':
     main()

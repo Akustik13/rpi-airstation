@@ -45,7 +45,8 @@ _rev = [0]                        # росте при кожній зміні с
 META_FILE = '.meta.json'
 META_KEYS = {'rot': (0, 90, 180, 270), 'fit': ('', 'auto', 'cover', 'fit'),
              'align': ('center', 'top', 'bottom', 'left', 'right'), 'hidden': (False, True)}
-META_DEFAULT = {'rot': 0, 'fit': '', 'align': 'center', 'hidden': False}
+META_DEFAULT = {'rot': 0, 'fit': '', 'align': 'center', 'hidden': False, 'crop': None}
+# crop (v6.73): {z 1..8, cx 0..1, cy 0..1} — кадрування з додатка; None = без. Деталі: crop_rect().
 _meta_cache = {'mt': None, 'd': {}}
 
 
@@ -80,6 +81,9 @@ def set_meta(name, **kw):
         d = dict(_meta_all())
         m = dict(META_DEFAULT); m.update(d.get(name, {}))
         for k, v in kw.items():
+            if k == 'crop':
+                m['crop'] = norm_crop(v)
+                continue
             if k not in META_KEYS or v is None:
                 continue
             if k == 'rot':
@@ -104,6 +108,35 @@ def set_meta(name, **kw):
         _meta_cache['mt'] = None
     _bump()
     return meta(name)
+
+
+def norm_crop(v):
+    """None/порожнє/z≈1 по центру → None; інакше {z, cx, cy} в межах."""
+    if not v:
+        return None
+    if not isinstance(v, dict):
+        raise ValueError('bad_crop')
+    try:
+        z = min(8.0, max(1.0, float(v.get('z', 1))))
+        cx = min(1.0, max(0.0, float(v.get('cx', 0.5))))
+        cy = min(1.0, max(0.0, float(v.get('cy', 0.5))))
+    except (TypeError, ValueError):
+        raise ValueError('bad_crop')
+    return {'z': round(z, 4), 'cx': round(cx, 4), 'cy': round(cy, 4)}
+
+
+def crop_rect(w, h, crop, aspect=16 / 9):
+    """Виріз (x, y, cw, ch) у картинці w×h (уже після EXIF і rot): найбільший 16:9 усередині,
+    зменшений у z разів, центр (cx·w, cy·h), притиснутий до меж."""
+    if w / h > aspect:
+        cw, ch = h * aspect, float(h)
+    else:
+        cw, ch = float(w), w / aspect
+    z = float(crop.get('z', 1)) or 1.0
+    cw, ch = cw / z, ch / z
+    x = min(max(float(crop.get('cx', .5)) * w - cw / 2, 0), w - cw)
+    y = min(max(float(crop.get('cy', .5)) * h - ch / 2, 0), h - ch)
+    return int(round(x)), int(round(y)), max(1, int(round(cw))), max(1, int(round(ch)))
 
 
 def _drop_meta(name):
@@ -512,7 +545,7 @@ def handle_op(op, a, get_setting, set_setting, show=None):
         return r
     if op == 'photo_meta':
         # {name} — прочитати; {name, rot?, fit?, align?, hidden?} — змінити
-        kw = {k: a[k] for k in META_KEYS if k in a}
+        kw = {k: a[k] for k in list(META_KEYS) + ['crop'] if k in a}
         m = set_meta(a['name'], **kw) if kw else meta(a['name'])
         if kw and show and a.get('show'):
             set_setting('photo_cur', str(a['name']))
