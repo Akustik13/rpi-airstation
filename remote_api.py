@@ -579,6 +579,11 @@ def start(hooks=None, log=print):
         # v6.48: безпечний режим після кількох падінь поспіль — Bluetooth не запускаємо
         STATUS['ble'] = 'error: безпечний режим (програма падала) — BLE вимкнено'
         log('remote_api: SAFE MODE, BLE skipped')
+        try:
+            import ble_diag
+            ble_diag.set_state('error', 'безпечний режим: програма падала при старті — BLE не запускався')
+        except Exception:
+            pass
     else:
       try:    # потік стартує завжди; при ble_ctl=0 просто чекає (стан 'off')
         import ble_server

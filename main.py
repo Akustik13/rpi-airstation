@@ -1033,7 +1033,7 @@ def main():
                     # На головному екрані рішення приймаємо на відпусканні (UP),
                     # щоб розрізнити тап, свайп-вправо (панель) і свайп-вліво (режим).
                     _touch_start = (pos, time.time())
-                    _lp_down(pos)
+                    _lp_down(pos, 'f' if (_FINGERDOWN and ev.type == _FINGERDOWN) else 'm')
 
                 elif state == State.CHART:
                     if pygame.Rect(2,2,180,74).collidepoint(pos):
@@ -1064,7 +1064,10 @@ def main():
 
             if (_FINGERMOTION and ev.type == _FINGERMOTION) or ev.type == MOUSEMOTION:
                 if state == State.MAIN and _touch_start is not None:
-                    _lp_motion((int(ev.x * C.W), int(ev.y * C.H)) if (_FINGERMOTION and ev.type == _FINGERMOTION) else ev.pos)
+                    if _FINGERMOTION and ev.type == _FINGERMOTION:
+                        _lp_motion((int(ev.x * C.W), int(ev.y * C.H)), 'f')
+                    else:
+                        _lp_motion(ev.pos, 'm')
                 if state == State.EDITOR and not _kbd['active']:
                     if _FINGERMOTION and ev.type == _FINGERMOTION:
                         _mp = (int(ev.x * C.W), int(ev.y * C.H))
@@ -8837,7 +8840,8 @@ def _metric_box(rect, key):
 
 # ── Довге натискання: налаштування елемента ──────────────────────────────────
 _LP_ELEMS = []                     # [(id, Rect)] — заповнюється під час малювання
-_LP = {'t0': None, 'pos': None, 'moved': False, 'open': None, 'btns': []}
+_LP = {'t0': None, 'pos': None, 'moved': False, 'open': None, 'btns': [], 'pos_m': None, 'pos_f': None,
+       'mv_m': False, 'mv_f': False}
 LONG_PRESS_SEC = 0.7
 
 
@@ -8845,13 +8849,22 @@ def _lp_reg(eid, rect):
     _LP_ELEMS.append((eid, pygame.Rect(rect)))
 
 
-def _lp_down(pos):
-    _LP.update(t0=time.time(), pos=pos, moved=False)
+def _lp_down(pos, src='m'):
+    """src: 'm' — миша/емуляція миші (з калібруванням X), 'f' — FINGER-подія SDL.
+    На Pi приходять обидві, і координати FINGER часто не збігаються з мишачими
+    (калібрування тачскріна діє лише на мишу) — тому рух рахуємо окремо для кожного джерела."""
+    if not _LP['t0'] or time.time() - _LP['t0'] > 0.3:
+        _LP.update(t0=time.time(), moved=False, pos=None, pos_m=None, pos_f=None, mv_m=False, mv_f=False)
+    _LP['pos_' + src] = pos
+    _LP['pos'] = _LP.get('pos_m') or _LP.get('pos_f')
 
 
-def _lp_motion(pos):
-    if _LP['t0'] and _LP['pos'] and (abs(pos[0] - _LP['pos'][0]) > 24 or abs(pos[1] - _LP['pos'][1]) > 24):
-        _LP['moved'] = True
+def _lp_motion(pos, src='m'):
+    st = _LP.get('pos_' + src)
+    if _LP['t0'] and st and (abs(pos[0] - st[0]) > 30 or abs(pos[1] - st[1]) > 30):
+        _LP['mv_' + src] = True
+        # скасовуємо, лише якщо рухнулось джерело, за яким визначаємо елемент
+        _LP['moved'] = _LP['mv_m'] if _LP.get('pos_m') else _LP['mv_f']
 
 
 def _lp_cancel():
