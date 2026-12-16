@@ -43,6 +43,7 @@ STATION_PASS = os.environ.get('STATION_PASS', '')
 HISTORY_DAYS = float(os.environ.get('HISTORY_DAYS', '0') or 0)
 PHOTO_MAX = int(os.environ.get('PHOTO_MAX', '1280'))      # довга сторона, px
 PHOTO_QUALITY = int(os.environ.get('PHOTO_QUALITY', '85'))
+PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/')   # напр. https://akustik.synology.me:567
 CMD_TIMEOUT = 15
 
 DEV_RE = re.compile(r'^[A-Za-z0-9_.-]{1,60}$')
@@ -254,6 +255,8 @@ async def auth_mw(request, handler):
         m = re.match(r'^/api/([^/]+)/photos(/[^/]+)?$', path)
         if request.method == 'GET' and m and m.group(1) == STATION_ID:
             return await handler(request)
+        if path.endswith('/provision'):
+            raise web.HTTPForbidden(text='app login required')
         role = None
     if role != 'app':
         return web.Response(status=401, text='login required',
@@ -279,6 +282,24 @@ async def healthz(request):
 @routes.get('/')
 async def index(request):
     return web.FileResponse(STATIC / 'index.html', headers={'Cache-Control': 'no-cache'})
+
+
+@routes.get('/api/{dev}/provision')
+async def provision(request):
+    """Хмарні налаштування для станції (лише логіном APP_USER; станції — 403).
+    Додаток, підключений до станції по Bluetooth, записує їх через settings_set
+    (+ cloud_enabled=1), тож пароль станції руками вводити не треба.
+    host — PUBLIC_URL; якщо не задано, поля немає і додаток підставляє адресу,
+    якою сам зайшов (проксі може не передати порт)."""
+    if role_of(request) != 'app':
+        raise web.HTTPForbidden(text='app login required')
+    dev = _dev(request)
+    if dev != STATION_ID:
+        raise web.HTTPNotFound(text='unknown station')
+    out = {'id': STATION_ID, 'user': STATION_ID, 'pass': STATION_PASS, 'port': 443, 'tls': 1}
+    if PUBLIC_URL:
+        out['host'] = PUBLIC_URL
+    return web.json_response(out)
 
 
 @routes.get('/api/devices')
