@@ -3,7 +3,7 @@
 Працює поруч із Mosquitto (docker-compose.yml). Назовні через reverse proxy віддається
 лише цей сервіс (порт 8080):
   /               веб-панель
-  /api/...        REST API (Basic auth: APP_USER/APP_PASS)
+  /api/...        REST API (Basic auth: APP_USER/APP_PASS; логін можна будь-який/порожній)
   /mqtt           MQTT поверх WebSocket (міст до Mosquitto; логін перевіряє сам брокер)
   /healthz        перевірка живості (без авторизації)
 
@@ -241,6 +241,9 @@ def role_of(request):
         return 'app'
     if _eq(STATION_ID, u) and _eq(STATION_PASS, p):
         return 'station'
+    # один пароль: будь-який (або порожній) логін із паролем APP_PASS = APP_USER
+    if _eq(APP_PASS, p):
+        return 'app'
     return None
 
 
@@ -296,7 +299,8 @@ async def provision(request):
     dev = _dev(request)
     if dev != STATION_ID:
         raise web.HTTPNotFound(text='unknown station')
-    out = {'id': STATION_ID, 'user': STATION_ID, 'pass': STATION_PASS, 'port': 443, 'tls': 1}
+    out = {'id': STATION_ID, 'user': STATION_ID, 'pass': STATION_PASS, 'port': 443, 'tls': 1,
+           'app_user': APP_USER}  # логін телефона для Mosquitto (MQTT вимагає ім'я)
     if PUBLIC_URL:
         out['host'] = PUBLIC_URL
     return web.json_response(out)

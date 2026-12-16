@@ -146,7 +146,7 @@ MQTT-брокер — протокол той самий.
 
 **REST API hub** (Basic auth логіном телефону `APP_USER`): `GET /api/devices`,
 `GET /api/<id>/history?key=co2&hours=24&points=300` → `{pts:[[ts, avg, min, max]]}`
-(ключі як у `sensors`, зовнішні — з префіксом `out_`), `GET /api/<id>/keys`, `GET /api/<id>/provision` → `{id, user, pass, port:443, tls:1, host?}` — хмарні налаштування для станції; додаток записує їх по BLE (`cloud_user`, `cloud_pass`, `cloud_device_id`, `cloud_host` = `host` або адреса, якою зайшов сам, `cloud_enabled=1`); логін станції → 403, чужий id → 404, `POST /api/<id>/cmd` `{op, args, pin?}` → відповідь станції,
+(ключі як у `sensors`, зовнішні — з префіксом `out_`), `GET /api/<id>/keys`, `GET /api/<id>/provision` → `{id, user, pass, port:443, tls:1, host?, app_user}` (`app_user` — логін телефона для MQTT; REST приймає будь-який/порожній логін із паролем APP_PASS) — хмарні налаштування для станції; додаток записує їх по BLE (`cloud_user`, `cloud_pass`, `cloud_device_id`, `cloud_host` = `host` або адреса, якою зайшов сам, `cloud_enabled=1`); логін станції → 403, чужий id → 404, `POST /api/<id>/cmd` `{op, args, pin?}` → відповідь станції,
 `WS /api/<id>/events` → `{ev:'state'|'status', data}`, `GET|POST /api/<id>/photos` (multipart,
 сервер зменшує до 1280 px JPEG), `DELETE /api/<id>/photos/<name>`.
 
