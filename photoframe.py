@@ -152,6 +152,65 @@ def free_mb():
         return None
 
 
+# ── EXIF-орієнтація (телефони пишуть фото «боком» + тег, як повернути) ───────
+def exif_orientation(path):
+    """1..8 з тегу EXIF 0x0112 JPEG-файлу; 1 — якщо немає. Без зовнішніх бібліотек."""
+    try:
+        with open(path, 'rb') as f:
+            if f.read(2) != b'\xff\xd8':
+                return 1
+            while True:
+                m = f.read(2)
+                if len(m) < 2 or m[0] != 0xFF:
+                    return 1
+                if m[1] in (0xD9, 0xDA):          # кінець / початок даних — тегу немає
+                    return 1
+                ln = int.from_bytes(f.read(2), 'big')
+                if m[1] == 0xE1:
+                    seg = f.read(ln - 2)
+                    if seg[:6] != b'Exif\x00\x00':
+                        continue
+                    t = seg[6:]
+                    bo = 'little' if t[:2] == b'II' else 'big'
+                    ifd = int.from_bytes(t[4:8], bo)
+                    n = int.from_bytes(t[ifd:ifd + 2], bo)
+                    for i in range(n):
+                        e = t[ifd + 2 + 12 * i: ifd + 14 + 12 * i]
+                        if int.from_bytes(e[0:2], bo) == 0x0112:
+                            v = int.from_bytes(e[8:10], bo)
+                            return v if 1 <= v <= 8 else 1
+                    return 1
+                f.seek(ln - 2, 1)
+    except Exception:
+        return 1
+
+
+def apply_orientation(surf, o):
+    """Повертає surface так, як його треба показувати (EXIF orientation o)."""
+    import pygame as pg
+    if o in (2, 4):
+        surf = pg.transform.flip(surf, o == 2, o == 4)
+    elif o == 3:
+        surf = pg.transform.rotate(surf, 180)
+    elif o == 5:
+        surf = pg.transform.rotate(pg.transform.flip(surf, True, False), 90)
+    elif o == 6:
+        surf = pg.transform.rotate(surf, -90)
+    elif o == 7:
+        surf = pg.transform.rotate(pg.transform.flip(surf, True, False), -90)
+    elif o == 8:
+        surf = pg.transform.rotate(surf, 90)
+    return surf
+
+
+def load_upright(path):
+    """pygame.image.load + поворот за EXIF (фото, зняті вертикально)."""
+    pg = _pg()
+    s = pg.image.load(path)
+    o = exif_orientation(path)
+    return apply_orientation(s, o) if o != 1 else s
+
+
 # ── Зображення (pygame без дисплея) ───────────────────────────────────────────
 def _pg():
     import pygame
@@ -170,13 +229,15 @@ def _save_jpeg(surf, path):
 def normalize(path):
     """Зменшує завеликі фото до MAX_W×MAX_H і зберігає як JPEG. Повертає (шлях, w, h)."""
     pg = _pg()
-    surf = pg.image.load(path)
+    o = exif_orientation(path)
+    surf = apply_orientation(pg.image.load(path), o)
     w, h = surf.get_size()
     if w < 16 or h < 16:
         raise ValueError('image_too_small')
-    k = min(1.0, MAX_W / w, MAX_H / h)
+    # вертикальні фото: обмежуємо висоту екраном, а не 1920 по ширині
+    k = min(1.0, MAX_W / max(w, h), MAX_H / min(w, h)) if h > w else min(1.0, MAX_W / w, MAX_H / h)
     ext = os.path.splitext(path)[1].lower()
-    if k < 1.0 or ext not in ('.jpg', '.jpeg'):
+    if k < 1.0 or o != 1 or ext not in ('.jpg', '.jpeg'):
         if k < 1.0:
             surf = pg.transform.smoothscale(surf.convert_alpha() if surf.get_bitsize() < 24 else surf,
                                             (max(1, int(w * k)), max(1, int(h * k))))
@@ -199,11 +260,11 @@ def thumb(name, size=200):
     """Мініатюра JPEG (base64) для списку в додатку. Кешується в .thumbs/."""
     size = max(48, min(int(size or 200), 400))
     p = _path(name)
-    key = hashlib.sha1(f'{name}|{os.path.getmtime(p)}|{size}'.encode()).hexdigest()[:16]
+    key = hashlib.sha1(f'{name}|{os.path.getmtime(p)}|{size}|r'.encode()).hexdigest()[:16]
     tp = os.path.join(THUMB_DIR, key + '.jpg')
     if not os.path.exists(tp):
         pg = _pg()
-        s = pg.image.load(p)
+        s = load_upright(p)
         w, h = s.get_size()
         k = size / max(w, h)
         s = pg.transform.smoothscale(s, (max(1, int(w * k)), max(1, int(h * k))))
