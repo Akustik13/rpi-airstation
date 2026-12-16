@@ -9063,6 +9063,79 @@ def _grid_data():
     return d
 
 
+# ── v46: проміжні позначки часу на графіках (не лише початок і кінець) ─────────
+_TSTEPS = (600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400)
+
+
+def _time_axis(px, py, pw, ph, t0, now, min_px=90, fmt=None, edge=56):
+    span = max(now - t0, 1.0)
+    step = next((st for st in _TSTEPS if pw * st / span >= min_px), 86400)
+    off = -time.localtime(t0).tm_gmtoff if hasattr(time.localtime(t0), 'tm_gmtoff') else 0
+    # круглі години за місцевим часом
+    first = (int((t0 - off) // step) + 1) * step + off
+    t = first
+    while t < now:
+        xx = px + int((t - t0) / span * pw)
+        if px + edge <= xx <= px + pw - edge:
+            for yy in range(py, py + ph, 8):
+                pygame.draw.line(screen, C.GRID, (xx, yy), (xx, min(yy + 3, py + ph)), 1)
+            pygame.draw.line(screen, C.BORDER, (xx, py + ph), (xx, py + ph + 4), 1)
+            lt = datetime.fromtimestamp(t)
+            lab = lt.strftime(fmt or ('%d.%m' if (lt.hour == 0 and lt.minute == 0 and step >= 3600) else '%H:%M'))
+            text_at(screen, lab, FNT_TINY, C.MUTED, xx, py + ph + 4, 'tc')
+        t += step
+
+
+_plot_fixed_v46 = _plot_fixed
+
+
+def _plot_fixed(px, py, pw, ph, key, col, hours, bars=True, line=True):
+    _plot_fixed_v46(px, py, pw, ph, key, col, hours, bars, line)
+    try:
+        now, t0, rows = _window_series(key, hours)
+        if not rows:
+            return
+        th = _ZONE_THRESHOLDS.get(key) if bars and key not in ('temperature', 'pressure', 'humidity') else None
+        _time_axis(px, py, pw - (46 if th else 0), ph, t0, now)
+    except Exception as e:
+        print('time axis', e)
+
+
+_draw_chart_v46 = draw_chart
+
+
+def draw_chart(key):
+    _draw_chart_v46(key)
+    try:
+        hrs = float(db.get_setting('graph_hours', '24'))
+        now, t0, rows = _window_series(key, hrs)
+        if len(rows) >= 2:
+            cx, cy = 92, 80
+            cw, ch_ = C.W - cx - 28, C.H - cy - 64
+            _time_axis(cx, cy, cw, ch_, t0, now, min_px=110, edge=90)
+            pygame.display.update()
+    except Exception as e:
+        print('chart time axis', e)
+
+
+_wx_pgraph_v46 = _wx_pgraph
+
+
+def _wx_pgraph(rect):
+    _wx_pgraph_v46(rect)
+    try:
+        x, y, w, h = rect
+        band_h = 66 if h >= 300 else 0
+        gx, gy = x + 66, y + 54
+        gw = w - 66 - 22
+        gh = h - 54 - 24 - band_h - (16 if band_h else 10)
+        now, t0, rows = _window_series('pressure', 24)
+        if len(rows) > 1:
+            _time_axis(gx, gy, gw, gh, t0, now, min_px=100, edge=60)
+    except Exception as e:
+        print('wx time axis', e)
+
+
 _dcs_v46 = _draw_current_screen
 
 
