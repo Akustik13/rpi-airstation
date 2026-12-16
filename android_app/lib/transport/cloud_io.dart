@@ -14,6 +14,17 @@ class CloudConfig {
   final bool tls;
 }
 
+/// Сервер за HTTPS-проксі: `https://домен` → `wss://домен/mqtt` (MQTT через WebSocket, порт 443).
+/// Повертає null для звичайного хоста брокера.
+String? wsUrl(String host) {
+  final h = host.trim();
+  final u = Uri.tryParse(h);
+  if (u == null || !const {'https', 'wss', 'http', 'ws'}.contains(u.scheme) || u.host.isEmpty) return null;
+  final scheme = (u.scheme == 'http' || u.scheme == 'ws') ? 'ws' : 'wss';
+  final path = (u.path.isEmpty || u.path == '/') ? '/mqtt' : u.path;
+  return '$scheme://${u.host}${u.hasPort ? ':${u.port}' : ''}$path';
+}
+
 /// Телефон пише в `airstation/{id}/cmd`, читає `/resp`, `/state` (retained), `/status`.
 class CloudTransport implements Transport {
   CloudTransport(this.cfg);
@@ -37,8 +48,12 @@ class CloudTransport implements Transport {
   @override
   Future<void> open() async {
     final cid = 'as-app-${Random().nextInt(1 << 30)}';
-    final c = MqttServerClient.withPort(cfg.host, cid, cfg.port)
-      ..secure = cfg.tls
+    final ws = wsUrl(cfg.host);
+    final c = (ws != null
+        ? (MqttServerClient.withPort(ws, cid, cfg.port == 8883 || cfg.port == 1883 ? 443 : cfg.port)
+          ..useWebSocket = true
+          ..websocketProtocols = MqttClientConstants.protocolsSingleDefault)
+        : (MqttServerClient.withPort(cfg.host, cid, cfg.port)..secure = cfg.tls))
       ..keepAlivePeriod = 30
       ..autoReconnect = true
       ..logging(on: false)

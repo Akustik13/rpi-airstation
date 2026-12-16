@@ -275,7 +275,7 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
             style: TextStyle(color: kMuted),
           ),
           const SizedBox(height: 16),
-          _f(_host, 'Сервер (напр. xxxx.s1.eu.hivemq.cloud)'),
+          _f(_host, 'Сервер: https://ваш-домен (через HTTPS) або хост брокера'),
           _f(_port, 'Порт', kb: TextInputType.number),
           SwitchListTile(value: _tls, onChanged: (v) => setState(() => _tls = v), title: const Text('TLS (шифрування)')),
           _f(_user, 'Логін'),
