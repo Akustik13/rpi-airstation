@@ -1135,11 +1135,15 @@ def main():
                                         if rect.collidepoint(up_pos):
                                             if key == '__bt__':
                                                 _menu_tab[0] = 'bt'; state = State.MENU
+                                            elif key == '__photo__':
+                                                _pf_toggle_frame(); state = State.MAIN   # v6.63
                                             elif key == '__menu__' or key == '__hburger__':
                                                 state = State.MENU
                                             elif key == '__exit__':
                                                 poller.stop(); pygame.quit(); sys.exit(0)
                                             elif key == '__main__':
+                                                if _pf_active():
+                                                    _pf_toggle_frame()   # v6.63: «Головна» з фоторамки
                                                 state = State.MAIN
                                             elif key == '__graphs__':
                                                 state = State.GRAPHSEL
@@ -9622,7 +9626,7 @@ def _draw_photo_screen():
         _pf_info(C.LEFT_W + 60 if shown else 40)
     left = 0
     if shown:
-        left = _sidebar('__main__')
+        left = _sidebar('__photo__')
         if lst:
             _pf_controls(left)
         else:
@@ -9734,6 +9738,53 @@ def _hook_set_screen(name):
 
 HOOKS['set_screen'] = _hook_set_screen
 HOOKS['photo_show'] = _pf_show
+
+
+
+# ── v6.63: фоторамка в боковій панелі — один тап увімкнути / вимкнути ────────
+i18n._TR.setdefault('nav_photo', ('Фоторамка', 'Photo frame'))
+i18n._TR.setdefault('nav_photo_exit', ('Закрити рамку', 'Close frame'))
+_sidebar_v63 = _sidebar
+
+
+def _photo_icon(cx, cy, col):
+    r = pygame.Rect(cx - 12, cy - 9, 24, 18)
+    pygame.draw.rect(screen, col, r, 2, border_radius=3)
+    pygame.draw.polygon(screen, col, [(r.left + 3, r.bottom - 3), (r.left + 9, r.top + 7),
+                                      (r.left + 13, r.bottom - 7), (r.left + 16, r.top + 9), (r.right - 3, r.bottom - 3)])
+    pygame.draw.circle(screen, col, (r.right - 6, r.top + 5), 2)
+
+
+def _sidebar(active_key):
+    left = _sidebar_v63(active_key)
+    if PF is None:
+        return left
+    try:
+        on = _pf_active()
+        rect = pygame.Rect(14, 94 + 5 * 68, left - 28, 56)
+        fill_rect(screen, C.ACCENT_D if on else C.SIDEBAR, rect, radius=12)
+        if on:
+            stroke_rect(screen, C.ACCENT, rect, 1, radius=12)
+        col = C.BLUE if on else C.TEXT2
+        _photo_icon(42, rect.centery, col)
+        lab = T('nav_photo_exit') if on else T('nav_photo')
+        text_at(screen, lab, GUI.fit_font(lab, left - 100, 21, False), C.WHITE if on else C.TEXT2, 72, rect.centery, 'ml')
+        MAIN_RECTS['__photo__'] = rect
+    except Exception as e:
+        print('sidebar photo:', e)
+    return left
+
+
+def _pf_toggle_frame():
+    """Бокова панель → «Фоторамка»: увімкнути режим фоторамки або вийти з нього."""
+    if _pf_active():
+        db.set_setting('photo_frame', '0')
+        db.set_setting('screen_id', 'air')
+    else:
+        db.set_setting('photo_frame', '1')
+        db.set_setting('screen_id', 'photo')
+        _PF['want'] = ''
+    _slide_shown_at[0] = 0.0
 
 
 if __name__ == '__main__':
