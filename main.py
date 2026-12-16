@@ -1029,6 +1029,9 @@ def main():
                 elif state == State.MAIN and _lp_is_open():
                     # v46: відкрите вікно налаштувань елемента
                     _lp_hit(pos); _touch_start = None; _swallow_up = True
+                    if globals().get('_PF', {}).get('want_menu'):
+                        _PF['want_menu'] = False
+                        _menu_tab[0] = 'photo'; state = State.MENU
                 elif state == State.MAIN:
                     # На головному екрані рішення приймаємо на відпусканні (UP),
                     # щоб розрізнити тап, свайп-вправо (панель) і свайп-вліво (режим).
@@ -9583,7 +9586,7 @@ def _draw_photo_screen():
         if want and want in lst:
             _PF['idx'] = lst.index(want)
         _PF['shown_at'] = time.time()
-    if lst and _PF['shown_at'] and time.time() - _PF['shown_at'] >= _pf_sec():
+    if lst and _PF['shown_at'] and not _LP['open'] and time.time() - _PF['shown_at'] >= _pf_sec():
         _pf_step(1, auto=True)
     if not _PF['shown_at']:
         _PF['shown_at'] = time.time()
@@ -9851,6 +9854,32 @@ def _pf_pos():
     return p if p in _PF_POS else 'bl'
 
 
+def _pf_time_str(now):
+    """v6.80: photo_time_fmt 24 | 12."""
+    fm = db.get_setting('photo_time_fmt', '24')
+    if fm == '12':
+        h = now.hour % 12 or 12
+        return f'{h}:{now.minute:02d}'
+    return now.strftime('%H:%M')
+
+
+def _pf_date_str(now, wd):
+    """v6.80: photo_date_fmt full (Середа, 16.12.2026) | short (Ср, 16.12) | date (16.12.2026) | off."""
+    fm = db.get_setting('photo_date_fmt', 'full')
+    if fm == 'off':
+        return ''
+    if fm == 'date':
+        return now.strftime('%d.%m.%Y')
+    if fm == 'short':
+        ab = (['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'] if _uk() else ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'])
+        return f'{ab[now.weekday()]}, {now.strftime("%d.%m")}'
+    return f'{wd}, {now.strftime("%d.%m.%Y")}'.strip(', ')
+
+
+def _pf_clock_px():
+    return {'s': 64, 'm': 96, 'l': 128}.get(db.get_setting('photo_clock_size', 'm'), 96)
+
+
 def _pf_info(x0=40):
     """Годинник і дата в обраному куті, датчики — у протилежному куті того ж краю."""
     mode = _PF.get('force_mode') or db.get_setting('photo_info', '1')
@@ -9870,28 +9899,28 @@ def _pf_info(x0=40):
         wd = i18n.weekdays()[now.weekday()]
     except Exception:
         wd = ''
-    date = f'{wd}, {now.strftime("%d.%m.%Y")}'.strip(', ')
+    date = _pf_date_str(now, wd)
     lx, rx = x0, C.W - 40
-    cf, df = _wf(96, True), _wf(26)
+    cf, df = _wf(_pf_clock_px(), True), _wf(26)
     ch = cf.get_height()
     if top:
         y0 = 150 if shown else 24          # під панеллю кнопок, коли вона відкрита
         cy_top = y0 + df.get_height() + 4
         if right:
             _pf_text(date, df, C.TEXT2, rx - 4, y0, 'tr')
-            _pf_text(now.strftime('%H:%M'), cf, C.WHITE, rx, cy_top - 14, 'tr')
+            _pf_text(_pf_time_str(now), cf, C.WHITE, rx, cy_top - 14, 'tr')
         else:
             _pf_text(date, df, C.TEXT2, lx + 4, y0, 'tl')
-            _pf_text(now.strftime('%H:%M'), cf, C.WHITE, lx, cy_top - 14, 'tl')
+            _pf_text(_pf_time_str(now), cf, C.WHITE, lx, cy_top - 14, 'tl')
         val_y = cy_top - 14 + ch - 18          # низ рядка датчиків ≈ низ годинника
     else:
         yb = C.H - 34 - (84 if shown else 0)   # над рядком «Це фото», коли панель відкрита
         if right:
-            _pf_text(now.strftime('%H:%M'), cf, C.WHITE, rx, yb, 'br')
-            _pf_text(date, df, C.TEXT2, rx - 4, yb - 112, 'br')
+            _pf_text(_pf_time_str(now), cf, C.WHITE, rx, yb, 'br')
+            _pf_text(date, df, C.TEXT2, rx - 4, yb - ch + 4, 'br')
         else:
-            _pf_text(now.strftime('%H:%M'), cf, C.WHITE, lx, yb, 'bl')
-            _pf_text(date, df, C.TEXT2, lx + 4, yb - 112, 'bl')
+            _pf_text(_pf_time_str(now), cf, C.WHITE, lx, yb, 'bl')
+            _pf_text(date, df, C.TEXT2, lx + 4, yb - ch + 4, 'bl')
         val_y = yb
     if mode != '2':
         return
@@ -10862,6 +10891,7 @@ def _pf_draw_alerts(x0, shown, clock_top):
     if cur:
         rows.append((cur, cw))
     busy = [pygame.Rect(r).inflate(12, 12) for r in _PF.get('busy', [])]
+    drawn = _PF.setdefault('busy', [])
     # рядки від краю всередину; кожен рядок обходить годинник і дані (не налазить)
     y = y_top if top else y_bot - hgt
     for row, rw in (rows if top else list(reversed(rows))):
@@ -10881,6 +10911,7 @@ def _pf_draw_alerts(x0, shown, clock_top):
             _pf_pill2(t, c, x, y, f, 'l', bg)
             x += w + gap
         busy.append(pygame.Rect(x - rw - gap, y, rw, hgt).inflate(0, 8))
+        drawn.append(pygame.Rect(x - rw - gap, y, rw, hgt))
         y += (hgt + 8) if top else -(hgt + 8)
 
 
@@ -10942,17 +10973,35 @@ def _pf_info(x0=40):
     g['text_at'] = _rec                        # запам'ятати, де вже є написи — попередження їх обійдуть
     _PF['force_mode'] = '1' if mode == '2' else None
     try:
-        _pf_info_v66(x0)                       # лише годинник і дата
+        if db.get_setting('photo_clock', '1') != '0':   # v6.80: годинник можна сховати окремо
+            _pf_info_v66(x0)                   # лише годинник і дата
     finally:
         _PF['force_mode'] = None
         g['text_at'] = _ta
+    n_clock = len(busy)
     g['text_at'] = _rec
     try:
         _pf_info_v74_data(x0, mode, shown, cpos, g)
     finally:
         g['text_at'] = _ta
     _PF['busy'] = busy
+    _pf_lp_union('pf_clock', busy[:n_clock])
+    _pf_lp_union('pf_data', busy[n_clock:])
+    n0 = len(busy)
     _pf_draw_alerts(x0, shown, cpos[0] == 't')
+    _pf_lp_union('pf_alerts', busy[n0:])
+
+
+def _pf_lp_union(eid, rects):
+    """v6.80: область елемента для довгого затиску."""
+    rects = [pygame.Rect(r) for r in rects if r and pygame.Rect(r).w > 0]
+    if not rects:
+        return
+    u = rects[0].unionall(rects[1:]).inflate(24, 24)
+    try:
+        _lp_reg(eid, u)
+    except Exception:
+        pass
 
 
 def _pf_info_v74_data(x0, mode, shown, cpos, g):
@@ -11352,6 +11401,241 @@ def _pa_draw_caption():
     if db.get_setting('photo_caption', '1') == '0':
         return
     _pa_draw_caption_v77()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.80 — фоторамка: довгий затиск (1,5 с) на конкретному написі → налаштування
+#          лише цього елемента: годинник, дані сенсорів, попередження, підпис (тема/дата/місце).
+#          Нові ключі: photo_clock 1|0 (годинник окремо), photo_caption_pos tl|tc|tr|bl|bc|br (типово tc).
+# ══════════════════════════════════════════════════════════════════════════════
+_PF_CPOS = ('tl', 'tc', 'tr', 'bl', 'bc', 'br')
+
+
+def _pa_draw_caption():
+    """Як v6.76, але в обраному місці (photo_caption_pos) і не налазить на інші написи."""
+    if db.get_setting('photo_caption', '1') == '0':
+        return
+    lst = _PF['list']
+    if not lst or not (0 <= _PF['idx'] < len(lst)) or _PF.get('surf') is None:
+        return
+    title, desc, cap = _pa_caption(lst[_PF['idx']])
+    lines = []
+    if title:
+        lines.append((title, GUI.fit_font(title, 760, 30, True, minsize=16), C.WHITE))
+    if desc:
+        lines.append((desc, GUI.fit_font(desc, 760, 21, False, minsize=13), (225, 225, 235)))
+    if cap:
+        lines.append((cap, GUI.fit_font(cap, 760, 20 if title else 22, False, minsize=12), (200, 210, 225)))
+    if not lines:
+        return
+    pos = _pf_set('photo_caption_pos', 'tc', _PF_CPOS)
+    w = max(f.size(t)[0] for t, f, _c in lines) + 44
+    h = sum(f.get_height() for _t, f, _c in lines) + 16 + 4 * (len(lines) - 1)
+    x = 24 if pos[1] == 'l' else (C.W - 24 - w if pos[1] == 'r' else (C.W - w) // 2)
+    top = pos[0] == 't'
+    y = 16 if top else C.H - 16 - h
+    busy = [pygame.Rect(b).inflate(12, 12) for b in _PF.get('busy', [])]
+    for _ in range(12):
+        rr = pygame.Rect(x, y, w, h)
+        hit = [b for b in busy if b.colliderect(rr)]
+        if not hit:
+            break
+        y = (max(b.bottom for b in hit) + 4) if top else (min(b.top for b in hit) - 4 - h)
+    r = pygame.Rect(x, y, w, h)
+    sf = pygame.Surface(r.size, pygame.SRCALPHA)
+    pygame.draw.rect(sf, (8, 12, 20, 150), sf.get_rect(), border_radius=16)
+    screen.blit(sf, r.topleft)
+    yy = r.y + 8
+    for t, f, col in lines:
+        text_at(screen, t, f, col, r.centerx, yy, 'tc')
+        yy += f.get_height() + 4
+    _PF.setdefault('busy', []).append(r)
+    _pf_lp_union('pf_caption', [r])
+
+
+def _pf_lp_rows(eid):
+    """[(назва ряду, ключ, [(значення, підпис)], поточне)]; ключ 'm:photo_sensors' — кілька виборів."""
+    uk = _uk()
+    yes_no = [('1', 'Показувати' if uk else 'Show'), ('0', 'Сховати' if uk else 'Hide')]
+    c4 = [('tl', '↖'), ('tr', '↗'), ('bl', '↙'), ('br', '↘')]
+    if eid == 'pf_clock':
+        return ('Годинник і дата' if uk else 'Clock and date', [
+            ('Годинник' if uk else 'Clock', 'photo_clock', yes_no, db.get_setting('photo_clock', '1')),
+            ('Де' if uk else 'Where', 'photo_info_pos', c4, _pf_pos()),
+            ('Час' if uk else 'Time', 'photo_time_fmt', [('24', '14:05'), ('12', '2:05')],
+             db.get_setting('photo_time_fmt', '24')),
+            ('Дата' if uk else 'Date', 'photo_date_fmt',
+             [('full', 'Середа, 16.12.2026' if uk else 'Wednesday, 16.12.2026'), ('short', 'Ср, 16.12' if uk else 'We, 16.12'),
+              ('date', '16.12.2026'), ('off', 'Без дати' if uk else 'No date')], db.get_setting('photo_date_fmt', 'full')),
+            ('Розмір' if uk else 'Size', 'photo_clock_size',
+             [('s', 'Малий' if uk else 'Small'), ('m', 'Середній' if uk else 'Medium'), ('l', 'Великий' if uk else 'Large')],
+             db.get_setting('photo_clock_size', 'm'))])
+    if eid == 'pf_all':
+        vis = []
+        if db.get_setting('photo_clock', '1') != '0': vis.append('clock')
+        if db.get_setting('photo_info', '1') == '2': vis.append('data')
+        if _pf_alert_style() != 'off': vis.append('alerts')
+        if db.get_setting('photo_caption', '1') != '0': vis.append('caption')
+        return ('Фоторамка — усі написи' if uk else 'Photo frame — all elements', [
+            ('Видно' if uk else 'Visible', 'm:pf_vis',
+             [('clock', 'Годинник' if uk else 'Clock'), ('data', 'Дані' if uk else 'Data'),
+              ('alerts', 'Попередження' if uk else 'Alerts'), ('caption', 'Підпис фото' if uk else 'Caption')], vis),
+            ('Окремо' if uk else 'Edit', 'go',
+             [('pf_clock', 'Годинник' if uk else 'Clock'), ('pf_data', 'Дані' if uk else 'Data'),
+              ('pf_alerts', 'Попередження' if uk else 'Alerts'), ('pf_caption', 'Підпис' if uk else 'Caption')], ''),
+            ('Усе' if uk else 'All', 'go',
+             [('menu', 'Меню фоторамки' if uk else 'Frame menu'), ('reset', 'Скинути вигляд' if uk else 'Reset look')], '')])
+    if eid == 'pf_data':
+        info = db.get_setting('photo_info', '1')
+        return ('Дані сенсорів' if uk else 'Sensor data', [
+            ('Дані' if uk else 'Data', 'photo_info', [('2', 'Показувати' if uk else 'Show'), ('1', 'Сховати' if uk else 'Hide')],
+             '2' if info == '2' else '1'),
+            ('Де' if uk else 'Where', 'photo_data_pos', [('auto', 'Авто' if uk else 'Auto')] + c4,
+             _pf_set('photo_data_pos', 'auto', _PF_DPOS)),
+            ('Вигляд' if uk else 'Style', 'photo_layout',
+             [('big', 'Велика t°' if uk else 'Big t°'), ('row', 'Рядок' if uk else 'Row'),
+              ('col', 'Стовпчик' if uk else 'Column'), ('card', 'Панель' if uk else 'Panel')],
+             db.get_setting('photo_layout', 'big')),
+            ('Що' if uk else 'What', 'm:photo_sensors',
+             [(k, _PF_LBL[k][0 if uk else 1]) for k in PF_SENSOR_KEYS] + [('wx', 'Погода' if uk else 'Weather')],
+             _pf_sel_keys() + (['wx'] if db.get_setting('photo_wx', '1') == '1' else []))])
+    if eid == 'pf_alerts':
+        return ('Попередження' if uk else 'Alerts', [
+            ('Вигляд' if uk else 'Style', 'photo_alert_style',
+             [('off', 'Вимк' if uk else 'Off'), ('compact', 'Коротко' if uk else 'Short'),
+              ('full', 'З порадою' if uk else 'With tip'), ('stack', 'Стовпчик' if uk else 'Stack'),
+              ('dots', 'Крапки' if uk else 'Dots')], _pf_alert_style()),
+            ('Де' if uk else 'Where', 'photo_alert_pos',
+             [('auto', 'Авто' if uk else 'Auto'), ('tl', '↖'), ('tc', '↑'), ('tr', '↗'), ('bl', '↙'), ('bc', '↓'),
+              ('br', '↘')], _pf_set('photo_alert_pos', 'auto', _PF_APOS))])
+    if eid == 'pf_caption':
+        return ('Підпис фото (тема, дата, місце)' if uk else 'Photo caption (topic, date, place)', [
+            ('Підпис' if uk else 'Caption', 'photo_caption', yes_no, db.get_setting('photo_caption', '1')),
+            ('Де' if uk else 'Where', 'photo_caption_pos',
+             [('tl', '↖'), ('tc', '↑'), ('tr', '↗'), ('bl', '↙'), ('bc', '↓'), ('br', '↘')],
+             _pf_set('photo_caption_pos', 'tc', _PF_CPOS))])
+    return None
+
+
+_pf_info_v80 = _pf_info
+
+
+def _pf_info(x0=40):
+    try:
+        _lp_reg('pf_all', (0, 0, C.W, C.H))      # порожнє місце фото → загальне меню рамки
+    except Exception:
+        pass
+    _pf_info_v80(x0)
+
+
+_lp_draw_v80 = _lp_draw
+
+
+def _lp_draw():
+    eid = _LP['open']
+    if not (eid or '').startswith('pf_'):
+        return _lp_draw_v80()
+    sp = _pf_lp_rows(eid)
+    if not sp:
+        _LP['open'] = None
+        return
+    uk = _uk()
+    title, rows = sp
+    ov = pygame.Surface((C.W, C.H), pygame.SRCALPHA)
+    ov.fill((2, 5, 12, 170))
+    screen.blit(ov, (0, 0))
+    pw = 1040
+    rh = 70
+    multi_h = sum(rh * (((len(o) + 4) // 5) - 1) for _l, k, o, _c in rows if k.startswith('m:'))
+    ph = 104 + rh * len(rows) + multi_h + 16
+    px, py = (C.W - pw) // 2, max(10, (C.H - ph) // 2)
+    panel = pygame.Rect(px, py, pw, ph)
+    fill_rect(screen, C.PANEL, panel, radius=18)
+    stroke_rect(screen, C.ACCENT, panel, 2, radius=18)
+    btns = [('__panel__', panel)]
+    text_at(screen, title, GUI.fit_font(title, pw - 260, 34, True, minsize=18), C.WHITE, px + 28, py + 20, 'tl')
+    text_at(screen, 'налаштування цього напису' if uk else 'settings of this element', FNT_TINY, C.MUTED,
+            px + 30, py + 64, 'tl')
+    done = pygame.Rect(px + pw - 180, py + 20, 152, 50)
+    fill_rect(screen, C.ACCENT_D, done, radius=12)
+    stroke_rect(screen, C.ACCENT, done, 2, radius=12)
+    text_at(screen, 'Готово' if uk else 'Done', FNT_SMALL, C.WHITE, done.centerx, done.centery, 'mc')
+    btns.append(('__done__', done))
+    yy = py + 100
+    lw = 150
+    for lab, key, opts, cur in rows:
+        text_at(screen, lab, FNT_SMALL, C.TEXT2, px + 28, yy + 27, 'ml')
+        multi = key.startswith('m:')
+        if key == 'go':
+            per = max(4, len(opts))
+        else:
+            per = 5 if multi else len(opts)
+        bw = (pw - lw - 40) // per
+        for i, (val, vl) in enumerate(opts):
+            r = pygame.Rect(px + lw + (i % per) * bw, yy + (i // per) * rh, bw - 8, 54)
+            sel = (val in cur) if multi else (val == cur and key != 'go')
+            fill_rect(screen, C.ACCENT_D if sel else C.PANEL2, r, radius=10)
+            stroke_rect(screen, C.ACCENT if sel else C.BORDER, r, 2 if sel else 1, radius=10)
+            text_at(screen, vl, GUI.fit_font(vl, r.w - 12, 22, False, minsize=12), C.WHITE if sel else C.TEXT2,
+                    r.centerx, r.centery, 'mc')
+            btns.append(((key if (multi or key == 'go') else 's:' + key) + ':' + val, r))
+        yy += rh * (((len(opts) + per - 1) // per))
+    _LP['btns'] = btns
+
+
+_lp_hit_v80 = _lp_hit
+
+
+def _lp_hit(pos):
+    for lab, r in _LP['btns']:
+        if lab in ('__panel__', '__done__') or not r.collidepoint(pos):
+            continue
+        if lab.startswith('m:pf_vis:'):
+            k = lab.split(':', 2)[2]
+            if k == 'clock':
+                db.set_setting('photo_clock', '0' if db.get_setting('photo_clock', '1') != '0' else '1')
+            elif k == 'data':
+                db.set_setting('photo_info', '1' if db.get_setting('photo_info', '1') == '2' else '2')
+            elif k == 'alerts':
+                db.set_setting('photo_alerts', '0' if _pf_alert_style() != 'off' else '1')
+            elif k == 'caption':
+                db.set_setting('photo_caption', '0' if db.get_setting('photo_caption', '1') != '0' else '1')
+            return False
+        if lab.startswith('go:'):
+            k = lab[3:]
+            if k.startswith('pf_'):
+                _LP['open'] = k
+                return False
+            if k == 'reset':
+                for kk, vv in (('photo_clock', '1'), ('photo_info', '2'), ('photo_info_pos', 'bl'),
+                               ('photo_data_pos', 'auto'), ('photo_layout', 'big'), ('photo_alerts', '1'),
+                               ('photo_alert_style', 'compact'), ('photo_alert_pos', 'auto'), ('photo_caption', '1'),
+                               ('photo_caption_pos', 'tc'), ('photo_time_fmt', '24'), ('photo_date_fmt', 'full'),
+                               ('photo_clock_size', 'm')):
+                    db.set_setting(kk, vv)
+                return False
+            if k == 'menu':
+                _lp_close()
+                _PF['want_menu'] = True
+                return True
+        if lab.startswith('m:photo_sensors:'):
+            k = lab.split(':', 2)[2]
+            if k == 'wx':
+                db.set_setting('photo_wx', '0' if db.get_setting('photo_wx', '1') == '1' else '1')
+            else:
+                sel = _pf_sel_keys()
+                db.set_setting('photo_sensors', ','.join([s for s in sel if s != k] if k in sel else sel + [k]))
+            return False
+        if lab.startswith('s:photo_alert_style:'):
+            v = lab.split(':', 2)[2]
+            db.set_setting('photo_alerts', '0' if v == 'off' else '1')
+            if v != 'off':
+                db.set_setting('photo_alert_style', v)
+            return False
+        if lab.startswith('s:photo_data_pos:') or lab.startswith('s:photo_layout:'):
+            db.set_setting('photo_info', '2')
+        break
+    return _lp_hit_v80(pos)
 
 
 if __name__ == '__main__':

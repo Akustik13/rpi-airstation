@@ -206,6 +206,11 @@ SETTINGS = {
     'photo_occasion':  _v_bool,
     'photo_theme_every': _v_int(0, 200),
     'photo_caption':   _v_bool,
+    'photo_caption_pos': _v_choice('tl', 'tc', 'tr', 'bl', 'bc', 'br'),
+    'photo_clock':     _v_bool,
+    'photo_time_fmt':  _v_choice('24', '12'),
+    'photo_date_fmt':  _v_choice('full', 'short', 'date', 'off'),
+    'photo_clock_size': _v_choice('s', 'm', 'l'),
     'photo_geo':       _v_bool,
     'photo_mem_days':  _v_int(1, 30),
 }
@@ -224,7 +229,7 @@ DEFAULTS = {
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
     'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
-    'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_geo': '1', 'photo_mem_days': '1',
+    'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_caption_pos': 'tc', 'photo_clock': '1', 'photo_time_fmt': '24', 'photo_date_fmt': 'full', 'photo_clock_size': 'm', 'photo_geo': '1', 'photo_mem_days': '1',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 # v6.69: власний сервер на Synology (server/docker-compose.nas.yml). Записуються в налаштування
@@ -481,6 +486,11 @@ SCHEMA = [
        options=[['1', 'день'], ['2', '2 дні'], ['3', '3 дні'], ['7', 'тиждень'], ['14', '2 тижні'], ['30', 'місяць']]),
     _S('photo_caption', 'Фоторамка', 'Підписи на фото (тема спогаду, дата й місце)', 'bool',
        hint='вимкнено — на фото нічого, крім вибраного годинника й даних'),
+    _S('photo_caption_pos', 'Фоторамка', 'Де підпис фото (тема, дата, місце)', 'choice', options=[['tl', 'Вгорі ліворуч'], ['tc', 'Вгорі по центру'], ['tr', 'Вгорі праворуч'], ['bl', 'Знизу ліворуч'], ['bc', 'Знизу по центру'], ['br', 'Знизу праворуч']]),
+    _S('photo_clock', 'Фоторамка', 'Годинник на фото', 'bool'),
+    _S('photo_time_fmt', 'Фоторамка', 'Формат часу', 'choice', options=[['24', '24 години (14:05)'], ['12', '12 годин (2:05)']]),
+    _S('photo_date_fmt', 'Фоторамка', 'Формат дати', 'choice', options=[['full', 'Середа, 16.12.2026'], ['short', 'Ср, 16.12'], ['date', '16.12.2026'], ['off', 'Без дати']]),
+    _S('photo_clock_size', 'Фоторамка', 'Розмір годинника', 'choice', options=[['s', 'Малий'], ['m', 'Середній'], ['l', 'Великий']]),
     _S('photo_geo', 'Фоторамка', 'Назви місць за GPS (OpenStreetMap)', 'bool',
        hint='координати центру поїздки надсилаються на nominatim.openstreetmap.org'),
     # Погода і місце
@@ -531,7 +541,8 @@ SIMPLE_KEYS = {
     'start_mode', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
     'slideshow', 'slideshow_sec', 'carousel', 'bright_mode', 'bright_day', 'bright_night', 'bright_from',
     'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_wx', 'photo_layout',
-    'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos',
+    'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos', 'photo_caption', 'photo_caption_pos',
+    'photo_clock', 'photo_time_fmt', 'photo_date_fmt', 'photo_clock_size',
     'ble_name', 'remote_pin', 'wx_refresh', 'ota_check', 'ota_apply', 'menu_level',
 }
 
