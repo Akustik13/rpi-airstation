@@ -375,7 +375,7 @@ SCHEMA = [
     _S('show_net_mark', 'Вигляд', 'Позначати дані з інтернету', 'bool'),
     _S('slideshow', 'Вигляд', 'Автопрокрутка екранів', 'bool'),
     _S('slideshow_sec', 'Вигляд', 'Інтервал автопрокрутки', 'int', min=3, max=3600, step=1, unit='с'),
-    _S('carousel', 'Вигляд', 'Екрани в автопрокрутці', 'csv', hint='id екранів через кому; порожньо = усі'),
+    _S('carousel', 'Вигляд', 'Екрани в автопрокрутці', 'screens', hint='id екранів через кому в потрібному порядку; порожньо = усі'),
     # Барометр і шкали
     _S('gauge_p_mode', 'Барометр', 'Шкала барометра', 'choice', options=[['auto', 'Авто'], ['manual', 'Вручну']]),
     _S('gauge_p_min', 'Барометр', 'Мінімум шкали', 'int', min=850, max=1095, step=5, unit='hPa', hint='лише «Вручну»'),
@@ -446,12 +446,14 @@ def settings_schema():
         if e['type'] == 'screen':
             e['type'] = 'choice'
             e['options'] = [[x, x] for x in (_hook('list_screens', default=[]) or [])]
+        elif e['type'] == 'screens':      # v6.59: carousel — список екранів з назвами
+            e['options'] = [[x['id'], x['name']] for x in (_hook('screens_all', default=[]) or [])]
         out.append(e)
     return out
 
 
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action']
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all']
 
 
 class Session:
@@ -505,7 +507,14 @@ def _dispatch(op, a, session, pin):
     if op == 'state':
         return state()
     if op == 'screens':
-        return {'current': _hook('get_screen'), 'list': _hook('list_screens', default=[]) or []}
+        return {'current': _hook('get_screen'), 'list': _hook('list_screens', default=[]) or [],
+                'all': _hook('screens_all', default=[]) or []}
+    if op == 'screen_shot':
+        w = max(80, min(int(a.get('w', 320)), 640))
+        res = _hook('screen_shot', a.get('id'), w)
+        if not res:
+            raise ValueError('screen_shot_failed')
+        return res
     if op == 'screen':
         return {'current': _hook('set_screen', str(a['to']))}
     if op == 'display':

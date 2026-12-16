@@ -9247,5 +9247,104 @@ def _tick_slideshow():
     return _tick_slideshow_v46()
 
 
+# ── v6.59: список усіх екранів і мініатюри для додатка (op screens/all, screen_shot) ──
+def _hook_screens_all():
+    on = _car_list()
+    allv = _car_available()
+    order = on + [x for x in allv if x not in on]
+    return [{'id': sid, 'name': _screen_name(sid), 'on': sid in on} for sid in order]
+
+
+_SHOT_REQ = []          # [(id|None, w, threading.Event, result dict)] — виконує головний потік
+
+
+def _hook_screen_shot(sid, w):
+    """Викликається з BLE/хмарного потоку: малювати pygame можна лише в головному,
+    тож ставимо запит у чергу й чекаємо до 6 с."""
+    ev = threading.Event()
+    res = {}
+    _SHOT_REQ.append((sid, int(w), ev, res))
+    if not ev.wait(6.0):
+        return None
+    return res.get('out')
+
+
+def _shot_encode(surf, w):
+    import io, base64
+    W, H = surf.get_size()
+    h = max(1, int(H * w / W))
+    small = pygame.transform.smoothscale(surf, (w, h)) if surf.get_bitsize() >= 24 else \
+        pygame.transform.scale(surf, (w, h))
+    data = None
+    try:
+        from PIL import Image
+        raw = pygame.image.tostring(small, 'RGB')
+        im = Image.frombytes('RGB', (w, h), raw)
+        bio = io.BytesIO(); im.save(bio, 'JPEG', quality=60, optimize=True)
+        data = bio.getvalue()
+    except Exception:
+        bio = io.BytesIO()
+        pygame.image.save(small, bio, 'shot.jpg')
+        data = bio.getvalue()
+    return {'mime': 'image/jpeg', 'w': w, 'h': h, 'b64': base64.b64encode(data).decode('ascii')}
+
+
+def _shot_process():
+    """У головному потоці: малюємо запитаний екран на окрему поверхню, не чіпаючи дисплей."""
+    global screen
+    did = False
+    while _SHOT_REQ:
+        sid, w, ev, res = _SHOT_REQ.pop(0)
+        try:
+            cur = db.get_setting('screen_id', 'air')
+            if not sid or sid == cur:
+                disp = pygame.display.get_surface() or screen
+                out = _shot_encode(disp.copy(), w)
+                out['id'] = cur
+            else:
+                if sid not in _car_available():
+                    raise ValueError('unknown screen')
+                real, real_upd, real_flip = screen, pygame.display.update, pygame.display.flip
+                off = pygame.Surface(real.get_size())
+                saved_ui = _ui_shown[0]; saved_lp = _LP['open']
+                try:
+                    screen = off
+                    pygame.display.update = lambda *a, **k: None
+                    pygame.display.flip = lambda *a, **k: None
+                    _LP['open'] = None
+                    db.set_setting('screen_id', sid)
+                    _ui_shown[0] = False
+                    _draw_current_screen()
+                finally:
+                    db.set_setting('screen_id', cur)
+                    screen = real
+                    pygame.display.update, pygame.display.flip = real_upd, real_flip
+                    _ui_shown[0] = saved_ui; _LP['open'] = saved_lp
+                out = _shot_encode(off, w)
+                out['id'] = sid
+                did = True
+            res['out'] = out
+        except Exception as e:
+            print('screen_shot', sid, e)
+        finally:
+            ev.set()
+    return did
+
+
+_tick_display_v59 = _tick_display
+
+
+def _tick_display(force=False):
+    r = _tick_display_v59(force)
+    if _SHOT_REQ:
+        if _shot_process():
+            r = True          # перемалювати поточний екран (MAIN_RECTS тощо)
+    return r
+
+
+HOOKS['screens_all'] = _hook_screens_all
+HOOKS['screen_shot'] = _hook_screen_shot
+
+
 if __name__ == '__main__':
     main()
