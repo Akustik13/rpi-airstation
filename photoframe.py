@@ -37,6 +37,88 @@ _uploads = {}                     # tid -> {name, size, path, got, seq, ts, sha}
 _rev = [0]                        # росте при кожній зміні списку — main.py перечитує
 
 
+# ── Налаштування окремого фото (v6.64): ~/airstation_photos/.meta.json ───────
+#   rot   — додатковий поворот 0/90/180/270 (за годинниковою)
+#   fit   — '' (як для всіх) / auto / cover / fit
+#   align — кадр при обрізанні: center / top / bottom / left / right
+#   hidden — true: не показувати в рамці (лишається у списку)
+META_FILE = '.meta.json'
+META_KEYS = {'rot': (0, 90, 180, 270), 'fit': ('', 'auto', 'cover', 'fit'),
+             'align': ('center', 'top', 'bottom', 'left', 'right'), 'hidden': (False, True)}
+META_DEFAULT = {'rot': 0, 'fit': '', 'align': 'center', 'hidden': False}
+_meta_cache = {'mt': None, 'd': {}}
+
+
+def _meta_all():
+    p = os.path.join(PHOTO_DIR, META_FILE)
+    try:
+        mt = os.path.getmtime(p)
+    except Exception:
+        return {}
+    if _meta_cache['mt'] != mt:
+        try:
+            import json
+            with open(p, encoding='utf-8') as f:
+                d = json.load(f)
+            _meta_cache['d'] = d if isinstance(d, dict) else {}
+        except Exception:
+            _meta_cache['d'] = {}
+        _meta_cache['mt'] = mt
+    return _meta_cache['d']
+
+
+def meta(name):
+    m = dict(META_DEFAULT)
+    m.update(_meta_all().get(str(name), {}))
+    return m
+
+
+def set_meta(name, **kw):
+    import json
+    _path(name)                           # фото має існувати
+    with _lock:
+        d = dict(_meta_all())
+        m = dict(META_DEFAULT); m.update(d.get(name, {}))
+        for k, v in kw.items():
+            if k not in META_KEYS or v is None:
+                continue
+            if k == 'rot':
+                v = int(v) % 360
+            elif k == 'hidden':
+                v = v in (True, 1, '1', 'true')
+            else:
+                v = str(v)
+            if v not in META_KEYS[k]:
+                raise ValueError(f'bad_{k}')
+            m[k] = v
+        m = {k: v for k, v in m.items() if v != META_DEFAULT[k]}
+        if m:
+            d[name] = m
+        else:
+            d.pop(name, None)
+        p = os.path.join(PHOTO_DIR, META_FILE)
+        tmp = p + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, p)
+        _meta_cache['mt'] = None
+    _bump()
+    return meta(name)
+
+
+def _drop_meta(name):
+    try:
+        if name in _meta_all():
+            set_meta(name, **META_DEFAULT)
+    except Exception:
+        pass
+
+
+def rotate_extra(surf, rot):
+    import pygame as pg
+    return pg.transform.rotate(surf, -int(rot)) if rot else surf
+
+
 def rev():
     return _rev[0]
 
@@ -152,6 +234,65 @@ def free_mb():
         return None
 
 
+# ── EXIF-орієнтація (телефони пишуть фото «боком» + тег, як повернути) ───────
+def exif_orientation(path):
+    """1..8 з тегу EXIF 0x0112 JPEG-файлу; 1 — якщо немає. Без зовнішніх бібліотек."""
+    try:
+        with open(path, 'rb') as f:
+            if f.read(2) != b'\xff\xd8':
+                return 1
+            while True:
+                m = f.read(2)
+                if len(m) < 2 or m[0] != 0xFF:
+                    return 1
+                if m[1] in (0xD9, 0xDA):          # кінець / початок даних — тегу немає
+                    return 1
+                ln = int.from_bytes(f.read(2), 'big')
+                if m[1] == 0xE1:
+                    seg = f.read(ln - 2)
+                    if seg[:6] != b'Exif\x00\x00':
+                        continue
+                    t = seg[6:]
+                    bo = 'little' if t[:2] == b'II' else 'big'
+                    ifd = int.from_bytes(t[4:8], bo)
+                    n = int.from_bytes(t[ifd:ifd + 2], bo)
+                    for i in range(n):
+                        e = t[ifd + 2 + 12 * i: ifd + 14 + 12 * i]
+                        if int.from_bytes(e[0:2], bo) == 0x0112:
+                            v = int.from_bytes(e[8:10], bo)
+                            return v if 1 <= v <= 8 else 1
+                    return 1
+                f.seek(ln - 2, 1)
+    except Exception:
+        return 1
+
+
+def apply_orientation(surf, o):
+    """Повертає surface так, як його треба показувати (EXIF orientation o)."""
+    import pygame as pg
+    if o in (2, 4):
+        surf = pg.transform.flip(surf, o == 2, o == 4)
+    elif o == 3:
+        surf = pg.transform.rotate(surf, 180)
+    elif o == 5:
+        surf = pg.transform.rotate(pg.transform.flip(surf, True, False), 90)
+    elif o == 6:
+        surf = pg.transform.rotate(surf, -90)
+    elif o == 7:
+        surf = pg.transform.rotate(pg.transform.flip(surf, True, False), -90)
+    elif o == 8:
+        surf = pg.transform.rotate(surf, 90)
+    return surf
+
+
+def load_upright(path):
+    """pygame.image.load + поворот за EXIF (фото, зняті вертикально)."""
+    pg = _pg()
+    s = pg.image.load(path)
+    o = exif_orientation(path)
+    return apply_orientation(s, o) if o != 1 else s
+
+
 # ── Зображення (pygame без дисплея) ───────────────────────────────────────────
 def _pg():
     import pygame
@@ -170,13 +311,15 @@ def _save_jpeg(surf, path):
 def normalize(path):
     """Зменшує завеликі фото до MAX_W×MAX_H і зберігає як JPEG. Повертає (шлях, w, h)."""
     pg = _pg()
-    surf = pg.image.load(path)
+    o = exif_orientation(path)
+    surf = apply_orientation(pg.image.load(path), o)
     w, h = surf.get_size()
     if w < 16 or h < 16:
         raise ValueError('image_too_small')
-    k = min(1.0, MAX_W / w, MAX_H / h)
+    # вертикальні фото: обмежуємо висоту екраном, а не 1920 по ширині
+    k = min(1.0, MAX_W / max(w, h), MAX_H / min(w, h)) if h > w else min(1.0, MAX_W / w, MAX_H / h)
     ext = os.path.splitext(path)[1].lower()
-    if k < 1.0 or ext not in ('.jpg', '.jpeg'):
+    if k < 1.0 or o != 1 or ext not in ('.jpg', '.jpeg'):
         if k < 1.0:
             surf = pg.transform.smoothscale(surf.convert_alpha() if surf.get_bitsize() < 24 else surf,
                                             (max(1, int(w * k)), max(1, int(h * k))))
@@ -199,11 +342,12 @@ def thumb(name, size=200):
     """Мініатюра JPEG (base64) для списку в додатку. Кешується в .thumbs/."""
     size = max(48, min(int(size or 200), 400))
     p = _path(name)
-    key = hashlib.sha1(f'{name}|{os.path.getmtime(p)}|{size}'.encode()).hexdigest()[:16]
+    rot = meta(name)['rot']
+    key = hashlib.sha1(f'{name}|{os.path.getmtime(p)}|{size}|r{rot}'.encode()).hexdigest()[:16]
     tp = os.path.join(THUMB_DIR, key + '.jpg')
     if not os.path.exists(tp):
         pg = _pg()
-        s = pg.image.load(p)
+        s = rotate_extra(load_upright(p), rot)
         w, h = s.get_size()
         k = size / max(w, h)
         s = pg.transform.smoothscale(s, (max(1, int(w * k)), max(1, int(h * k))))
@@ -336,12 +480,13 @@ def delete(name):
         raise ValueError('cloud_photo')      # їх власник — сервер, видаляти там
     p = _path(name)
     os.remove(p)
+    _drop_meta(str(name))
     _bump()
     return {'deleted': os.path.basename(p)}
 
 
 # ── Протокол ──────────────────────────────────────────────────────────────────
-WRITE_OPS = {'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch'}
+WRITE_OPS = {'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta'}
 
 
 def handle_op(op, a, get_setting, set_setting, show=None):
@@ -349,7 +494,7 @@ def handle_op(op, a, get_setting, set_setting, show=None):
     ensure_dir()
     if op == 'photo_list':
         names = photos()
-        return {'list': [info(n) for n in names], 'current': get_setting('photo_cur', ''),
+        return {'list': [dict(info(n), meta=meta(n)) for n in names], 'current': get_setting('photo_cur', ''),
                 'frame': get_setting('photo_frame', '0') == '1', 'free_mb': free_mb(),
                 'max_bytes': MAX_BYTES, 'chunk': CHUNK, 'max_w': MAX_W, 'max_h': MAX_H}
     if op == 'photo_thumb':
@@ -365,6 +510,14 @@ def handle_op(op, a, get_setting, set_setting, show=None):
             if show:
                 show(r['name'])
         return r
+    if op == 'photo_meta':
+        # {name} — прочитати; {name, rot?, fit?, align?, hidden?} — змінити
+        kw = {k: a[k] for k in META_KEYS if k in a}
+        m = set_meta(a['name'], **kw) if kw else meta(a['name'])
+        if kw and show and a.get('show'):
+            set_setting('photo_cur', str(a['name']))
+            show(str(a['name']))
+        return {'name': a['name'], 'meta': m}
     if op == 'photo_delete':
         return delete(a['name'])
     if op == 'photo_show':

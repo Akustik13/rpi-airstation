@@ -1135,11 +1135,15 @@ def main():
                                         if rect.collidepoint(up_pos):
                                             if key == '__bt__':
                                                 _menu_tab[0] = 'bt'; state = State.MENU
+                                            elif key == '__photo__':
+                                                _pf_toggle_frame(); state = State.MAIN   # v6.63
                                             elif key == '__menu__' or key == '__hburger__':
                                                 state = State.MENU
                                             elif key == '__exit__':
                                                 poller.stop(); pygame.quit(); sys.exit(0)
                                             elif key == '__main__':
+                                                if _pf_active():
+                                                    _pf_toggle_frame()   # v6.63: «Головна» з фоторамки
                                                 state = State.MAIN
                                             elif key == '__graphs__':
                                                 state = State.GRAPHSEL
@@ -9367,6 +9371,11 @@ try:
 except Exception as _e:      # модуль необов'язковий
     PF = None
     print('photoframe:', _e)
+if PF is not None:
+    try:
+        PF.ensure_dir()       # тека ~/airstation_photos і тестові пейзажі — одразу при старті
+    except Exception as _e:
+        print('photoframe ensure_dir:', _e)
 
 _SCREEN_NAMES['photo'] = 'Фоторамка'
 _PF = {'sig': None, 'list': [], 'idx': -1, 'name': None, 'shown_at': 0.0, 'surf': None,
@@ -9575,7 +9584,7 @@ def _draw_photo_screen():
             _PF['idx'] = lst.index(want)
         _PF['shown_at'] = time.time()
     if lst and _PF['shown_at'] and time.time() - _PF['shown_at'] >= _pf_sec():
-        _pf_step(1)
+        _pf_step(1, auto=True)
     if not _PF['shown_at']:
         _PF['shown_at'] = time.time()
     shown = _ui_shown[0] or not _auto_hide_enabled()
@@ -9591,7 +9600,7 @@ def _draw_photo_screen():
     else:
         _PF['idx'] = max(0, min(_PF['idx'], len(lst) - 1))
         name = lst[_PF['idx']]
-        fit = db.get_setting('photo_fit', 'cover')
+        fit = _pf_fit_key(name)      # v6.64: з урахуванням налаштувань цього фото
         key = (name, fit)
         if key != _PF['key']:
             prev = _PF['surf']
@@ -9622,7 +9631,7 @@ def _draw_photo_screen():
         _pf_info(C.LEFT_W + 60 if shown else 40)
     left = 0
     if shown:
-        left = _sidebar('__main__')
+        left = _sidebar('__photo__')
         if lst:
             _pf_controls(left)
         else:
@@ -9684,7 +9693,9 @@ _car_available_v60 = _car_available
 def _car_available():
     lst = _car_available_v60()
     if PF is not None and 'photo' not in lst:
-        lst.append('photo')
+        # одразу після вбудованих екранів (до grid-дизайнів), щоб було видно в Меню → Екрани
+        n = sum(1 for x in lst if not x.startswith('grid:'))
+        lst.insert(n, 'photo')
     return lst
 
 
@@ -9734,6 +9745,400 @@ def _hook_set_screen(name):
 
 HOOKS['set_screen'] = _hook_set_screen
 HOOKS['photo_show'] = _pf_show
+
+
+
+# ── v6.63: фоторамка в боковій панелі — один тап увімкнути / вимкнути ────────
+i18n._TR.setdefault('nav_photo', ('Фоторамка', 'Photo frame'))
+i18n._TR.setdefault('nav_photo_exit', ('Закрити рамку', 'Close frame'))
+_sidebar_v63 = _sidebar
+
+
+def _photo_icon(cx, cy, col):
+    r = pygame.Rect(cx - 12, cy - 9, 24, 18)
+    pygame.draw.rect(screen, col, r, 2, border_radius=3)
+    pygame.draw.polygon(screen, col, [(r.left + 3, r.bottom - 3), (r.left + 9, r.top + 7),
+                                      (r.left + 13, r.bottom - 7), (r.left + 16, r.top + 9), (r.right - 3, r.bottom - 3)])
+    pygame.draw.circle(screen, col, (r.right - 6, r.top + 5), 2)
+
+
+def _sidebar(active_key):
+    left = _sidebar_v63(active_key)
+    if PF is None:
+        return left
+    try:
+        on = _pf_active()
+        rect = pygame.Rect(14, 94 + 5 * 68, left - 28, 56)
+        fill_rect(screen, C.ACCENT_D if on else C.SIDEBAR, rect, radius=12)
+        if on:
+            stroke_rect(screen, C.ACCENT, rect, 1, radius=12)
+        col = C.BLUE if on else C.TEXT2
+        _photo_icon(42, rect.centery, col)
+        lab = T('nav_photo_exit') if on else T('nav_photo')
+        text_at(screen, lab, GUI.fit_font(lab, left - 100, 21, False), C.WHITE if on else C.TEXT2, 72, rect.centery, 'ml')
+        MAIN_RECTS['__photo__'] = rect
+    except Exception as e:
+        print('sidebar photo:', e)
+    return left
+
+
+def _pf_toggle_frame():
+    """Бокова панель → «Фоторамка»: увімкнути режим фоторамки або вийти з нього."""
+    if _pf_active():
+        db.set_setting('photo_frame', '0')
+        db.set_setting('screen_id', 'air')
+    else:
+        db.set_setting('photo_frame', '1')
+        db.set_setting('screen_id', 'photo')
+        _PF['want'] = ''
+    _slide_shown_at[0] = 0.0
+
+
+
+# ── v6.63: фоторамка — поворот за EXIF, «авто» розміщення для вертикальних фото,
+#    де показувати годинник/датчики (4 кути), видалення фото прямо на станції ──
+_PF.setdefault('del_ask', 0.0)
+_PF.setdefault('msg', ('', 0.0))
+_PF_POS = ['bl', 'br', 'tl', 'tr']
+
+
+def _pf_fit_for(w, h):
+    fit = db.get_setting('photo_fit', 'auto')
+    if fit == 'auto':
+        return 'fit' if h > w * 1.05 else 'cover'   # вертикальні — повністю, щоб не різати
+    return fit
+
+
+def _pf_prepare(path, fit):
+    img = PF.load_upright(path) if PF is not None else pygame.image.load(path)
+    try:
+        img = img.convert()
+    except Exception:
+        pass
+    w, h = img.get_size()
+    fit = _pf_fit_for(w, h) if fit == 'auto' else fit
+    out = pygame.Surface((C.W, C.H))
+    if fit == 'fit':
+        k = max(C.W / w, C.H / h)
+        bg = pygame.transform.smoothscale(img, (max(1, int(w * k / 24)), max(1, int(h * k / 24))))
+        bg = pygame.transform.smoothscale(bg, (int(w * k) + 2, int(h * k) + 2))
+        out.blit(bg, ((C.W - bg.get_width()) // 2, (C.H - bg.get_height()) // 2))
+        dim = pygame.Surface((C.W, C.H)); dim.fill((0, 0, 0)); dim.set_alpha(110)
+        out.blit(dim, (0, 0))
+        k = min(C.W / w, C.H / h)
+    else:
+        k = max(C.W / w, C.H / h)
+    nw, nh = max(1, round(w * k)), max(1, round(h * k))
+    if (nw, nh) != (w, h):
+        img = pygame.transform.smoothscale(img, (nw, nh))
+    out.blit(img, ((C.W - nw) // 2, (C.H - nh) // 2))
+    return out
+
+
+def _pf_pos():
+    p = db.get_setting('photo_info_pos', 'bl')
+    return p if p in _PF_POS else 'bl'
+
+
+def _pf_info(x0=40):
+    """Годинник і дата в обраному куті, датчики — у протилежному куті того ж краю."""
+    mode = db.get_setting('photo_info', '1')
+    if mode == '0':
+        return
+    pos = _pf_pos()
+    top = pos[0] == 't'
+    right = pos[1] == 'r'
+    shown = x0 > 60          # x0 > 60 — відкрита бокова панель
+    sh = _pf_shade()
+    if top:
+        screen.blit(pygame.transform.flip(sh, False, True), (0, 0))
+    else:
+        screen.blit(sh, (0, C.H - sh.get_height()))
+    now = datetime.now()
+    try:
+        wd = i18n.weekdays()[now.weekday()]
+    except Exception:
+        wd = ''
+    date = f'{wd}, {now.strftime("%d.%m.%Y")}'.strip(', ')
+    lx, rx = x0, C.W - 40
+    cf, df = _wf(96, True), _wf(26)
+    ch = cf.get_height()
+    if top:
+        y0 = 150 if shown else 24          # під панеллю кнопок, коли вона відкрита
+        cy_top = y0 + df.get_height() + 4
+        if right:
+            _pf_text(date, df, C.TEXT2, rx - 4, y0, 'tr')
+            _pf_text(now.strftime('%H:%M'), cf, C.WHITE, rx, cy_top - 14, 'tr')
+        else:
+            _pf_text(date, df, C.TEXT2, lx + 4, y0, 'tl')
+            _pf_text(now.strftime('%H:%M'), cf, C.WHITE, lx, cy_top - 14, 'tl')
+        val_y = cy_top - 14 + ch - 18          # низ рядка датчиків ≈ низ годинника
+    else:
+        yb = C.H - 34 - (84 if shown else 0)   # над рядком «Це фото», коли панель відкрита
+        if right:
+            _pf_text(now.strftime('%H:%M'), cf, C.WHITE, rx, yb, 'br')
+            _pf_text(date, df, C.TEXT2, rx - 4, yb - 112, 'br')
+        else:
+            _pf_text(now.strftime('%H:%M'), cf, C.WHITE, lx, yb, 'bl')
+            _pf_text(date, df, C.TEXT2, lx + 4, yb - 112, 'bl')
+        val_y = yb
+    if mode != '2':
+        return
+    items = []
+    t = temp_disp('temperature')
+    if t is not None:
+        items.append(('Вдома' if _uk() else 'Home', f'{t:.1f}{temp_unit()}', C.WHITE))
+    hm = cget('humidity')
+    if hm is not None:
+        items.append(('', f'{hm:.0f}%', C.CYAN))
+    co2 = cget('co2')
+    if co2 is not None:
+        try:
+            ccol = C.zone_color('co2', co2)
+        except Exception:
+            ccol = C.GREEN
+        items.append(('CO₂', f'{co2:.0f}', ccol))
+    try:
+        ot, _oh, _live = _outdoor_vals()
+        if ot not in ('—', None):
+            items.append(('Надворі' if _uk() else 'Outdoor', f'{ot}{temp_unit()}', C.ORANGE))
+    except Exception:
+        pass
+    vf, lf = _wf(44, True), _wf(20)
+    if right:          # годинник справа → датчики зліва, по порядку
+        x = lx
+        for lab, val, col in items:
+            r = _pf_text(val, vf, col, x, val_y, 'bl')
+            if lab:
+                _pf_text(lab, lf, C.TEXT2, r.left, val_y - 52, 'bl')
+            x = r.right + 34
+    else:
+        x = rx
+        for lab, val, col in reversed(items):
+            r = _pf_text(val, vf, col, x, val_y, 'br')
+            if lab:
+                _pf_text(lab, lf, C.TEXT2, r.left, val_y - 52, 'bl')
+            x = r.left - 34
+
+
+def _pf_controls(left):
+    """Панель керування: 1-й ряд — режим і вигляд, 2-й — інтервал, видалення, назва."""
+    uk = _uk()
+    x0 = max(left, 0) + 20
+    x = x0; y = 16; h = 52
+    fit = db.get_setting('photo_fit', 'auto')
+    info = db.get_setting('photo_info', '1')
+    sh = db.get_setting('photo_order', 'seq') == 'shuffle'
+    pos_lbl = {'bl': ('Знизу ліворуч', 'Bottom left'), 'br': ('Знизу праворуч', 'Bottom right'),
+               'tl': ('Вгорі ліворуч', 'Top left'), 'tr': ('Вгорі праворуч', 'Top right')}[_pf_pos()]
+    specs = [
+        ('photo:frame', 200, ('Рамка: ' if uk else 'Frame: ') + (('увімк.' if uk else 'on') if _pf_on() else ('вимк.' if uk else 'off')), _pf_on()),
+        ('photo:fit', 170, {'auto': 'Авто' if uk else 'Auto', 'cover': 'Весь екран' if uk else 'Fill',
+                            'fit': 'Повністю' if uk else 'Fit'}.get(fit, fit), False),
+        ('photo:info', 170, {'0': 'Без написів' if uk else 'No text', '1': 'Годинник' if uk else 'Clock',
+                             '2': 'Годинник+дані' if uk else 'Clock+data'}.get(info, info), False),
+        ('photo:pos', 180, pos_lbl[0 if uk else 1], False),
+        ('photo:order', 150, ('Випадково' if uk else 'Shuffle') if sh else ('По черзі' if uk else 'In order'), sh),
+    ]
+    for act, w, lab, on in specs:
+        _pf_btn(act, (x, y, w, h), lab, on); x += w + 8
+    # 2-й ряд
+    y2 = y + h + 10; x = x0
+    _pf_btn('photo:sec-', (x, y2, 50, h), '−')
+    lab = f'{_pf_sec()} с' if uk else f'{_pf_sec()} s'
+    _pf_text(lab, FNT_MED, C.WHITE, x + 96, y2 + h // 2, 'mc')
+    _pf_btn('photo:sec+', (x + 142, y2, 50, h), '+')
+    x += 210
+    lst = _PF['list']
+    cur = lst[_PF['idx']] if lst and 0 <= _PF['idx'] < len(lst) else None
+    if cur:
+        ask = time.time() - _PF['del_ask'] < 5
+        r = pygame.Rect(x, y2, 190, h)
+        sf = pygame.Surface(r.size, pygame.SRCALPHA)
+        pygame.draw.rect(sf, (120, 20, 24, 235) if ask else (48, 14, 18, 210), sf.get_rect(), border_radius=12)
+        screen.blit(sf, r.topleft)
+        stroke_rect(screen, C.RED, r, 2 if ask else 1, radius=12)
+        lab = ('Точно видалити?' if uk else 'Delete — sure?') if ask else ('Видалити фото' if uk else 'Delete photo')
+        text_at(screen, lab, GUI.fit_font(lab, r.w - 14, 22, False), C.WHITE if ask else C.RED, r.centerx, r.centery, 'mc')
+        GUI.HITS.append(('photo:del', r))
+        x += 206
+        nm = os.path.splitext(os.path.basename(cur))[0].replace('_', ' ')
+        txt = f'{_PF["idx"] + 1}/{len(lst)}  ·  {nm}'
+        msg, mt = _PF['msg']
+        if msg and time.time() - mt < 6:
+            txt = msg
+        _pf_text(txt, GUI.fit_font(txt, C.W - x - 20, 20, False), C.TEXT2, x, y2 + h // 2, 'ml')
+    cy = C.H // 2 + 40
+    _pf_btn('photo:prev', (max(left, 0) + 16, cy - 45, 70, 90), '‹', size=56)
+    _pf_btn('photo:next', (C.W - 86, cy - 45, 70, 90), '›', size=56)
+
+
+_photo_tap_v63 = _photo_tap
+
+
+def _photo_tap(act):
+    a = act.split(':', 1)[1]
+    if a == 'fit':
+        _reveal_ui()
+        nxt = {'auto': 'cover', 'cover': 'fit', 'fit': 'auto'}
+        db.set_setting('photo_fit', nxt.get(db.get_setting('photo_fit', 'auto'), 'auto'))
+        return
+    if a == 'pos':
+        _reveal_ui()
+        cur = _pf_pos()
+        db.set_setting('photo_info_pos', _PF_POS[(_PF_POS.index(cur) + 1) % len(_PF_POS)])
+        if db.get_setting('photo_info', '1') == '0':
+            db.set_setting('photo_info', '1')
+        return
+    if a == 'del':
+        _reveal_ui()
+        lst = _PF['list']
+        if not lst or not (0 <= _PF['idx'] < len(lst)):
+            return
+        name = lst[_PF['idx']]
+        if time.time() - _PF['del_ask'] > 5:
+            _PF['del_ask'] = time.time()          # перший тап — питаємо
+            return
+        _PF['del_ask'] = 0.0
+        try:
+            PF.delete(name)
+            _PF['msg'] = (('Видалено: ' if _uk() else 'Deleted: ') + name, time.time())
+            _PF['key'] = None; _PF['name'] = None; _PF['shown_at'] = time.time()
+        except Exception as e:
+            why = 'фото з хмари видаляються на сервері' if 'cloud' in str(e) else str(e)
+            _PF['msg'] = (('Не видалено: ' if _uk() else 'Not deleted: ') + why, time.time())
+        return
+    _photo_tap_v63(act)
+
+
+
+# ── v6.64: налаштування кожного фото окремо (поворот, розміщення, кадр, приховати) ──
+_PF_ALIGN = ['center', 'top', 'bottom', 'left', 'right']
+
+
+def _pf_meta(name):
+    try:
+        return PF.meta(name) if PF is not None and name else dict(PF.META_DEFAULT if PF else {})
+    except Exception:
+        return {'rot': 0, 'fit': '', 'align': 'center', 'hidden': False}
+
+
+def _pf_fit_key(name):
+    m = _pf_meta(name)
+    return (m.get('fit') or db.get_setting('photo_fit', 'auto'), int(m.get('rot', 0)), m.get('align', 'center'))
+
+
+_pf_step_v64 = _pf_step
+
+
+def _pf_step(d, auto=False):
+    """Автоматично приховані фото пропускаються; вручну (свайп/стрілки) — показуються,
+    щоб їх можна було знову ввімкнути."""
+    _pf_step_v64(d)
+    if not auto:
+        return
+    lst = _PF['list']
+    for _ in range(len(lst)):
+        if not _pf_meta(lst[_PF['idx']]).get('hidden'):
+            return
+        _PF['idx'] = (_PF['idx'] + (1 if d >= 0 else -1)) % len(lst)
+
+
+def _pf_prepare(path, fit):
+    """fit — (розміщення, поворот, кадр) з _pf_fit_key або просто рядок."""
+    if isinstance(fit, tuple):
+        fit, rot, align = fit
+    else:
+        rot, align = 0, 'center'
+    img = PF.load_upright(path) if PF is not None else pygame.image.load(path)
+    if rot and PF is not None:
+        img = PF.rotate_extra(img, rot)
+    try:
+        img = img.convert()
+    except Exception:
+        pass
+    w, h = img.get_size()
+    if fit == 'auto':
+        fit = 'fit' if h > w * 1.05 else 'cover'   # вертикальні — повністю
+    out = pygame.Surface((C.W, C.H))
+    if fit == 'fit':
+        k = max(C.W / w, C.H / h)
+        bg = pygame.transform.smoothscale(img, (max(1, int(w * k / 24)), max(1, int(h * k / 24))))
+        bg = pygame.transform.smoothscale(bg, (int(w * k) + 2, int(h * k) + 2))
+        out.blit(bg, ((C.W - bg.get_width()) // 2, (C.H - bg.get_height()) // 2))
+        dim = pygame.Surface((C.W, C.H)); dim.fill((0, 0, 0)); dim.set_alpha(110)
+        out.blit(dim, (0, 0))
+        k = min(C.W / w, C.H / h)
+    else:
+        k = max(C.W / w, C.H / h)
+    nw, nh = max(1, round(w * k)), max(1, round(h * k))
+    if (nw, nh) != (w, h):
+        img = pygame.transform.smoothscale(img, (nw, nh))
+    x, y = (C.W - nw) // 2, (C.H - nh) // 2
+    if fit != 'fit':          # кадр: яку частину лишити при обрізанні
+        if align == 'top': y = 0
+        elif align == 'bottom': y = C.H - nh
+        elif align == 'left': x = 0
+        elif align == 'right': x = C.W - nw
+    out.blit(img, (x, y))
+    return out
+
+
+_pf_controls_v64 = _pf_controls
+
+
+def _pf_controls(left):
+    _pf_controls_v64(left)
+    lst = _PF['list']
+    if not lst or not (0 <= _PF['idx'] < len(lst)):
+        return
+    uk = _uk()
+    name = lst[_PF['idx']]
+    m = _pf_meta(name)
+    x = max(left, 0) + 20; h = 52; y = C.H - h - 16
+    _pf_text('Це фото:' if uk else 'This photo:', FNT_SMALL, C.TEXT2, x, y - 10, 'bl')
+    fit_l = {'': 'Розміщення: як усі' if uk else 'Fit: default', 'auto': 'Розміщення: авто' if uk else 'Fit: auto',
+             'cover': 'Весь екран' if uk else 'Fill', 'fit': 'Повністю' if uk else 'Whole'}
+    al_l = {'center': 'Кадр: центр', 'top': 'Кадр: верх', 'bottom': 'Кадр: низ',
+            'left': 'Кадр: ліво', 'right': 'Кадр: право'} if uk else \
+           {'center': 'Crop: center', 'top': 'Crop: top', 'bottom': 'Crop: bottom', 'left': 'Crop: left', 'right': 'Crop: right'}
+    specs = [
+        ('photo:m_rot', 190, ('↻ Повернути' if uk else '↻ Rotate') + (f'  {m["rot"]}°' if m['rot'] else ''), bool(m['rot'])),
+        ('photo:m_fit', 220, fit_l.get(m['fit'], m['fit']), bool(m['fit'])),
+        ('photo:m_align', 170, al_l.get(m['align'], m['align']), m['align'] != 'center'),
+        ('photo:m_hide', 200, ('Приховане — показати' if uk else 'Hidden — show') if m['hidden']
+                              else ('Не показувати' if uk else 'Hide'), m['hidden']),
+    ]
+    for act, w, lab, on in specs:
+        _pf_btn(act, (x, y, w, h), lab, on); x += w + 8
+
+
+_photo_tap_v64 = _photo_tap
+
+
+def _photo_tap(act):
+    a = act.split(':', 1)[1]
+    if not a.startswith('m_'):
+        return _photo_tap_v64(act)
+    _reveal_ui()
+    lst = _PF['list']
+    if not lst or not (0 <= _PF['idx'] < len(lst)) or PF is None:
+        return
+    name = lst[_PF['idx']]
+    m = _pf_meta(name)
+    try:
+        if a == 'm_rot':
+            PF.set_meta(name, rot=(int(m['rot']) + 90) % 360)
+        elif a == 'm_fit':
+            order = ['', 'auto', 'cover', 'fit']
+            PF.set_meta(name, fit=order[(order.index(m['fit']) + 1) % 4] if m['fit'] in order else '')
+        elif a == 'm_align':
+            PF.set_meta(name, align=_PF_ALIGN[(_PF_ALIGN.index(m['align']) + 1) % len(_PF_ALIGN)])
+        elif a == 'm_hide':
+            PF.set_meta(name, hidden=not m['hidden'])
+        _PF['shown_at'] = time.time()      # не перемикати фото одразу після зміни
+    except Exception as e:
+        _PF['msg'] = (str(e), time.time())
 
 
 if __name__ == '__main__':
