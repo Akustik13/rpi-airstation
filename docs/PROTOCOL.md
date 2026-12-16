@@ -314,3 +314,8 @@ mykolai|easter|valentine|halloween`. Категорії: відпустки = п
 кожне свято за кожен рік + альбоми `holiday`, решта — альбоми за `cat`. Налаштування:
 `photo_occasion` (1), `photo_theme_every` (20, 0 = не вставляти), `photo_caption` (1), `photo_geo` (1 —
 назви місць через nominatim.openstreetmap.org, кеш `.places.json`).
+
+### v6.77: що зараз на рамці
+`photo_now {limit?=300}` → `{source, title, source_title, current, idx, count, list: [{name, caption, topic, desc, hidden}], frame, on_screen, sec, next_in, order}` — список показу саме в тому порядку, як його крутить рамка (особливий день, спогади, вставки тем; ім'я може повторюватись). Приховані фото є в списку з `hidden: true` — рамка їх пропускає.
+`photo_thumb` приймає `size` до 1280 (було 400) — для перегляду підбірки на телефоні; великі (>400) кодуються з quality 85. По BLE це ~100–200 КБ на фото, тож краще через хмару.
+Налаштування `photo_mem_days` (1–30, типово 1): «Спогади дня» змінюються раз на N днів (той самий набір увесь період; «У цей день» і особливі дати — завжди свої дні).

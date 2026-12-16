@@ -207,6 +207,7 @@ SETTINGS = {
     'photo_theme_every': _v_int(0, 200),
     'photo_caption':   _v_bool,
     'photo_geo':       _v_bool,
+    'photo_mem_days':  _v_int(1, 30),
 }
 # Налаштування, що застосовуються лише після перезапуску програми станції
 RESTART_KEYS = {'i2c_bus', 'temp_source', 'poll_sec', 'time_mode'}
@@ -223,7 +224,7 @@ DEFAULTS = {
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
     'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
-    'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_geo': '1',
+    'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_geo': '1', 'photo_mem_days': '1',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 # v6.69: власний сервер на Synology (server/docker-compose.nas.yml). Записуються в налаштування
@@ -476,6 +477,8 @@ SCHEMA = [
        hint='у день дати (і напередодні) рамка крутить лише цю підбірку'),
     _S('photo_theme_every', 'Фоторамка', 'Вставляти фото тем кожні', 'int', min=0, max=200, step=5, unit='фото',
        hint='0 = не вставляти'),
+    _S('photo_mem_days', 'Фоторамка', 'Нова добірка «Спогади дня» кожні', 'choice',
+       options=[['1', 'день'], ['2', '2 дні'], ['3', '3 дні'], ['7', 'тиждень'], ['14', '2 тижні'], ['30', 'місяць']]),
     _S('photo_caption', 'Фоторамка', 'Підпис: дата й місце зйомки', 'bool'),
     _S('photo_geo', 'Фоторамка', 'Назви місць за GPS (OpenStreetMap)', 'bool',
        hint='координати центру поїздки надсилаються на nominatim.openstreetmap.org'),
@@ -684,6 +687,12 @@ def _dispatch(op, a, session, pin):
         if d is None:
             raise ValueError('astro_unavailable')
         return d
+    if op == 'photo_now':
+        # v6.77: що зараз на рамці (рахує main.py — там поточний список показу)
+        r = _hook('photo_now', a.get('limit', 300))
+        if r is None:
+            raise ValueError('photo_now_unavailable')
+        return r
     if op.startswith('photo_'):
         # v6.62: фоторамка — фото з телефона шматками (BLE/хмара), див. PROTOCOL.md §7
         import photoframe
