@@ -10,6 +10,7 @@ import '../services/home_cards.dart';
 import '../services/keep_alive.dart';
 import 'gauge.dart';
 import 'chart.dart';
+import 'cloud_link_page.dart';
 import 'charts_page.dart';
 import 'photos_page.dart';
 import 'screens.dart';
@@ -282,6 +283,7 @@ class DashboardTab extends StatelessWidget {
     return [
       _StatusRow(station: station),
       const SizedBox(height: 12),
+      CloudLinkBanner(station: station),
       _SummaryCard(sensors: s),
       const SizedBox(height: 10),
       _NormStrip(sensors: s, onTap: onOpenChart),

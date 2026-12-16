@@ -7,6 +7,7 @@ import '../station.dart';
 import 'all_settings_page.dart';
 import 'app_settings.dart';
 import 'chart.dart';
+import 'cloud_link_page.dart';
 import 'common.dart';
 import 'diag_page.dart';
 import 'gauge.dart';
@@ -212,6 +213,12 @@ class SettingsHome extends StatelessWidget {
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PairScanPage(station: station))),
           icon: const Icon(Icons.qr_code_scanner),
           label: const Text('Підключити по QR зі станції'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CloudLinkPage(station: station))),
+          icon: const Icon(Icons.cloud_upload_outlined),
+          label: const Text('Підключити станцію до інтернету'),
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(

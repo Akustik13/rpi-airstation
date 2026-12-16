@@ -3,7 +3,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../services/connector.dart';
 import '../services/pairing.dart';
+import '../services/provision.dart';
 import '../station.dart';
+import 'cloud_link_page.dart';
 import 'common.dart';
 
 /// Сканувати QR на станції («Підключити телефон») — і все налаштується саме.
@@ -63,7 +65,10 @@ class _PairScanPageState extends State<PairScanPage> {
     final ok = await connector.run(manual: true);
     sub.removeListener(upd);
     if (!mounted) return;
-    if (ok) {
+    if (ok && st.label.startsWith('BLE') && !stationCloudReady(st)) {
+      // по Bluetooth є, а станція ще не в інтернеті — одразу пропонуємо зв'язати
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => CloudLinkPage(station: st)));
+    } else if (ok) {
       Navigator.of(context).popUntil((r) => r.isFirst);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Підключено: ${st.label}')));
     } else {
