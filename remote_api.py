@@ -476,7 +476,7 @@ SCHEMA = [
     # Bluetooth
     _S('ble_ctl', 'Bluetooth', 'Bluetooth на станції', 'bool'),
     _S('ble_name', 'Bluetooth', 'Ім\'я в ефірі', 'text', max=20),
-    _S('remote_pin', 'Bluetooth', 'PIN для керування', 'secret', hint='4–8 цифр; порожньо = без PIN'),
+    _S('remote_pin', 'Bluetooth', 'PIN для керування', 'secret', hint='Лише для Bluetooth. 4–8 цифр; порожньо = без PIN (типово)'),
     _S('ext_mac', 'Bluetooth', 'MAC зовнішнього датчика (STM32)', 'text', max=17, hint='AA:BB:CC:DD:EE:FF'),
     _S('ble_test', 'Bluetooth', 'Самоперевірка BLE', 'action'),
     _S('ble_fix', 'Bluetooth', 'Виправити BLE автоматично', 'action', confirm=True),
@@ -541,7 +541,9 @@ class Session:
 
     def __init__(self, kind):
         self.kind = kind
-        self.authed = False
+        # v6.72: хмара (MQTT) — логін уже перевірив брокер (ACL), тож PIN там не питаємо.
+        # remote_pin діє лише на BLE; типово порожній = без PIN.
+        self.authed = (kind == 'cloud')
         self.sub_interval = 0
         self.last_rx = time.time()
 
