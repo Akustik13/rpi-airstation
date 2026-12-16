@@ -3,12 +3,18 @@
 Вимкнено, поки в налаштуваннях не задано cloud_enabled=1 і cloud_host.
 Потрібна бібліотека:  pip3 install --break-system-packages paho-mqtt
 Топіки: airstation/<id>/state (retained), /status (LWT), /cmd (вхід), /resp (вихід).
+
+cloud_host може бути:
+  * ім'я/IP брокера (MQTT по TCP, порт cloud_port, TLS за cloud_tls) — як раніше;
+  * URL власного сервера за reverse proxy: https://air.example.com  → MQTT через
+    WebSocket wss://air.example.com/mqtt (порт 443, TLS); http://192.168.1.10:8080 → ws без TLS.
 """
 import json
 import socket
 import ssl
 import threading
 import time
+import urllib.parse
 
 import remote_api
 
@@ -44,6 +50,28 @@ def _on_connect(client, userdata, flags, rc, *a):
     client.subscribe(_topic('cmd'), qos=1)
     client.publish(_topic('status'), 'online', qos=1, retain=True)
     _publish_state()
+    _photos_sync()
+
+
+def _photos_sync():
+    try:
+        import cloud_photos
+        cloud_photos.sync_async(device_id(), log=_log)
+    except Exception as e:
+        _log(f'cloud_link: photos sync not started: {e}')
+
+
+def parse_host(host, port, tls):
+    """-> (transport, host, port, tls, ws_path)"""
+    host = (host or '').strip()
+    if '://' not in host:
+        return 'tcp', host, port, tls, None
+    u = urllib.parse.urlsplit(host)
+    secure = u.scheme in ('https', 'wss', 'mqtts')
+    if u.scheme in ('mqtt', 'mqtts', 'tcp'):
+        return 'tcp', u.hostname, u.port or (8883 if secure else 1883), secure, None
+    path = u.path if u.path not in ('', '/') else '/mqtt'
+    return 'websockets', u.hostname, u.port or (443 if secure else 80), secure, path
 
 
 def _on_disconnect(client, userdata, *a):
@@ -60,6 +88,14 @@ def _on_connect_fail(client, userdata, *a):
 
 
 def _on_message(client, userdata, msg):
+    try:
+        req = json.loads(msg.payload)
+    except Exception:
+        req = None
+    if isinstance(req, dict) and req.get('op') == 'photos_sync':     # від server/hub
+        _photos_sync()
+        client.publish(_topic('resp'), _dump({'id': req.get('id'), 'ok': True, 'data': {'started': True}}), qos=1)
+        return
     # окрема сесія на кожне повідомлення: PIN (якщо задано) потрібен у кожній команді
     resp = remote_api.handle(msg.payload, remote_api.Session('cloud'))
     client.publish(_topic('resp'), _dump(resp), qos=1)
@@ -100,15 +136,19 @@ def start(log=print):
         remote_api.STATUS['cloud'] = 'connecting'
         import paho.mqtt.client as mqtt   # ImportError -> лог у remote_api
         port = int(remote_api.get_setting('cloud_port', '8883') or 8883)
+        tls = remote_api.get_setting('cloud_tls', '1') == '1'
+        transport, host, port, tls, ws_path = parse_host(host, port, tls)
         cid = device_id() + '-station'
         try:   # paho-mqtt 2.x
-            c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cid)
+            c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cid, transport=transport)
         except AttributeError:   # paho-mqtt 1.x
-            c = mqtt.Client(client_id=cid)
+            c = mqtt.Client(client_id=cid, transport=transport)
+        if ws_path:
+            c.ws_set_options(path=ws_path)
         user = remote_api.get_setting('cloud_user', '')
         if user:
             c.username_pw_set(user, remote_api.get_setting('cloud_pass', ''))
-        if remote_api.get_setting('cloud_tls', '1') == '1':
+        if tls:
             c.tls_set(cert_reqs=ssl.CERT_REQUIRED)
         c.will_set(_topic('status'), 'offline', qos=1, retain=True)
         c.on_connect = _on_connect
@@ -125,7 +165,8 @@ def start(log=print):
         c.loop_start()
         _pub_thread = threading.Thread(target=_pub_loop, name='cloud_pub', daemon=True)
         _pub_thread.start()
-        log(f'cloud_link: connecting to {host}:{port} as {device_id()}')
+        log(f'cloud_link: connecting to {host}:{port} ({transport}{ws_path or ""}, '
+            f'tls={int(tls)}) as {device_id()}')
 
 
 def stop():

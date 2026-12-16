@@ -128,10 +128,28 @@
 
 ## 5. Хмара (MQTT)
 
-Сервер — **свій контейнер Mosquitto** (`server/docker-compose.yml`, інструкція в `server/README.md`).
-За потреби підійде й будь-який інший MQTT-брокер — протокол той самий.
-Пізніше біля брокера можна поставити базу (історія за місяці) і веб-панель, а віджет
-на телефоні читатиме retained-топік `state`.
+Сервер — **свій Docker-сервер** (`server/docker-compose.yml`, інструкція в `server/README.md`):
+Mosquitto + `hub` (веб-панель, REST API, історія метеоданих у SQLite, фото). Назовні через
+reverse proxy віддається лише `hub` (один порт, HTTPS). За потреби підійде й будь-який інший
+MQTT-брокер — протокол той самий.
+
+**Підключення (v6.61).** `cloud_host` може бути:
+* ім'я/IP брокера → MQTT по TCP (`cloud_port`, `cloud_tls`) — як раніше;
+* `https://домен` → MQTT через WebSocket `wss://домен/mqtt` (порт 443, TLS) — працює через
+  будь-який HTTPS-проксі; `http://192.168.1.10:8080` → те саме без TLS у локальній мережі.
+  Телефон може так само (mqtt_client: `useWebSocket`, сервер `wss://домен/mqtt`, порт 443).
+
+**Команда від сервера** `{"op":"photos_sync"}` у `cmd`: станція (`cloud_photos.py`) забирає список
+`GET <web>/api/<id>/photos` і нові файли `GET <web>/api/<id>/photos/<name>` (Basic auth
+`cloud_user`/`cloud_pass`) у `~/airstation_photos/cloud/`, зайві видаляє. Те саме — при кожному
+підключенні. `<web>` = `cloud_web` або виводиться з `cloud_host`; з команди адреса не береться.
+
+**REST API hub** (Basic auth логіном телефону `APP_USER`): `GET /api/devices`,
+`GET /api/<id>/history?key=co2&hours=24&points=300` → `{pts:[[ts, avg, min, max]]}`
+(ключі як у `sensors`, зовнішні — з префіксом `out_`), `GET /api/<id>/keys`,
+`GET /api/<id>/export.csv?hours=720`, `POST /api/<id>/cmd` `{op, args, pin?}` → відповідь станції,
+`WS /api/<id>/events` → `{ev:'state'|'status', data}`, `GET|POST /api/<id>/photos` (multipart,
+сервер зменшує до 1280 px JPEG), `DELETE /api/<id>/photos/<name>`.
 
 Топіки (`<id>` = `cloud_device_id`, за замовч. `airstation-<hostname>`):
 
@@ -142,7 +160,7 @@
 | `airstation/<id>/cmd` | телефон | запит (§1) |
 | `airstation/<id>/resp` | станція | відповідь (§1) |
 
-Безпека: TLS (порт 8883) + окремий логін/пароль брокера; ACL брокера дозволяє
+Безпека: TLS (8883 або wss через проксі) + окремий логін/пароль брокера; ACL брокера дозволяє
 цьому логіну лише `airstation/<id>/#`. `remote_pin` діє і тут.
 
 ## 6. BLE-транспорт (Nordic UART Service)

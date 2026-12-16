@@ -1,0 +1,91 @@
+# Свій сервер для AirStation (Docker)
+
+Два контейнери:
+
+| Контейнер | Що робить | Порт |
+|-----------|-----------|------|
+| `airstation-hub` | веб-панель, REST API, історія метеоданих (SQLite), фото для станції, міст MQTT-over-WebSocket `/mqtt` | **8080** → його й віддавайте назовні через reverse proxy |
+| `airstation-mqtt` | брокер Mosquitto (той самий протокол, що й по Bluetooth — `../docs/PROTOCOL.md`) | 1883 — лише локальна мережа |
+
+Назовні потрібен **лише один HTTPS-адрес**: `https://air.ваш-домен` → `http://<ПК>:8080`.
+Через нього працюють і веб-панель, і станція, і телефон (MQTT іде всередині WebSocket за адресою `/mqtt`).
+
+## 1. Запуск на ПК
+Потрібен Docker (Windows — Docker Desktop, Linux — docker + compose plugin).
+```bash
+cd server
+cp .env.example .env        # відкрийте .env і змініть усі паролі
+docker compose up -d --build
+docker compose logs -f
+```
+Перевірка: відкрийте `http://localhost:8080` → логін `APP_USER` / `APP_PASS` з `.env`.
+
+## 2. Reverse proxy
+Будь-який проксі, що вміє WebSocket. Головне — передати заголовки `Upgrade`/`Connection`
+(для `/mqtt` і `/api/<id>/events`) і дозволити великі завантаження (фото).
+
+**Nginx Proxy Manager:** Proxy Host → Forward `http://<IP ПК>:8080`, увімкнути *Websockets Support*,
+SSL → Let's Encrypt, *Force SSL*. В Advanced: `client_max_body_size 64m;`
+
+**nginx вручну:**
+```nginx
+server {
+    server_name air.example.com;
+    listen 443 ssl;   # сертифікати certbot
+    client_max_body_size 64m;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+**Caddy:** `air.example.com { reverse_proxy 127.0.0.1:8080 }` (WebSocket і HTTPS — автоматично).
+
+**Cloudflare Tunnel** теж підходить (WebSocket підтримується): `cloudflared tunnel --url http://localhost:8080`.
+
+## 3. Станція (Pi)
+Один раз: `pip3 install --break-system-packages paho-mqtt`.
+Далі в додатку по Bluetooth (або в меню станції) → Налаштування → Хмара:
+
+| Поле | Значення |
+|------|----------|
+| Сервер | `https://air.example.com` (у локальній мережі можна `http://192.168.1.10:8080`) |
+| Користувач | `STATION_ID` з `.env` |
+| Пароль | `STATION_PASS` |
+| ID пристрою | `STATION_ID` (те саме) |
+| Хмара (MQTT) | увімкнути |
+
+Порт і TLS для `https://` підставляються самі (443, TLS). Станція шле стан раз на 60 с —
+сервер записує його в історію; при підключенні й після кожного завантаження фото
+станція сама забирає фото в `~/airstation_photos/cloud/` (їх показує фоторамка).
+
+Старий варіант теж працює: Сервер = IP ПК, порт 1883, TLS вимкнено (лише в локальній мережі).
+
+## 4. Телефон
+Підключення → Хмара: логін `APP_USER` / `APP_PASS`, ID станції `STATION_ID`.
+Через інтернет — `wss://air.example.com/mqtt` (порт 443); у локальній мережі — IP ПК, порт 1883.
+
+## 5. Веб-панель
+* **Зараз** — живі показники (оновлюються, щойно станція їх надішле).
+* **Історія** — графік за годину/добу/тиждень/місяць/рік (середнє + смуга мін–макс), CSV за 30 днів.
+* **Керування** — екрани, вкл/викл екран, яскравість, усі налаштування станції (як у додатку), дії.
+  Якщо на станції заданий PIN, введіть його в полі PIN.
+* **Фото** — перетягніть фото: сервер зменшить їх до 1280 px і станція забере за секунди.
+
+## Дані й резервна копія
+Усе лежить у docker-томі `hub-data` (`/data/history.sqlite`, `/data/photos/`).
+```bash
+docker run --rm -v server_hub-data:/data -v "$PWD":/b alpine tar czf /b/hub-backup.tgz -C /data .
+```
+`HISTORY_DAYS` у `.env` — скільки днів тримати історію (0 = завжди; запис раз на хвилину — приблизно 200–300 МБ на рік).
+
+## Перевірка з консолі
+```bash
+curl -u slavik:пароль http://localhost:8080/api/devices
+curl -u slavik:пароль "http://localhost:8080/api/airstation-pi5/history?key=co2&hours=24"
+curl -u slavik:пароль -X POST http://localhost:8080/api/airstation-pi5/cmd -d '{"op":"state"}'
+```
