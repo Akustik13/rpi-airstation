@@ -317,8 +317,6 @@ class DashboardTab extends StatelessWidget {
 
   List<Widget> _home(Map<String, dynamic> s, Map<String, dynamic>? out) {
     return [
-      _StatusRow(station: station),
-      const SizedBox(height: 12),
       CloudLinkBanner(station: station),
       _SummaryCard(sensors: s),
       const SizedBox(height: 10),
@@ -484,83 +482,6 @@ class DashboardTab extends StatelessWidget {
   }
 }
 
-/// Значки: як підключено, стан Bluetooth і хмари на станції, екран.
-class _StatusRow extends StatelessWidget {
-  const _StatusRow({required this.station});
-  final Station station;
-  @override
-  Widget build(BuildContext context) {
-    final st = station.moduleStatus;
-    final viaBle = station.label.startsWith('BLE');
-    final viaCloud = station.label.startsWith('Хмара');
-    final chips = <Widget>[];
-    if (station.offline) {
-      return const Wrap(
-        children: [StatusChip(text: 'Немає зв\'язку', color: kBad, icon: Icons.cloud_off)],
-      );
-    }
-    if (station.lost) {
-      chips.add(const StatusChip(text: 'Зв\'язок втрачено', color: kBad, icon: Icons.link_off));
-    } else {
-      chips.add(
-        StatusChip(
-          text: viaBle
-              ? 'Телефон: Bluetooth'
-              : viaCloud
-              ? 'Телефон: хмара'
-              : 'Демо',
-          color: kGood,
-          icon: viaBle
-              ? Icons.bluetooth_connected
-              : viaCloud
-              ? Icons.cloud_done_outlined
-              : Icons.play_circle_outline,
-        ),
-      );
-    }
-    for (final mod in ['ble', 'cloud']) {
-      if (!st.containsKey(mod)) continue;
-      // якщо ми зараз по BLE — станційний BLE точно підключений
-      final v = (mod == 'ble' && viaBle && !station.lost) ? 'connected' : st[mod];
-      final (text, color, icon) = moduleBadge(mod, v);
-      chips.add(
-        StatusChip(
-          text: text,
-          color: color,
-          icon: icon,
-          onTap: (st[mod] ?? '').startsWith('error')
-              ? () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(st[mod]!)))
-              : null,
-        ),
-      );
-    }
-    if (!viaCloud) {
-      chips.add(ValueListenableBuilder<String?>(
-        valueListenable: connector.cloudError,
-        builder: (context, e, _) => e == null
-            ? const SizedBox.shrink()
-            : StatusChip(
-                text: 'Інтернет: помилка',
-                color: kBad,
-                icon: Icons.cloud_off,
-                onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Інтернет: $e'))),
-              ),
-      ));
-    }
-    final on = station.state?['display_on'] != false;
-    final br = station.state?['brightness'];
-    chips.add(
-      StatusChip(
-        text: on ? 'Екран${br != null ? ' $br%' : ''}' : 'Екран вимкнено',
-        color: on ? kAccent : kMuted,
-        icon: on ? Icons.monitor : Icons.desktop_access_disabled,
-      ),
-    );
-    return Wrap(spacing: 8, runSpacing: 8, children: chips);
-  }
-}
-
-/// Загальна оцінка повітря за найгіршим показником.
 class _SummaryCard extends StatelessWidget {
   const _SummaryCard({required this.sensors});
   final Map<String, dynamic> sensors;
@@ -753,68 +674,102 @@ class _MetricTile extends StatelessWidget {
 }
 
 /// Усі показники одним поглядом: крапка-світлофор + значення.
-class _NormStrip extends StatelessWidget {
+/// «Поза нормою»: згорнуто — заголовок і лише проблемні показники; тап — усі, акуратно по групах.
+class _NormStrip extends StatefulWidget {
   const _NormStrip({required this.sensors, required this.onTap});
   final Map<String, dynamic> sensors;
   final ValueChanged<String> onTap;
   @override
-  Widget build(BuildContext context) {
-    final ms = metrics.where((m) => sensors[m.key] != null && m.key != 'pm1_0' && m.key != 'pm4_0').toList();
-    final bad = ms.where((m) => (normLevel(m.key, sensors[m.key] as num?) ?? 0) > 0).length;
-    return Card(
+  State<_NormStrip> createState() => _NormStripState();
+}
+
+class _NormStripState extends State<_NormStrip> {
+  bool _open = Uri.base.queryParameters['norm'] == '1'; // ?norm=1 — розгорнуто (скріншоти демо)
+  static const _levelNames = ['норма', 'увага', 'погано'];
+
+  Widget _row(Metric m) {
+    final v = widget.sensors[m.key] as num?;
+    final lv = normLevel(m.key, v) ?? 0;
+    final c = normColors[lv];
+    return InkWell(
+      onTap: () => widget.onTap(m.key),
+      borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(bad == 0 ? Icons.verified_outlined : Icons.info_outline, size: 18, color: bad == 0 ? kGood : kWarn),
-                const SizedBox(width: 6),
-                Text(
-                  bad == 0 ? 'Усе в нормі' : 'Поза нормою: $bad з ${ms.length}',
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        child: Row(children: [
+          Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(m.label, style: const TextStyle(fontSize: 14))),
+          SizedBox(
+            width: 64,
+            child: Text(_levelNames[lv],
+                textAlign: TextAlign.right, style: TextStyle(fontSize: 11, color: lv == 0 ? kMuted : c)),
+          ),
+          SizedBox(
+            width: 96,
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(text: m.fmt(v), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: lv == 0 ? null : c)),
+                if (m.unit.isNotEmpty) TextSpan(text: ' ${m.unit}', style: const TextStyle(color: kMuted, fontSize: 11)),
+              ]),
+              textAlign: TextAlign.right,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ms = metrics.where((m) => widget.sensors[m.key] != null && m.key != 'pm1_0' && m.key != 'pm4_0').toList();
+    final badMs = ms.where((m) => (normLevel(m.key, widget.sensors[m.key] as num?) ?? 0) > 0).toList();
+    final bad = badMs.length;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => setState(() => _open = !_open),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(bad == 0 ? Icons.verified_outlined : Icons.info_outline, size: 18, color: bad == 0 ? kGood : kWarn),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  bad == 0 ? 'Усе в нормі · ${ms.length} показників' : 'Поза нормою: $bad з ${ms.length}',
                   style: TextStyle(fontWeight: FontWeight.w600, color: bad == 0 ? kGood : kWarn),
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final m in ms)
-                  () {
-                    final lv = normLevel(m.key, sensors[m.key] as num?) ?? 0;
-                    final c = normColors[lv];
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => onTap(m.key),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: c.withValues(alpha: lv == 0 ? 0.08 : 0.16),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: c.withValues(alpha: lv == 0 ? 0.25 : 0.6)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-                            ),
-                            const SizedBox(width: 6),
-                            Text('${m.label} ', style: const TextStyle(color: kMuted, fontSize: 12)),
-                            Text(m.fmt(sensors[m.key] as num?), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+              Text(_open ? 'згорнути' : 'усі', style: const TextStyle(color: kMuted, fontSize: 12)),
+              Icon(_open ? Icons.expand_less : Icons.expand_more, color: kMuted),
+            ]),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              alignment: Alignment.topCenter,
+              child: !_open
+                  ? (badMs.isEmpty
+                      ? const SizedBox(width: double.infinity)
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Column(children: [for (final m in badMs) _row(m)]),
+                        ))
+                  : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      for (final g in Group.values)
+                        if (ms.any((m) => m.group == g)) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, bottom: 2, left: 2),
+                            child: Text(groupTitles[g]!.toUpperCase(),
+                                style: const TextStyle(color: kMuted, fontSize: 11, letterSpacing: 1.1)),
+                          ),
+                          for (final (i, m) in ms.where((m) => m.group == g).indexed) ...[
+                            if (i > 0) Divider(height: 1, color: kMuted.withValues(alpha: 0.12)),
+                            _row(m),
                           ],
-                        ),
-                      ),
-                    );
-                  }(),
-              ],
+                        ],
+                    ]),
             ),
-          ],
+          ]),
         ),
       ),
     );
@@ -1417,7 +1372,8 @@ class _PercentTileState extends State<_PercentTile> {
 }
 
 
-/// Як зараз підключений телефон: Bluetooth / Інтернет / немає зв'язку — видно в шапці на всіх вкладках.
+/// Як зараз підключений телефон — два маленькі значки в шапці: інтернет і Bluetooth.
+/// Активний — зелений, неактивний — сірий (зв'язок перервався — жовтий). Тап — подробиці.
 class LinkBadge extends StatelessWidget {
   const LinkBadge({super.key, required this.station});
   final Station station;
@@ -1426,39 +1382,34 @@ class LinkBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final st = station;
     final l = st.label;
-    final (IconData icon, Color color, String text) = st.offline
-        ? (Icons.link_off, kBad, 'Немає зв\'язку')
-        : st.lost
-        ? (Icons.sync_problem, kWarn, l.startsWith('BLE') ? 'Bluetooth: зв\'язок перервався' : 'Інтернет: зв\'язок перервався')
-        : l.startsWith('BLE')
-        ? (Icons.bluetooth_connected, const Color(0xFF60A5FA), 'Bluetooth')
-        : l.startsWith('Хмара')
-        ? (Icons.cloud_done, kGood, 'Інтернет')
-        : l.startsWith('Демо')
-        ? (Icons.play_circle_outline, kMuted, 'Демо')
-        : (Icons.link, kMuted, l);
+    final live = !st.offline && st.connected;
+    Color col(bool active) => !active ? kMuted.withValues(alpha: 0.55) : (st.lost ? kWarn : kGood);
+    final cloud = live && l.startsWith('Хмара');
+    final ble = live && l.startsWith('BLE');
     return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(st.offline
-            ? 'Телефон зараз не з\'єднаний зі станцією — показано збережені дані'
-            : l.startsWith('BLE')
-            ? 'Телефон підключений напряму по Bluetooth ($l). Без Bluetooth додаток сам перейде на інтернет.'
-            : l.startsWith('Хмара')
-            ? 'Телефон підключений через інтернет-сервер ($l)'
-            : l),
-      )),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withValues(alpha: 0.5)),
-        ),
+      borderRadius: BorderRadius.circular(8),
+      onTap: () {
+        final m = st.moduleStatus;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text([
+            st.offline
+                ? 'Телефон не з\'єднаний зі станцією — показано збережені дані'
+                : ble
+                ? 'Телефон підключений по Bluetooth${st.lost ? ' (зв\'язок перервався)' : ''}'
+                : cloud
+                ? 'Телефон підключений через інтернет${st.lost ? ' (зв\'язок перервався)' : ''}'
+                : l,
+            if (m['cloud'] != null) 'Станція в інтернеті: ${m['cloud'] == 'connected' ? 'так' : m['cloud']}',
+            if (connector.cloudError.value != null && !cloud) 'Інтернет: ${connector.cloudError.value}',
+          ].join('\n')),
+        ));
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 13, color: color),
-          const SizedBox(width: 4),
-          Text(text, style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w600)),
+          Icon(cloud ? Icons.cloud_done : Icons.cloud_outlined, size: 16, color: col(cloud)),
+          const SizedBox(width: 6),
+          Icon(ble ? Icons.bluetooth_connected : Icons.bluetooth, size: 16, color: col(ble)),
         ]),
       ),
     );

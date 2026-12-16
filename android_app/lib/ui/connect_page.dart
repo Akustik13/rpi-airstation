@@ -30,6 +30,9 @@ class _ConnectPageState extends State<ConnectPage> {
   String? _lastBle;
   bool _auto = true, _autoTried = false;
 
+  /// Показувати пошук Bluetooth (на новій установці — лише коли людина обере «Bluetooth»).
+  bool _showBle = false;
+
   @override
   void initState() {
     super.initState();
@@ -37,6 +40,11 @@ class _ConnectPageState extends State<ConnectPage> {
       _lastBle = p.getString('last_ble');
       // автопідключення робить Connector (сервер → Bluetooth); тут — ручний вибір
       _auto = false;
+      // станцію вже колись підключали по Bluetooth — одразу шукаємо її; нова установка — стартовий екран
+      if (_lastBle != null && mounted) {
+        setState(() => _showBle = true);
+        if (!connector.busy) _scan();
+      }
     });
     _scanSub = FlutterBluePlus.onScanResults.listen((r) {
       if (!mounted) return;
@@ -45,9 +53,6 @@ class _ConnectPageState extends State<ConnectPage> {
     });
     _scanState = FlutterBluePlus.isScanning.listen((s) {
       if (mounted) setState(() => _scanning = s);
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!connector.busy) _scan();
     });
   }
 
@@ -129,117 +134,156 @@ class _ConnectPageState extends State<ConnectPage> {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => CloudLinkPage(station: widget.station)));
   }
 
+  Widget _option({
+    required IconData icon,
+    required String title,
+    required String sub,
+    required VoidCallback? onTap,
+    bool primary = false,
+    Widget? trailing,
+  }) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Card(
+          color: primary ? const Color(0xFF12324A) : null,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: _busyId != null ? null : onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+              child: Row(children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: kAccent.withValues(alpha: primary ? 0.22 : 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: kAccent, size: 26),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+                    const SizedBox(height: 2),
+                    Text(sub, style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                  ]),
+                ),
+                trailing ?? const Icon(Icons.chevron_right, color: kMuted),
+              ]),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('AirStation — підключення')),
-      body: RefreshIndicator(
-        onRefresh: _scan,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              color: const Color(0xFF12324A),
-              child: ListTile(
-                leading: const Icon(Icons.qr_code_scanner, color: kAccent, size: 32),
-                title: const Text('Сканувати QR на станції', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Меню → Додаток → «Підключити телефон». Без паролів — усе налаштується саме'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _busyId != null
-                    ? null
-                    : () async {
-                        await FlutterBluePlus.stopScan();
-                        if (!context.mounted) return;
-                        await Navigator.of(context)
-                            .push(MaterialPageRoute(builder: (_) => PairScanPage(station: widget.station)));
-                      },
-              ),
-            ),
-            const SizedBox(height: 8),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.cloud_outlined, color: kAccent, size: 32),
-                title: const Text('Через інтернет'),
-                subtitle: const Text('Лише пароль сервера — і станція доступна звідусіль'),
-                trailing: _busyId == 'cloud'
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.chevron_right),
-                onTap: _busyId != null ? null : _openCloud,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(children: [
-              const Expanded(child: SectionTitle('Bluetooth поруч')),
-              if (_scanning)
-                const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-              else
-                TextButton.icon(onPressed: _scan, icon: const Icon(Icons.refresh), label: const Text('Шукати')),
-            ]),
-            if (_results.isEmpty)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    _scanning
-                        ? 'Шукаю станцію…'
-                        : 'Нічого не знайдено. Переконайтесь, що станція увімкнена і Bluetooth на ній працює '
-                            '(Меню → Додаток на станції).',
-                    style: const TextStyle(color: kMuted),
-                  ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _scan,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+            children: [
+              Row(children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.asset('assets/logo.png', width: 48, height: 48, errorBuilder: (_, _, _) => const SizedBox()),
                 ),
-              ),
-            for (final r in _results)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Card(
-                  child: ListTile(
-                    leading: Icon(_isStation(r) ? Icons.sensors : Icons.bluetooth,
-                        color: _isStation(r) ? kAccent : kMuted),
-                    title: Text(r.advertisementData.advName.isEmpty ? r.device.remoteId.str : r.advertisementData.advName),
-                    subtitle: Text('${r.device.remoteId.str} · ${r.rssi} dBm'),
-                    trailing: _busyId == r.device.remoteId.str
-                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.chevron_right),
-                    onTap: _busyId != null
-                        ? null
-                        : () => _connect(BleTransport(r.device, name: r.advertisementData.advName), r.device.remoteId.str),
-                  ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('AirStation', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
+                    Text('Підключіть свою станцію', style: TextStyle(color: kMuted)),
+                  ]),
                 ),
+              ]),
+              const SizedBox(height: 22),
+              _option(
+                icon: Icons.cloud_outlined,
+                title: 'Через інтернет',
+                sub: 'Лише пароль сервера — станція доступна звідусіль',
+                primary: true,
+                onTap: _openCloud,
               ),
-            const SizedBox(height: 8),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.play_circle_outline, color: kMuted),
-                title: const Text('Демо-режим'),
-                subtitle: const Text('Подивитися додаток без станції'),
-                onTap: _busyId != null ? null : () => _connect(DemoTransport(), 'demo'),
+              _option(
+                icon: Icons.qr_code_scanner,
+                title: 'Сканувати QR станції',
+                sub: 'На станції: Меню → «Підключити телефон». Без паролів',
+                onTap: () async {
+                  await FlutterBluePlus.stopScan();
+                  if (!context.mounted) return;
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PairScanPage(station: widget.station)));
+                },
               ),
-            ),
-            ValueListenableBuilder<String?>(
-              valueListenable: connector.status,
-              builder: (_, s, _) => s == null
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(children: [
-                        const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                        const SizedBox(width: 10),
-                        Expanded(child: Text(s, style: const TextStyle(color: kMuted))),
-                      ]),
+              _option(
+                icon: Icons.bluetooth_searching,
+                title: 'Bluetooth поруч',
+                sub: 'Знайти станцію поблизу і підключитися напряму',
+                trailing: _scanning
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(_showBle ? Icons.refresh : Icons.chevron_right, color: kMuted),
+                onTap: () {
+                  setState(() => _showBle = true);
+                  _scan();
+                },
+              ),
+              if (_showBle) ...[
+                if (_results.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                    child: Text(
+                      _scanning
+                          ? 'Шукаю станцію…'
+                          : 'Нічого не знайдено. Переконайтесь, що станція увімкнена і Bluetooth на ній працює.',
+                      style: const TextStyle(color: kMuted),
                     ),
-            ),
-            if (_auto && _busyId == null && _scanning)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Text('Автопідключення: знайома станція підключиться сама, щойно буде знайдена',
-                    style: TextStyle(color: kMuted, fontSize: 12)),
+                  ),
+                for (final r in _results)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8, left: 12),
+                    child: Card(
+                      child: ListTile(
+                        leading: Icon(_isStation(r) ? Icons.sensors : Icons.bluetooth,
+                            color: _isStation(r) ? kAccent : kMuted),
+                        title: Text(r.advertisementData.advName.isEmpty ? r.device.remoteId.str : r.advertisementData.advName),
+                        subtitle: Text('${r.device.remoteId.str} · ${r.rssi} dBm'),
+                        trailing: _busyId == r.device.remoteId.str
+                            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.chevron_right),
+                        onTap: _busyId != null
+                            ? null
+                            : () => _connect(BleTransport(r.device, name: r.advertisementData.advName), r.device.remoteId.str),
+                      ),
+                    ),
+                  ),
+              ],
+              _option(
+                icon: Icons.play_circle_outline,
+                title: 'Демо-режим',
+                sub: 'Подивитися додаток без станції',
+                onTap: () => _connect(DemoTransport(), 'demo'),
               ),
-            if (_msg != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: Text(_msg!, style: const TextStyle(color: kBad)),
+              ValueListenableBuilder<String?>(
+                valueListenable: connector.status,
+                builder: (_, s, _) => s == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 4, bottom: 8),
+                        child: Row(children: [
+                          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                          const SizedBox(width: 10),
+                          Expanded(child: Text(s, style: const TextStyle(color: kMuted))),
+                        ]),
+                      ),
               ),
-          ],
+              if (_msg != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(_msg!, style: const TextStyle(color: kBad)),
+                ),
+            ],
+          ),
         ),
       ),
     );

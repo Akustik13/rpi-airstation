@@ -117,6 +117,13 @@ class Connector {
           debugPrint('[conn] LAN: не вдалося — $e2');
         }
       }
+      if (!manual && p.getString('last_ble') == null && p.getString('last_ble_name') == null) {
+        // нова установка: Bluetooth не шукаємо сам — людина вибирає спосіб на стартовому екрані
+        debugPrint('[conn] BLE: станцію ще не прив\'язано — без автопошуку');
+        if (st.offline) st.clearError();
+        if (!st.offline && !st.connected) await st.loadCache();
+        return false;
+      }
       status.value = 'Шукаю станцію по Bluetooth…';
       final dev = await _findBle(p.getString('last_ble'), p.getString('last_ble_name'));
       debugPrint('[conn] BLE: ${dev == null ? 'станцію не знайдено' : 'знайдено ${dev.$2} ${dev.$1.remoteId.str}'}');
