@@ -167,6 +167,13 @@ SETTINGS = {
     'outdoor_src':     _v_choice('ble', 'co2', 'off'),
     'time_mode':       _v_choice('network', 'manual'),
     'i2c_bus':         _v_int(0, 20),
+    # v6.62: фоторамка
+    'photo_frame':     _v_bool,
+    'photo_sec':       _v_int(5, 3600),
+    'photo_fit':       _v_choice('cover', 'fit'),
+    'photo_info':      _v_choice('0', '1', '2'),
+    'photo_order':     _v_choice('seq', 'shuffle'),
+    'photo_fx':        _v_choice('fade', 'none'),
 }
 # Налаштування, що застосовуються лише після перезапуску програми станції
 RESTART_KEYS = {'i2c_bus', 'temp_source', 'poll_sec', 'time_mode'}
@@ -182,6 +189,7 @@ DEFAULTS = {
     'metric_style': 'bars', 'box1_style': '', 'box2_style': '', 'box3_style': '',
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
+    'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'cover', 'photo_info': '1', 'photo_order': 'seq', 'photo_fx': 'fade',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 HISTORY_KEYS = {'temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index',
@@ -395,6 +403,13 @@ SCHEMA = [
     _S('screen_off_from', 'Екран', 'Вимкнути о', 'time'),
     _S('screen_off_to', 'Екран', 'Увімкнути о', 'time'),
     _S('wake_sec', 'Екран', 'Дотик будить на', 'int', min=5, max=3600, step=5, unit='с'),
+    # Фоторамка (v6.62)
+    _S('photo_frame', 'Фоторамка', 'Режим фоторамки (лише фото)', 'bool'),
+    _S('photo_sec', 'Фоторамка', 'Змінювати фото кожні', 'int', min=5, max=3600, step=5, unit='с'),
+    _S('photo_fit', 'Фоторамка', 'Розміщення фото', 'choice', options=[['cover', 'На весь екран (обрізати краї)'], ['fit', 'Повністю (розмитий фон)']]),
+    _S('photo_info', 'Фоторамка', 'Поверх фото', 'choice', options=[['0', 'Нічого'], ['1', 'Годинник'], ['2', 'Годинник + датчики']]),
+    _S('photo_order', 'Фоторамка', 'Порядок', 'choice', options=[['seq', 'По черзі'], ['shuffle', 'Випадково']]),
+    _S('photo_fx', 'Фоторамка', 'Перехід', 'choice', options=[['fade', 'Плавний'], ['none', 'Миттєвий']]),
     # Погода і місце
     _S('wx_provider', 'Погода', 'Джерело прогнозу', 'choice',
        options=[['om_best', 'Open-Meteo (авто)'], ['om_icon', 'DWD ICON'], ['om_ecmwf', 'ECMWF IFS'],
@@ -456,8 +471,9 @@ def settings_schema():
     return out
 
 
-WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all']
+WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
+             'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch'}
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo']
 
 
 class Session:
@@ -572,6 +588,11 @@ def _dispatch(op, a, session, pin):
         if d is None:
             raise ValueError('astro_unavailable')
         return d
+    if op.startswith('photo_'):
+        # v6.62: фоторамка — фото з телефона шматками (BLE/хмара), див. PROTOCOL.md §7
+        import photoframe
+        return photoframe.handle_op(op, a, get_setting, set_setting,
+                                    show=lambda name=None: _hook('photo_show', name))
     if op == 'diag':
         import ble_diag
         if a.get('run'):

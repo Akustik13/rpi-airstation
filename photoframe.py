@@ -1,0 +1,387 @@
+"""photoframe.py — сховище фото для режиму фоторамки (v6.62).
+
+Без pygame-дисплея: лише файли, приймання фото шматками (BLE/хмара),
+нормалізація розміру, мініатюри. Малює фото main.py (екран 'photo').
+
+Фото лежать у ~/airstation_photos (переживають OTA-оновлення).
+Тестові пейзажі з теки photos/ репозиторію копіюються туди один раз.
+
+Операції протоколу (docs/PROTOCOL.md §7) обробляє handle_op():
+    photo_list, photo_thumb, photo_begin, photo_chunk, photo_end,
+    photo_delete, photo_show, photo_fetch
+"""
+import base64
+import hashlib
+import io
+import os
+import random
+import re
+import shutil
+import threading
+import time
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+SAMPLES_DIR = os.path.join(APP_DIR, 'photos')
+PHOTO_DIR = os.path.expanduser(os.environ.get('AIRSTATION_PHOTOS', '~/airstation_photos'))
+THUMB_DIR = os.path.join(PHOTO_DIR, '.thumbs')
+CLOUD_SUB = 'cloud'
+EXTS = ('.jpg', '.jpeg', '.png', '.bmp', '.webp')
+
+MAX_BYTES = 12 * 1024 * 1024      # одне фото до 12 МБ (до стиснення)
+MAX_PHOTOS = 300
+CHUNK = 3072                      # сирих байтів у шматку → ~4 КБ base64 (буфер BLE 8 КБ)
+MAX_W, MAX_H = 1920, 1080         # більші фото зменшуються при збереженні
+
+_lock = threading.Lock()
+_uploads = {}                     # tid -> {name, size, path, got, seq, ts, sha}
+_rev = [0]                        # росте при кожній зміні списку — main.py перечитує
+
+
+def rev():
+    return _rev[0]
+
+
+def _bump():
+    _rev[0] += 1
+
+
+def ensure_dir():
+    """Створює теку і один раз кладе туди тестові пейзажі."""
+    try:
+        os.makedirs(THUMB_DIR, exist_ok=True)
+        marker = os.path.join(PHOTO_DIR, '.seeded')
+        if not os.path.exists(marker):
+            if os.path.isdir(SAMPLES_DIR):
+                for fn in sorted(os.listdir(SAMPLES_DIR)):
+                    if fn.lower().endswith(EXTS):
+                        dst = os.path.join(PHOTO_DIR, fn)
+                        if not os.path.exists(dst):
+                            shutil.copy2(os.path.join(SAMPLES_DIR, fn), dst)
+            with open(marker, 'w') as f:
+                f.write(time.strftime('%Y-%m-%d %H:%M:%S'))
+            _bump()
+    except Exception as e:
+        print('photoframe: ensure_dir', e)
+
+
+def _safe_name(name, ext='.jpg'):
+    base = os.path.basename(str(name or '')).strip()
+    stem, e = os.path.splitext(base)
+    stem = re.sub(r'[^\w\-. ]+', '_', stem, flags=re.UNICODE).strip(' ._')[:60] or 'photo'
+    e = e.lower() if e.lower() in EXTS else ext
+    return stem + e
+
+
+def _unique(name):
+    stem, e = os.path.splitext(name)
+    n, cand = 1, name
+    while os.path.exists(os.path.join(PHOTO_DIR, cand)):
+        n += 1
+        cand = f'{stem}_{n}{e}'
+    return cand
+
+
+def _path(name):
+    """name — 'x.jpg' або 'cloud/x.jpg' (теку cloud/ наповнює cloud_photos.py з сервера)."""
+    name = str(name).replace('\\', '/').lstrip('/')
+    parts = name.split('/')
+    if len(parts) == 2 and parts[0] == CLOUD_SUB:
+        p = os.path.join(PHOTO_DIR, CLOUD_SUB, os.path.basename(parts[1]))
+    else:
+        p = os.path.join(PHOTO_DIR, os.path.basename(name))
+    if not os.path.isfile(p):
+        raise ValueError('no_such_photo')
+    return p
+
+
+def path_of(name):
+    try:
+        return _path(name)
+    except Exception:
+        return None
+
+
+def _list(sub=''):
+    d = os.path.join(PHOTO_DIR, sub) if sub else PHOTO_DIR
+    try:
+        items = [f for f in os.listdir(d) if f.lower().endswith(EXTS) and not f.startswith('.')]
+    except Exception:
+        return []
+    out = []
+    for f in items:
+        try:
+            out.append((os.path.getmtime(os.path.join(d, f)), (sub + '/' + f) if sub else f))
+        except Exception:
+            pass
+    return out
+
+
+def photos():
+    """Імена фото, від найстаріших до найновіших (порядок показу 'seq').
+    Свої (надіслані з телефона) + cloud/… (синхронізовані з сервера)."""
+    return [n for _t, n in sorted(_list() + _list(CLOUD_SUB))]
+
+
+def signature():
+    """Змінюється, коли в теках щось додали/видалили — main.py тоді перечитує список."""
+    sig = [_rev[0]]
+    for d in (PHOTO_DIR, os.path.join(PHOTO_DIR, CLOUD_SUB)):
+        try:
+            sig.append(os.stat(d).st_mtime_ns)
+        except Exception:
+            sig.append(0)
+    return tuple(sig)
+
+
+def info(name):
+    p = path_of(name) or ''
+    d = {'name': name, 'size': 0, 'ts': 0, 'cloud': name.startswith(CLOUD_SUB + '/')}
+    try:
+        st = os.stat(p)
+        d['size'] = st.st_size
+        d['ts'] = int(st.st_mtime)
+    except Exception:
+        pass
+    return d
+
+
+def free_mb():
+    try:
+        return round(shutil.disk_usage(PHOTO_DIR).free / 1048576)
+    except Exception:
+        return None
+
+
+# ── Зображення (pygame без дисплея) ───────────────────────────────────────────
+def _pg():
+    import pygame
+    if not pygame.image.get_extended():
+        raise RuntimeError('pygame без підтримки JPEG')
+    return pygame
+
+
+def _save_jpeg(surf, path):
+    pg = _pg()
+    tmp = path + '.tmp.jpg'
+    pg.image.save(surf, tmp)
+    os.replace(tmp, path)
+
+
+def normalize(path):
+    """Зменшує завеликі фото до MAX_W×MAX_H і зберігає як JPEG. Повертає (шлях, w, h)."""
+    pg = _pg()
+    surf = pg.image.load(path)
+    w, h = surf.get_size()
+    if w < 16 or h < 16:
+        raise ValueError('image_too_small')
+    k = min(1.0, MAX_W / w, MAX_H / h)
+    ext = os.path.splitext(path)[1].lower()
+    if k < 1.0 or ext not in ('.jpg', '.jpeg'):
+        if k < 1.0:
+            surf = pg.transform.smoothscale(surf.convert_alpha() if surf.get_bitsize() < 24 else surf,
+                                            (max(1, int(w * k)), max(1, int(h * k))))
+        if surf.get_bitsize() == 32 or surf.get_flags() & pg.SRCALPHA:
+            flat = pg.Surface(surf.get_size())
+            flat.fill((0, 0, 0)); flat.blit(surf, (0, 0)); surf = flat
+        new = os.path.splitext(path)[0] + '.jpg'
+        _save_jpeg(surf, new)
+        if new != path:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+        path = new
+        w, h = surf.get_size()
+    return path, w, h
+
+
+def thumb(name, size=200):
+    """Мініатюра JPEG (base64) для списку в додатку. Кешується в .thumbs/."""
+    size = max(48, min(int(size or 200), 400))
+    p = _path(name)
+    key = hashlib.sha1(f'{name}|{os.path.getmtime(p)}|{size}'.encode()).hexdigest()[:16]
+    tp = os.path.join(THUMB_DIR, key + '.jpg')
+    if not os.path.exists(tp):
+        pg = _pg()
+        s = pg.image.load(p)
+        w, h = s.get_size()
+        k = size / max(w, h)
+        s = pg.transform.smoothscale(s, (max(1, int(w * k)), max(1, int(h * k))))
+        if s.get_bitsize() == 32:
+            flat = pg.Surface(s.get_size()); flat.blit(s, (0, 0)); s = flat
+        os.makedirs(THUMB_DIR, exist_ok=True)
+        _save_jpeg(s, tp)
+    with open(tp, 'rb') as f:
+        data = f.read()
+    return {'name': name, 'b64': base64.b64encode(data).decode('ascii'), 'bytes': len(data)}
+
+
+# ── Приймання фото шматками ───────────────────────────────────────────────────
+def _gc():
+    now = time.time()
+    for tid, u in list(_uploads.items()):
+        if now - u['ts'] > 300:          # 5 хв без шматків — кидаємо
+            _abort(tid)
+
+
+def _abort(tid):
+    u = _uploads.pop(tid, None)
+    if u:
+        try:
+            os.remove(u['path'])
+        except Exception:
+            pass
+
+
+def begin(name, size, sha1=None):
+    ensure_dir()
+    size = int(size)
+    if size <= 0 or size > MAX_BYTES:
+        raise ValueError('bad_size')
+    if len(photos()) >= MAX_PHOTOS:
+        raise ValueError('too_many_photos')
+    fm = free_mb()
+    if fm is not None and fm < 50:
+        raise ValueError('disk_full')
+    with _lock:
+        _gc()
+        tid = hashlib.sha1(f'{name}{size}{time.time()}{random.random()}'.encode()).hexdigest()[:10]
+        path = os.path.join(PHOTO_DIR, f'.upload_{tid}.part')
+        open(path, 'wb').close()
+        _uploads[tid] = {'name': _safe_name(name), 'size': size, 'path': path, 'got': 0,
+                         'seq': -1, 'ts': time.time(), 'sha': (sha1 or '').lower()}
+    return {'tid': tid, 'chunk': CHUNK}
+
+
+def chunk(tid, seq, b64):
+    with _lock:
+        u = _uploads.get(str(tid))
+        if not u:
+            raise ValueError('no_upload')
+        seq = int(seq)
+        if seq == u['seq']:               # повтор того самого шматка (втрачена відповідь)
+            return {'got': u['got']}
+        if seq != u['seq'] + 1:
+            raise ValueError(f'bad_seq expected {u["seq"] + 1}')
+        data = base64.b64decode(b64)
+        if u['got'] + len(data) > u['size']:
+            _abort(tid)
+            raise ValueError('too_much_data')
+        with open(u['path'], 'ab') as f:
+            f.write(data)
+        u['got'] += len(data); u['seq'] = seq; u['ts'] = time.time()
+        return {'got': u['got']}
+
+
+def end(tid):
+    with _lock:
+        u = _uploads.pop(str(tid), None)
+    if not u:
+        raise ValueError('no_upload')
+    try:
+        if u['got'] != u['size']:
+            raise ValueError(f'incomplete {u["got"]}/{u["size"]}')
+        if u['sha']:
+            h = hashlib.sha1()
+            with open(u['path'], 'rb') as f:
+                h.update(f.read())
+            if h.hexdigest() != u['sha']:
+                raise ValueError('bad_sha1')
+        name = _unique(u['name'])
+        dst = os.path.join(PHOTO_DIR, name)
+        os.replace(u['path'], dst)
+    except Exception:
+        try:
+            os.remove(u['path'])
+        except Exception:
+            pass
+        raise
+    try:
+        dst, w, h = normalize(dst)
+    except Exception as e:
+        try:
+            os.remove(dst)
+        except Exception:
+            pass
+        raise ValueError(f'bad_image: {e}')
+    _bump()
+    return {'name': os.path.basename(dst), 'w': w, 'h': h, 'size': os.path.getsize(dst)}
+
+
+def add_bytes(name, data):
+    """Додати фото одним шматком (з URL або локально)."""
+    r = begin(name, len(data))
+    tid = r['tid']
+    for i, off in enumerate(range(0, len(data), CHUNK)):
+        chunk(tid, i, base64.b64encode(data[off:off + CHUNK]))
+    return end(tid)
+
+
+def fetch(url, timeout=20):
+    """Завантажити фото з http(s)-адреси (для хмари / власного сервера)."""
+    url = str(url)
+    if not re.match(r'^https?://', url):
+        raise ValueError('bad_url')
+    from urllib.request import Request, urlopen
+    with urlopen(Request(url, headers={'User-Agent': 'airstation-photoframe'}), timeout=timeout) as r:
+        data = r.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError('bad_size')
+    name = os.path.basename(url.split('?')[0]) or 'photo.jpg'
+    return add_bytes(name, data)
+
+
+def delete(name):
+    if str(name).startswith(CLOUD_SUB + '/'):
+        raise ValueError('cloud_photo')      # їх власник — сервер, видаляти там
+    p = _path(name)
+    os.remove(p)
+    _bump()
+    return {'deleted': os.path.basename(p)}
+
+
+# ── Протокол ──────────────────────────────────────────────────────────────────
+WRITE_OPS = {'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch'}
+
+
+def handle_op(op, a, get_setting, set_setting, show=None):
+    """Викликається з remote_api._dispatch. show(name|None) — показати фото на станції."""
+    ensure_dir()
+    if op == 'photo_list':
+        names = photos()
+        return {'list': [info(n) for n in names], 'current': get_setting('photo_cur', ''),
+                'frame': get_setting('photo_frame', '0') == '1', 'free_mb': free_mb(),
+                'max_bytes': MAX_BYTES, 'chunk': CHUNK, 'max_w': MAX_W, 'max_h': MAX_H}
+    if op == 'photo_thumb':
+        return thumb(a['name'], a.get('size', 200))
+    if op == 'photo_begin':
+        return begin(a.get('name', 'photo.jpg'), a['size'], a.get('sha1'))
+    if op == 'photo_chunk':
+        return chunk(a['tid'], a['seq'], a['b64'])
+    if op == 'photo_end':
+        r = end(a['tid'])
+        if a.get('show'):
+            set_setting('photo_cur', r['name'])
+            if show:
+                show(r['name'])
+        return r
+    if op == 'photo_delete':
+        return delete(a['name'])
+    if op == 'photo_show':
+        name = a.get('name')
+        if name:
+            _path(name)
+            set_setting('photo_cur', str(name))
+        if 'frame' in a:
+            set_setting('photo_frame', '1' if a['frame'] in (True, 1, '1', 'true') else '0')
+        if show:
+            show(name)
+        return {'current': get_setting('photo_cur', ''), 'frame': get_setting('photo_frame', '0') == '1'}
+    if op == 'photo_fetch':
+        r = fetch(a['url'])
+        if a.get('show'):
+            set_setting('photo_cur', r['name'])
+            if show:
+                show(r['name'])
+        return r
+    raise ValueError('unknown_op')
