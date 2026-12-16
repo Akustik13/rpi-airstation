@@ -39,7 +39,14 @@ def _dump(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(',', ':'))
 
 
+def _stale(client):
+    """Колбек від старого клієнта (після restart) — не чіпає стан нового."""
+    return _client is not None and client is not _client
+
+
 def _on_connect(client, userdata, flags, rc, *a):
+    if _stale(client):
+        return
     rc_val = getattr(rc, 'value', rc)
     if rc_val != 0:
         remote_api.STATUS['cloud'] = f'error: refused ({rc})'
@@ -75,6 +82,8 @@ def parse_host(host, port, tls):
 
 
 def _on_disconnect(client, userdata, *a):
+    if _stale(client):
+        return
     if _client is None:            # зупинено нами
         remote_api.STATUS['cloud'] = 'off'
         return
@@ -84,6 +93,8 @@ def _on_disconnect(client, userdata, *a):
 
 
 def _on_connect_fail(client, userdata, *a):
+    if _stale(client):
+        return
     remote_api.STATUS['cloud'] = 'error: server unreachable, retrying'
 
 
@@ -185,13 +196,23 @@ def stop():
 
 
 def restart():
-    stop()
-    threading.Thread(target=lambda: _safe_start(), daemon=True).start()
+    """Перепідключення з новими налаштуваннями без перезапуску програми. Відкладено на
+    ~1 с: якщо зміну прислали через саму хмару, відповідь (resp) встигає піти старим
+    з'єднанням, а додаток далі чекає status.cloud=connected."""
+    def _go():
+        time.sleep(1.0)
+        stop()
+        _safe_start()
+    threading.Thread(target=_go, name='cloud_restart', daemon=True).start()
 
 
 def _safe_start():
-    time.sleep(1)
+    time.sleep(0.5)
     try:
         start(_log)
+    except ImportError as e:
+        remote_api.STATUS['cloud'] = 'no_lib'
+        _log(f'cloud_link: not started: {e}')
     except Exception as e:
+        remote_api.STATUS['cloud'] = f'error: {e}'
         _log(f'cloud_link: not started: {e}')

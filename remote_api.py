@@ -531,8 +531,9 @@ def settings_schema():
 
 
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
-             'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo']
+             'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
+             'wifi_connect', 'wifi_forget'}
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi']
 
 
 class Session:
@@ -588,6 +589,18 @@ def _dispatch(op, a, session, pin):
     if op == 'screens':
         return {'current': _hook('get_screen'), 'list': _hook('list_screens', default=[]) or [],
                 'all': _hook('screens_all', default=[]) or []}
+    if op == 'wifi_status':
+        import wifi_ctl
+        return wifi_ctl.status()
+    if op == 'wifi_scan':
+        import wifi_ctl
+        return {'nets': wifi_ctl.scan()[:int(a.get('max', 25))]}
+    if op == 'wifi_connect':
+        import wifi_ctl
+        return wifi_ctl.connect(a['ssid'], str(a.get('pass', '') or ''), bool(a.get('hidden')))
+    if op == 'wifi_forget':
+        import wifi_ctl
+        return wifi_ctl.forget(a['ssid'])
     if op == 'screen_shot':
         w = max(80, min(int(a.get('w', 320)), 640))
         res = _hook('screen_shot', a.get('id'), w)

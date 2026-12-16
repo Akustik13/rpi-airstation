@@ -258,3 +258,14 @@ MQTT-брокер — протокол той самий.
 Станція (Меню → Основне / Додаток → «QR: підключити телефон», 2 хв) показує
 `airstation://pair?v=1&name=<ble_name>&mac=<BT MAC>&pin=<remote_pin>&ip=<LAN IP,…>`
 + якщо хмара увімкнена: `&id=<device_id>&host=&port=&tls=&user=&pass=` (URL-encoded).
+
+### v6.71: Wi-Fi станції через BLE (нова мережа)
+CAPS += `wifi`. Працює через NetworkManager (`nmcli`, при потребі `sudo -n nmcli`).
+* `wifi_status` → `{available, connected, ssid, ip, signal, device, last}`;
+  `last` = `{state: idle|connecting|ok|error, ssid, msg, at}` — результат останнього `wifi_connect`.
+* `wifi_scan {max?=25}` → `{nets: [{ssid, signal 0..100, security, open, saved, active}]}`, активна першою, далі за сигналом. Сканування триває 3–10 с.
+* `wifi_connect {ssid, pass?, hidden?}` (PIN) → `{started: true, ssid}` одразу; підключення йде у фоні.
+  Без `pass` для збереженої мережі — просто перепідключення. Під час переходу станція може втратити стару мережу
+  (хмара/LAN зв'язок обірветься), тому додаток має робити це по BLE і опитувати `wifi_status` кожні 2 с, доки `last.state` не стане `ok` (msg = IP) або `error` (msg = причина, напр. невірний пароль). Повторний виклик під час підключення → `err: busy`.
+* `wifi_forget {ssid}` (PIN) — видалити збережене з'єднання.
+Хмара (`cloud_link`) перепідключається сама, щойно з'явиться нова мережа.
