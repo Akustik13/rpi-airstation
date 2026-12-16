@@ -287,3 +287,30 @@ CAPS += `wifi`. Працює через NetworkManager (`nmcli`, при потр
 * `photo_alert_style` `compact` (типово: коротко, пілюлі в рядок) / `full` (в рядок з порадою) / `stack` (стовпчиком з порадою) / `dots` (крапка + текст без фону). Вимкнути — `photo_alerts 0`.
 * `photo_alert_pos` `auto` (протилежний від годинника край, по центру) / `tl` `tc` `tr` `bl` `bc` `br`.
 Попередження автоматично обходять годинник і дані (не налазять). На станції: Меню → «Фоторамка».
+
+### v6.76: альбоми, категорії, спогади (`caps` містить `albums`, модуль photo_albums.py)
+Станція веде індекс фото `~/airstation_photos/.index.json`: дата зйомки (EXIF DateTimeOriginal →
+дата в імені файлу → дані з додатка), GPS, камера. EXIF читається ДО зменшення фото на станції.
+Додаток може передати дані й сам: `photo_begin {…, taken: "2023-12-16T14:03:00" | мс, lat, lon}`.
+`photo_list` → кожне фото має ще `taken`, `taken_src` (exif|name|app), `lat`, `lon`, `place`, `cam`; і `source`.
+
+| op | args | відповідь |
+|---|---|---|
+| `photo_albums` | `{photos?: bool=true}` | `{albums[], auto[], memories[], featured[], cats[], categories[], occasions[], source, source_title, indexed, with_gps}` |
+| `photo_album` * | `{action: create\|update\|rename\|delete\|add\|remove\|set, id?, name?, desc?, date?, theme?, cat?, cover?, photos?[]}` | `{id, deleted, album}` |
+| `photo_source` * | `{src, restart?=true}` | `{source, title, count}` |
+| `photo_today` | — | `{date, occasions[], memories[]}` — для щоденного сповіщення в додатку |
+| `photo_info` (*для зміни) | `{name, taken?, lat?, lon?}` (`""` — стерти) | `{name, info}` |
+
+Альбом: `desc` — короткий опис теми (на рамці під назвою), `date` — `MM-DD` або `YYYY-MM-DD`
+(особиста дата, напр. весілля: у цей день і напередодні рамка крутить лише цю підбірку + фото,
+зняті в цей день; з роком — «11 років»), `theme` — інколи вставляти в показ, `cat` —
+`vacation|holiday|family|dates|hobby|other`.
+
+Джерело показу `photo_src`: `all` · `memories` (спогади дня) · `cat:<cat>[:<рік>]` · `album:<id>` ·
+`mem:<id>[@<рік>]` · `auto:<id>`. Спогади: `otd` (у цей день ±3 дні), `trip:YYYYMMDD` (GPS > 50 км
+від lat/lon станції), `day:YYYYMMDD` (≥ 5 фото за день), `season:YYYY-w|sp|s|a`, `hol:newyear|xmas|
+mykolai|easter|valentine|halloween`. Категорії: відпустки = поїздки + альбоми `vacation`, свята =
+кожне свято за кожен рік + альбоми `holiday`, решта — альбоми за `cat`. Налаштування:
+`photo_occasion` (1), `photo_theme_every` (20, 0 = не вставляти), `photo_caption` (1), `photo_geo` (1 —
+назви місць через nominatim.openstreetmap.org, кеш `.places.json`).

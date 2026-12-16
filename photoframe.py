@@ -425,7 +425,7 @@ def _abort(tid):
             pass
 
 
-def begin(name, size, sha1=None):
+def begin(name, size, sha1=None, info=None):
     ensure_dir()
     size = int(size)
     if size <= 0 or size > MAX_BYTES:
@@ -441,7 +441,7 @@ def begin(name, size, sha1=None):
         path = os.path.join(PHOTO_DIR, f'.upload_{tid}.part')
         open(path, 'wb').close()
         _uploads[tid] = {'name': _safe_name(name), 'size': size, 'path': path, 'got': 0,
-                         'seq': -1, 'ts': time.time(), 'sha': (sha1 or '').lower()}
+                         'seq': -1, 'ts': time.time(), 'sha': (sha1 or '').lower(), 'info': info}
     return {'tid': tid, 'chunk': CHUNK}
 
 
@@ -488,6 +488,12 @@ def end(tid):
         except Exception:
             pass
         raise
+    pre = None
+    try:
+        import photo_albums
+        pre = photo_albums.read_exif(dst)          # v6.76: до зменшення — воно стирає EXIF
+    except Exception as e:
+        print('photoframe: exif', e)
     try:
         dst, w, h = normalize(dst)
     except Exception as e:
@@ -497,6 +503,11 @@ def end(tid):
             pass
         raise ValueError(f'bad_image: {e}')
     _bump()
+    try:
+        import photo_albums
+        photo_albums.remember(os.path.basename(dst), pre, photo_albums.norm_info(u.get('info')))
+    except Exception as e:
+        print('photoframe: index', e)
     return {'name': os.path.basename(dst), 'w': w, 'h': h, 'size': os.path.getsize(dst)}
 
 
@@ -529,26 +540,50 @@ def delete(name):
     p = _path(name)
     os.remove(p)
     _drop_meta(str(name))
+    try:
+        import photo_albums
+        photo_albums.forget(str(name))
+    except Exception:
+        pass
     _bump()
     return {'deleted': os.path.basename(p)}
 
 
 # ── Протокол ──────────────────────────────────────────────────────────────────
-WRITE_OPS = {'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta'}
+WRITE_OPS = {'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
+             'photo_album', 'photo_source', 'photo_info'}
+
+
+def _with_info(n):
+    d = dict(info(n), meta=meta(n))
+    try:
+        import photo_albums
+        d.update(photo_albums.info(n))
+    except Exception:
+        pass
+    return d
 
 
 def handle_op(op, a, get_setting, set_setting, show=None):
     """Викликається з remote_api._dispatch. show(name|None) — показати фото на станції."""
     ensure_dir()
+    import photo_albums
+    if op in photo_albums.OPS:
+        return photo_albums.handle_op(op, a, get_setting, set_setting, show)
     if op == 'photo_list':
         names = photos()
-        return {'list': [dict(info(n), meta=meta(n)) for n in names], 'current': get_setting('photo_cur', ''),
+        try:
+            photo_albums.refresh(names)
+        except Exception as e:
+            print('photoframe: index', e)
+        return {'list': [_with_info(n) for n in names], 'source': get_setting('photo_src', 'all'), 'current': get_setting('photo_cur', ''),
                 'frame': get_setting('photo_frame', '0') == '1', 'free_mb': free_mb(),
                 'max_bytes': MAX_BYTES, 'chunk': CHUNK, 'max_w': MAX_W, 'max_h': MAX_H}
     if op == 'photo_thumb':
         return thumb(a['name'], a.get('size', 200))
     if op == 'photo_begin':
-        return begin(a.get('name', 'photo.jpg'), a['size'], a.get('sha1'))
+        return begin(a.get('name', 'photo.jpg'), a['size'], a.get('sha1'),
+                     {k: a[k] for k in ('taken', 'lat', 'lon') if k in a} or None)
     if op == 'photo_chunk':
         return chunk(a['tid'], a['seq'], a['b64'])
     if op == 'photo_end':
