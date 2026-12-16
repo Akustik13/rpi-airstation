@@ -272,6 +272,7 @@ class WeatherSync {
         'hist': kp?['hist'] ?? [],
         'days': kp?['days'] ?? [],
         'aurora': (a['aurora'] as Map?)?['text'] ?? '',
+        'stormx': a['storm'], // 6.81: {level, label, expect, advice} або null
         'retro': a['retro'] ?? [],
         'tip': a['tip'] ?? '',
         'forecast': a['forecast'] ?? '',
@@ -300,10 +301,18 @@ class WeatherSync {
     final next = days.where((d) => '${d['date']}'.compareTo(today) > 0).toList();
     String level(double k) => k >= 7 ? 'severe' : (k >= 5 ? 'storm' : (k >= 4 ? 'active' : 'calm'));
     final aur = '${astro['aurora'] ?? ''}';
+    // 6.81: буря зараз {level: unsettled|G1..G4, label, expect, advice}
+    final sx = (astro['stormx'] as Map?)?.cast<String, dynamic>();
+    final g = '${sx?['level'] ?? ''}';
+    String lvl(double k) => g == 'G3' || g == 'G4' ? 'severe' : (g.startsWith('G') ? 'storm' : level(k));
+    // найближчий день з бурею в прогнозі
+    final stormDay = next.where((d) => d['storm'] is Map).firstOrNull;
     return {
       'k_kp': kp == null ? '—' : kp.toStringAsFixed(1),
       'k_status': kp == null
           ? 'Немає даних — відкрийте додаток'
+          : '${sx?['label'] ?? ''}'.isNotEmpty
+          ? '${sx!['label']}'
           : '${astro['status'] ?? ''}'.isNotEmpty
           ? '${astro['status']}'[0].toUpperCase() + '${astro['status']}'.substring(1)
           : switch (level(kp)) {
@@ -313,15 +322,18 @@ class WeatherSync {
             },
       'k_emoji': kp == null
           ? '🧲'
-          : switch (level(kp)) {
+          : switch (lvl(kp)) {
               'calm' => '🟢',
               'active' => '🟡',
               'storm' => '🟠',
               _ => '🔴',
             },
-      'k_bg': kp == null ? 'calm' : level(kp),
+      'k_bg': kp == null ? 'calm' : lvl(kp),
       'k_note': [
-        if (next.isNotEmpty) 'Завтра до Kp ${((next.first['max'] as num?) ?? 0).toStringAsFixed(1)}',
+        if (stormDay != null)
+          '⚠️ ${_dm('${stormDay['date']}')}: ${(stormDay['storm'] as Map)['label'] ?? 'буря'} (Kp ${((stormDay['max'] as num?) ?? 0).toStringAsFixed(1)})'
+        else if (next.isNotEmpty)
+          'Завтра до Kp ${((next.first['max'] as num?) ?? 0).toStringAsFixed(1)}',
         if (aur.isNotEmpty) aur,
       ].join(' · '),
       'k_time': '${two(t.hour)}:${two(t.minute)}',
@@ -331,6 +343,10 @@ class WeatherSync {
       }(),
       'k_retro': retroLine(astro),
       'k_tip': () {
+        if (sx != null) {
+          final t = [sx['expect'], sx['advice']].where((e) => '${e ?? ''}'.isNotEmpty).join(' ');
+          if (t.isNotEmpty) return '⚠️ $t';
+        }
         final f = '${astro['forecast'] ?? ''}', tip = '${astro['tip'] ?? ''}';
         if (f.isNotEmpty) return '💡 $f';
         if (tip.isNotEmpty) return '💡 $tip';
@@ -338,6 +354,8 @@ class WeatherSync {
       }(),
     };
   }
+
+  static String _dm(String d) => d.length >= 10 ? '${d.substring(8, 10)}.${d.substring(5, 7)}' : d;
 
   /// Ретроградні планети: «♃ Юпітер ℞ до 31.12 · ☿ Меркурій ℞ ще 5 дн».
   static String retroLine(Map<String, dynamic> astro) {

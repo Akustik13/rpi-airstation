@@ -17,7 +17,11 @@ final _astro = {
   ],
   'days': [
     {'date': '2026-12-16', 'max': 5.3},
-    {'date': '2026-12-17', 'max': 4.0},
+    {
+      'date': '2026-12-17',
+      'max': 5.7,
+      'storm': {'level': 'G1', 'label': 'Слабка буря G1'},
+    },
     {'date': '2026-12-18', 'max': 2.7},
   ],
   'aurora': 'Аврора — за Kp ≥ 8',
@@ -25,6 +29,12 @@ final _astro = {
     {'planet': 'Юпітер', 'glyph': '♃', 'to': '31.12'},
     {'planet': 'Меркурій', 'glyph': '☿', 'to': '20.12'},
   ],
+  'stormx': {
+    'level': 'G1',
+    'label': 'Слабка буря G1',
+    'expect': 'Можлива втома й головний біль.',
+    'advice': 'Більше води, менше кави.',
+  },
   'forecast': 'Буря слабка: тиск стрибає — більше води й прогулянок.',
 };
 
@@ -36,10 +46,13 @@ void main() {
     expect(m['k_kp'], '5.3');
     expect(m['k_bg'], 'storm');
     expect(m['k_emoji'], '🟠');
-    expect(m['k_status'], 'Буря G1');
+    expect(m['k_status'], 'Слабка буря G1');
     expect(m['k_retro'], '♃ Юпітер ℞ до 31.12 · ☿ Меркурій ℞ до 20.12');
-    expect(m['k_tip'], startsWith('💡 Буря слабка'));
-    expect(m['k_note'], startsWith('Завтра до Kp 4.0'));
+    expect(m['k_tip'], '⚠️ Можлива втома й головний біль. Більше води, менше кави.');
+    expect(m['k_note'], startsWith('⚠️ 17.12: Слабка буря G1 (Kp 5.7)'));
+    final calm = WeatherSync.composeStorm({..._astro, 'kp': 2.3, 'stormx': null, 'days': []}, at: now);
+    expect(calm['k_bg'], 'calm');
+    expect(calm['k_tip'], startsWith('💡 Буря слабка'));
     expect(m['k_moon'], contains('%'));
     expect(WeatherSync.composeStorm({}, at: now)['k_kp'], '—');
     expect(WeatherSync.retroLine({}), contains('немає'));
