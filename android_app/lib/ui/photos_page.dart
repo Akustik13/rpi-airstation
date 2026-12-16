@@ -1,0 +1,458 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../station.dart';
+import 'all_settings_page.dart';
+import 'common.dart';
+
+/// Фоторамка: фото на станції (docs/PROTOCOL.md §8).
+/// Вибір фото з галереї → стиснення на телефоні до ~1280 px → передача шматками
+/// (BLE або хмара, той самий протокол) → сітка мініатюр, показати / видалити.
+class PhotosPage extends StatefulWidget {
+  const PhotosPage({super.key, required this.station});
+  final Station station;
+
+  @override
+  State<PhotosPage> createState() => _PhotosPageState();
+}
+
+class _PhotosPageState extends State<PhotosPage> {
+  Station get st => widget.station;
+
+  List<Map<String, dynamic>> _photos = [];
+  String _current = '';
+  bool _frame = false;
+  int? _freeMb;
+  bool _loading = true;
+  bool _unsupported = false;
+  String? _err;
+
+  final Map<String, Uint8List> _thumbs = {};
+  bool _thumbBusy = false;
+
+  // передача
+  bool _sending = false;
+  bool _cancel = false;
+  int _fileIdx = 0, _fileCnt = 0;
+  double _frac = 0;
+  String _sendName = '';
+  DateTime? _sendStart;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _cancel = true;
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final r = await st.request('photo_list', null, const Duration(seconds: 15));
+      _photos = ((r['list'] as List?) ?? []).map((e) => (e as Map).cast<String, dynamic>()).toList().reversed.toList();
+      _current = '${r['current'] ?? ''}';
+      _frame = r['frame'] == true;
+      _freeMb = (r['free_mb'] as num?)?.toInt();
+      _unsupported = false;
+    } catch (e) {
+      final s = '$e';
+      _unsupported = s.contains('unknown_op');
+      _err = _unsupported ? null : s.replaceFirst('Exception: ', '');
+    }
+    if (!mounted) return;
+    setState(() => _loading = false);
+    _loadThumbs();
+  }
+
+  /// Мініатюри по одній (BLE — вузька труба; разом з передачею не вантажимо).
+  Future<void> _loadThumbs() async {
+    if (_thumbBusy) return;
+    _thumbBusy = true;
+    try {
+      for (final p in List.of(_photos)) {
+        if (!mounted || _sending) break;
+        final n = '${p['name']}';
+        if (_thumbs.containsKey(n)) continue;
+        try {
+          final r = await st.request('photo_thumb', {'name': n, 'size': 200}, const Duration(seconds: 20));
+          _thumbs[n] = base64Decode('${r['b64']}');
+          if (mounted) setState(() {});
+        } catch (_) {/* пропускаємо — покажемо заглушку */}
+      }
+    } finally {
+      _thumbBusy = false;
+    }
+  }
+
+  Future<void> _pick() async {
+    final List<XFile> files;
+    try {
+      // 1280 по ширині вистачає екрану станції 1280×720; портретні — до 1710 по висоті,
+      // щоб «на весь екран» не втрачало різкості.
+      files = await ImagePicker().pickMultiImage(maxWidth: 1280, maxHeight: 1710, imageQuality: 82, limit: 20);
+    } catch (e) {
+      _snack('Не вдалося відкрити галерею: $e');
+      return;
+    }
+    if (files.isEmpty) return;
+    setState(() {
+      _sending = true;
+      _cancel = false;
+      _fileCnt = files.length;
+      _fileIdx = 0;
+      _sendStart = DateTime.now();
+    });
+    var ok = 0;
+    String? lastName;
+    for (final (i, f) in files.indexed) {
+      if (_cancel || !mounted) break;
+      setState(() {
+        _fileIdx = i;
+        _frac = 0;
+        _sendName = f.name;
+      });
+      try {
+        final bytes = await f.readAsBytes();
+        final r = await _send(_jpgName(f.name), bytes, show: i == files.length - 1);
+        if (r != null) {
+          ok++;
+          lastName = '${r['name']}';
+        }
+      } catch (e) {
+        _snack('${f.name}: ${'$e'.replaceFirst('Exception: ', '')}');
+      }
+    }
+    if (!mounted) return;
+    setState(() => _sending = false);
+    if (ok > 0) {
+      _snack(ok == 1 ? 'Фото на станції' : 'Надіслано фото: $ok');
+      if (lastName != null) _current = lastName;
+    }
+    _load();
+  }
+
+  String _jpgName(String n) {
+    final dot = n.lastIndexOf('.');
+    final stem = dot > 0 ? n.substring(0, dot) : n;
+    return '$stem.jpg';
+  }
+
+  /// photo_begin → photo_chunk × N → photo_end. Повтор шматка безпечний (станція ігнорує дубль).
+  Future<Map<String, dynamic>?> _send(String name, Uint8List bytes, {bool show = false}) async {
+    final b = await st.request('photo_begin', {'name': name, 'size': bytes.length}, const Duration(seconds: 15));
+    final tid = '${b['tid']}';
+    final chunk = ((b['chunk'] as num?) ?? 3072).toInt();
+    var seq = 0;
+    for (var off = 0; off < bytes.length; off += chunk) {
+      if (_cancel || !mounted) return null;
+      final end = (off + chunk < bytes.length) ? off + chunk : bytes.length;
+      final b64 = base64Encode(bytes.sublist(off, end));
+      for (var attempt = 0;; attempt++) {
+        try {
+          await st.request('photo_chunk', {'tid': tid, 'seq': seq, 'b64': b64}, const Duration(seconds: 15));
+          break;
+        } on TimeoutException {
+          if (attempt >= 2) rethrow;
+        }
+      }
+      seq++;
+      if (mounted) setState(() => _frac = end / bytes.length);
+    }
+    return await st.request('photo_end', {'tid': tid, 'show': show}, const Duration(seconds: 40));
+  }
+
+  Future<void> _setFrame(bool on) async {
+    setState(() => _frame = on);
+    final ok = await st.command('photo_show', {'frame': on});
+    if (!ok && mounted) setState(() => _frame = !on);
+  }
+
+  Future<void> _show(String name) async {
+    if (await st.command('photo_show', {'name': name})) {
+      setState(() => _current = name);
+      _snack('Показую на станції');
+    }
+  }
+
+  Future<void> _delete(String name) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Видалити фото зі станції?'),
+        content: Text(name),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Скасувати')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Видалити')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    if (await st.command('photo_delete', {'name': name})) {
+      _thumbs.remove(name);
+      _load();
+    }
+  }
+
+  void _snack(String m) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  void _photoMenu(Map<String, dynamic> p) {
+    final name = '${p['name']}';
+    final cloud = p['cloud'] == true;
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_thumbs[name] != null)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(_thumbs[name]!, height: 160)),
+            ),
+          Text(_title(name), style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text('${_kb(p['size'])}${cloud ? ' · з хмари' : ''}', style: const TextStyle(color: kMuted, fontSize: 12)),
+          const SizedBox(height: 8),
+          ListTile(
+            leading: const Icon(Icons.tv, color: kAccent),
+            title: const Text('Показати на станції зараз'),
+            onTap: () {
+              Navigator.pop(ctx);
+              _show(name);
+            },
+          ),
+          ListTile(
+            enabled: !cloud,
+            leading: Icon(Icons.delete_outline, color: cloud ? kMuted : kBad),
+            title: const Text('Видалити зі станції'),
+            subtitle: cloud ? const Text('Фото з хмари видаляються на сервері', style: TextStyle(color: kMuted)) : null,
+            onTap: () {
+              Navigator.pop(ctx);
+              _delete(name);
+            },
+          ),
+        ]),
+      ),
+    );
+  }
+
+  String _title(String n) {
+    final base = n.split('/').last;
+    final dot = base.lastIndexOf('.');
+    return (dot > 0 ? base.substring(0, dot) : base).replaceAll('_', ' ');
+  }
+
+  String _kb(dynamic size) {
+    final s = (size as num?)?.toInt() ?? 0;
+    return s >= 1048576 ? '${(s / 1048576).toStringAsFixed(1)} МБ' : '${(s / 1024).round()} КБ';
+  }
+
+  // ── Налаштування показу ────────────────────────────────────────────────────
+  Widget _settingsCard() {
+    final s = st.settings;
+    final sec = int.tryParse(s['photo_sec'] ?? '') ?? 20;
+    final fit = s['photo_fit'] ?? 'cover';
+    final info = s['photo_info'] ?? '1';
+    final shuffle = s['photo_order'] == 'shuffle';
+    const secs = [10, 20, 30, 60, 300, 900, 3600];
+    String secLbl(int v) => v < 60 ? '$v с' : (v < 3600 ? '${v ~/ 60} хв' : '1 год');
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SwitchListTile(
+            value: _frame,
+            onChanged: _setFrame,
+            secondary: Icon(Icons.photo_size_select_actual_outlined, color: _frame ? kAccent : kMuted),
+            title: const Text('Режим фоторамки'),
+            subtitle: Text(_frame ? 'Станція показує лише фото. Свайп на станції — наступне фото' : 'Фото — звичайний екран у каруселі',
+                style: const TextStyle(color: kMuted, fontSize: 12)),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: Text('Змінювати фото кожні', style: TextStyle(color: kMuted, fontSize: 12)),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final v in secs)
+                ChoiceChip(
+                  label: Text(secLbl(v)),
+                  selected: v == sec,
+                  onSelected: (_) => st.saveSettings({'photo_sec': '$v'}).then((_) => setState(() {})),
+                ),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'cover', label: Text('На весь екран'), icon: Icon(Icons.crop)),
+                ButtonSegment(value: 'fit', label: Text('Повністю'), icon: Icon(Icons.fit_screen)),
+              ],
+              selected: {fit},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => st.saveSettings({'photo_fit': v.first}).then((_) => setState(() {})),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: '0', label: Text('Без написів')),
+                ButtonSegment(value: '1', label: Text('Годинник')),
+                ButtonSegment(value: '2', label: Text('+ датчики')),
+              ],
+              selected: {info},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => st.saveSettings({'photo_info': v.first}).then((_) => setState(() {})),
+            ),
+          ),
+          SwitchListTile(
+            value: shuffle,
+            onChanged: (v) => st.saveSettings({'photo_order': v ? 'shuffle' : 'seq'}).then((_) => setState(() {})),
+            title: const Text('Випадковий порядок'),
+            dense: true,
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _sendingCard() {
+    final el = _sendStart == null ? 0 : DateTime.now().difference(_sendStart!).inSeconds;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.upload, color: kAccent),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text('Надсилаю ${_fileIdx + 1} з $_fileCnt · $_sendName',
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            TextButton(onPressed: () => setState(() => _cancel = true), child: const Text('Стоп')),
+          ]),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(value: (_fileIdx + _frac) / (_fileCnt == 0 ? 1 : _fileCnt), minHeight: 6),
+          const SizedBox(height: 6),
+          Text('${(_frac * 100).round()} % · $el с · по Bluetooth одне фото ≈ 10–20 с',
+              style: const TextStyle(color: kMuted, fontSize: 12)),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Фоторамка'),
+        actions: [
+          IconButton(
+            tooltip: 'Усі налаштування фоторамки',
+            icon: const Icon(Icons.tune),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => AllSettingsPage(station: st, groups: const ['Фоторамка'], title: 'Фоторамка'))),
+          ),
+          IconButton(tooltip: 'Оновити', icon: const Icon(Icons.refresh), onPressed: _sending ? null : _load),
+        ],
+      ),
+      floatingActionButton: _unsupported
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _sending ? null : _pick,
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              label: const Text('Додати фото'),
+            ),
+      body: ListenableBuilder(
+        listenable: st,
+        builder: (context, _) => RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 96), children: [
+            if (_unsupported)
+              const Card(
+                child: ListTile(
+                  leading: Icon(Icons.system_update, color: kWarn),
+                  title: Text('Станція ще не вміє фоторамку'),
+                  subtitle: Text('Оновіть станцію до версії 6.61 або новішої (Налаштування → Система → Оновити станцію).',
+                      style: TextStyle(color: kMuted)),
+                ),
+              )
+            else ...[
+              if (_sending) _sendingCard(),
+              _settingsCard(),
+              SectionTitle('Фото на станції${_photos.isEmpty ? '' : ' · ${_photos.length}'}'
+                  '${_freeMb == null ? '' : ' · вільно ${_freeMb! >= 1024 ? '${(_freeMb! / 1024).toStringAsFixed(1)} ГБ' : '$_freeMb МБ'}'}'),
+              if (_loading && _photos.isEmpty)
+                const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+              else if (_err != null)
+                Card(child: ListTile(leading: const Icon(Icons.error_outline, color: kBad), title: Text(_err!)))
+              else if (_photos.isEmpty)
+                const Card(
+                  child: ListTile(
+                    leading: Icon(Icons.photo_outlined, color: kMuted),
+                    title: Text('Фото ще немає'),
+                    subtitle: Text('Натисніть «Додати фото» — їх буде стиснуто й надіслано на станцію.', style: TextStyle(color: kMuted)),
+                  ),
+                )
+              else
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 16 / 11,
+                  children: [for (final p in _photos) _tile(p)],
+                ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(Map<String, dynamic> p) {
+    final n = '${p['name']}';
+    final th = _thumbs[n];
+    final cur = n == _current;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => _photoMenu(p),
+      child: Container(
+        decoration: BoxDecoration(
+          color: kCard,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: cur ? kAccent : const Color(0x22FFFFFF), width: cur ? 2 : 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(fit: StackFit.expand, children: [
+          if (th != null)
+            Image.memory(th, fit: BoxFit.cover, gaplessPlayback: true)
+          else
+            const Center(child: Icon(Icons.image_outlined, color: kMuted)),
+          if (p['cloud'] == true)
+            const Positioned(right: 4, top: 4, child: Icon(Icons.cloud_outlined, size: 16, color: Colors.white)),
+          if (cur)
+            const Positioned(left: 4, top: 4, child: Icon(Icons.tv, size: 16, color: kAccent)),
+        ]),
+      ),
+    );
+  }
+}

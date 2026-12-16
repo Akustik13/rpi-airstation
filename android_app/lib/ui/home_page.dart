@@ -5,6 +5,7 @@ import 'common.dart';
 import 'astro_page.dart';
 import 'gauge.dart';
 import 'charts_page.dart';
+import 'photos_page.dart';
 import 'screens.dart';
 import 'settings_home.dart';
 
@@ -691,6 +692,15 @@ class _ControlTabState extends State<ControlTab> {
               body: ListenableBuilder(listenable: st, builder: (_, _) => ScreensPage(station: st)),
             ),
           )),
+        ),
+      ),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.photo_library_outlined, color: kAccent),
+          title: const Text('Фоторамка'),
+          subtitle: const Text('Фото з телефона на станцію, режим фоторамки', style: TextStyle(color: kMuted)),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PhotosPage(station: st))),
         ),
       ),
       const SectionTitle('Автопрокрутка'),

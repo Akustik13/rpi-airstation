@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'demo_schema.dart';
 import 'transport.dart';
@@ -19,6 +20,7 @@ class DemoTransport implements Transport {
     'screen_off_from': '01:00', 'screen_off_to': '06:00', 'wake_sec': '60',
     'slideshow': '1', 'slideshow_sec': '20', 'gauge_auto': '1', 'pressure_unit': 'hpa',
     'loc_name': 'Мюнхен', 'lat': '48.14', 'lon': '11.68', 'altitude_m': '520',
+    'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'cover', 'photo_info': '1', 'photo_order': 'seq', 'photo_fx': 'fade',
     'gauge_p_mode': 'auto', 'gauge_style': Uri.base.queryParameters['style'] ?? 'scan', 'gauge_p_span': '24', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3',
     'cloud_enabled': '0', 'cloud_host': '', 'cloud_port': '8883', 'cloud_tls': '1',
     'cloud_user': '', 'cloud_pass': '', 'cloud_device_id': 'airstation-pi5',
@@ -64,6 +66,37 @@ class DemoTransport implements Transport {
         'status': {'ble': 'advertising', 'cloud': 'off'},
         'outdoor': {'temperature': -2.4, 'humidity': 81, 'battery': 92, 'rssi': -70, 'age': 14},
       };
+
+  final List<String> _photos = [
+    '01_mountains_Rubihorn.jpg', '02_poppies_Edonia.jpg', '03_sunset_Halifax.jpg',
+    '04_foggy_forest.jpg', '05_coast_El_Haouaria.jpg', '06_starry_sky.jpg', 'cloud/Карпати.jpg',
+  ];
+  String _photoCur = '03_sunset_Halifax.jpg';
+
+  /// Демо-«мініатюра»: BMP 48×30 з градієнтом неба й землі (без бібліотек кодування).
+  static Uint8List _demoBmp(int i) {
+    const w = 48, h = 30;
+    const skies = [[120, 170, 230], [150, 190, 220], [250, 160, 120], [180, 190, 200], [90, 160, 220], [15, 20, 50], [130, 180, 240]];
+    const lands = [[60, 110, 60], [200, 50, 40], [40, 50, 70], [60, 80, 60], [180, 120, 70], [40, 30, 30], [50, 90, 50]];
+    final sky = skies[i.clamp(0, skies.length - 1)], land = lands[i.clamp(0, lands.length - 1)];
+    final row = (w * 3 + 3) & ~3;
+    final b = BytesData(54 + row * h);
+    b.header(w, h, row);
+    for (var y = 0; y < h; y++) {
+      final fromTop = h - 1 - y; // BMP — знизу вгору
+      final horizon = 18 + (4 * sin((0.0 + y) / 3)).round();
+      for (var x = 0; x < w; x++) {
+        final ground = fromTop > horizon - (x % 17 < 8 ? x % 17 : 17 - x % 17) ~/ 2;
+        final c = ground ? land : sky;
+        final k = ground ? 1.0 : 0.75 + 0.25 * fromTop / h;
+        final o = 54 + y * row + x * 3;
+        b.d[o] = (c[2] * k).round().clamp(0, 255);
+        b.d[o + 1] = (c[1] * k).round().clamp(0, 255);
+        b.d[o + 2] = (c[0] * k).round().clamp(0, 255);
+      }
+    }
+    return b.d;
+  }
 
   @override
   Future<void> send(Map<String, dynamic> m) async {
@@ -172,6 +205,32 @@ class DemoTransport implements Transport {
             'log': ['ble: GATT registered', 'ble: advertising as "AirStation"'],
           },
         };
+      case 'photo_list':
+        data = {
+          'list': [
+            for (final (i, n) in _photos.indexed) {'name': n, 'size': 140000 + i * 9000, 'ts': 1765800000 + i, 'cloud': n.startsWith('cloud/')},
+          ],
+          'current': _photoCur,
+          'frame': _set['photo_frame'] == '1',
+          'free_mb': 21400,
+          'chunk': 3072,
+        };
+      case 'photo_thumb':
+        data = {'name': a['name'], 'b64': base64Encode(_demoBmp(_photos.indexOf('${a['name']}'))), 'bytes': 0};
+      case 'photo_show':
+        if (a['name'] != null) _photoCur = '${a['name']}';
+        if (a.containsKey('frame')) _set['photo_frame'] = a['frame'] == true ? '1' : '0';
+        data = {'current': _photoCur, 'frame': _set['photo_frame'] == '1'};
+      case 'photo_delete':
+        _photos.remove('${a['name']}');
+        data = {'deleted': a['name']};
+      case 'photo_begin':
+        data = {'tid': 'demo', 'chunk': 3072};
+      case 'photo_chunk':
+        data = {'got': 0};
+      case 'photo_end':
+        _photos.add('Нове фото ${_photos.length + 1}.jpg');
+        data = {'name': _photos.last, 'w': 1280, 'h': 960, 'size': 150000};
       case 'subscribe':
         _sub?.cancel();
         final iv = (a['interval'] as num?)?.toInt() ?? 5;
@@ -181,5 +240,24 @@ class DemoTransport implements Transport {
         data = {};
     }
     _msgs.add({'id': m['id'], 'ok': true, 'data': data});
+  }
+}
+
+
+class BytesData {
+  BytesData(int n) : d = Uint8List(n);
+  final Uint8List d;
+  void _u32(int o, int v) => d.buffer.asByteData().setUint32(o, v, Endian.little);
+  void header(int w, int h, int row) {
+    d[0] = 0x42;
+    d[1] = 0x4D;
+    _u32(2, d.length);
+    _u32(10, 54);
+    _u32(14, 40);
+    _u32(18, w);
+    _u32(22, h);
+    d.buffer.asByteData().setUint16(26, 1, Endian.little);
+    d.buffer.asByteData().setUint16(28, 24, Endian.little);
+    _u32(34, row * h);
   }
 }
