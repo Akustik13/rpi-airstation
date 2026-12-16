@@ -128,10 +128,11 @@ class _HomePageState extends State<HomePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(st.state?['name']?.toString() ?? 'AirStation'),
-                  Text(
-                    '${st.label}${st.state?['ver'] != null ? ' · v${st.state!['ver']}' : ''}',
-                    style: const TextStyle(fontSize: 12, color: kMuted),
-                  ),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    LinkBadge(station: st),
+                    if (st.state?['ver'] != null)
+                      Text('  v${st.state!['ver']}', style: const TextStyle(fontSize: 12, color: kMuted)),
+                  ]),
                 ],
               ),
               actions: [
@@ -1410,6 +1411,55 @@ class _PercentTileState extends State<_PercentTile> {
           ),
           SizedBox(width: 44, child: Text('${v.round()}%', textAlign: TextAlign.right)),
         ],
+      ),
+    );
+  }
+}
+
+
+/// Як зараз підключений телефон: Bluetooth / Інтернет / немає зв'язку — видно в шапці на всіх вкладках.
+class LinkBadge extends StatelessWidget {
+  const LinkBadge({super.key, required this.station});
+  final Station station;
+
+  @override
+  Widget build(BuildContext context) {
+    final st = station;
+    final l = st.label;
+    final (IconData icon, Color color, String text) = st.offline
+        ? (Icons.link_off, kBad, 'Немає зв\'язку')
+        : st.lost
+        ? (Icons.sync_problem, kWarn, l.startsWith('BLE') ? 'Bluetooth: зв\'язок перервався' : 'Інтернет: зв\'язок перервався')
+        : l.startsWith('BLE')
+        ? (Icons.bluetooth_connected, const Color(0xFF60A5FA), 'Bluetooth')
+        : l.startsWith('Хмара')
+        ? (Icons.cloud_done, kGood, 'Інтернет')
+        : l.startsWith('Демо')
+        ? (Icons.play_circle_outline, kMuted, 'Демо')
+        : (Icons.link, kMuted, l);
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(st.offline
+            ? 'Телефон зараз не з\'єднаний зі станцією — показано збережені дані'
+            : l.startsWith('BLE')
+            ? 'Телефон підключений напряму по Bluetooth ($l). Без Bluetooth додаток сам перейде на інтернет.'
+            : l.startsWith('Хмара')
+            ? 'Телефон підключений через інтернет-сервер ($l)'
+            : l),
+      )),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.5)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(text, style: TextStyle(fontSize: 11.5, color: color, fontWeight: FontWeight.w600)),
+        ]),
       ),
     );
   }
