@@ -43,6 +43,20 @@ _lock = threading.Lock()
 _log_fn = print
 
 
+
+def close_bus(bus):
+    """Закрити власне (private) D-Bus з'єднання. УВАГА: libdbus за замовчуванням має
+    exit_on_disconnect=TRUE — закриття з'єднання робить _exit(1) усього процесу без
+    жодного повідомлення (так падала v6.46–6.49). Тому спершу вимикаємо це."""
+    try:
+        bus.set_exit_on_disconnect(False)
+    except Exception:
+        pass
+    try:
+        bus.close()
+    except Exception:
+        pass
+
 def log(msg):
     line = time.strftime('%H:%M:%S ') + str(msg)
     LOG.append(line)
@@ -226,6 +240,10 @@ def selftest():
             # окреме (private) з'єднання без main loop: спільне dbus.SystemBus(), створене тут,
             # потім дістане ble_dbus і впаде з "must be attached to a main loop"
             bus = dbus.SystemBus(private=True)
+            try:
+                bus.set_exit_on_disconnect(False)   # інакше розрив з'єднання = _exit(1)
+            except Exception:
+                pass
             om = dbus.Interface(bus.get_object('org.bluez', '/'), 'org.freedesktop.DBus.ObjectManager')
             objs = om.GetManagedObjects()
             ad = None
@@ -256,7 +274,7 @@ def selftest():
                     checks.append(_check('adv', sup > 0 or act > 0, f'слоти реклами: зайнято {act} з {act + sup}',
                                          '' if sup > 0 else 'усі слоти зайняті', '' if sup > 0 else 'service'))
             try:
-                bus.close()
+                close_bus(bus)
             except Exception:
                 pass
         except Exception as e:
@@ -316,12 +334,16 @@ def autofix(full=True):
         try:
             import dbus
             bus = dbus.SystemBus(private=True)
+            try:
+                bus.set_exit_on_disconnect(False)   # інакше розрив з'єднання = _exit(1)
+            except Exception:
+                pass
             path = INFO['adapter'] or '/org/bluez/hci0'
             try:
                 dbus.Interface(bus.get_object('org.bluez', path), 'org.freedesktop.DBus.Properties').Set(
                     'org.bluez.Adapter1', 'Powered', dbus.Boolean(True))
             finally:
-                bus.close()
+                close_bus(bus)
             done.append('adapter power on')
             log('adapter power on')
         except Exception as e:

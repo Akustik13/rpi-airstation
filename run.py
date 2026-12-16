@@ -102,10 +102,11 @@ def guard():
         err_path = os.path.join(LOG_DIR, 'last_stderr.txt')
         os.makedirs(LOG_DIR, exist_ok=True)
         t0 = time.time()
-        with open(err_path, 'w', encoding='utf-8') as errf:
+        out_path = os.path.join(LOG_DIR, 'last_stdout.txt')
+        with open(err_path, 'w', encoding='utf-8') as errf, open(out_path, 'w', encoding='utf-8') as outf:
             # stderr — і у файл (причина падіння), і далі в консоль не потрібен
             p = subprocess.Popen([sys.executable, '-X', 'faulthandler', os.path.join(APP, 'main.py')] + sys.argv[1:],
-                                 cwd=APP, env=env, stderr=errf)
+                                 cwd=APP, env=dict(env, PYTHONUNBUFFERED='1'), stdout=outf, stderr=errf)
             rc = None
             try:
                 while rc is None:
@@ -124,7 +125,7 @@ def guard():
             _save(st)
             return                       # звичайний вихід («Вийти» або перезапуск через OTA)
         _log(f'програма впала: код {rc}, пропрацювала {dt:.0f} с{" (безпечний режим)" if safe else ""}\n'
-             + _tail(err_path))
+             + '--- stderr ---\n' + _tail(err_path) + '--- останні рядки stdout ---\n' + _tail(out_path, 25))
         st['fast_fails'] = st.get('fast_fails', 0) + 1 if dt < FAST else 0
         st['last_rc'] = rc
         st['last_crash'] = time.strftime('%Y-%m-%d %H:%M:%S')

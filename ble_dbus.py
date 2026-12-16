@@ -155,6 +155,20 @@ class Advertisement(dbus.service.Object):
         pass
 
 
+
+def _close_bus(bus):
+    """Закрити власне (private) D-Bus з'єднання. УВАГА: libdbus за замовчуванням має
+    exit_on_disconnect=TRUE — закриття з'єднання робить _exit(1) усього процесу без
+    жодного повідомлення (так падала v6.46–6.49). Тому спершу вимикаємо це."""
+    try:
+        bus.set_exit_on_disconnect(False)
+    except Exception:
+        pass
+    try:
+        bus.close()
+    except Exception:
+        pass
+
 def _find_adapter(bus):
     om = dbus.Interface(bus.get_object(BLUEZ, '/'), OM_IFACE)
     for path, ifaces in om.GetManagedObjects().items():
@@ -199,10 +213,14 @@ class Server:
         # могло бути створене раніше без циклу (selftest, інші модулі) — тоді BlueZ 5.8x
         # дає "D-Bus connections must be attached to a main loop".
         bus = dbus.SystemBus(private=True, mainloop=ml)
+        try:
+            bus.set_exit_on_disconnect(False)   # інакше розрив з'єднання = _exit(1)
+        except Exception:
+            pass
         self.bus = bus
         adapter = _find_adapter(bus)
         if not adapter:
-            bus.close()
+            _close_bus(bus)
             raise RuntimeError('BlueZ: адаптер Bluetooth не знайдено (rfkill? служба bluetooth?)')
         props = dbus.Interface(bus.get_object(BLUEZ, adapter), PROP_IFACE)
         try:
@@ -330,7 +348,7 @@ class Server:
             self.advertising = False
             D.INFO['clients'] = 0
             try:
-                bus.close()
+                _close_bus(bus)
             except Exception:
                 pass
             self.bus = None
