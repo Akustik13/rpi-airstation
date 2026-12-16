@@ -72,6 +72,9 @@ class DemoTransport implements Transport {
     '04_foggy_forest.jpg', '05_coast_El_Haouaria.jpg', '06_starry_sky.jpg', 'cloud/Карпати.jpg',
   ];
   String _photoCur = '03_sunset_Halifax.jpg';
+  final Map<String, Map<String, dynamic>> _photoMeta = {
+    '02_poppies_Edonia.jpg': {'rot': 0, 'fit': '', 'align': 'center', 'hidden': true},
+  };
 
   /// Демо-«мініатюра»: BMP 48×30 з градієнтом неба й землі (без бібліотек кодування).
   static Uint8List _demoBmp(int i) {
@@ -208,7 +211,8 @@ class DemoTransport implements Transport {
       case 'photo_list':
         data = {
           'list': [
-            for (final (i, n) in _photos.indexed) {'name': n, 'size': 140000 + i * 9000, 'ts': 1765800000 + i, 'cloud': n.startsWith('cloud/')},
+            for (final (i, n) in _photos.indexed)
+              {'name': n, 'size': 140000 + i * 9000, 'ts': 1765800000 + i, 'cloud': n.startsWith('cloud/'), 'meta': _photoMeta[n] ?? {}},
           ],
           'current': _photoCur,
           'frame': _set['photo_frame'] == '1',
@@ -221,6 +225,15 @@ class DemoTransport implements Transport {
         if (a['name'] != null) _photoCur = '${a['name']}';
         if (a.containsKey('frame')) _set['photo_frame'] = a['frame'] == true ? '1' : '0';
         data = {'current': _photoCur, 'frame': _set['photo_frame'] == '1'};
+      case 'photo_meta':
+        final n = '${a['name']}';
+        final m = {'rot': 0, 'fit': '', 'align': 'center', 'hidden': false, ...?_photoMeta[n]};
+        for (final k in ['rot', 'fit', 'align', 'hidden']) {
+          if (a.containsKey(k)) m[k] = a[k];
+        }
+        _photoMeta[n] = m;
+        if (a['show'] == true) _photoCur = n;
+        data = {'name': n, 'meta': m};
       case 'photo_delete':
         _photos.remove('${a['name']}');
         data = {'deleted': a['name']};

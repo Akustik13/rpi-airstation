@@ -210,41 +210,147 @@ class _PhotosPageState extends State<PhotosPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
   }
 
+  Map<String, dynamic> _meta(Map<String, dynamic> p) =>
+      {'rot': 0, 'fit': '', 'align': 'center', 'hidden': false, ...((p['meta'] as Map?)?.cast<String, dynamic>() ?? {})};
+
+  /// Зміна налаштувань одного фото (op photo_meta, станція 6.64+). show — одразу показати його.
+  Future<bool> _setMeta(Map<String, dynamic> p, Map<String, dynamic> change) async {
+    try {
+      final r = await st.request('photo_meta', {'name': p['name'], ...change, 'show': true}, const Duration(seconds: 15));
+      p['meta'] = r['meta'];
+      _current = '${p['name']}';
+      if (change.containsKey('rot')) {
+        _thumbs.remove('${p['name']}'); // мініатюра на станції вже повернута — перезавантажимо
+        _loadThumbs();
+      }
+      if (mounted) setState(() {});
+      return true;
+    } catch (e) {
+      final s = '$e';
+      _snack(s.contains('unknown_op') ? 'Оновіть станцію до 6.64 — там є налаштування окремого фото' : s.replaceFirst('Exception: ', ''));
+      return false;
+    }
+  }
+
   void _photoMenu(Map<String, dynamic> p) {
     final name = '${p['name']}';
     final cloud = p['cloud'] == true;
+    final thumbRot = (_meta(p)['rot'] as num).toInt(); // мініатюра вже з цим поворотом
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (_thumbs[name] != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(_thumbs[name]!, height: 160)),
-            ),
-          Text(_title(name), style: const TextStyle(fontWeight: FontWeight.w600)),
-          Text('${_kb(p['size'])}${cloud ? ' · з хмари' : ''}', style: const TextStyle(color: kMuted, fontSize: 12)),
-          const SizedBox(height: 8),
-          ListTile(
-            leading: const Icon(Icons.tv, color: kAccent),
-            title: const Text('Показати на станції зараз'),
-            onTap: () {
-              Navigator.pop(ctx);
-              _show(name);
-            },
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSheet) {
+        final m = _meta(p);
+        final rot = (m['rot'] as num).toInt();
+        Future<void> change(Map<String, dynamic> c) async {
+          if (await _setMeta(p, c)) setSheet(() {});
+        }
+
+        return SafeArea(
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (_thumbs[name] != null)
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Center(
+                    child: Opacity(
+                      opacity: m['hidden'] == true ? 0.4 : 1,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: RotatedBox(
+                            quarterTurns: ((rot - thumbRot) ~/ 90) % 4,
+                            child: Image.memory(_thumbs[name]!, height: 150, gaplessPlayback: true)),
+                      ),
+                    ),
+                  ),
+                ),
+              Text(_title(name), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text('${_kb(p['size'])}${cloud ? ' · з хмари' : ''}',
+                  textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 12)),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: Text('ЯК ПОКАЗУВАТИ ЦЕ ФОТО', style: TextStyle(color: kMuted, fontSize: 12, letterSpacing: 1.2)),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(children: [
+                  OutlinedButton.icon(
+                    onPressed: () => change({'rot': (rot + 270) % 360}),
+                    icon: const Icon(Icons.rotate_left),
+                    label: const Text('Вліво'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => change({'rot': (rot + 90) % 360}),
+                    icon: const Icon(Icons.rotate_right),
+                    label: const Text('Вправо'),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(rot == 0 ? 'без повороту' : '$rot°', style: const TextStyle(color: kMuted)),
+                ]),
+              ),
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: '', label: Text('Як усі')),
+                    ButtonSegment(value: 'auto', label: Text('Авто')),
+                    ButtonSegment(value: 'cover', label: Text('На весь')),
+                    ButtonSegment(value: 'fit', label: Text('Повністю')),
+                  ],
+                  selected: {'${m['fit']}'},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => change({'fit': v.first}),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 10, 16, 4),
+                child: Text('Яку частину лишити, коли фото обрізається', style: TextStyle(color: kMuted, fontSize: 12)),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final (v, l) in const [
+                    ('center', 'Центр'),
+                    ('top', 'Верх'),
+                    ('bottom', 'Низ'),
+                    ('left', 'Ліво'),
+                    ('right', 'Право'),
+                  ])
+                    ChoiceChip(label: Text(l), selected: m['align'] == v, onSelected: (_) => change({'align': v})),
+                ]),
+              ),
+              SwitchListTile(
+                value: m['hidden'] != true,
+                onChanged: (v) => change({'hidden': !v}),
+                title: const Text('Показувати в рамці'),
+                subtitle: const Text('Вимкнене фото лишається на станції, але не показується в автопрокрутці',
+                    style: TextStyle(color: kMuted, fontSize: 12)),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.tv, color: kAccent),
+                title: const Text('Показати на станції зараз'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _show(name);
+                },
+              ),
+              ListTile(
+                enabled: !cloud,
+                leading: Icon(Icons.delete_outline, color: cloud ? kMuted : kBad),
+                title: const Text('Видалити зі станції'),
+                subtitle: cloud ? const Text('Фото з хмари видаляються на сервері', style: TextStyle(color: kMuted)) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _delete(name);
+                },
+              ),
+            ]),
           ),
-          ListTile(
-            enabled: !cloud,
-            leading: Icon(Icons.delete_outline, color: cloud ? kMuted : kBad),
-            title: const Text('Видалити зі станції'),
-            subtitle: cloud ? const Text('Фото з хмари видаляються на сервері', style: TextStyle(color: kMuted)) : null,
-            onTap: () {
-              Navigator.pop(ctx);
-              _delete(name);
-            },
-          ),
-        ]),
-      ),
+        );
+      }),
     );
   }
 
@@ -301,9 +407,9 @@ class _PhotosPageState extends State<PhotosPage> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: SegmentedButton<String>(
               segments: const [
-                ButtonSegment(value: 'auto', label: Text('Авто'), icon: Icon(Icons.auto_awesome)),
-                ButtonSegment(value: 'cover', label: Text('Весь екран'), icon: Icon(Icons.crop)),
-                ButtonSegment(value: 'fit', label: Text('Повністю'), icon: Icon(Icons.fit_screen)),
+                ButtonSegment(value: 'auto', label: Text('Авто')),
+                ButtonSegment(value: 'cover', label: Text('Весь екран')),
+                ButtonSegment(value: 'fit', label: Text('Повністю')),
               ],
               selected: {fit},
               showSelectedIcon: false,
@@ -469,13 +575,17 @@ class _PhotosPageState extends State<PhotosPage> {
         clipBehavior: Clip.antiAlias,
         child: Stack(fit: StackFit.expand, children: [
           if (th != null)
-            Image.memory(th, fit: BoxFit.cover, gaplessPlayback: true)
+            Opacity(opacity: _meta(p)['hidden'] == true ? 0.35 : 1, child: Image.memory(th, fit: BoxFit.cover, gaplessPlayback: true))
           else
             const Center(child: Icon(Icons.image_outlined, color: kMuted)),
           if (p['cloud'] == true)
             const Positioned(right: 4, top: 4, child: Icon(Icons.cloud_outlined, size: 16, color: Colors.white)),
           if (cur)
             const Positioned(left: 4, top: 4, child: Icon(Icons.tv, size: 16, color: kAccent)),
+          if (_meta(p)['hidden'] == true)
+            const Center(child: Icon(Icons.visibility_off_outlined, color: Colors.white)),
+          if (_meta(p)['hidden'] != true && (_meta(p)['rot'] != 0 || _meta(p)['fit'] != '' || _meta(p)['align'] != 'center'))
+            const Positioned(right: 4, bottom: 4, child: Icon(Icons.tune, size: 16, color: Colors.white)),
         ]),
       ),
     );
