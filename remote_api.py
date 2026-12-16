@@ -216,6 +216,22 @@ DEFAULTS = {
     'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
+# v6.69: власний сервер на Synology (server/docker-compose.nas.yml). Записуються в налаштування
+# один раз, лише якщо поле ще порожнє; пароль і «увімкнути хмару» користувач задає сам.
+CLOUD_SEED = {'cloud_host': 'https://akustik.synology.me:567',
+              'cloud_user': 'airstation-pi5', 'cloud_device_id': 'airstation-pi5'}
+
+
+def _seed_cloud():
+    try:
+        for k, v in CLOUD_SEED.items():
+            if not get_setting(k, ''):
+                set_setting(k, v)
+                _log(f'remote_api: {k} = {v} (default server)')
+    except Exception as e:
+        _log(f'remote_api: cloud seed failed: {e}')
+
+
 HISTORY_KEYS = {'temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index',
                 'pm1_0', 'pm2_5', 'pm4_0', 'pm10', 'temp_bmp', 'temp_scd', 'hum_scd'}
 SENSOR_KEYS = ('temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index',
@@ -652,6 +668,7 @@ def start(hooks=None, log=print):
     if _started:
         return
     _started = True
+    _seed_cloud()
     if os.environ.get('AIRSTATION_SAFE') == '1':
         # v6.48: безпечний режим після кількох падінь поспіль — Bluetooth не запускаємо
         STATUS['ble'] = 'error: безпечний режим (програма падала) — BLE вимкнено'
