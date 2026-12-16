@@ -3,10 +3,21 @@ import sqlite3, time, threading
 from pathlib import Path
 
 DB_PATH = Path(__file__).parent / 'data.db'
-_lock   = threading.Lock()
+# v6.58: ОДНЕ спільне з'єднання для всіх потоків (UI, опитування, BLE/хмара) — тому
+# КОЖНЕ звернення під цим замком. Без нього паралельне читання з BLE-потоку давало
+# sqlite3.InterfaceError «bad parameter or other API misuse» під час малювання.
+_lock   = threading.RLock()
 _conn   = None
 
 def _get():
+    global _conn
+    if _conn is not None:
+        return _conn
+    with _lock:
+        return _init()
+
+
+def _init():
     global _conn
     if _conn is None:
         _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
@@ -49,14 +60,16 @@ def insert(data):
 def query(key, hours=24):
     c = _get()
     since = time.time() - hours*3600
-    rows = c.execute(
-        f"SELECT ts,{key} FROM readings WHERE ts>=? AND {key} IS NOT NULL ORDER BY ts",
-        (since,)).fetchall()
+    with _lock:
+        rows = c.execute(
+            f"SELECT ts,{key} FROM readings WHERE ts>=? AND {key} IS NOT NULL ORDER BY ts",
+            (since,)).fetchall()
     return [(r['ts'], r[key]) for r in rows]
 
 def get_setting(k, default=''): 
     c = _get()
-    r = c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone()
+    with _lock:
+        r = c.execute("SELECT value FROM settings WHERE key=?",(k,)).fetchone()
     return r['value'] if r else default
 
 def set_setting(k, v):

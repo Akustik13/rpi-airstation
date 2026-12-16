@@ -8538,6 +8538,7 @@ HOOKS['set_setting'] = _hook_set_setting
 #        елемента головного екрана (довге натискання → вибір величини й вигляду).
 # ══════════════════════════════════════════════════════════════════════════════
 _v12_gauge_v45 = _v12_gauge
+_SAFE_T = [0.0]
 _SAFE_DRAW = [False]   # після помилки малювання — старі, перевірені шкали
 _RANGE_COLS = ((52, 120, 230), (38, 200, 170))   # синя = довгий період, бірюзова = 1 год
 
@@ -9201,6 +9202,8 @@ def _draw_current_screen():
     шкалами → якщо й це не вдалось, екран з текстом помилки (меню й оновлення доступні)."""
     _LP_ELEMS.clear()
     _BOXN[0] = 0
+    if _SAFE_DRAW[0] and time.time() - _SAFE_T[0] > 120:
+        _SAFE_DRAW[0] = False            # через 2 хв знову пробуємо нові шкали
     GUI.GAUGE_SCAN[0] = _gauge_style() == 'scan' and not _SAFE_DRAW[0]
     try:
         _dcs_v46()
@@ -9212,6 +9215,7 @@ def _draw_current_screen():
         tb = _crash_note('draw')
     if not _SAFE_DRAW[0]:
         _SAFE_DRAW[0] = True
+        _SAFE_T[0] = time.time()
         GUI.GAUGE_SCAN[0] = False
         try:
             _LP_ELEMS.clear(); _BOXN[0] = 0
