@@ -1126,6 +1126,8 @@ def main():
                                     _astro_do_refresh()
                                 elif _grid_hit and _grid_hit.startswith('planet:'):
                                     _astro_detail[0] = _grid_hit.split(':', 1)[1]
+                                elif _grid_hit and _grid_hit.startswith('photo:'):
+                                    _photo_tap(_grid_hit)   # v6.60 фоторамка
                                 else:
                                     if _ui_shown[0] or not _auto_hide_enabled():
                                         _reveal_ui()
@@ -9344,6 +9346,385 @@ def _tick_display(force=False):
 
 HOOKS['screens_all'] = _hook_screens_all
 HOOKS['screen_shot'] = _hook_screen_shot
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.60 — Фоторамка: екран 'photo' (у каруселі) і режим фоторамки (photo_frame=1,
+#  лише фото). Фото — ~/airstation_photos (photoframe.py), приходять з телефона по
+#  BLE / з хмари. Свайп у режимі фоторамки гортає фото, тап — панель керування.
+# ══════════════════════════════════════════════════════════════════════════════
+try:
+    import photoframe as PF
+except Exception as _e:      # модуль необов'язковий
+    PF = None
+    print('photoframe:', _e)
+
+_SCREEN_NAMES['photo'] = 'Фоторамка'
+_PF = {'sig': None, 'list': [], 'idx': -1, 'name': None, 'shown_at': 0.0, 'surf': None,
+       'key': None, 'want': None, 'shade': None, 'err': ''}
+
+
+def _pf_on():
+    return db.get_setting('photo_frame', '0') == '1'
+
+
+def _pf_active():
+    # режим фоторамки тримає screen_id='photo' (див. _tick_slideshow), тож достатньо screen_id —
+    # так знімки інших екранів для додатка (screen_shot) малюються правильно
+    return PF is not None and db.get_setting('screen_id', 'air') == 'photo'
+
+
+def _pf_sec():
+    try:
+        return max(5, min(3600, int(float(db.get_setting('photo_sec', '20')))))
+    except Exception:
+        return 20
+
+
+def _pf_refresh():
+    """Перечитує список, якщо в теці щось змінилось (телефон/хмара)."""
+    if PF is None:
+        return
+    if _PF['sig'] is None:
+        PF.ensure_dir()
+    sig = PF.signature()
+    if sig != _PF['sig']:
+        _PF['sig'] = sig
+        _PF['list'] = PF.photos()
+        cur = _PF['name'] or db.get_setting('photo_cur', '')
+        _PF['idx'] = _PF['list'].index(cur) if cur in _PF['list'] else (0 if _PF['list'] else -1)
+        if _PF['name'] not in _PF['list']:
+            _PF['name'] = None
+
+
+def _pf_step(d):
+    lst = _PF['list']
+    if not lst:
+        return
+    if db.get_setting('photo_order', 'seq') == 'shuffle' and len(lst) > 2:
+        import random
+        i = _PF['idx']
+        while i == _PF['idx']:
+            i = random.randrange(len(lst))
+        _PF['idx'] = i
+    else:
+        _PF['idx'] = (_PF['idx'] + d) % len(lst)
+    _PF['shown_at'] = time.time()
+
+
+def _pf_show(name=None):
+    """HOOKS['photo_show']: з телефона — показати фото (або просто фоторамку)."""
+    _PF['want'] = name or ''
+    if not _pf_on():
+        db.set_setting('screen_id', 'photo')
+    _slide_shown_at[0] = 0.0
+    _ui_last_touch[0] = 0.0
+    _wake_main()
+    return True
+
+
+def _pf_prepare(path, fit):
+    """Готовий кадр W×H: cover — на весь екран з обрізанням; fit — фото повністю
+    на розмитому темному фоні з того ж фото."""
+    img = pygame.image.load(path)
+    try:
+        img = img.convert()
+    except Exception:
+        pass
+    w, h = img.get_size()
+    out = pygame.Surface((C.W, C.H))
+    if fit == 'fit':
+        k = max(C.W / w, C.H / h)
+        bg = pygame.transform.smoothscale(img, (max(1, int(w * k / 24)), max(1, int(h * k / 24))))
+        bg = pygame.transform.smoothscale(bg, (int(w * k) + 2, int(h * k) + 2))
+        out.blit(bg, ((C.W - bg.get_width()) // 2, (C.H - bg.get_height()) // 2))
+        dim = pygame.Surface((C.W, C.H)); dim.fill((0, 0, 0)); dim.set_alpha(110)
+        out.blit(dim, (0, 0))
+        k = min(C.W / w, C.H / h)
+    else:
+        k = max(C.W / w, C.H / h)
+    nw, nh = max(1, round(w * k)), max(1, round(h * k))
+    if (nw, nh) != (w, h):
+        img = pygame.transform.smoothscale(img, (nw, nh))
+    out.blit(img, ((C.W - nw) // 2, (C.H - nh) // 2))
+    return out
+
+
+def _pf_shade():
+    """Затемнення знизу (під годинник) — малюється один раз."""
+    if _PF['shade'] is None:
+        hh = 230
+        sh = pygame.Surface((C.W, hh), pygame.SRCALPHA)
+        for y in range(hh):
+            a = int(170 * (y / hh) ** 1.6)
+            pygame.draw.line(sh, (0, 0, 0, a), (0, y), (C.W, y))
+        _PF['shade'] = sh
+    return _PF['shade']
+
+
+def _pf_text(txt, font, col, x, y, a='tl'):
+    text_at(screen, txt, font, (0, 0, 0), x + 2, y + 2, a)
+    return text_at(screen, txt, font, col, x, y, a)
+
+
+def _pf_info(x0=40):
+    mode = db.get_setting('photo_info', '1')
+    if mode == '0':
+        return
+    screen.blit(_pf_shade(), (0, C.H - _pf_shade().get_height()))
+    now = datetime.now()
+    yb = C.H - 34
+    _pf_text(now.strftime('%H:%M'), _wf(96, True), C.WHITE, x0, yb, 'bl')
+    try:
+        wd = i18n.weekdays()[now.weekday()]
+    except Exception:
+        wd = ''
+    _pf_text(f'{wd}, {now.strftime("%d.%m.%Y")}'.strip(', '), _wf(26), C.TEXT2, x0 + 4, yb - 112, 'bl')
+    if mode != '2':
+        return
+    items = []
+    t = temp_disp('temperature')
+    if t is not None:
+        items.append(('Вдома' if _uk() else 'Home', f'{t:.1f}{temp_unit()}', C.WHITE))
+    hm = cget('humidity')
+    if hm is not None:
+        items.append(('', f'{hm:.0f}%', C.CYAN))
+    co2 = cget('co2')
+    if co2 is not None:
+        try:
+            ccol = C.zone_color('co2', co2)
+        except Exception:
+            ccol = C.GREEN
+        items.append(('CO₂', f'{co2:.0f}', ccol))
+    try:
+        ot, _oh, _live = _outdoor_vals()
+        if ot not in ('—', None):
+            items.append(('Надворі' if _uk() else 'Outdoor', f'{ot}{temp_unit()}', C.ORANGE))
+    except Exception:
+        pass
+    x = C.W - 40
+    for lab, val, col in reversed(items):
+        r = _pf_text(val, _wf(44, True), col, x, yb, 'br')
+        if lab:
+            _pf_text(lab, _wf(20), C.TEXT2, r.left, yb - 52, 'bl')
+        x = r.left - 34
+
+
+def _pf_btn(act, rect, label, on=False, size=22):
+    r = pygame.Rect(rect)
+    sh = pygame.Surface(r.size, pygame.SRCALPHA)
+    pygame.draw.rect(sh, (20, 55, 105, 230) if on else (14, 20, 35, 200), sh.get_rect(), border_radius=12)
+    screen.blit(sh, r.topleft)
+    stroke_rect(screen, C.ACCENT if on else C.BORDER, r, 1, radius=12)
+    text_at(screen, label, GUI.fit_font(label, r.w - 14, size, size > 30), C.WHITE, r.centerx, r.centery, 'mc')
+    GUI.HITS.append((act, r))
+
+
+def _pf_controls(left):
+    """Панель керування поверх фото (коли показано бокову панель)."""
+    uk = _uk()
+    x = max(left, 0) + 20; y = 18; h = 54
+    fit = db.get_setting('photo_fit', 'cover')
+    info = db.get_setting('photo_info', '1')
+    sh = db.get_setting('photo_order', 'seq') == 'shuffle'
+    specs = [
+        ('photo:frame', 220, ('Фоторамка: ' if uk else 'Frame: ') + (('увімк.' if uk else 'on') if _pf_on() else ('вимк.' if uk else 'off')), _pf_on()),
+        ('photo:fit', 170, ('Весь екран' if uk else 'Fill') if fit == 'cover' else ('Повністю' if uk else 'Fit'), False),
+        ('photo:info', 180, {'0': 'Без написів' if uk else 'No text', '1': 'Годинник' if uk else 'Clock',
+                             '2': 'Годинник+дані' if uk else 'Clock+data'}.get(info, info), False),
+        ('photo:order', 150, ('Випадково' if uk else 'Shuffle') if sh else ('По черзі' if uk else 'In order'), sh),
+    ]
+    for act, w, lab, on in specs:
+        _pf_btn(act, (x, y, w, h), lab, on); x += w + 10
+    # інтервал −  20 с  +
+    _pf_btn('photo:sec-', (x, y, 50, h), '−')
+    lab = f'{_pf_sec()} с' if uk else f'{_pf_sec()} s'
+    r = pygame.Rect(x + 54, y, 84, h)
+    _pf_text(lab, FNT_MED, C.WHITE, r.centerx, r.centery, 'mc')
+    _pf_btn('photo:sec+', (x + 142, y, 50, h), '+')
+    # лічильник і назва
+    lst = _PF['list']
+    if lst and 0 <= _PF['idx'] < len(lst):
+        nm = os.path.splitext(os.path.basename(lst[_PF['idx']]))[0].replace('_', ' ')
+        _pf_text(f'{_PF["idx"] + 1}/{len(lst)}  ·  {nm}', FNT_SMALL, C.TEXT2, max(left, 0) + 22, y + h + 14, 'tl')
+    # великі стрілки по краях
+    cy = C.H // 2
+    _pf_btn('photo:prev', (max(left, 0) + 16, cy - 45, 70, 90), '‹', size=56)
+    _pf_btn('photo:next', (C.W - 86, cy - 45, 70, 90), '›', size=56)
+
+
+def _draw_photo_screen():
+    global MAIN_RECTS
+    MAIN_RECTS = {}
+    GUI.HITS.clear()
+    _pf_refresh()
+    lst = _PF['list']
+    want = _PF['want']
+    if want is not None:
+        _PF['want'] = None
+        if want and want in lst:
+            _PF['idx'] = lst.index(want)
+        _PF['shown_at'] = time.time()
+    if lst and _PF['shown_at'] and time.time() - _PF['shown_at'] >= _pf_sec():
+        _pf_step(1)
+    if not _PF['shown_at']:
+        _PF['shown_at'] = time.time()
+    shown = _ui_shown[0] or not _auto_hide_enabled()
+    if not lst:
+        screen.fill(C.BG)
+        uk = _uk()
+        text_at(screen, 'Фоторамка' if uk else 'Photo frame', FNT_HUGE, C.WHITE, C.W // 2, C.H // 2 - 70, 'mc')
+        text_at(screen, 'Фото ще немає. Надішліть їх з телефона: додаток AirStation → Фото.'
+                if uk else 'No photos yet. Send some from the AirStation app → Photos.',
+                FNT_MED, C.TEXT2, C.W // 2, C.H // 2, 'mc')
+        text_at(screen, PF.PHOTO_DIR if PF else '', FNT_SMALL, C.MUTED, C.W // 2, C.H // 2 + 40, 'mc')
+        _PF['surf'] = None; _PF['key'] = None
+    else:
+        _PF['idx'] = max(0, min(_PF['idx'], len(lst) - 1))
+        name = lst[_PF['idx']]
+        fit = db.get_setting('photo_fit', 'cover')
+        key = (name, fit)
+        if key != _PF['key']:
+            prev = _PF['surf']
+            try:
+                path = PF.path_of(name)
+                surf = _pf_prepare(path, fit)
+                _PF['err'] = ''
+            except Exception as e:
+                surf = None
+                _PF['err'] = f'{name}: {e}'
+                print('photoframe:', _PF['err'])
+            _PF['surf'] = surf; _PF['key'] = key; _PF['name'] = name
+            if name != db.get_setting('photo_cur', ''):
+                db.set_setting('photo_cur', name)
+            # плавний перехід (≈0.4 с) — лише коли змінилось саме фото
+            if (surf is not None and prev is not None and db.get_setting('photo_fx', 'fade') == 'fade'
+                    and _disp.get('on', True)):
+                for a in (40, 80, 120, 160, 200, 235):
+                    screen.blit(prev, (0, 0))
+                    surf.set_alpha(a); screen.blit(surf, (0, 0)); surf.set_alpha(None)
+                    pygame.display.update()
+                    pygame.time.wait(45)
+        if _PF['surf'] is not None:
+            screen.blit(_PF['surf'], (0, 0))
+        else:
+            screen.fill(C.BG)
+            text_at(screen, _PF['err'][:120], FNT_SMALL, C.ORANGE, C.W // 2, C.H // 2, 'mc')
+        _pf_info(C.LEFT_W + 60 if shown else 40)
+    left = 0
+    if shown:
+        left = _sidebar('__main__')
+        if lst:
+            _pf_controls(left)
+        else:
+            _pf_btn('photo:frame', (left + 20, 18, 260, 54),
+                    ('Фоторамка: ' if _uk() else 'Frame: ') + ('увімк.' if _pf_on() else 'вимк.'), _pf_on())
+    else:
+        # тап по краях — попереднє / наступне фото; посередині — панель
+        if lst:
+            GUI.HITS.append(('photo:prev', pygame.Rect(40, 0, int(C.W * 0.22) - 40, C.H)))
+            GUI.HITS.append(('photo:next', pygame.Rect(int(C.W * 0.78), 0, C.W - int(C.W * 0.78), C.H)))
+    pygame.display.update()
+
+
+def _photo_tap(act):
+    """Тап по регіону фоторамки (викликається з головного циклу)."""
+    act = act.split(':', 1)[1]
+    if act not in ('prev', 'next') or _ui_shown[0]:
+        _reveal_ui()          # панель не ховається, поки нею користуються
+    if act == 'prev':
+        _pf_step(-1)
+    elif act == 'next':
+        _pf_step(1)
+    elif act == 'frame':
+        on = not _pf_on()
+        db.set_setting('photo_frame', '1' if on else '0')
+        if on:
+            db.set_setting('screen_id', 'photo')
+    elif act == 'fit':
+        db.set_setting('photo_fit', 'fit' if db.get_setting('photo_fit', 'cover') == 'cover' else 'cover')
+    elif act == 'info':
+        db.set_setting('photo_info', {'0': '1', '1': '2', '2': '0'}.get(db.get_setting('photo_info', '1'), '1'))
+    elif act == 'order':
+        db.set_setting('photo_order', 'seq' if db.get_setting('photo_order', 'seq') == 'shuffle' else 'shuffle')
+    elif act in ('sec-', 'sec+'):
+        steps = [5, 10, 15, 20, 30, 45, 60, 120, 300, 600, 1800, 3600]
+        cur = _pf_sec()
+        if act == 'sec+':
+            nv = next((v for v in steps if v > cur), steps[-1])
+        else:
+            nv = next((v for v in reversed(steps) if v < cur), steps[0])
+        db.set_setting('photo_sec', str(nv))
+
+
+# ── Вбудовування в екрани/карусель ────────────────────────────────────────────
+_dcs_v60_prev = _dcs_v46
+
+
+def _dcs_v46():
+    if _pf_active():
+        _draw_photo_screen()
+        return
+    GUI.HITS.clear()          # тап-регіони фоторамки не мають жити на інших екранах
+    _dcs_v60_prev()
+
+
+_car_available_v60 = _car_available
+
+
+def _car_available():
+    lst = _car_available_v60()
+    if PF is not None and 'photo' not in lst:
+        lst.append('photo')
+    return lst
+
+
+_car_list_v60 = _car_list
+
+
+def _car_list():
+    lst = _car_list_v60()
+    if PF is not None and 'photo' not in lst and (
+            _pf_on() or db.get_setting('screen_id', 'air') == 'photo'):
+        lst = lst + ['photo']
+    return lst
+
+
+_page_screen_v60 = _page_screen
+
+
+def _page_screen(delta):
+    if PF is not None and _pf_on():
+        _pf_step(1 if delta > 0 else -1)      # у режимі фоторамки свайп гортає фото
+        _ui_last_touch[0] = time.time()
+        return
+    _page_screen_v60(delta)
+
+
+_tick_slideshow_v60 = _tick_slideshow
+
+
+def _tick_slideshow():
+    if PF is not None and _pf_on():
+        if db.get_setting('screen_id', 'air') != 'photo':   # увімкнули з додатка / меню
+            db.set_setting('screen_id', 'photo'); _slide_shown_at[0] = 0.0
+            return True
+        return False          # фото змінює сама фоторамка (photo_sec)
+    return _tick_slideshow_v60()
+
+
+_hook_set_screen_v60 = _hook_set_screen
+
+
+def _hook_set_screen(name):
+    # явний вибір іншого екрана з телефона вимикає режим фоторамки
+    if name not in ('next', 'prev', 'photo') and _pf_on():
+        db.set_setting('photo_frame', '0')
+    return _hook_set_screen_v60(name)
+
+
+HOOKS['set_screen'] = _hook_set_screen
+HOOKS['photo_show'] = _pf_show
 
 
 if __name__ == '__main__':
