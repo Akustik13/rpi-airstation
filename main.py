@@ -9371,6 +9371,11 @@ try:
 except Exception as _e:      # модуль необов'язковий
     PF = None
     print('photoframe:', _e)
+if PF is not None:
+    try:
+        PF.ensure_dir()       # тека ~/airstation_photos і тестові пейзажі — одразу при старті
+    except Exception as _e:
+        print('photoframe ensure_dir:', _e)
 
 _SCREEN_NAMES['photo'] = 'Фоторамка'
 _PF = {'sig': None, 'list': [], 'idx': -1, 'name': None, 'shown_at': 0.0, 'surf': None,
@@ -9688,7 +9693,9 @@ _car_available_v60 = _car_available
 def _car_available():
     lst = _car_available_v60()
     if PF is not None and 'photo' not in lst:
-        lst.append('photo')
+        # одразу після вбудованих екранів (до grid-дизайнів), щоб було видно в Меню → Екрани
+        n = sum(1 for x in lst if not x.startswith('grid:'))
+        lst.insert(n, 'photo')
     return lst
 
 
