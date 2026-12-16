@@ -36,6 +36,17 @@ services:
     volumes:
       - hub-data:/data
 
+  # Автооновлення: раз на годину перевіряє нові образи з GitHub і перезапускає лише ці два контейнери.
+  updater:
+    image: containrrr/watchtower:latest
+    container_name: airstation-updater
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Kyiv
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --interval 3600 --cleanup airstation-hub airstation-mqtt
+
 volumes:
   mqtt-data:
   hub-data:

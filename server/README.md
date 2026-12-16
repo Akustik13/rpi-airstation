@@ -29,7 +29,8 @@ GitHub сам збирає образи `ghcr.io/akustik13/airstation-hub` і `a
    джерело HTTPS, ім'я хоста `akustik.synology.me` (або піддомен), порт, напр. `8443`;
    призначення HTTP `localhost` `8080`. Вкладка «Користувацький заголовок» → Створити → **WebSocket**.
    На роутері прокиньте цей порт на NAS. Адреса для станції/телефону: `https://akustik.synology.me:8443`.
-4. Оновлення: Проект → airstation → Дія → «Створити» заново (Container Manager перетягне `latest`).
+4. Оновлення автоматичні: контейнер `airstation-updater` (Watchtower) раз на годину перевіряє нові образи
+   (їх збирає GitHub після кожної зміни `server/` у main) і перезапускає hub/mqtt. Дані в томах зберігаються.
 
 ## 2. Reverse proxy
 Будь-який проксі, що вміє WebSocket. Головне — передати заголовки `Upgrade`/`Connection`
