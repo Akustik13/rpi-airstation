@@ -5,9 +5,30 @@ import 'package:material_ui/material_ui.dart';
 import 'common.dart';
 
 /// Стиль шкали: як на станції (налаштування `gauge_style`).
-enum GaugeStyle { needle, arc }
+enum GaugeStyle { scan, needle, arc }
 
-GaugeStyle gaugeStyleOf(String? s) => s == 'arc' ? GaugeStyle.arc : GaugeStyle.needle;
+/// Типово (і для невідомих значень) — `scan`, як на станції з v6.46.
+GaugeStyle gaugeStyleOf(String? s) => switch (s) {
+      'arc' => GaugeStyle.arc,
+      'needle' => GaugeStyle.needle,
+      _ => GaugeStyle.scan,
+    };
+
+/// Кольори подвійної шкали (як на станції): синя — довгий період, бірюзова — 1 год.
+const kRangeLong = Color(0xFF3478E6), kRangeShort = Color(0xFF26C8AA), kNowDot = Color(0xFFEC48C8);
+
+/// «Круглі» межі шкали та крок (порт gridui.nice_scale).
+(double, double, double) niceScale(double lo, double hi, [int maxDiv = 10]) {
+  if (hi - lo < 1e-9) hi = lo + 1;
+  final raw = (hi - lo) / maxDiv;
+  final mag = pow(10, (log(raw) / ln10).floor()).toDouble();
+  var step = mag;
+  for (final k in [1, 2, 5, 10]) {
+    step = k * mag;
+    if ((hi / step - 1e-9).ceil() - (lo / step + 1e-9).floor() <= maxDiv) break;
+  }
+  return ((lo / step + 1e-9).floor() * step, (hi / step - 1e-9).ceil() * step, step);
+}
 
 /// Шкала-«прилад», як на екрані станції (gridui.rc_gauge):
 /// дуга 240° з сегментів, зони світяться до значення, мін/макс за історію;
@@ -20,9 +41,10 @@ class ArcGauge extends StatelessWidget {
     required this.value,
     this.history,
     this.fixed,
-    this.style = GaugeStyle.needle,
+    this.style = GaugeStyle.scan,
     this.band,
     this.bandLabel,
+    this.ranges,
   });
   final Metric m;
   final num? value;
@@ -33,6 +55,28 @@ class ArcGauge extends StatelessWidget {
   /// Внутрішня дуга (мін, макс) за період, напр. тиск за добу.
   final (double, double)? band;
   final String? bandLabel;
+
+  /// Стиль scan: діапазони подвійної шкали [(мін, макс, год)], від довгого до 1 год.
+  final List<(double, double, int)>? ranges;
+
+  (double, double, double) _scanRange(int maxDiv) {
+    final f = fixed;
+    if (f != null) return niceScale(f.$1, f.$2, maxDiv);
+    final z = m.zones;
+    final val = value?.toDouble();
+    if (z != null) {
+      var hi = m.scale?[1] ?? z[1] * 1.6;
+      if (val != null && val > hi) hi = val * 1.15;
+      return niceScale(0, hi, maxDiv);
+    }
+    if (m.key == 'humidity') return (0, 100, 10);
+    final vs = [?val, for (final r in ranges ?? const <(double, double, int)>[]) ...[r.$1, r.$2]];
+    if (vs.isEmpty) return niceScale(m.scale?[0] ?? 0, m.scale?[1] ?? 100, maxDiv);
+    final mn = vs.reduce(min), mx = vs.reduce(max);
+    final minspan = switch (m.key) { 'pressure' => 8.0, 'temperature' => 6.0, _ => max(mx.abs() * 0.2, 1.0) };
+    final span = max(mx - mn, minspan), pad = span * 0.3, mid = (mn + mx) / 2;
+    return niceScale(mid - span / 2 - pad, mid + span / 2 + pad, min(maxDiv, 8));
+  }
 
   (double, double) _range() {
     if (fixed != null) return fixed!;
@@ -52,9 +96,20 @@ class ArcGauge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (lo, hi) = _range();
     return LayoutBuilder(builder: (context, c) {
       final w = min(c.maxWidth, c.maxHeight / 0.92);
+      if (style == GaugeStyle.scan) {
+        final (lo, hi, step) = _scanRange(w < 200 ? 6 : 10);
+        return Center(
+          child: SizedBox(
+            width: w,
+            height: w * 0.92,
+            child: CustomPaint(
+                painter: _ScanPainter(m, value?.toDouble(), lo, hi, step, ranges ?? const [], bandLabel)),
+          ),
+        );
+      }
+      final (lo, hi) = _range();
       return Center(
         child: SizedBox(
           width: w,
@@ -297,4 +352,171 @@ class _GaugePainter extends CustomPainter {
   @override
   bool shouldRepaint(_GaugePainter o) =>
       o.v != v || o.lo != lo || o.hi != hi || o.hist != hist || o.style != style || o.band != band;
+}
+
+/// Шкала як у RadiaCode Scan (порт gridui.scan_gauge, станція v6.46):
+/// 270°, дрібні поділки кольору зон, клин від 0 до тонкої червоної стрілки,
+/// зовні — подвійна шкала (мін–макс за довгий період і за 1 год), пурпурова крапка = зараз.
+class _ScanPainter extends CustomPainter {
+  _ScanPainter(this.m, this.v, this.lo, this.hi, this.step, this.ranges, this.bandLabel);
+  final Metric m;
+  final double? v;
+  final double lo, hi, step;
+  final List<(double, double, int)> ranges;
+  final String? bandLabel;
+
+  // Екранні кути (за годинниковою): старт знизу ліворуч, 270° за годинниковою.
+  static const a0 = 135 * pi / 180, sw = 270 * pi / 180;
+
+  Color _base() => switch (m.key) {
+        'pressure' => const Color(0xFF38BDF8),
+        'temperature' => kCyan,
+        _ => const Color(0xFF78BEEB),
+      };
+
+  Color _zcol(double x) {
+    if (m.zones != null) return m.color(x);
+    if (m.key == 'humidity') {
+      return x < 30 ? const Color(0xFFFB923C) : (x < 60 ? kGood : const Color(0xFF60A5FA));
+    }
+    return _base();
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final nr = ranges.length;
+    // зовнішній радіус із кільцями діапазонів; шкала займає ≈1.71·Ro по висоті
+    final ro = min(s / 2 - 2, (size.height - 4) / 1.72);
+    final r = ro / (1.06 + nr * 0.085);
+    final c = Offset(s / 2, ro + 2);
+    final span = hi - lo == 0 ? 1.0 : hi - lo;
+    double frac(double x) => ((x - lo) / span).clamp(0.0, 1.0);
+    Offset pol(double f, double rr) {
+      final a = a0 + sw * f.clamp(0.0, 1.0);
+      return c + Offset(cos(a), sin(a)) * rr;
+    }
+
+    final fv = v == null ? null : frac(v!);
+
+    // ── клин від початку шкали до стрілки (прозорість зростає до стрілки)
+    if (fv != null && fv > 0.002) {
+      final wc = _zcol(v!);
+      final n = max(3, (fv * 40).round());
+      final rect = Rect.fromCircle(center: c, radius: r * 0.86);
+      for (var i = 0; i < n; i++) {
+        final al = (18 + 92 * pow((i + 1) / n, 1.6)) / 255;
+        canvas.drawArc(rect, a0 + sw * fv * i / n, sw * fv / n + 0.004, true, Paint()..color = wc.withValues(alpha: al));
+      }
+    }
+
+    // ── поділки: дрібні кожні step/5, великі з числами
+    final minor = step / 5;
+    final nmin = min(200, (span / minor).round());
+    final lw = max(1.0, r / 90);
+    final tp = TextPainter(textDirection: TextDirection.ltr, textAlign: TextAlign.center);
+    final lfs = max(8.0, min(14.0, r * 0.12));
+    String tick(double x) =>
+        (step >= 1 && (x - x.roundToDouble()).abs() < 1e-6) ? x.round().toString() : x.toStringAsFixed(step >= 0.1 ? 1 : 2);
+    for (var i = 0; i <= nmin; i++) {
+      final x = lo + i * minor;
+      final f = (x - lo) / span;
+      final major = i % 5 == 0;
+      final len = r * (major ? 0.13 : 0.075);
+      var col = _zcol(x);
+      if (!major) col = Color.lerp(Colors.black, col, 0.82)!;
+      canvas.drawLine(pol(f, r), pol(f, r - len), Paint()
+        ..color = col
+        ..strokeWidth = major ? lw + 1.5 : lw);
+      if (major) {
+        tp.text = TextSpan(text: tick(x), style: TextStyle(color: const Color(0xFFB4C0D3), fontSize: lfs, fontWeight: FontWeight.w600));
+        tp.layout();
+        final a = a0 + sw * f;
+        final ext = (cos(a)).abs() * tp.width / 2 + (sin(a)).abs() * tp.height / 2;
+        final p = pol(f, r - len - 3 - ext);
+        tp.paint(canvas, p - Offset(tp.width / 2, tp.height / 2));
+      }
+    }
+
+    // ── подвійна шкала: дуги діапазонів назовні
+    var rr = r + max(3.0, r * 0.04);
+    final bw = max(4.0, r * 0.06);
+    final r0 = rr;
+    final cols = [kRangeLong, kRangeShort];
+    for (var i = 0; i < nr; i++) {
+      var fa = frac(ranges[i].$1), fb = frac(ranges[i].$2);
+      if (fb - fa < 0.012) {
+        final mid = (fa + fb) / 2;
+        fa = mid - 0.006;
+        fb = mid + 0.006;
+      }
+      final rad = rr + bw / 2;
+      canvas.drawArc(Rect.fromCircle(center: c, radius: rad), a0 + sw * fa, sw * (fb - fa), false, Paint()
+        ..color = cols[min(i, 1)]
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = bw);
+      rr += bw + 2.5;
+    }
+    if (nr > 0 && fv != null) {
+      final p = pol(fv, (r0 + rr - 2.5) / 2);
+      canvas.drawCircle(p, max(4.0, bw / 2 + 2.5), Paint()..color = const Color(0xFF140A1E));
+      canvas.drawCircle(p, max(3.0, bw / 2 + 1.5), Paint()..color = kNowDot);
+    }
+
+    // ── тонка червона стрілка
+    if (fv != null) {
+      final a = a0 + sw * fv;
+      final d = Offset(cos(a), sin(a)), nn = Offset(-sin(a), cos(a));
+      final len = r * 0.93, half = max(2.0, r * 0.03), tail = r * 0.06;
+      final tip = c + d * len, b1 = c + nn * half - d * tail, b2 = c - nn * half - d * tail;
+      Path tri(Offset o) => Path()
+        ..moveTo(tip.dx + o.dx, tip.dy + o.dy)
+        ..lineTo(b1.dx + o.dx, b1.dy + o.dy)
+        ..lineTo(b2.dx + o.dx, b2.dy + o.dy)
+        ..close();
+      canvas.drawPath(tri(const Offset(2, 2)), Paint()..color = const Color(0xAA04070E));
+      canvas.drawPath(tri(Offset.zero), Paint()..color = const Color(0xFFD63031));
+    }
+    final hub = max(4.0, r * 0.04);
+    canvas.drawCircle(c, hub + 2, Paint()..color = const Color(0xFF1E0C0E));
+    canvas.drawCircle(c, hub, Paint()
+      ..color = const Color(0xFFF05A5A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2);
+
+    // ── число над віссю, одиниця під віссю, статус унизу між «ногами» шкали
+    final numStr = m.fmt(v);
+    var nfs = max(14.0, r * 0.3);
+    tp.text = TextSpan(text: numStr, style: TextStyle(color: Colors.white, fontSize: nfs, fontWeight: FontWeight.w700, height: 1));
+    tp.layout();
+    if (tp.width > r * 0.85) {
+      nfs *= r * 0.85 / tp.width;
+      tp.text = TextSpan(text: numStr, style: TextStyle(color: Colors.white, fontSize: nfs, fontWeight: FontWeight.w700, height: 1));
+      tp.layout();
+    }
+    tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy - r * 0.3 - tp.height / 2));
+    final unit = m.unit.isEmpty ? 'індекс' : m.unit;
+    tp.text = TextSpan(text: unit, style: TextStyle(color: const Color(0xFFB4C0D3), fontSize: max(9.0, min(16.0, r * 0.12)), fontWeight: FontWeight.w600));
+    tp.layout();
+    tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy + r * 0.24 - tp.height / 2));
+
+    final zi = m.zone(v);
+    final status = bandLabel ?? (zi != null ? zoneNames[zi] : null);
+    if (status != null) {
+      final col = bandLabel != null ? kRangeLong : zoneColors[zi!];
+      final fs = max(9.0, min(14.0, r * 0.11));
+      tp.text = TextSpan(text: status, style: TextStyle(color: bandLabel != null ? const Color(0xFF8FB8FF) : col, fontSize: fs, fontWeight: FontWeight.w700));
+      tp.layout(maxWidth: r * 1.2);
+      final cy = c.dy + r * 0.62;
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(c.dx, cy), width: tp.width + fs * 1.2, height: tp.height + 2),
+              Radius.circular(tp.height)),
+          Paint()..color = col.withValues(alpha: 0.2));
+      tp.paint(canvas, Offset(c.dx - tp.width / 2, cy - tp.height / 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScanPainter o) =>
+      o.v != v || o.lo != lo || o.hi != hi || o.step != step || o.ranges != ranges || o.bandLabel != bandLabel;
 }

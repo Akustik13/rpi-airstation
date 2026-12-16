@@ -31,6 +31,9 @@ class Station extends ChangeNotifier {
 
   /// CO₂ по годинах за добу: [[ts, середнє], ...] — для гістограми на головній.
   List<List<double>> co2Day = [];
+
+  /// Мін–макс за добу (для подвійної шкали стилю scan).
+  Map<String, (double, double)> dayRange = {};
   DateTime? _sparkAt;
   bool _sparkBusy = false;
 
@@ -96,6 +99,29 @@ class Station extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Подвійна шкала (як на станції): [(мін, макс, год)] — довгий період (доба,
+  /// для тиску `gauge_p_span`) і коротший (1 год; 3 год, якщо довгий = 1 год).
+  /// Поточне значення завжди всередині діапазонів.
+  List<(double, double, int)> scanRanges(String k) {
+    final cur = ((state?['sensors'] as Map?)?[k] as num?)?.toDouble();
+    (double, double) withCur((double, double) r) => cur == null ? r : (min(r.$1, cur), max(r.$2, cur));
+    final long = k == 'pressure' ? pressureBand : dayRange[k];
+    final longH = k == 'pressure' ? pressureSpan : 24;
+    final shortH = longH == 1 ? 3 : 1;
+    final out = <(double, double, int)>[];
+    if (long != null) {
+      final r = withCur(long);
+      out.add((r.$1, r.$2, longH));
+    }
+    final sp = sparks[k];
+    if (sp != null && sp.isNotEmpty) {
+      final t = sp.sublist(max(0, sp.length - shortH * 6));
+      final r = withCur((t.reduce(min), t.reduce(max)));
+      out.add((r.$1, r.$2, shortH));
+    }
+    return out;
+  }
+
   Future<void> loadSparks() async {
     if (_sparkBusy || _t == null) return;
     _sparkBusy = true;
@@ -118,6 +144,12 @@ class Station extends ChangeNotifier {
           final r = await request('history', {'key': k, 'hours': 6, 'points': 36});
           sparks[k] = ((r['pts'] as List?) ?? []).map((e) => ((e as List)[1] as num).toDouble()).toList();
           notifyListeners();
+          if (k != 'pressure') {
+            final d = await request('history', {'key': k, 'hours': 24, 'points': 48});
+            final v = ((d['pts'] as List?) ?? []).map((e) => ((e as List)[1] as num).toDouble()).toList();
+            if (v.length > 1) dayRange[k] = (v.reduce(min), v.reduce(max));
+            notifyListeners();
+          }
         } catch (_) {/* ключ без історії — пропускаємо */}
       }
     } finally {
@@ -139,6 +171,7 @@ class Station extends ChangeNotifier {
     sparks = {};
     pressureBand = null;
     co2Day = [];
+    dayRange = {};
     _sparkAt = null;
     if (t != null) await t.close();
     notifyListeners();

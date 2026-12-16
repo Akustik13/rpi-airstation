@@ -116,6 +116,7 @@ class DashboardTab extends StatelessWidget {
         bandLabel: m.key == 'pressure' && station.pressureBand != null
             ? '${station.pressureBand!.$1.toStringAsFixed(0)}–${station.pressureBand!.$2.toStringAsFixed(0)} / ${_spanName(station.pressureSpan)}'
             : null,
+        ranges: station.scanRanges(m.key),
         onTap: () => onOpenChart(m.key),
       );
 
@@ -295,11 +296,13 @@ class _MetricTile extends StatelessWidget {
     required this.spark,
     required this.onTap,
     this.fixed,
-    this.style = GaugeStyle.needle,
+    this.style = GaugeStyle.scan,
     this.band,
     this.bandLabel,
+    this.ranges,
   });
   final Metric m;
+  final List<(double, double, int)>? ranges;
   final (double, double)? fixed;
   final GaugeStyle style;
   final (double, double)? band;
@@ -330,7 +333,7 @@ class _MetricTile extends StatelessWidget {
               if (trend != null) Text(trend, style: const TextStyle(color: kMuted)),
             ]),
             const SizedBox(height: 4),
-            Expanded(child: ArcGauge(m: m, value: v, history: sp, fixed: fixed, style: style, band: band, bandLabel: bandLabel)),
+            Expanded(child: ArcGauge(m: m, value: v, history: sp, fixed: fixed, style: style, band: band, bandLabel: bandLabel, ranges: ranges)),
           ]),
         ),
       ),
@@ -913,10 +916,11 @@ class SettingsTab extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: SegmentedButton<String>(
             segments: const [
+              ButtonSegment(value: 'scan', label: Text('Scan'), icon: Icon(Icons.radar)),
               ButtonSegment(value: 'needle', label: Text('Стрілка'), icon: Icon(Icons.speed)),
               ButtonSegment(value: 'arc', label: Text('Дуга'), icon: Icon(Icons.donut_large)),
             ],
-            selected: {s['gauge_style'] == 'arc' ? 'arc' : 'needle'},
+            selected: {const {'arc', 'needle'}.contains(s['gauge_style']) ? s['gauge_style']! : 'scan'},
             onSelectionChanged: (v) => station.saveSettings({'gauge_style': v.first}),
           ),
         ),
