@@ -9842,7 +9842,7 @@ def _pf_pos():
 
 def _pf_info(x0=40):
     """Годинник і дата в обраному куті, датчики — у протилежному куті того ж краю."""
-    mode = db.get_setting('photo_info', '1')
+    mode = _PF.get('force_mode') or db.get_setting('photo_info', '1')
     if mode == '0':
         return
     pos = _pf_pos()
@@ -10282,6 +10282,284 @@ def menu_hit(pos, buttons):
                 _menu_msg[0] = T('saved')
                 return
     _menu_hit_v65(pos, buttons)
+
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.66 — фоторамка: які дані показувати (сенсори на вибір, погода з інтернету),
+#  компоновка «температура велика, решта дрібно», попередження лише поза нормою,
+#  окремі правила вписування для горизонтальних і вертикальних фото.
+# ══════════════════════════════════════════════════════════════════════════════
+PF_SENSOR_KEYS = ['temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index', 'pm2_5', 'pm10', 'outdoor']
+_PF_LBL = {
+    'temperature': ('Вдома', 'Home'), 'humidity': ('Вологість', 'Humidity'), 'pressure': ('Тиск', 'Pressure'),
+    'co2': ('CO₂', 'CO₂'), 'voc_index': ('VOC', 'VOC'), 'nox_index': ('NOx', 'NOx'),
+    'pm2_5': ('PM2.5', 'PM2.5'), 'pm10': ('PM10', 'PM10'), 'outdoor': ('Надворі', 'Outdoor'),
+}
+
+
+def _pf_sel_keys():
+    raw = db.get_setting('photo_sensors', 'temperature,humidity,co2')
+    return [k for k in raw.split(',') if k in PF_SENSOR_KEYS]
+
+
+def _pf_val_col(key, v):
+    th = _ZONE_THRESHOLDS.get(key)
+    if th:
+        return C.GREEN if v <= th[0] else (C.YELLOW if v <= th[1] else C.RED)
+    return C.WHITE
+
+
+def _pf_items():
+    """[(key, label, value_text, color)] у порядку вибору користувача."""
+    uk = _uk()
+    out = []
+    for k in _pf_sel_keys():
+        lab = _PF_LBL[k][0 if uk else 1]
+        try:
+            if k == 'temperature':
+                v = temp_disp('temperature')
+                if v is not None:
+                    out.append((k, lab, f'{v:.1f}{temp_unit()}', C.WHITE))
+            elif k == 'humidity':
+                v = cget('humidity')
+                if v is not None:
+                    out.append((k, lab, f'{v:.0f}%', C.CYAN))
+            elif k == 'pressure':
+                v = pressure_disp()
+                if v is not None:
+                    out.append((k, lab, f'{v:.0f} {pressure_unit_lbl()}', C.BLUE))
+            elif k == 'outdoor':
+                if _outdoor_live():
+                    ot, _oh, _l = _outdoor_vals()
+                    if ot not in ('—', None):
+                        out.append((k, lab, f'{ot}{temp_unit()}', C.ORANGE))
+            else:
+                v = cget(k)
+                if v is not None:
+                    unit = ' µg/m³' if k.startswith('pm') else ''
+                    out.append((k, lab, f'{v:.0f}{unit}', _pf_val_col(k, v)))
+        except Exception:
+            pass
+    return out
+
+
+def _pf_weather():
+    """(іконка, текст) поточної погоди з інтернету або None."""
+    if db.get_setting('photo_wx', '1') != '1':
+        return None
+    try:
+        ic = _inet_cur()
+        if not ic:
+            return None
+        c, _d = ic
+        t = wx.temp_convert(c['temp'], db.get_setting('temp_unit', 'c'))
+        return wx.wmo_icon(c.get('code')), f'{t:.0f}{temp_unit()}'
+    except Exception:
+        return None
+
+
+def _pf_alerts():
+    """Попередження лише для показників поза нормою: [(текст, колір)], найгірші спершу."""
+    if db.get_setting('photo_alerts', '1') != '1':
+        return []
+    uk = _uk()
+    out = []
+    advice = {'co2': ('провітріть', 'ventilate'), 'voc_index': ('провітріть', 'ventilate'),
+              'nox_index': ('провітріть', 'ventilate'), 'pm2_5': ('пил у повітрі', 'dusty air'),
+              'pm10': ('пил у повітрі', 'dusty air')}
+    for k in ('co2', 'pm2_5', 'pm10', 'voc_index', 'nox_index'):
+        v = cget(k)
+        th = _ZONE_THRESHOLDS.get(k)
+        if v is None or not th or v <= th[0]:
+            continue
+        red = v > th[1]
+        unit = ' ppm' if k == 'co2' else (' µg/m³' if k.startswith('pm') else '')
+        out.append((2 if red else 1, f'{_PF_LBL[k][0]} {v:.0f}{unit} — {advice[k][0 if uk else 1]}',
+                    C.RED if red else C.YELLOW))
+    h = cget('humidity')
+    if h is not None and (h < 30 or h > 70):
+        out.append((1, (f'Вологість {h:.0f}% — ' + ('сухо' if h < 30 else 'волого')) if uk
+                    else f'Humidity {h:.0f}% — ' + ('dry' if h < 30 else 'humid'), C.YELLOW))
+    t = cget('temperature')
+    if t is not None and (t < 16 or t > 28):
+        tv = temp_disp('temperature')
+        out.append((1, (f'Вдома {tv:.1f}{temp_unit()} — ' + ('холодно' if t < 16 else 'жарко')) if uk
+                    else f'Home {tv:.1f}{temp_unit()} — ' + ('cold' if t < 16 else 'hot'), C.YELLOW))
+    out.sort(key=lambda x: -x[0])
+    return [(txt, col) for _p, txt, col in out[:3]]
+
+
+def _pf_pill(txt, col, cx, y):
+    f = _wf(24, True)
+    tw = f.size(txt)[0]
+    r = pygame.Rect(0, 0, tw + 54, 44); r.midtop = (cx, y)
+    sf = pygame.Surface(r.size, pygame.SRCALPHA)
+    pygame.draw.rect(sf, (10, 12, 20, 200), sf.get_rect(), border_radius=22)
+    screen.blit(sf, r.topleft)
+    pygame.draw.rect(screen, col, r, 2, border_radius=22)
+    pygame.draw.circle(screen, col, (r.left + 22, r.centery), 7)
+    text_at(screen, txt, f, C.WHITE, r.left + 38, r.centery, 'ml')
+    return r
+
+
+_pf_info_v66 = _pf_info
+
+
+def _pf_info(x0=40):
+    mode = db.get_setting('photo_info', '1')
+    shown = x0 > 60
+    # годинник і дата — як було (v6.63), дані малюємо самі
+    if mode == '2':
+        _PF['force_mode'] = '1'     # стара функція малює лише годинник і дату
+        try:
+            _pf_info_v66(x0)
+        finally:
+            _PF['force_mode'] = None
+    else:
+        _pf_info_v66(x0)
+    pos = _pf_pos()
+    top = pos[0] == 't'
+    right = pos[1] == 'r'
+    # попередження — на протилежному (верх/низ) краї, по центру
+    al = _pf_alerts()
+    if al:
+        cx = (max(x0 - 40, 0) + C.W) // 2 if shown else C.W // 2
+        if top:
+            y = C.H - 24 - 52 * len(al) - (84 if shown else 0)
+        else:
+            y = 140 if shown else 20
+        for txt, col in al:
+            _pf_pill(txt, col, cx, y); y += 52
+    if mode != '2':
+        return
+    items = _pf_items()
+    wxi = _pf_weather()
+    if not items and not wxi:
+        return
+    lx, rx = x0, C.W - 40
+    anchor_x = lx if right else rx            # дані — у протилежному куті
+    al_side = 'l' if right else 'r'
+    if top:
+        base = (170 if shown else 44)
+    else:
+        base = C.H - 34 - (84 if shown else 0)
+    layout = db.get_setting('photo_layout', 'big')
+    small = [(k, lab, val, col) for k, lab, val, col in items]
+    big = None
+    if layout == 'big' and small:
+        bi = next((i for i, it in enumerate(small) if it[0] == 'temperature'), 0)
+        big = small.pop(bi)
+    vf, lf, bf, sf = _wf(44, True), _wf(20), _wf(84, True), _wf(30, True)
+    if layout != 'big':
+        # один рядок (як раніше) + погода
+        row = list(small)
+        if wxi:
+            row.append(('wx', 'Погода' if _uk() else 'Weather', wxi[1], C.TEXT))
+        y = base if not top else base + 60
+        x = anchor_x
+        seq = row if al_side == 'l' else list(reversed(row))
+        for k, lab, val, col in seq:
+            if al_side == 'l':
+                r = _pf_text(val, vf, col, x, y, 'bl')
+                if k == 'wx':
+                    GUI.wx_icon(screen, r.right + 36, r.centery, 36, wxi[0]); r.width += 64
+                _pf_text(lab, lf, C.TEXT2, r.left, y - 52, 'bl')
+                x = r.right + 34
+            else:
+                if k == 'wx':
+                    GUI.wx_icon(screen, x - 26, y - 26, 36, wxi[0]); x -= 64
+                r = _pf_text(val, vf, col, x, y, 'br')
+                _pf_text(lab, lf, C.TEXT2, r.left, y - 52, 'bl')
+                x = r.left - 34
+        return
+    # «велика температура»: великий рядок + дрібні значення під/над ним
+    a = 'l' if al_side == 'l' else 'r'
+    if top:
+        y_big_top = base
+        y_small = base + bf.get_height() + 6
+    else:
+        y_small = base
+        y_big_top = base - sf.get_height() - 10 - bf.get_height()
+    # великий рядок: температура + (погода справа від неї)
+    if big or wxi:
+        x = anchor_x
+        parts = []
+        if big:
+            parts.append(('big', big))
+        if wxi:
+            parts.append(('wx', wxi))
+        if a == 'r':
+            parts = list(reversed(parts))
+        for kind, it in parts:
+            if kind == 'big':
+                txt = it[2]
+                r = _pf_text(txt, bf, it[3], x, y_big_top, 'tl' if a == 'l' else 'tr')
+                _pf_text(it[1], lf, C.TEXT2, r.left + 4, r.top - 2, 'bl')
+            else:
+                wl = 'Надворі (інтернет)' if _uk() else 'Outside (web)'
+                w = max(76 + _wf(44, True).size(it[1])[0], lf.size(wl)[0] + 8)
+                bx = x if a == 'l' else x - w
+                cy = y_big_top + bf.get_height() // 2 + 4
+                GUI.wx_icon(screen, bx + 30, cy, 40, it[0])
+                _pf_text(it[1], _wf(44, True), C.TEXT, bx + 76, cy, 'ml')
+                _pf_text(wl, lf, C.TEXT2, bx + 4, y_big_top - 2, 'bl')
+                r = pygame.Rect(bx, y_big_top, w, bf.get_height())
+            x = (r.right + 40) if a == 'l' else (r.left - 40)
+    # дрібні значення одним рядком
+    if small:
+        x = anchor_x
+        seq = small if a == 'l' else list(reversed(small))
+        for k, lab, val, col in seq:
+            lab_r = None
+            if a == 'l':
+                lr = _pf_text(lab + ' ', lf, C.TEXT2, x, y_small if top else y_small, 'tl' if top else 'bl')
+                r = _pf_text(val, sf, col, lr.right, lr.bottom, 'bl')
+                x = r.right + 28
+            else:
+                r = _pf_text(val, sf, col, x, y_small + (sf.get_height() if top else 0), 'br')
+                lr = _pf_text(lab + ' ', lf, C.TEXT2, r.left, r.bottom, 'br')
+                x = lr.left - 28
+
+
+# ── правила вписування: окремо для горизонтальних і вертикальних ──────────────
+def _pf_rule_fit(w, h):
+    port = h > w * 1.05
+    return db.get_setting('photo_fit_port' if port else 'photo_fit_land', 'fit' if port else 'cover')
+
+
+_pf_prepare_v66 = _pf_prepare
+
+
+def _pf_prepare(path, fit):
+    """'auto' → правило для орієнтації цього фото (photo_fit_land / photo_fit_port)."""
+    if isinstance(fit, tuple) and fit[0] == 'auto':
+        try:
+            img = PF.load_upright(path)
+            if fit[1]:
+                img = PF.rotate_extra(img, fit[1])
+            w, h = img.get_size()
+            fit = (_pf_rule_fit(w, h),) + tuple(fit[1:])
+        except Exception:
+            pass
+    return _pf_prepare_v66(path, fit)
+
+
+_pf_fit_key_v66 = _pf_fit_key
+
+
+def _pf_fit_key(name):
+    # правила входять у ключ кешу — зміна в додатку одразу перемальовує
+    return _pf_fit_key_v66(name) + (db.get_setting('photo_fit_land', 'cover'), db.get_setting('photo_fit_port', 'fit'))
+
+
+_pf_prepare_v66b = _pf_prepare
+
+
+def _pf_prepare(path, fit):
+    if isinstance(fit, tuple) and len(fit) > 3:
+        fit = fit[:3]
+    return _pf_prepare_v66b(path, fit)
 
 
 if __name__ == '__main__':
