@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../station.dart';
 import 'pairing.dart';
 import '../transport/ble_transport.dart';
+import '../transport/cloud_io.dart' show wsUrl, wsPort;
 import '../transport/cloud_transport.dart';
 
 /// Автопідключення: спершу сервер (інтернет), потім Bluetooth.
@@ -14,11 +15,22 @@ import '../transport/cloud_transport.dart';
 class Connector {
   Connector(this.st) {
     st.addListener(_watchLost);
+    refreshPhoneCloud();
   }
   final Station st;
 
   /// Що зараз робимо (для показу): null — нічого.
   final status = ValueNotifier<String?>(null);
+
+  /// Остання помилка підключення через інтернет (показується в UI); null — не було / вдалося.
+  final cloudError = ValueNotifier<String?>(null);
+
+  /// Чи телефон знає, як підключатись через інтернет (сервер + ID + пароль збережені).
+  static final phoneCloudReady = ValueNotifier<bool?>(null);
+  static Future<void> refreshPhoneCloud() async {
+    final c = await savedCloud();
+    phoneCloudReady.value = c != null && c.pass.isNotEmpty;
+  }
   bool get busy => _busy;
   bool _busy = false;
   Timer? _retry, _lostTimer;
@@ -62,8 +74,12 @@ class Connector {
 
   /// Спробувати підключитися зараз. true — підключено.
   Future<bool> run({bool manual = false}) async {
-    if (_busy) return false;
+    if (_busy) {
+      debugPrint('[conn] run(manual=$manual): уже виконується');
+      return false;
+    }
     if (st.connected && !st.lost) return true;
+    debugPrint('[conn] run(manual=$manual) connected=${st.connected} lost=${st.lost} via=${st.label}');
     _busy = true;
     _retry?.cancel();
     try {
@@ -71,21 +87,39 @@ class Connector {
       if (!manual && !(p.getBool('auto_connect') ?? true)) return false;
       final pin = await _pin();
       final cfg = await savedCloud();
-      if (cfg != null) {
+      await refreshPhoneCloud();
+      if (cfg == null) {
+        debugPrint('[conn] хмара: на телефоні не збережено сервер/ID — пропускаю');
+      } else if (cfg.pass.isEmpty) {
+        debugPrint('[conn] хмара: ${cfg.host} без пароля — пропускаю');
+        cloudError.value = 'на телефоні не збережено пароль сервера';
+      } else {
+        debugPrint('[conn] хмара: ${cfg.host} → ${wsUrl(cfg.host) ?? cfg.host}'
+            '${wsUrl(cfg.host) != null ? ' порт ${wsPort(cfg.host)}' : ':${cfg.port}'} id=${cfg.deviceId}');
         status.value = 'Підключення через інтернет…';
-        if (await _try(() => st.connect(CloudTransport(cfg), pin: pin), const Duration(seconds: 15))) {
+        final e = await _tryErr(() => st.connect(CloudTransport(cfg), pin: pin), const Duration(seconds: 15));
+        if (e == null) {
+          cloudError.value = null;
+          debugPrint('[conn] хмара: підключено');
           return _ok();
         }
+        cloudError.value = e;
+        debugPrint('[conn] хмара: не вдалося — $e');
         final lan = await savedLan();
         if (lan != null) {
           status.value = 'Пробую сервер у домашній мережі…';
-          if (await _try(() => st.connect(CloudTransport(lan), pin: pin), const Duration(seconds: 8))) {
+          debugPrint('[conn] LAN: ${lan.host}');
+          final e2 = await _tryErr(() => st.connect(CloudTransport(lan), pin: pin), const Duration(seconds: 8));
+          if (e2 == null) {
+            debugPrint('[conn] LAN: підключено');
             return _ok();
           }
+          debugPrint('[conn] LAN: не вдалося — $e2');
         }
       }
       status.value = 'Шукаю станцію по Bluetooth…';
       final dev = await _findBle(p.getString('last_ble'), p.getString('last_ble_name'));
+      debugPrint('[conn] BLE: ${dev == null ? 'станцію не знайдено' : 'знайдено ${dev.$2} ${dev.$1.remoteId.str}'}');
       if (dev != null) {
         status.value = 'Підключення по Bluetooth…';
         if (await _try(() => st.connect(BleTransport(dev.$1, name: dev.$2), pin: pin), const Duration(seconds: 25))) {
@@ -93,6 +127,7 @@ class Connector {
           return _ok();
         }
       }
+      debugPrint('[conn] нічого не вдалося — архівні дані, повтор через ${const [30, 60, 120, 300][_fails.clamp(0, 3)]} с');
       // нічого не доступно — архів і повтор у фоні
       if (st.offline) st.clearError();
       if (!st.offline && !st.connected) await st.loadCache();
@@ -121,6 +156,18 @@ class Connector {
 
   /// Коли ми в архівному режимі — коли буде наступна спроба (для підказки).
   bool get retrying => _retry?.isActive ?? false;
+
+  /// null — підключено, інакше текст помилки.
+  Future<String?> _tryErr(Future<void> Function() f, Duration t) async {
+    try {
+      await f().timeout(t);
+      return st.connected ? null : (st.error ?? 'не підключилось');
+    } on TimeoutException {
+      return 'немає відповіді за ${t.inSeconds} с';
+    } catch (e) {
+      return st.error ?? '$e'.replaceFirst('Exception: ', '');
+    }
+  }
 
   Future<bool> _try(Future<void> Function() f, Duration t) async {
     try {
@@ -170,6 +217,7 @@ class Connector {
   /// Зв'язок «втрачено» понад 6 с — перепідключаємось сам.
   void _watchLost() {
     if (st.connected && st.lost) {
+      if (_lostTimer == null) debugPrint('[conn] зв\'язок втрачено (${st.label}) — через 6 с перепідключення');
       _lostTimer ??= Timer(const Duration(seconds: 6), () {
         _lostTimer = null;
         if (st.connected && st.lost) run();

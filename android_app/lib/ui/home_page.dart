@@ -216,7 +216,19 @@ class _OfflineBanner extends StatelessWidget {
                       child: Text(s, style: const TextStyle(color: kMuted, fontSize: 12)),
                     ),
                   ] else ...[
-                    const Spacer(),
+                    Expanded(
+                      child: ValueListenableBuilder<String?>(
+                        valueListenable: connector.cloudError,
+                        builder: (_, e, _) => e == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(left: 30),
+                                child: Text('Інтернет: $e',
+                                    maxLines: 2, overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: kMuted, fontSize: 11)),
+                              ),
+                      ),
+                    ),
                     TextButton(
                       onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WifiPage(station: station))),
                       child: const Text('Wi-Fi'),
@@ -505,6 +517,19 @@ class _StatusRow extends StatelessWidget {
               : null,
         ),
       );
+    }
+    if (!viaCloud) {
+      chips.add(ValueListenableBuilder<String?>(
+        valueListenable: connector.cloudError,
+        builder: (context, e, _) => e == null
+            ? const SizedBox.shrink()
+            : StatusChip(
+                text: 'Інтернет: помилка',
+                color: kBad,
+                icon: Icons.cloud_off,
+                onTap: () => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Інтернет: $e'))),
+              ),
+      ));
     }
     final on = station.state?['display_on'] != false;
     final br = station.state?['brightness'];

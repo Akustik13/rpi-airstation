@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -30,7 +30,7 @@ class BleKeeper {
   }
 
   final Station st;
-  bool _running = false, _busy = false;
+  bool _running = false, _busy = false, _asked = false;
 
   Future<void> _sync() async {
     if (_busy) return;
@@ -39,6 +39,12 @@ class BleKeeper {
     _busy = true;
     try {
       if (want) {
+        // Android 13+: без дозволу на сповіщення служба не покаже сповіщення і система її приб'є
+        if (await FlutterForegroundTask.checkNotificationPermission() != NotificationPermission.granted && !_asked) {
+          _asked = true;
+          final r = await FlutterForegroundTask.requestNotificationPermission();
+          debugPrint('[conn] дозвіл на сповіщення: $r');
+        }
         final r = await FlutterForegroundTask.startService(
           serviceId: 731,
           serviceTypes: [ForegroundServiceTypes.connectedDevice],
@@ -47,6 +53,7 @@ class BleKeeper {
           callback: keepAliveCallback,
         );
         _running = r is ServiceRequestSuccess;
+        debugPrint('[conn] фонова служба BLE: ${_running ? 'запущена' : 'не запустилась: $r'}');
       } else {
         await FlutterForegroundTask.stopService();
         _running = false;

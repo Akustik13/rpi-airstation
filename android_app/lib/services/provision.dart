@@ -1,9 +1,11 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
+import 'connector.dart';
 import 'pairing.dart';
 
 /// Дані для підключення станції до нашого сервера.
@@ -56,10 +58,12 @@ Future<Provision> fetchProvision(String host, String id, String user, String pas
   );
 }
 
-/// Записати все на станцію і в телефон. Телефон далі ходить під логіном веб-панелі (доступ до всіх станцій).
-Future<bool> applyProvision(Station st, Provision p, {String appUser = '', String appPass = ''}) async {
-  final ok = await st.saveSettings(p.toSettings());
-  if (!ok) return false;
+/// Записати все на станцію (якщо [toStation]) і в телефон. Телефон далі ходить під логіном веб-панелі.
+Future<bool> applyProvision(Station st, Provision p, {String appUser = '', String appPass = '', bool toStation = true}) async {
+  if (toStation) {
+    final ok = await st.saveSettings(p.toSettings());
+    if (!ok) return false;
+  }
   final sp = await SharedPreferences.getInstance();
   await sp.setString('cloud_host', p.host);
   await sp.setString('cloud_port', '${p.port}');
@@ -71,6 +75,8 @@ Future<bool> applyProvision(Station st, Provision p, {String appUser = '', Strin
     await sp.setString('hub_user', appUser);
     await sp.setString('hub_pass', appPass);
   }
+  await Connector.refreshPhoneCloud();
+  debugPrint('[conn] хмара збережена в телефоні: ${p.host} id=${p.id} user=${appUser.isNotEmpty ? appUser : p.user}');
   return true;
 }
 

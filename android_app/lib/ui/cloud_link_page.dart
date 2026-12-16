@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/connector.dart';
 import '../services/provision.dart';
 import '../station.dart';
 import 'common.dart';
@@ -61,9 +62,19 @@ class _CloudLinkPageState extends State<CloudLinkPage> {
         }
       }
       if (p.pass.isEmpty) throw Exception('порожній пароль станції');
-      setState(() => _status = 'Записую на станцію і вмикаю інтернет…');
-      if (!await applyProvision(st, p, appUser: _user.text.trim(), appPass: _pass.text)) {
+      final toStation = st.connected && !stationCloudReady(st);
+      setState(() => _status = toStation ? 'Записую на станцію і вмикаю інтернет…' : 'Зберігаю в телефоні…');
+      if (!await applyProvision(st, p,
+          appUser: _manual ? '' : _user.text.trim(), appPass: _manual ? '' : _pass.text, toStation: toStation)) {
         throw Exception(st.error ?? 'станція не прийняла налаштування');
+      }
+      if (!toStation) {
+        setState(() {
+          _done = true;
+          _status = 'Готово! Станція вже в інтернеті, тепер і телефон знає дорогу до неї. '
+              'Без Bluetooth додаток сам перейде на інтернет.';
+        });
+        return;
       }
       setState(() => _status = 'Станція підключається до сервера…');
       for (var i = 0; i < 30 && mounted; i++) {
@@ -113,17 +124,12 @@ class _CloudLinkPageState extends State<CloudLinkPage> {
             _f(_pass, 'Пароль веб-панелі', obscure: true),
           ] else
             _f(_stPass, 'Пароль станції (STATION_PASS)', obscure: true),
-          if (!st.connected)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text('Спершу підключіться до станції по Bluetooth', style: TextStyle(color: kWarn)),
-            ),
           FilledButton.icon(
-            onPressed: _busy || !st.connected ? null : _go,
+            onPressed: _busy ? null : _go,
             icon: _busy
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.cloud_upload_outlined),
-            label: Text(_done ? 'Ще раз' : 'Підключити станцію'),
+            label: Text(_done ? 'Ще раз' : 'Підключити'),
           ),
           if (_status != null)
             Padding(padding: const EdgeInsets.only(top: 16), child: Text(_status!)),
@@ -138,23 +144,34 @@ class _CloudLinkPageState extends State<CloudLinkPage> {
       );
 }
 
-/// Картка на головній: станція ще не в інтернеті — одна кнопка.
+/// Картка на головній: станція ще не в інтернеті, або телефон не знає, як до неї через інтернет.
 class CloudLinkBanner extends StatelessWidget {
   const CloudLinkBanner({super.key, required this.station});
   final Station station;
   @override
-  Widget build(BuildContext context) {
-    if (!station.connected || station.lost || station.settings.isEmpty || stationCloudReady(station)) {
+  Widget build(BuildContext context) => ValueListenableBuilder<bool?>(
+        valueListenable: Connector.phoneCloudReady,
+        builder: (context, phoneOk, _) => _build(context, phoneOk),
+      );
+
+  Widget _build(BuildContext context, bool? phoneOk) {
+    if (!station.connected || station.lost || station.settings.isEmpty || station.label.startsWith('Демо')) {
       return const SizedBox.shrink();
     }
+    final stationOk = stationCloudReady(station);
+    if (stationOk && phoneOk != false) return const SizedBox.shrink();
+    final title = stationOk ? 'Телефон не знає дороги через інтернет' : 'Станція ще не в інтернеті';
+    final sub = stationOk
+        ? 'Збережіть вхід до сервера — без Bluetooth додаток сам перейде на інтернет'
+        : 'Підключіть її до сервера — і керуйте звідусіль';
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Card(
         color: const Color(0xFF12324A),
         child: ListTile(
           leading: const Icon(Icons.cloud_off, color: kWarn),
-          title: const Text('Станція ще не в інтернеті'),
-          subtitle: const Text('Підключіть її до сервера — і керуйте звідусіль', style: TextStyle(color: kMuted)),
+          title: Text(title),
+          subtitle: Text(sub, style: const TextStyle(color: kMuted)),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CloudLinkPage(station: station))),
         ),

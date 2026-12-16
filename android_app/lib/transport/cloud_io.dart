@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:mqtt_client/mqtt_client.dart';
 import 'package:mqtt_client/mqtt_server_client.dart';
 
@@ -23,6 +24,15 @@ String? wsUrl(String host) {
   final scheme = (u.scheme == 'http' || u.scheme == 'ws') ? 'ws' : 'wss';
   final path = (u.path.isEmpty || u.path == '/') ? '/mqtt' : u.path;
   return '$scheme://${u.host}${u.hasPort ? ':${u.port}' : ''}$path';
+}
+
+/// Порт для WebSocket: mqtt_client підставляє його в URL замість порту з адреси,
+/// тож беремо порт із самої адреси (https://домен:567 → 567), інакше 443/80.
+/// Поле «Порт» (8883/443 зі станції) для https-адреси не використовується.
+int wsPort(String host) {
+  final u = Uri.parse(wsUrl(host)!);
+  if (u.hasPort && u.port > 0) return u.port;
+  return u.scheme == 'ws' ? 80 : 443;
 }
 
 /// Телефон пише в `airstation/{id}/cmd`, читає `/resp`, `/state` (retained), `/status`.
@@ -50,7 +60,7 @@ class CloudTransport implements Transport {
     final cid = 'as-app-${Random().nextInt(1 << 30)}';
     final ws = wsUrl(cfg.host);
     final c = (ws != null
-        ? (MqttServerClient.withPort(ws, cid, cfg.port == 8883 || cfg.port == 1883 ? 443 : cfg.port)
+        ? (MqttServerClient.withPort(ws, cid, wsPort(cfg.host))
           ..useWebSocket = true
           ..websocketProtocols = MqttClientConstants.protocolsSingleDefault)
         : (MqttServerClient.withPort(cfg.host, cid, cfg.port)..secure = cfg.tls))
@@ -60,10 +70,22 @@ class CloudTransport implements Transport {
       ..onDisconnected = (() => _alive.add(false));
     c.connectionMessage = MqttConnectMessage().withClientIdentifier(cid).startClean();
     _c = c;
-    await c.connect(cfg.user.isEmpty ? null : cfg.user, cfg.pass.isEmpty ? null : cfg.pass);
-    if (c.connectionStatus?.state != MqttConnectionState.connected) {
-      throw Exception('Брокер не прийняв з\'єднання: ${c.connectionStatus}');
+    debugPrint('[conn] MQTT ${ws != null ? 'WebSocket $ws (порт ${wsPort(cfg.host)})' : '${cfg.host}:${cfg.port} tls=${cfg.tls}'} '
+        'user=${cfg.user.isEmpty ? '-' : cfg.user} id=${cfg.deviceId}');
+    try {
+      await c.connect(cfg.user.isEmpty ? null : cfg.user, cfg.pass.isEmpty ? null : cfg.pass);
+    } catch (e) {
+      debugPrint('[conn] MQTT помилка: $e (${c.connectionStatus})');
+      rethrow;
     }
+    if (c.connectionStatus?.state != MqttConnectionState.connected) {
+      debugPrint('[conn] MQTT відмова: ${c.connectionStatus}');
+      final rc = c.connectionStatus?.returnCode;
+      throw Exception(rc == MqttConnectReturnCode.badUsernameOrPassword || rc == MqttConnectReturnCode.notAuthorized
+          ? 'сервер не прийняв логін/пароль'
+          : 'Брокер не прийняв з\'єднання: ${c.connectionStatus}');
+    }
+    debugPrint('[conn] MQTT підключено');
     c.updates!.listen((events) {
       for (final e in events) {
         final p = e.payload as MqttPublishMessage;

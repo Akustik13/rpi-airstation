@@ -1,5 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'connector.dart';
+
 /// Адреси нашого сервера за замовчуванням (NAS: зовнішня через проксі і в домашній мережі).
 const kDefaultCloudHost = 'https://akustik.synology.me:567';
 const kDefaultLanHost = 'http://192.168.2.123:8095';
@@ -60,5 +62,6 @@ class PairInfo {
       await p.setString('hub_user', _s('appuser'));
       await p.setString('hub_pass', q['apppass'] ?? '');
     }
+    await Connector.refreshPhoneCloud();
   }
 }

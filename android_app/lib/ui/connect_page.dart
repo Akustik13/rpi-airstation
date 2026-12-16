@@ -288,6 +288,7 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
     await p.setString('cloud_lan', _lan.text.trim());
     await p.setString('hub_user', _hubUser.text.trim());
     await p.setString('hub_pass', _hubPass.text);
+    await Connector.refreshPhoneCloud();
     if (!mounted) return;
     Navigator.of(context).pop(CloudConfig(
       host: _host.text.trim(),

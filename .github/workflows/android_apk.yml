@@ -31,6 +31,25 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      # Постійний ключ підпису (щоб нові APK ставились поверх старих).
+      # Секрети: ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASS, ANDROID_KEY_ALIAS, ANDROID_KEY_PASS.
+      # Якщо їх немає — збірка підписується debug-ключем, як раніше.
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "::warning::Секрети ключа не задані — debug-підпис"; exit 0; fi
+          echo "$KS_B64" | base64 -d > android/release.jks
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=$KS_PASS"
+            echo "keyAlias=${KEY_ALIAS:-airstation}"
+            echo "keyPassword=${KEY_PASS:-$KS_PASS}"
+          } > android/key.properties
+          echo "Release-ключ підключено"
       - name: Build APK
         run: |
           flutter build apk --release --build-number=${{ github.run_number }}
