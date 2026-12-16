@@ -9208,10 +9208,19 @@ def _draw_current_screen():
         _SAFE_DRAW[0] = False            # через 2 хв знову пробуємо нові шкали
     GUI.GAUGE_SCAN[0] = _gauge_style() == 'scan' and not _SAFE_DRAW[0]
     try:
-        _dcs_v46()
         if _LP['open']:
+            # v6.60: екран під вікном малюємо без показу (інакше вікно блимає щосекунди),
+            # потім вікно і один update()
+            upd, flp = pygame.display.update, pygame.display.flip
+            pygame.display.update = pygame.display.flip = lambda *a, **k: None
+            try:
+                _dcs_v46()
+            finally:
+                pygame.display.update, pygame.display.flip = upd, flp
             _lp_draw()
-            pygame.display.update()   # екрани самі роблять update() до вікна — без цього його не видно
+            pygame.display.update()
+        else:
+            _dcs_v46()
         return
     except Exception:
         tb = _crash_note('draw')
