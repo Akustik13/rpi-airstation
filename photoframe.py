@@ -388,7 +388,7 @@ def normalize(path):
 
 def thumb(name, size=200):
     """Мініатюра JPEG (base64) для списку в додатку. Кешується в .thumbs/."""
-    size = max(48, min(int(size or 200), 400))
+    size = max(48, min(int(size or 200), 1280))   # v6.77: до 1280 — перегляд «спогадів дня» на телефоні
     p = _path(name)
     rot = meta(name)['rot']
     key = hashlib.sha1(f'{name}|{os.path.getmtime(p)}|{size}|r{rot}'.encode()).hexdigest()[:16]
@@ -402,7 +402,7 @@ def thumb(name, size=200):
         if s.get_bitsize() == 32:
             flat = pg.Surface(s.get_size()); flat.blit(s, (0, 0)); s = flat
         os.makedirs(THUMB_DIR, exist_ok=True)
-        _save_jpeg(s, tp)
+        _save_jpeg(s, tp, quality=85 if size > 400 else None)
     with open(tp, 'rb') as f:
         data = f.read()
     return {'name': name, 'b64': base64.b64encode(data).decode('ascii'), 'bytes': len(data)}

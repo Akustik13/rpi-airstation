@@ -317,3 +317,4 @@ mykolai|easter|valentine|halloween`. Категорії: відпустки = п
 
 ### v6.77: що зараз на рамці
 `photo_now {limit?=300}` → `{source, title, source_title, current, idx, count, list: [{name, caption, topic, desc, hidden}], frame, on_screen, sec, next_in, order}` — список показу саме в тому порядку, як його крутить рамка (особливий день, спогади, вставки тем; ім'я може повторюватись). Приховані фото є в списку з `hidden: true` — рамка їх пропускає.
+`photo_thumb` приймає `size` до 1280 (було 400) — для перегляду підбірки на телефоні; великі (>400) кодуються з quality 85. По BLE це ~100–200 КБ на фото, тож краще через хмару.
