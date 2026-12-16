@@ -223,7 +223,9 @@ def selftest():
     if libs_ok:
         try:
             import dbus
-            bus = dbus.SystemBus()
+            # окреме (private) з'єднання без main loop: спільне dbus.SystemBus(), створене тут,
+            # потім дістане ble_dbus і впаде з "must be attached to a main loop"
+            bus = dbus.SystemBus(private=True)
             om = dbus.Interface(bus.get_object('org.bluez', '/'), 'org.freedesktop.DBus.ObjectManager')
             objs = om.GetManagedObjects()
             ad = None
@@ -253,6 +255,10 @@ def selftest():
                     act = int(adv.get('ActiveInstances', 0)); sup = int(adv.get('SupportedInstances', 0))
                     checks.append(_check('adv', sup > 0 or act > 0, f'слоти реклами: зайнято {act} з {act + sup}',
                                          '' if sup > 0 else 'усі слоти зайняті', '' if sup > 0 else 'service'))
+            try:
+                bus.close()
+            except Exception:
+                pass
         except Exception as e:
             s = str(e)
             fix = 'group' if 'AccessDenied' in s else ('service' if 'ServiceUnknown' in s or 'org.bluez' in s else '')
@@ -309,10 +315,13 @@ def autofix(full=True):
     if 'power' in need or 'rfkill' in need:
         try:
             import dbus
-            bus = dbus.SystemBus()
+            bus = dbus.SystemBus(private=True)
             path = INFO['adapter'] or '/org/bluez/hci0'
-            dbus.Interface(bus.get_object('org.bluez', path), 'org.freedesktop.DBus.Properties').Set(
-                'org.bluez.Adapter1', 'Powered', dbus.Boolean(True))
+            try:
+                dbus.Interface(bus.get_object('org.bluez', path), 'org.freedesktop.DBus.Properties').Set(
+                    'org.bluez.Adapter1', 'Powered', dbus.Boolean(True))
+            finally:
+                bus.close()
             done.append('adapter power on')
             log('adapter power on')
         except Exception as e:

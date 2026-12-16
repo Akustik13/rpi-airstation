@@ -420,6 +420,7 @@ GAUGE_ZONES = {
     'aqi':       ((50, 100, 150), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
     'iaq':       ((100, 200, 300), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
 }
+GAUGE_SCAN = [False]   # v6.46: стиль «RadiaCode Scan» (дані готує main → data['scan'])
 GAUGE_NEEDLE = [True]   # стиль шкал: True — стрілка (як RadiaCode Scan), False — лише дуга
 GAUGE_FULL = {'co2': (400, 2400), 'eco2': (400, 2400), 'voc_index': (0, 500), 'nox_index': (0, 500),
               'pm2_5': (0, 100), 'pm10': (0, 200), 'aqi': (0, 200), 'iaq': (0, 500)}
@@ -680,6 +681,14 @@ def _b_gauge(surf, rect, p, data):
             pass
     if hi - lo < 1e-6:
         hi = lo + 1
+    sp = (data.get('scan') or {}).get(key) if GAUGE_SCAN[0] else None
+    if sp:
+        top = y + 44
+        R = int(max(34, min((y + h - 10 - top) / 1.9, (w - 40) / 2 / 1.16)))
+        scan_gauge(surf, x + w // 2, top + int(R * 1.16), R, sp['val'], sp['lo'], sp['hi'], zones=sp['zones'],
+                   unit=sp['unit'], text=sp['text'], ranges=sp['ranges'], step=sp['step'],
+                   base_col=sp.get('base'), label_size=max(10, int(R * 0.1)))
+        return
     unit = {'pressure': data.get('press_unit', 'hPa'), 'temperature': data.get('temp_unit', '°C')}.get(
         key, META.get(key, ('', ''))[1])
     dig = 1 if key in ('pressure', 'temperature', 'humidity') else 0
@@ -983,6 +992,194 @@ def _b_astro(surf, rect, p, data):
         for i, ln in enumerate(lines[:2]):
             draw_text(surf, ln, af, C.TEXT2, x + 24, y + h - 22 * (min(len(lines), 2) - i) - 2, 'tl')
     surf.set_clip(prev)
+
+
+# ── v6.46: шкала «RadiaCode Scan» (дрібні поділки 270°, червона тонка стрілка,
+#    зелений клин, подвійна зовнішня шкала діапазонів) і проста міні-шкала ────────
+SCAN_A0 = 225.0     # кут початку (0 шкали) — знизу ліворуч, градуси (математичні)
+SCAN_SW = 270.0     # розмах шкали
+
+def nice_scale(lo, hi, max_div=10):
+    """Круглі межі й крок: повертає (lo, hi, step)."""
+    lo, hi = float(lo), float(hi)
+    if hi - lo < 1e-9:
+        hi = lo + 1.0
+    raw = (hi - lo) / max_div
+    mag = 10 ** math.floor(math.log10(raw))
+    for m in (1, 2, 5, 10):
+        step = m * mag
+        if (math.ceil(hi / step - 1e-9) - math.floor(lo / step + 1e-9)) <= max_div:
+            break
+    return math.floor(lo / step + 1e-9) * step, math.ceil(hi / step - 1e-9) * step, step
+
+
+def _scan_pt(cx, cy, r, f):
+    a = math.radians(SCAN_A0 - SCAN_SW * max(0.0, min(1.0, f)))
+    return (cx + r * math.cos(a), cy - r * math.sin(a))
+
+
+def _ring_seg(surf, cx, cy, r0, r1, f0, f1, col):
+    """Сегмент кільця (r0..r1) між частками шкали f0..f1 — гладкий полігон."""
+    f0, f1 = max(0.0, min(1.0, f0)), max(0.0, min(1.0, f1))
+    if f1 < f0:
+        f0, f1 = f1, f0
+    n = max(2, int((f1 - f0) * 90) + 2)
+    outer = [_scan_pt(cx, cy, r1, f0 + (f1 - f0) * i / (n - 1)) for i in range(n)]
+    inner = [_scan_pt(cx, cy, r0, f0 + (f1 - f0) * i / (n - 1)) for i in reversed(range(n))]
+    pts = [(int(round(x)), int(round(y))) for x, y in outer + inner]
+    if len(pts) >= 3:
+        pygame.draw.polygon(surf, col, pts)
+        try:
+            import pygame.gfxdraw as gfx
+            gfx.aapolygon(surf, pts, col)
+        except Exception:
+            pass
+
+
+def _tick_fmt(v, step):
+    if abs(step) >= 1 and abs(v - round(v)) < 1e-6:
+        return str(int(round(v)))
+    d = 1 if step >= 0.1 else 2
+    return f'{v:.{d}f}'
+
+
+def scan_gauge(surf, cx, cy, R, value, lo, hi, zones=None, unit='', text=None,
+               ranges=None, base_col=None, label_size=None, num_size=None, step=None):
+    """Шкала як у RadiaCode Scan.
+    zones  — [(поріг, колір), …, (None, колір)]: колір поділок до порогу;
+             None → нейтральні поділки (base_col).
+    ranges — [(мін, макс, колір), …] — зовнішні дуги «подвійної шкали» (від
+             внутрішньої до зовнішньої); поточне значення — пурпурова крапка.
+    Повертає радіус зовнішньої межі (для розкладки)."""
+    span = (hi - lo) or 1.0
+    if step is None:
+        _l, _h, step = nice_scale(lo, hi)
+    fv = None
+    try:
+        if value is not None:
+            fv = max(0.0, min(1.0, (float(value) - lo) / span))
+    except Exception:
+        fv = None
+    base_col = base_col or (120, 190, 235)
+
+    def zcol(v):
+        if not zones:
+            return base_col
+        for th, c in zones:
+            if th is None or v < th:
+                return c
+        return zones[-1][1]
+
+    # клин від початку шкали до стрілки (градієнт прозорості до стрілки)
+    if fv is not None and fv > 0.002:
+        wc = zcol(value)
+        lay = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
+        n = max(3, int(fv * 40))
+        rr = R * 0.86
+        for i in range(n):
+            f0, f1 = fv * i / n, fv * (i + 1) / n
+            al = int(18 + 92 * ((i + 1) / n) ** 1.6)
+            pts = [(cx, cy)] + [_scan_pt(cx, cy, rr, f0 + (f1 - f0) * k / 3) for k in range(4)]
+            pygame.draw.polygon(lay, (*wc, al), [(int(x), int(y)) for x, y in pts])
+        surf.blit(lay, (0, 0))
+
+    # поділки: дрібні кожні step/5, великі з числами кожні step
+    minor = step / 5.0
+    nmin = int(round(span / minor))
+    lw = max(1, int(R / 90))
+    lab_f = font(label_size or max(11, min(20, int(R * 0.095))), True)
+    for i in range(nmin + 1):
+        v = lo + i * minor
+        f = (v - lo) / span
+        major = (i % 5 == 0)
+        L = R * (0.13 if major else 0.075)
+        c = zcol(v)
+        if not major:
+            c = tuple(int(k * 0.82) for k in c)
+        p1 = _scan_pt(cx, cy, R, f); p2 = _scan_pt(cx, cy, R - L, f)
+        pygame.draw.line(surf, c, (int(p1[0]), int(p1[1])), (int(p2[0]), int(p2[1])), (lw + 2) if major else lw + 1)
+        if major:
+            ts = _tick_fmt(v, step)
+            tw, th_ = lab_f.size(ts)
+            # радіус підпису залежить від ширини числа — довгі числа не налазять на поділки
+            ang = math.radians(SCAN_A0 - SCAN_SW * f)
+            ext = abs(math.cos(ang)) * tw / 2 + abs(math.sin(ang)) * th_ / 2
+            tp = _scan_pt(cx, cy, R - L - 5 - ext, f)
+            draw_text(surf, ts, lab_f, C.TEXT2, int(tp[0]), int(tp[1]), 'mc')
+
+    # подвійна шкала: дуги діапазонів назовні
+    ro = R + max(4, R * 0.04)
+    bw = max(5, int(R * 0.055))
+    for (a, b, col) in (ranges or []):
+        if a is None or b is None:
+            continue
+        fa = (a - lo) / span; fb = (b - lo) / span
+        if fb - fa < 0.012:      # дуже вузький діапазон — мінімальна видима дуга
+            m = (fa + fb) / 2; fa, fb = m - 0.006, m + 0.006
+        _ring_seg(surf, cx, cy, ro, ro + bw, fa, fb, col)
+        ro += bw + 3
+    if ranges and fv is not None:
+        mid = (R + max(4, R * 0.04) + ro - 3) / 2
+        dp = _scan_pt(cx, cy, mid, fv)
+        pygame.draw.circle(surf, (20, 10, 30), (int(dp[0]), int(dp[1])), max(5, bw // 2 + 3))
+        pygame.draw.circle(surf, (236, 72, 200), (int(dp[0]), int(dp[1])), max(4, bw // 2 + 2))
+
+    # тонка червона стрілка
+    if fv is not None:
+        a = math.radians(SCAN_A0 - SCAN_SW * fv)
+        ca, sa = math.cos(a), -math.sin(a)
+        nx, ny = -sa, ca
+        L = R * 0.93
+        bwn = max(2.0, R * 0.03)
+        tail = R * 0.06
+        tip = (cx + ca * L, cy + sa * L)
+        b1 = (cx + nx * bwn - ca * tail, cy + ny * bwn - sa * tail)
+        b2 = (cx - nx * bwn - ca * tail, cy - ny * bwn - sa * tail)
+        pts = [(int(round(x)), int(round(y))) for x, y in (tip, b1, b2)]
+        pygame.draw.polygon(surf, (4, 7, 14), [(x + 2, y + 2) for x, y in pts])
+        pygame.draw.polygon(surf, (214, 48, 49), pts)
+        try:
+            import pygame.gfxdraw as gfx
+            gfx.aapolygon(surf, pts, (240, 90, 90))
+        except Exception:
+            pass
+    hub = max(4, int(R * 0.035))
+    pygame.draw.circle(surf, (30, 12, 14), (cx, cy), hub + 2)
+    pygame.draw.circle(surf, (240, 90, 90), (cx, cy), hub, 2)
+
+    # число над віссю, одиниця під віссю
+    txt = text if text is not None else _fmt(value, 0)
+    nsz = num_size or max(22, int(R * 0.27))
+    nf = font(nsz, True)
+    if nf.size(txt)[0] > R * 0.8:
+        nf = fit_font(txt, int(R * 0.8), nsz, True, minsize=16)
+    ny_ = cy - int(R * 0.27)
+    draw_text(surf, txt, nf, (4, 7, 14), cx + 2, ny_ + 2, 'mc')
+    draw_text(surf, txt, nf, C.WHITE, cx, ny_, 'mc')
+    if unit:
+        uf = font(max(12, min(22, int(R * 0.105))), True)
+        draw_text(surf, unit, uf, C.TEXT2, cx, cy + int(R * 0.26), 'mc')
+    return ro
+
+
+def simple_gauge(surf, cx, cy, R, frac, col=None, track=None):
+    """Проста неяскрава міні-шкала: тонка дуга, кілька поділок, біла стрілка."""
+    col = col or C.ACCENT
+    track = track or C.PANEL2
+    w = max(3, int(R * 0.12))
+    _ring_seg(surf, cx, cy, R - w, R, 0.0, 1.0, track)
+    if frac is not None:
+        f = max(0.0, min(1.0, float(frac)))
+        if f > 0.005:
+            _ring_seg(surf, cx, cy, R - w, R, 0.0, f, col)
+    for i in range(5):
+        f = i / 4
+        p1 = _scan_pt(cx, cy, R - w - 2, f); p2 = _scan_pt(cx, cy, R - w - max(4, R * 0.14), f)
+        pygame.draw.line(surf, C.MUTED, (int(p1[0]), int(p1[1])), (int(p2[0]), int(p2[1])), 1)
+    if frac is not None:
+        p = _scan_pt(cx, cy, R * 0.74, max(0.0, min(1.0, float(frac))))
+        pygame.draw.line(surf, C.WHITE, (cx, cy), (int(p[0]), int(p[1])), 2)
+    pygame.draw.circle(surf, C.WHITE, (cx, cy), max(3, int(R * 0.08)))
 
 BLOCKS = {
     'clock': ('Годинник', _b_clock),

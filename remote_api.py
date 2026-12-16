@@ -117,7 +117,7 @@ SETTINGS = {
     'gauge_p_mode':    _v_choice('auto', 'manual'),
     'ptrend_h':        _v_choice('1', '2', '3', '6'),
     'gauge_p_span':    _v_choice('1', '24', '48'),
-    'gauge_style':     _v_choice('needle', 'arc'),
+    'gauge_style':     _v_choice('scan', 'needle', 'arc'),
     'wx_provider':     _v_choice('om_best', 'om_icon', 'om_ecmwf', 'om_gfs', 'metno'),
     'gauge_p_min':     _v_int(850, 1095),
     'gauge_p_max':     _v_int(855, 1100),
@@ -146,8 +146,15 @@ SETTINGS = {
     'graph_hours':     _v_choice('1', '3', '6', '12', '24', '48', '72', '168'),
     'screen_id':       _v_text(60),
     'main_graph':      _v_choice('co2', 'voc_index', 'nox_index', 'pm2_5', 'pm10', 'temperature', 'humidity', 'pressure'),
-    'main_graph_style': _v_choice('bars', 'gauge'),
+    'main_graph_style': _v_choice('bars', 'line', 'gauge'),
     'metric_style':    _v_choice('bars', 'gradient'),
+    # v6.46: вигляд кожного елемента головного екрана (довге натискання на станції)
+    'box1_style':      _v_choice('', 'bars', 'line', 'gauge', 'gradient'),
+    'box2_style':      _v_choice('', 'bars', 'line', 'gauge', 'gradient'),
+    'box3_style':      _v_choice('', 'bars', 'line', 'gauge', 'gradient'),
+    'env_t_style':     _v_choice('line', 'bars', 'gauge', 'none'),
+    'env_h_style':     _v_choice('line', 'bars', 'gauge', 'none'),
+    'env_p_style':     _v_choice('gauge', 'line', 'bars', 'none'),
     'box1':            _v_choice(*'co2 voc_index nox_index eco2 aqi iaq pm2_5 pm10 temperature humidity'.split()),
     'box2':            _v_choice(*'co2 voc_index nox_index eco2 aqi iaq pm2_5 pm10 temperature humidity'.split()),
     'box3':            _v_choice(*'co2 voc_index nox_index eco2 aqi iaq pm2_5 pm10 temperature humidity'.split()),
@@ -166,11 +173,12 @@ DEFAULTS = {
     'bright_mode': 'const', 'bright_day': '100', 'bright_night': '30',
     'bright_from': '23:00', 'bright_to': '07:00', 'screen_off': '0',
     'screen_off_from': '00:00', 'screen_off_to': '06:00', 'wake_sec': '60',
-    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'needle', 'wx_provider': 'om_best', 'pressure_unit': 'hpa',
+    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'scan', 'wx_provider': 'om_best', 'pressure_unit': 'hpa',
     'cloud_enabled': '0', 'cloud_port': '8883', 'cloud_tls': '1', 'ble_ctl': '1',
     'ble_name': NAME, 'lang': 'uk', 'temp_unit': 'c', 'pressure_mode': 'abs', 'temp_source': 'bmp280',
     'poll_sec': '5', 'graph_hours': '24', 'screen_id': 'air', 'main_graph': 'co2', 'main_graph_style': 'bars',
-    'metric_style': 'bars', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
+    'metric_style': 'bars', 'box1_style': '', 'box2_style': '', 'box3_style': '',
+    'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
@@ -326,6 +334,8 @@ def _history(key, hours=24, points=120):
 # ── v6.45: опис усіх налаштувань для додатка (рендериться універсально) ──────
 _SENS = [['co2', 'CO₂'], ['voc_index', 'VOC'], ['nox_index', 'NOx'], ['eco2', 'eCO₂'], ['aqi', 'AQI'],
          ['iaq', 'IAQ'], ['pm2_5', 'PM2.5'], ['pm10', 'PM10'], ['temperature', 'Температура'], ['humidity', 'Вологість']]
+_BOXSTY = [['', 'як у Вигляді'], ['bars', 'Гістограма'], ['line', 'Графік'], ['gauge', 'Стрілка'], ['gradient', 'Шкала-градієнт']]
+_ENVSTY = [['line', 'Графік'], ['bars', 'Гістограма'], ['gauge', 'Стрілка'], ['none', 'Лише число']]
 
 
 def _S(key, group, title, typ, **kw):
@@ -345,13 +355,19 @@ SCHEMA = [
        options=[[x, x + ' год'] for x in ('1', '3', '6', '12', '24', '48', '72', '168')]),
     # Вигляд
     _S('screen_id', 'Вигляд', 'Екран за замовчуванням', 'screen'),
-    _S('gauge_style', 'Вигляд', 'Вигляд шкал', 'choice', options=[['needle', 'Стрілка'], ['arc', 'Дуга']]),
+    _S('gauge_style', 'Вигляд', 'Вигляд шкал', 'choice', options=[['scan', 'Скан (RadiaCode, подвійна шкала)'], ['needle', 'Стрілка'], ['arc', 'Дуга']]),
     _S('main_graph', 'Вигляд', 'Великий графік на головному', 'choice', options=_SENS[:3] + _SENS[6:8] + [['temperature', 'Температура'], ['humidity', 'Вологість'], ['pressure', 'Тиск']]),
-    _S('main_graph_style', 'Вигляд', 'Стиль графіка на головному', 'choice', options=[['bars', 'Стовпчики'], ['gauge', 'Аналоговий']]),
+    _S('main_graph_style', 'Вигляд', 'Стиль графіка на головному', 'choice', options=[['bars', 'Гістограма'], ['line', 'Графік'], ['gauge', 'Стрілка (RadiaCode)']]),
     _S('metric_style', 'Вигляд', 'CO₂/VOC/NOx у боксах', 'choice', options=[['bars', 'Стовпчики'], ['gradient', 'Градієнт-шкала']]),
     _S('box1', 'Вигляд', 'Бокс 1', 'choice', options=_SENS),
     _S('box2', 'Вигляд', 'Бокс 2', 'choice', options=_SENS),
     _S('box3', 'Вигляд', 'Бокс 3', 'choice', options=_SENS),
+    _S('box1_style', 'Вигляд', 'Бокс 1: вигляд', 'choice', options=_BOXSTY),
+    _S('box2_style', 'Вигляд', 'Бокс 2: вигляд', 'choice', options=_BOXSTY),
+    _S('box3_style', 'Вигляд', 'Бокс 3: вигляд', 'choice', options=_BOXSTY),
+    _S('env_t_style', 'Вигляд', 'Температура: вигляд', 'choice', options=_ENVSTY),
+    _S('env_h_style', 'Вигляд', 'Вологість: вигляд', 'choice', options=_ENVSTY),
+    _S('env_p_style', 'Вигляд', 'Тиск: вигляд', 'choice', options=_ENVSTY),
     _S('auto_hide', 'Вигляд', 'Автоприховування панелі', 'bool'),
     _S('hide_sec', 'Вигляд', 'Сховати панель через', 'int', min=3, max=600, step=1, unit='с'),
     _S('show_header', 'Вигляд', 'Верхній напис', 'bool'),

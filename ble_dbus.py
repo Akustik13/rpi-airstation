@@ -187,10 +187,15 @@ class Server:
     def run(self):
         global CURRENT
         import ble_diag as D
-        dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
-        bus = dbus.SystemBus()
+        ml = dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+        # власне з'єднання, гарантовано прив'язане до GLib main loop. Спільне SystemBus()
+        # могло бути створене раніше без циклу (selftest, інші модулі) — тоді BlueZ 5.8x
+        # дає "D-Bus connections must be attached to a main loop".
+        bus = dbus.SystemBus(private=True, mainloop=ml)
+        self.bus = bus
         adapter = _find_adapter(bus)
         if not adapter:
+            bus.close()
             raise RuntimeError('BlueZ: адаптер Bluetooth не знайдено (rfkill? служба bluetooth?)')
         props = dbus.Interface(bus.get_object(BLUEZ, adapter), PROP_IFACE)
         try:
@@ -317,6 +322,11 @@ class Server:
                     pass
             self.advertising = False
             D.INFO['clients'] = 0
+            try:
+                bus.close()
+            except Exception:
+                pass
+            self.bus = None
         if err:
             raise RuntimeError(err['e'])
 

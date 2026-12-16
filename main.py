@@ -1026,10 +1026,14 @@ def main():
                     _kbd_hit(pos); _dirty = True
                 elif state == State.EDITOR:
                     _editor_down(pos); _dirty = True
+                elif state == State.MAIN and _lp_is_open():
+                    # v46: відкрите вікно налаштувань елемента
+                    _lp_hit(pos); _touch_start = None; _swallow_up = True
                 elif state == State.MAIN:
                     # На головному екрані рішення приймаємо на відпусканні (UP),
                     # щоб розрізнити тап, свайп-вправо (панель) і свайп-вліво (режим).
                     _touch_start = (pos, time.time())
+                    _lp_down(pos)
 
                 elif state == State.CHART:
                     if pygame.Rect(2,2,180,74).collidepoint(pos):
@@ -1059,6 +1063,8 @@ def main():
                 _dirty = True
 
             if (_FINGERMOTION and ev.type == _FINGERMOTION) or ev.type == MOUSEMOTION:
+                if state == State.MAIN and _touch_start is not None:
+                    _lp_motion((int(ev.x * C.W), int(ev.y * C.H)) if (_FINGERMOTION and ev.type == _FINGERMOTION) else ev.pos)
                 if state == State.EDITOR and not _kbd['active']:
                     if _FINGERMOTION and ev.type == _FINGERMOTION:
                         _mp = (int(ev.x * C.W), int(ev.y * C.H))
@@ -1080,6 +1086,7 @@ def main():
                 elif state == State.MAIN and _touch_start is not None:
                     (sx, sy), _st = _touch_start
                     _touch_start = None
+                    _lp_cancel()
                     dx = up_pos[0] - sx
                     dy = up_pos[1] - sy
                     SW = 70
@@ -1136,6 +1143,12 @@ def main():
                                                 state = State.CHART
                                             break
                         _dirty = True
+
+        # v46: довге утримання на елементі головного екрана → вікно налаштувань
+        if state == State.MAIN and _touch_start is not None and _lp_due():
+            _touch_start = None; _swallow_up = True; _dirty = True
+        if state != State.MAIN and _lp_is_open():
+            _lp_close()
 
         # Redraw if state changed
         if state != _last_state:
@@ -4945,7 +4958,9 @@ def _draw_menu_display_v14():
 
     y3 = y2 + 138
     _v12_card((x, y3, 600, 120), T('card_mgstyle'), C.PURPLE)
-    _seg_toggle(x + 24, y3 + 52, 550, 48, [('bars', T('style_bars')), ('gauge', T('style_gauge'))],
+    _seg_toggle(x + 24, y3 + 52, 550, 48, [('bars', 'Гістограма' if _uk() else 'Histogram'),
+                                           ('line', 'Графік' if _uk() else 'Line'),
+                                           ('gauge', 'Стрілка' if _uk() else 'Needle')],
                 db.get_setting('main_graph_style', 'bars'), 'mgstyle')
     _v12_card((770, y3, 380, 120), T('card_metricstyle'), C.GREEN)
     _seg_toggle(794, y3 + 52, 330, 48, [('bars', T('style_bars')), ('gradient', T('style_gradient'))],
@@ -6387,7 +6402,7 @@ def draw_wx4():
     _hdr_moon(mcx, 64, 30, 'below', 16)
     cr = _hdr_clock(sx + 30 + 150, 66, 80)
     fx = cr.right + 28
-    _forecast_card((fx, 18, (mcx - 70) - fx, 100), compact=True)
+    _forecast_card((fx, 36, (mcx - 70) - fx, 88), compact=True)   # v46: нижче пігулок BT/мережі
 
     y = 136; gap = 16; cw = (C.W - 48 - gap) // 2; hh = 150
     _indoor_card((24, y, cw, hh), 52)
@@ -8073,7 +8088,7 @@ def _v12_pressure(rect):
 
 
 def _gauge_style():
-    return db.get_setting('gauge_style', 'needle')
+    return db.get_setting('gauge_style', 'scan')
 
 
 def _draw_menu_display_v14():
@@ -8082,12 +8097,13 @@ def _draw_menu_display_v14():
     uk = _uk()
     _v12_card((x, y, 1000, 112), 'Шкали і барометр' if uk else 'Gauges & barometer', C.BLUE)
     text_at(screen, 'вигляд шкал' if uk else 'gauge style', FNT_TINY, C.MUTED, x + 24, y + 40, 'tl')
-    _seg_toggle(x + 24, y + 62, 236, 42, [('needle', 'Стрілка' if uk else 'Needle'), ('arc', 'Дуга' if uk else 'Arc')],
+    _seg_toggle(x + 24, y + 62, 236, 42, [('scan', 'Скан'), ('needle', 'Стрілка' if uk else 'Needle'),
+                                          ('arc', 'Дуга' if uk else 'Arc')],
                 _gauge_style(), 'gstyle')
     text_at(screen, 'стовпчик гістограми' if uk else 'histogram bar', FNT_TINY, C.MUTED, x + 280, y + 40, 'tl')
     _seg_toggle(x + 280, y + 62, 380, 42, [(str(hh), f'{hh} год' if uk else f'{hh} h') for hh in _PTREND_CHOICES],
                 str(_ptrend_h()), 'ptrend')
-    text_at(screen, 'внутрішня дуга: хід тиску за' if uk else 'inner arc: pressure range over',
+    text_at(screen, 'друга шкала: хід тиску за' if uk else 'second scale: pressure range over',
             FNT_TINY, C.MUTED, x + 680, y + 40, 'tl')
     _seg_toggle(x + 680, y + 62, 312, 42, [(str(hh), _span_lbl(hh)) for hh in _PSPAN_CHOICES],
                 str(_p_span()), 'pspan')
@@ -8507,6 +8523,565 @@ def _hook_set_setting(k, v):
 
 HOOKS['action'] = _hook_action
 HOOKS['set_setting'] = _hook_set_setting
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v46 — шкала «RadiaCode Scan» для великого графіка (подвійна шкала діапазонів,
+#        правильні одиниці), проста міні-шкала тиску вгорі, вигляд кожного
+#        елемента головного екрана (довге натискання → вибір величини й вигляду).
+# ══════════════════════════════════════════════════════════════════════════════
+_RANGE_COLS = ((52, 120, 230), (38, 200, 170))   # синя = довгий період, бірюзова = 1 год
+
+
+def _p_conv(v):
+    """Сирий тиск (hPa, станція) → у вибраних одиницях/режимі, як pressure_disp()."""
+    if v is None:
+        return None
+    if db.get_setting('pressure_mode', 'abs') == 'sea':
+        try:
+            alt = float(db.get_setting('altitude_m', '520'))
+        except Exception:
+            alt = 520.0
+        v = wx.sea_level_pressure(v, alt, cget('temperature'))
+    return wx.pressure_convert(v, db.get_setting('pressure_unit', 'hpa'))
+
+
+def _disp_conv(key):
+    if key == 'pressure':
+        return _p_conv
+    if key == 'temperature':
+        return lambda v: wx.temp_convert(v, db.get_setting('temp_unit', 'c'))
+    return lambda v: v
+
+
+def _disp_value(key):
+    if key == 'pressure':
+        return pressure_disp()
+    if key == 'temperature':
+        return temp_disp('temperature')
+    if key in ('aqi', 'iaq', 'eco2'):
+        return derived_value(key)
+    return cget(key)
+
+
+def _disp_unit(key):
+    if key == 'pressure':
+        return pressure_unit_lbl()
+    if key == 'temperature':
+        return temp_unit()
+    m = _metric_meta(key)
+    return (m[1] if m else '') or ''
+
+
+def _disp_dig(key):
+    if key == 'pressure':
+        return _pdig()
+    m = _metric_meta(key)
+    return m[3] if m else (_GRAPH_META.get(key, (0, 0, 0, 0))[3])
+
+
+def _graph_title(key):
+    t = T('gt_' + key)
+    if key == 'pressure':
+        t = t.replace('hPa', pressure_unit_lbl())
+    elif key == 'temperature':
+        t = t.replace('°C', temp_unit())
+    return t
+
+
+def _scale_zones(key):
+    th = _ZONE_THRESHOLDS.get(key)
+    if th:
+        return [(th[0], C.GREEN), (th[1], C.YELLOW), (None, C.RED)]
+    if key == 'humidity':
+        return [(30, C.ORANGE), (60, C.GREEN), (None, C.BLUE)]
+    return None
+
+
+def _scan_ranges(key):
+    """Подвійна шкала: (довгий період, 1 год) — у одиницях відображення."""
+    conv = _disp_conv(key)
+    long_h = _p_span() if key == 'pressure' else 24
+    short_h = 3 if long_h == 1 else 1
+    out = []
+    for hh, col in ((long_h, _RANGE_COLS[0]), (short_h, _RANGE_COLS[1])):
+        mm = _mm_hours(key, hh) if key in HISTORY_KEYS_V46 else None
+        if mm:
+            a, b = conv(mm[0]), conv(mm[1])
+            if a is not None and b is not None:
+                out.append((min(a, b), max(a, b), col, hh))
+    return out
+
+
+HISTORY_KEYS_V46 = ('temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index',
+                    'pm1_0', 'pm2_5', 'pm4_0', 'pm10')
+
+
+def _scan_scale(key, val, ranges):
+    """Межі шкали (lo, hi, step) у одиницях відображення."""
+    th = _ZONE_THRESHOLDS.get(key)
+    if th:
+        hi = float(_GRAPH_META.get(key, (0, None))[1] or th[1] * 1.6)
+        if val is not None and val > hi:
+            hi = val * 1.15
+        return GUI.nice_scale(0, hi, 10)
+    if key == 'humidity':
+        return 0.0, 100.0, 10.0
+    if key == 'pressure' and db.get_setting('gauge_p_mode', 'auto') == 'manual':
+        lo, hi = gauge_range('pressure', cget('pressure'))
+        return GUI.nice_scale(_p_conv(lo), _p_conv(hi), 10)
+    vs = [v for v in [val] + [r[0] for r in ranges] + [r[1] for r in ranges] if v is not None]
+    if not vs:
+        return GUI.nice_scale(0, 100, 10)
+    mn, mx = min(vs), max(vs)
+    if key == 'pressure':
+        minspan = _p_conv(1013.0 + 8) - _p_conv(1013.0)
+    elif key == 'temperature':
+        minspan = 6.0
+    else:
+        minspan = max(abs(mx) * 0.2, 1.0)
+    span = max(mx - mn, minspan)
+    pad = span * 0.3
+    mid = (mn + mx) / 2
+    return GUI.nice_scale(mid - span / 2 - pad, mid + span / 2 + pad, 8)
+
+
+def _v12_gauge(rect, key='co2'):
+    """Великий графік у стилі «стрілка»: шкала RadiaCode Scan + подвійна шкала."""
+    _lp_reg('graph', rect)
+    _v12_card(rect, _graph_title(key), _GRAPH_META.get(key, (0, 0, C.BORDER))[2])
+    x, y, w, h = rect
+    val = _disp_value(key)
+    ranges = _scan_ranges(key)
+    lo, hi, step = _scan_scale(key, val, ranges)
+    dig = _disp_dig(key)
+    top = y + 44
+    avail_h = h - (top - y) - 6
+    R = int(max(50, min((avail_h - 16) / 1.9, (w * 0.62) / 2 / 1.16)))
+    cx = x + int(w * 0.40)
+    cy = top + int(R * 1.16)
+    GUI.scan_gauge(screen, cx, cy, R, val, lo, hi, zones=_scale_zones(key), unit=_disp_unit(key),
+                   base_col=(56, 189, 248) if key == 'pressure' else (C.CYAN if key == 'temperature' else None),
+                   text=_v12_fmt(val, dig), ranges=[(a, b, c) for a, b, c, _h in ranges], step=step)
+    # легенда подвійної шкали праворуч
+    lx = cx + int(R * 1.22) + 18
+    lw = x + w - 16 - lx
+    ly = y + 52
+    if lw > 120:
+        fsm = GUI.font(15, True)
+        for a, b, col, hh in ranges:
+            pygame.draw.rect(screen, col, (lx, ly + 4, 14, 14), border_radius=3)
+            text_at(screen, _span_lbl(hh), FNT_TINY, C.MUTED, lx + 22, ly, 'tl')
+            rd = dig + 1 if (b - a) < 10 * (10 ** -dig) else dig
+            s = f'{_v12_fmt(a, rd)} – {_v12_fmt(b, rd)}'
+            f = fsm if fsm.size(s)[0] <= lw - 22 else GUI.fit_font(s, lw - 22, 15, True, minsize=11)
+            text_at(screen, s, f, C.WHITE, lx + 22, ly + 22, 'tl')
+            ly += 56
+        if ranges:
+            pygame.draw.circle(screen, (236, 72, 200), (lx + 7, ly + 11), 6)
+            text_at(screen, 'зараз' if _uk() else 'now', FNT_TINY, C.MUTED, lx + 22, ly, 'tl')
+            ly += 34
+        tr, tc = _trend_short(key, dig if dig else 0) if key in HISTORY_KEYS_V46 else ('', C.MUTED)
+        if tr and ly + 40 < y + h:
+            text_at(screen, ('тренд 3 год' if _uk() else 'trend 3 h'), FNT_TINY, C.MUTED, lx, ly + 6, 'tl')
+            text_at(screen, tr if tr != '→' else T('stable'), GUI.font(18, True), tc, lx, ly + 28, 'tl')
+        st, sc = _metric_status(key, val)
+        if st and st != '—':
+            text_at(screen, st, FNT_SMALL, sc, x + w - 18, y + 10, 'tr')
+
+
+def _v12_graph(rect, key='co2'):
+    style = db.get_setting('main_graph_style', 'bars')
+    if style == 'gauge':
+        _v12_gauge(rect, key)
+        return
+    _lp_reg('graph', rect)
+    _t, maxv, col, digits = _GRAPH_META.get(key, _GRAPH_META['co2'])
+    _v12_card(rect, _graph_title(key), C.BORDER)
+    x, y, w, h = rect
+    hrs = int(float(db.get_setting('graph_hours', '24')))
+    text_at(screen, f"{hrs} {T('hour_short')}", FNT_SMALL, C.ACCENT, x + w - 18, y + 10, 'tr')
+    px, py, pw, ph = x + 64, y + 50, w - 90, h - 92
+    _prevclip = screen.get_clip(); screen.set_clip(pygame.Rect(x + 2, y + 2, w - 4, h - 4))
+    _plot_fixed(px, py, pw, ph, key, col, hrs, bars=(style != 'line'), line=True)
+    screen.set_clip(_prevclip)
+
+
+def _frac_for(key, val):
+    if val is None:
+        return None
+    if key in _ZONE_THRESHOLDS:
+        lo, hi, _s = _scan_scale(key, val, [])
+    elif key == 'humidity':
+        lo, hi = 0.0, 100.0
+    else:
+        rr = _scan_ranges(key)
+        lo, hi, _s = _scan_scale(key, val, rr)
+    return (val - lo) / ((hi - lo) or 1.0)
+
+
+def _mini_col(key, val):
+    st, sc = _metric_status(key, val)
+    return sc if key in _ZONE_THRESHOLDS and val is not None else C.ACCENT
+
+
+# ── Верхня картка: температура / вологість / тиск — кожна з власним виглядом ──
+def _env_strip(rect, key, col, style):
+    if style == 'line':
+        _v14_line(rect, key, col, n=40)
+    elif style == 'bars':
+        _v14_bars(rect, key, col, max_val=None, n=22, min_visible=2, zones=False, notches=False)
+
+
+def _v12_env_card(rect):
+    _v12_card(rect, None, C.BORDER)
+    x, y, w, h = rect
+    colw = w // 3
+    cols = [(T('lbl_temperature'), 'temperature', temp_unit(), C.CYAN, 1, 'env_t'),
+            (T('lbl_humidity'), 'humidity', '%', C.BLUE, 1, 'env_h')]
+    for i, (lab, key, unit, col, dig, eid) in enumerate(cols):
+        xx = x + i * colw
+        style = db.get_setting(eid + '_style', 'line')
+        _lp_reg(eid, (xx, y, colw, h))
+        text_at(screen, lab, FNT_SMALL, C.TEXT2, xx + 18, y + 14, 'tl')
+        val = _disp_value(key)
+        tr, tc = _trend_short(key, 1)
+        if style == 'gauge':
+            R = int(max(24, min(40, (h - 40) / 1.75, (colw - 150) / 2.2)))
+            gcx, gcy = xx + colw - R - 18, y + 24 + R
+            GUI.simple_gauge(screen, gcx, gcy, R, _frac_for(key, val), col)
+            GUI.draw_num_unit(screen, _v12_fmt(val, dig), unit, xx + 18, y + 46, 40, 17, C.WHITE, C.TEXT2,
+                              colw - 2 * R - 58)
+            if tr:
+                text_at(screen, tr, FNT_TINY, tc, xx + 18, y + h - 34, 'tl')
+        else:
+            if tr:
+                text_at(screen, tr, FNT_TINY, tc, xx + colw - 16, y + 18, 'tr')
+            GUI.draw_num_unit(screen, _v12_fmt(val, dig), unit, xx + 18, y + 42, 50, 21, C.WHITE, C.TEXT2, colw - 40)
+            _env_strip((xx + 18, y + h - 36, colw - 36, 22), key, col, style)
+        pygame.draw.line(screen, C.BORDER, (x + colw * (i + 1), y + 14), (x + colw * (i + 1), y + h - 14), 1)
+    _v12_pressure((x + 2 * colw + 1, y, w - 2 * colw - 1, h))
+
+
+def _v12_pressure(rect):
+    """Тиск у верхній картці. Стрілка — проста тонка шкала без сегментів і світіння."""
+    x, y, w, h = rect
+    _lp_reg('env_p', rect)
+    style = db.get_setting('env_p_style', 'gauge')
+    val = pressure_disp()
+    unit = pressure_unit_lbl()
+    dig = _pdig()
+    text_at(screen, T('pressure'), FNT_SMALL, C.TEXT2, x + 16, y + 14, 'tl')
+    tr, tc = _trend_short('pressure', 1)
+    if style == 'gauge':
+        R = int(max(24, min(40, (h - 40) / 1.75, (w - 160) / 2.2)))
+        cx, cy = x + w - R - 18, y + 24 + R
+        GUI.simple_gauge(screen, cx, cy, R, _frac_for('pressure', val), C.PURPLE)
+        GUI.draw_num_unit(screen, _v12_fmt(val, dig), unit, x + 16, y + 46, 32, 15, C.WHITE, C.TEXT2, w - 2 * R - 52)
+        text_at(screen, tr if tr and tr != '→' else T('stable'), FNT_TINY, tc, x + 16, y + h - 34, 'tl')
+    else:
+        text_at(screen, tr if tr and tr != '→' else T('stable'), FNT_TINY, tc, x + w - 16, y + 18, 'tr')
+        GUI.draw_num_unit(screen, _v12_fmt(val, dig), unit, x + 16, y + 46, 38, 16, C.WHITE, C.TEXT2, w - 34)
+        _env_strip((x + 16, y + h - 36, w - 34, 22), 'pressure', C.PURPLE, style)
+
+
+# ── Бокси 1–3: власний вигляд кожного ────────────────────────────────────────
+_BOXN = [0]
+
+
+def _metric_box(rect, key):
+    meta = _metric_meta(key)
+    if not meta:
+        return
+    _BOXN[0] += 1
+    n = _BOXN[0]
+    eid = f'box{n}' if n <= 3 else None
+    if eid:
+        _lp_reg(eid, rect)
+    title, unit, color, dig = meta
+    v = _disp_value(key)
+    unit = _disp_unit(key)
+    style = (db.get_setting(eid + '_style', '') if eid else '') or db.get_setting('metric_style', 'bars')
+    if style == 'bars' and key not in history:
+        style = 'gradient'
+    _v12_card(rect, title, color)
+    x, y, w, h = rect
+    st, sc = _metric_status(key, v)
+    if st:
+        text_at(screen, st, FNT_SMALL, sc, x + w - 18, y + 10, 'tr')
+    tr, tc = _v12_trend(key) if key in history else ('', C.MUTED)
+    if style == 'gauge':
+        R = int(max(26, min(54, (h - 52) / 1.72, w * 0.16)))
+        gcx, gcy = x + w - R - 22, y + 46 + R
+        GUI.simple_gauge(screen, gcx, gcy, R, _frac_for(key, v), _mini_col(key, v))
+        GUI.draw_num_unit(screen, _v12_fmt(v, dig), unit or '', x + 22, y + 42, 50, 21, C.WHITE, C.TEXT2,
+                          w - 2 * R - 70)
+        if tr:
+            text_at(screen, tr, FNT_TINY, tc, x + 22, y + h - 30, 'tl')
+        return
+    GUI.draw_num_unit(screen, _v12_fmt(v, dig), unit or '', x + 22, y + 42, 50, 21, C.WHITE, C.TEXT2, w - 44)
+    if tr:
+        text_at(screen, tr, FNT_TINY, tc, x + w - 18, y + 44, 'tr')
+    if style == 'bars':
+        _v14_bars((x + 20, y + h - 56, w - 40, 42), key, color, max_val=None, n=26, min_visible=2)
+    elif style == 'line':
+        _v14_line((x + 22, y + h - 52, w - 44, 38), key, color, n=60)
+    else:
+        _grad_bar((x + 22, y + h - 40, w - 44, 20), key, v)
+
+
+# ── Довге натискання: налаштування елемента ──────────────────────────────────
+_LP_ELEMS = []                     # [(id, Rect)] — заповнюється під час малювання
+_LP = {'t0': None, 'pos': None, 'moved': False, 'open': None, 'btns': []}
+LONG_PRESS_SEC = 0.7
+
+
+def _lp_reg(eid, rect):
+    _LP_ELEMS.append((eid, pygame.Rect(rect)))
+
+
+def _lp_down(pos):
+    _LP.update(t0=time.time(), pos=pos, moved=False)
+
+
+def _lp_motion(pos):
+    if _LP['t0'] and _LP['pos'] and (abs(pos[0] - _LP['pos'][0]) > 24 or abs(pos[1] - _LP['pos'][1]) > 24):
+        _LP['moved'] = True
+
+
+def _lp_cancel():
+    _LP['t0'] = None
+
+
+def _lp_due():
+    """True, якщо палець утримується на елементі ≥ LONG_PRESS_SEC — відкриває вікно."""
+    t0 = _LP['t0']
+    if not t0 or _LP['moved'] or time.time() - t0 < LONG_PRESS_SEC:
+        return False
+    _LP['t0'] = None
+    if db.get_setting('screen_id', 'air').startswith('grid:'):
+        return False
+    for eid, r in reversed(_LP_ELEMS):
+        if r.collidepoint(_LP['pos']):
+            _LP['open'] = eid
+            return True
+    return False
+
+
+def _lp_is_open():
+    return _LP['open'] is not None
+
+
+def _lp_close():
+    _LP['open'] = None
+
+
+_STY_LBL = {'bars': ('Гістограма', 'Histogram'), 'line': ('Графік', 'Line chart'),
+            'gauge': ('Стрілка', 'Needle'), 'gradient': ('Шкала', 'Scale'), 'none': ('Лише число', 'Number only')}
+
+
+def _lp_spec(eid):
+    """(заголовок, ключ величини або None, варіанти величини, ключ вигляду, варіанти вигляду, типовий)."""
+    uk = _uk()
+    if eid and eid.startswith('box'):
+        i = eid[3:]
+        keys = ['co2', 'voc_index', 'nox_index', 'eco2', 'aqi', 'iaq', 'pm2_5', 'pm10', 'temperature', 'humidity']
+        return ((f'Бокс {i}' if uk else f'Box {i}'), eid, keys, eid + '_style',
+                ['bars', 'line', 'gauge', 'gradient'], db.get_setting('metric_style', 'bars'))
+    if eid == 'graph':
+        return (('Великий графік' if uk else 'Main chart'), 'main_graph',
+                ['co2', 'voc_index', 'nox_index', 'pm2_5', 'pm10', 'temperature', 'humidity', 'pressure'],
+                'main_graph_style', ['bars', 'line', 'gauge'], 'bars')
+    names = {'env_t': (T('lbl_temperature'), 'line'), 'env_h': (T('lbl_humidity'), 'line'),
+             'env_p': (T('pressure'), 'gauge')}
+    if eid in names:
+        return names[eid][0], None, [], eid + '_style', ['line', 'bars', 'gauge', 'none'], names[eid][1]
+    return None
+
+
+def _lp_key_label(k):
+    if k == 'pressure':
+        return T('pressure')
+    return _BOX_LABELS.get(k, k)
+
+
+def _lp_draw():
+    eid = _LP['open']
+    sp = _lp_spec(eid)
+    if not sp:
+        _LP['open'] = None
+        return
+    uk = _uk()
+    title, vkey, vopts, skey, sopts, sdef = sp
+    ov = pygame.Surface((C.W, C.H), pygame.SRCALPHA)
+    ov.fill((2, 5, 12, 190))
+    screen.blit(ov, (0, 0))
+    pw = 900
+    ph = 120 + (((len(vopts) + 4) // 5) * 62 + 50 if vopts else 0) + 110
+    px, py = (C.W - pw) // 2, max(20, (C.H - ph) // 2)
+    panel = pygame.Rect(px, py, pw, ph)
+    fill_rect(screen, C.PANEL, panel, radius=18)
+    stroke_rect(screen, C.ACCENT, panel, 2, radius=18)
+    btns = [('__panel__', panel)]
+    text_at(screen, title, FNT_BIG, C.WHITE, px + 28, py + 20, 'tl')
+    text_at(screen, ('налаштування елемента' if uk else 'element settings'), FNT_TINY, C.MUTED, px + 30, py + 66, 'tl')
+    done = pygame.Rect(px + pw - 180, py + 20, 152, 50)
+    fill_rect(screen, C.ACCENT_D, done, radius=12)
+    stroke_rect(screen, C.ACCENT, done, 2, radius=12)
+    text_at(screen, 'Готово' if uk else 'Done', FNT_SMALL, C.WHITE, done.centerx, done.centery, 'mc')
+    btns.append(('__done__', done))
+    yy = py + 100
+    if vopts:
+        text_at(screen, 'Що показувати' if uk else 'Value', FNT_SMALL, C.TEXT2, px + 28, yy, 'tl')
+        yy += 36
+        cur = db.get_setting(vkey, {'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index',
+                                    'main_graph': 'co2'}.get(vkey, ''))
+        bw = (pw - 56) // 5
+        for i, k in enumerate(vopts):
+            r = pygame.Rect(px + 28 + (i % 5) * bw, yy + (i // 5) * 62, bw - 10, 52)
+            sel = (k == cur)
+            fill_rect(screen, C.ACCENT_D if sel else C.PANEL2, r, radius=10)
+            stroke_rect(screen, C.ACCENT if sel else C.BORDER, r, 2 if sel else 1, radius=10)
+            lab = _lp_key_label(k)
+            f = FNT_SMALL if FNT_SMALL.size(lab)[0] <= r.w - 14 else GUI.fit_font(lab, r.w - 14, 20, False, minsize=12)
+            text_at(screen, lab, f, C.WHITE if sel else C.TEXT2, r.centerx, r.centery, 'mc')
+            btns.append((f'v:{vkey}:{k}', r))
+        yy += ((len(vopts) + 4) // 5) * 62 + 14
+    text_at(screen, 'Вигляд' if uk else 'Display type', FNT_SMALL, C.TEXT2, px + 28, yy, 'tl')
+    yy += 36
+    cur = db.get_setting(skey, '') or sdef
+    bw = (pw - 56) // len(sopts)
+    for i, s in enumerate(sopts):
+        r = pygame.Rect(px + 28 + i * bw, yy, bw - 10, 56)
+        sel = (s == cur)
+        fill_rect(screen, C.ACCENT_D if sel else C.PANEL2, r, radius=10)
+        stroke_rect(screen, C.ACCENT if sel else C.BORDER, r, 2 if sel else 1, radius=10)
+        lab = _STY_LBL[s][0 if uk else 1]
+        _lp_style_icon(s, r.x + 30, r.centery, C.ACCENT if sel else C.MUTED)
+        f = FNT_SMALL if FNT_SMALL.size(lab)[0] <= r.w - 70 else GUI.fit_font(lab, r.w - 70, 20, False, minsize=12)
+        text_at(screen, lab, f, C.WHITE if sel else C.TEXT2, r.x + 56, r.centery, 'ml')
+        btns.append((f's:{skey}:{s}', r))
+    _LP['btns'] = btns
+
+
+def _lp_style_icon(s, cx, cy, col):
+    if s == 'bars':
+        for i, hh in enumerate((8, 14, 10, 18)):
+            pygame.draw.rect(screen, col, (cx - 12 + i * 7, cy + 9 - hh, 5, hh))
+    elif s == 'line':
+        pygame.draw.lines(screen, col, False, [(cx - 13, cy + 6), (cx - 5, cy - 2), (cx + 2, cy + 3), (cx + 13, cy - 9)], 2)
+    elif s == 'gauge':
+        GUI.simple_gauge(screen, cx, cy + 3, 13, 0.62, col)
+    elif s == 'gradient':
+        GUI.grad_bar(screen, (cx - 14, cy - 4, 28, 8), 0.6)
+    else:
+        text_at(screen, '12', FNT_TINY, col, cx, cy, 'mc')
+
+
+def _lp_hit(pos):
+    """Тап у відкритому вікні. True — вікно закрито."""
+    hit = None
+    for lab, r in _LP['btns']:
+        if lab not in ('__panel__',) and r.collidepoint(pos):
+            hit = lab
+            break
+    if hit is None:
+        inside = any(lab == '__panel__' and r.collidepoint(pos) for lab, r in _LP['btns'])
+        if not inside:
+            _lp_close()
+            return True
+        return False
+    if hit == '__done__':
+        _lp_close()
+        return True
+    kind, skey, val = hit.split(':', 2)
+    db.set_setting(skey, val)
+    try:
+        _MMH_CACHE.clear()
+    except Exception:
+        pass
+    return False
+
+
+def _pressure_gauge_card(rect):
+    """v46: барометр — шкала RadiaCode Scan з подвійною шкалою (хід тиску за період і за 1 год).
+    Картка невелика, тож число — праворуч, а не в центрі шкали (не перекриває поділки)."""
+    x, y, w, h = rect
+    _v12_card(rect, 'Барометр' if _uk() else 'Barometer', C.PURPLE)
+    val = pressure_disp()
+    ranges = _scan_ranges('pressure')
+    lo, hi, step = _scan_scale('pressure', val, ranges)
+    dig = _pdig()
+    side = max(170, min(220, w * 2 // 5))
+    top = y + 40
+    R = int(max(40, min((h - 48 - 12) / 1.9, (w - side - 30) / 2 / 1.18)))
+    cx = x + 18 + int(R * 1.18)
+    cy = top + int(R * 1.16)
+    GUI.scan_gauge(screen, cx, cy, R, val, lo, hi, unit='', text='',
+                   ranges=[(a, b, c) for a, b, c, _h in ranges], step=step, base_col=(56, 189, 248),
+                   label_size=max(10, int(R * 0.12)))
+    tx = x + w - side
+    sw = side - 16
+    GUI.draw_num_unit(screen, _v12_fmt(val, dig), pressure_unit_lbl(), tx, y + 40, 30, 14, C.WHITE, C.TEXT2, sw)
+    tr, tc = _trend_short('pressure', 1)
+    text_at(screen, ('3 год ' if _uk() else '3 h ') + (tr if tr and tr != '→' else T('stable')),
+            FNT_TINY, tc, tx, y + 84, 'tl')
+    ly = y + 112
+    for a, b, col, hh in ranges:
+        if ly + 40 > y + h:
+            break
+        pygame.draw.rect(screen, col, (tx, ly + 3, 12, 12), border_radius=3)
+        text_at(screen, _span_lbl(hh), FNT_TINY, C.MUTED, tx + 18, ly, 'tl')
+        rd = dig + 1 if (b - a) < 10 * (10 ** -dig) else dig
+        s_ = f'{_v12_fmt(a, rd)} – {_v12_fmt(b, rd)}'
+        text_at(screen, s_, GUI.fit_font(s_, sw - 18, 15, True, minsize=10), C.WHITE, tx + 18, ly + 20, 'tl')
+        ly += 48
+
+def _scan_spec(key):
+    val = _disp_value(key)
+    rr = _scan_ranges(key) if key in HISTORY_KEYS_V46 else []
+    lo, hi, step = _scan_scale(key, val, rr)
+    return {'val': val, 'lo': lo, 'hi': hi, 'step': step, 'zones': _scale_zones(key),
+            'ranges': [(a, b, c) for a, b, c, _h in rr], 'unit': _disp_unit(key),
+            'text': _v12_fmt(val, _disp_dig(key)),
+            'base': (56, 189, 248) if key == 'pressure' else (C.CYAN if key == 'temperature' else None)}
+
+
+_grid_data_v46 = _grid_data
+
+
+def _grid_data():
+    d = _grid_data_v46()
+    if GUI.GAUGE_SCAN[0]:
+        sc = {}
+        for k in _GAUGE_KEYS:
+            try:
+                sc[k] = _scan_spec(k)
+            except Exception as e:
+                print('scan spec', k, e)
+        d['scan'] = sc
+    return d
+
+
+_dcs_v46 = _draw_current_screen
+
+
+def _draw_current_screen():
+    _LP_ELEMS.clear()
+    _BOXN[0] = 0
+    GUI.GAUGE_SCAN[0] = _gauge_style() == 'scan'
+    _dcs_v46()
+    if _LP['open']:
+        _lp_draw()
+
+
+_tick_slideshow_v46 = _tick_slideshow
+
+
+def _tick_slideshow():
+    if _LP['open']:
+        return False
+    return _tick_slideshow_v46()
 
 
 if __name__ == '__main__':
