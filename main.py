@@ -10594,5 +10594,151 @@ def _pf_prepare(path, fit):
     return _pf_prepare_v66b(path, fit)
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.70 — QR для автопідключення телефона: додаток сканує, сам підключається по
+#          BLE (MAC/назва), робить auth з PIN і забирає налаштування хмари.
+#          Формат: airstation://pair?v=1&name=…&mac=…&pin=…&ip=…&id=…&host=…&port=…&tls=…&user=…&pass=…
+# ══════════════════════════════════════════════════════════════════════════════
+_PAIR = {'until': 0.0}
+PAIR_SHOW_SEC = 120
+
+
+def _lan_ips():
+    try:
+        import subprocess
+        r = subprocess.run(['hostname', '-I'], capture_output=True, text=True, timeout=3, input='')
+        ips = [x for x in r.stdout.split() if ':' not in x and not x.startswith('127.')]
+        if ips:
+            return ips[:3]
+    except Exception:
+        pass
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]; s.close()
+        return [ip]
+    except Exception:
+        return []
+
+
+def _pair_uri():
+    from urllib.parse import urlencode
+    try:
+        import ble_diag
+        mac = ble_diag.INFO.get('address', '') or ''
+    except Exception:
+        mac = ''
+    q = [('v', '1'), ('name', db.get_setting('ble_name', '') or 'AirStation'), ('mac', mac),
+         ('pin', db.get_setting('remote_pin', '')), ('ip', ','.join(_lan_ips()))]
+    if db.get_setting('cloud_enabled', '0') == '1':
+        try:
+            import cloud_link
+            did = cloud_link.device_id()
+        except Exception:
+            did = db.get_setting('cloud_device_id', '')
+        q += [('id', did), ('host', db.get_setting('cloud_host', '')), ('port', db.get_setting('cloud_port', '8883')),
+              ('tls', db.get_setting('cloud_tls', '1')), ('user', db.get_setting('cloud_user', '')),
+              ('pass', db.get_setting('cloud_pass', ''))]
+    return 'airstation://pair?' + urlencode(q)
+
+
+def _pair_open():
+    _PAIR['until'] = time.time() + PAIR_SHOW_SEC
+    _menu_tab[0] = 'app'
+
+
+def _pair_on():
+    return time.time() < _PAIR['until']
+
+
+_draw_menu_app_v70 = _draw_menu_app_v14
+
+
+def _draw_menu_app_v14():
+    uk = _uk()
+    if not _pair_on():
+        _draw_menu_app_v70()
+        r = pygame.Rect(C.W - 420, C.H - 86, 390, 60)
+        _menu_buttons_v14.append(('pair:open', r))
+        fill_rect(screen, C.ACCENT_D, r, radius=12); stroke_rect(screen, C.ACCENT, r, 2, radius=12)
+        lab = 'QR: підключити телефон' if uk else 'QR: connect phone'
+        text_at(screen, lab, GUI.fit_font(lab, r.w - 20, 22, True, minsize=12), C.WHITE, r.centerx, r.centery, 'mc')
+        return
+    uri = _pair_uri()
+    qr = _draw_qr(uri, 150, 160, 440)
+    x = qr.right + 40
+    text_at(screen, 'Підключити телефон' if uk else 'Connect phone', FNT_BIG, C.WHITE, x, 170, 'tl')
+    lines = ([
+        '1. Відкрийте додаток AirStation на телефоні.',
+        '2. Натисніть «Сканувати QR станції».',
+        '3. Наведіть камеру на цей код — далі все само:',
+        '    Bluetooth, PIN і хмара налаштуються автоматично.',
+    ] if uk else [
+        '1. Open the AirStation app on your phone.',
+        '2. Tap "Scan station QR".',
+        '3. Point the camera at this code — Bluetooth, PIN',
+        '    and cloud are set up automatically.',
+    ])
+    yy = 226
+    for ln in lines:
+        text_at(screen, ln, FNT_SMALL, C.TEXT2, x, yy, 'tl'); yy += 34
+    yy += 14
+    left = int(_PAIR['until'] - time.time())
+    text_at(screen, (f'Код сховається через {left} с — у ньому PIN і пароль хмари.' if uk else
+                     f'Hidden in {left} s — it contains the PIN and cloud password.'), FNT_TINY, C.ORANGE, x, yy, 'tl')
+    yy += 30
+    ips = ', '.join(_lan_ips()) or '—'
+    text_at(screen, f"BLE: {db.get_setting('ble_name', '') or 'AirStation'}   IP: {ips}", FNT_TINY, C.MUTED, x, yy, 'tl')
+    r = pygame.Rect(C.W - 300, C.H - 86, 270, 60)
+    _menu_buttons_v14.append(('pair:close', r))
+    fill_rect(screen, C.PANEL2, r, radius=12); stroke_rect(screen, C.BORDER, r, 1, radius=12)
+    text_at(screen, 'Сховати QR' if uk else 'Hide QR', FNT_SMALL, C.WHITE, r.centerx, r.centery, 'mc')
+
+
+_draw_menu_basic_v70 = _draw_menu_basic
+
+
+def _draw_menu_basic():
+    _draw_menu_basic_v70()
+    uk = _uk()
+    r = pygame.Rect(C.W - 330, C.H - 60, 310, 50)
+    _menu_buttons_v14.append(('pair:open', r))
+    fill_rect(screen, C.ACCENT_D, r, radius=12); stroke_rect(screen, C.ACCENT, r, 2, radius=12)
+    lab = 'QR: підключити телефон' if uk else 'QR: connect phone'
+    text_at(screen, lab, GUI.fit_font(lab, r.w - 20, 20, True, minsize=12), C.WHITE, r.centerx, r.centery, 'mc')
+
+
+_menu_hit_v70 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active']:
+        for label, rect in list(_menu_buttons_v14):
+            if label.startswith('pair:') and pygame.Rect(rect).collidepoint(pos):
+                if label == 'pair:open':
+                    _pair_open()
+                else:
+                    _PAIR['until'] = 0.0
+                return
+    _menu_hit_v70(pos, buttons)
+
+
+_tick_display_v70 = _tick_display
+
+
+def _tick_display(force=False):
+    r = _tick_display_v70(force)
+    if _PAIR['until']:
+        sec = int(time.time())
+        if sec != _PAIR.get('sec'):
+            _PAIR['sec'] = sec
+            r = True                       # оновити відлік / сховати QR, коли час вийшов
+        if not _pair_on():
+            _PAIR['until'] = 0.0
+            r = True
+    return r
+
+
 if __name__ == '__main__':
     main()
