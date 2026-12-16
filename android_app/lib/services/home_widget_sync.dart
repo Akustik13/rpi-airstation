@@ -19,6 +19,9 @@ class HomeWidgetSync {
   static const _task = 'airstation_widget';
   static DateTime? _last;
 
+  static int pct(Object? v, double lo, double hi) =>
+      v is num ? (((v - lo) / (hi - lo)) * 100).clamp(0, 100).round() : 0;
+
   /// Рядки для віджета з даних станції.
   static Map<String, String> compose(Map<String, dynamic> state, {DateTime? at}) {
     final s = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -45,6 +48,15 @@ class HomeWidgetSync {
         _ => 'Повітря погане',
       },
       'w_level': '$worst',
+      'w_face': switch (worst) {
+        < 0 => '🌿',
+        0 => '😊',
+        1 => '😐',
+        _ => '😷',
+      },
+      'w_co2_pct': '${pct(s['co2'], 400, 2000)}',
+      'w_t_pct': '${pct(s['temperature'], 10, 35)}',
+      'w_h_pct': '${pct(s['humidity'], 0, 100)}',
       'w_co2': f('co2', 0),
       'w_t': f('temperature', 1),
       'w_h': f('humidity', 0),
@@ -135,9 +147,14 @@ class HomeWidgetSync {
 
 @pragma('vm:entry-point')
 void widgetBackground() {
-  Workmanager().executeTask((task, _) => switch (task) {
-        SendQueue.task => SendQueue.runBackground(),
-        PhotoToday.task => PhotoToday.runBackground(),
-        _ => HomeWidgetSync.refreshFromCloud(),
-      });
+  Workmanager().executeTask(
+    (task, _) => switch (task) {
+      SendQueue.task => SendQueue.runBackground(),
+      PhotoToday.task => PhotoToday.runBackground(),
+      _ => HomeWidgetSync.refreshFromCloud().then((ok) async {
+        await PhotoToday.ensureBackground(); // «Спогад дня» не порожній одразу після додавання
+        return ok;
+      }),
+    },
+  );
 }

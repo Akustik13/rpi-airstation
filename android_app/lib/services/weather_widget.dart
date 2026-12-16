@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:home_widget/home_widget.dart';
@@ -10,7 +11,17 @@ import '../station.dart';
 
 /// Прогноз з Open-Meteo (той самий провайдер/модель, що вибрано на станції: wx_provider).
 class Forecast {
-  const Forecast({this.t, this.h, this.code, this.pressure = const [], this.days = const [], required this.at});
+  const Forecast({
+    this.t,
+    this.h,
+    this.code,
+    this.pressure = const [],
+    this.days = const [],
+    this.sunrise,
+    this.sunset,
+    required this.at,
+  });
+  final DateTime? sunrise, sunset;
   final double? t, h;
   final int? code;
 
@@ -46,10 +57,24 @@ class Forecast {
             (col('precipitation_probability_max').elementAtOrNull(i) as num?)?.toInt(),
           ),
       ],
+      sunrise: DateTime.tryParse('${col('sunrise').firstOrNull ?? ''}'),
+      sunset: DateTime.tryParse('${col('sunset').firstOrNull ?? ''}'),
       at: at ?? DateTime.now(),
     );
   }
 }
+
+/// Фаза Місяця (0 — новий, 0.5 — повний) і освітленість, %.
+(double, int) moonPhase(DateTime t) {
+  const syn = 29.530588853;
+  final ref = DateTime.utc(2000, 1, 6, 18, 14);
+  final days = t.toUtc().difference(ref).inSeconds / 86400.0;
+  final ph = (days / syn) % 1.0;
+  final illum = ((1 - cos(2 * pi * ph)) / 2 * 100).round();
+  return (ph, illum);
+}
+
+String moonIcon(double ph) => const ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘'][((ph * 8) + 0.5).floor() % 8];
 
 /// Віджет «Погода» (WeatherWidget.kt): надворі (BLE-датчик станції або інтернет), тиск з трендом,
 /// вологість, іконка й прогноз на сьогодні/завтра, час оновлення.
@@ -60,6 +85,7 @@ class WeatherSync {
   static const _cfgKey = 'wx_cfg';
   static const _fcKey = 'wx_fc';
   static const _pKey = 'wx_plog';
+  static const _astroKey = 'wx_astro';
 
   static const models = {
     'om_icon': 'icon_seamless',
@@ -100,7 +126,7 @@ class WeatherSync {
       'longitude': lon.toStringAsFixed(3),
       'current': 'temperature_2m,relative_humidity_2m,weather_code',
       'hourly': 'pressure_msl',
-      'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+      'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',
       'past_hours': '6',
       'forecast_hours': '1',
       'forecast_days': '2',
@@ -187,22 +213,70 @@ class WeatherSync {
   /// WMO weather code → (іконка, опис).
   static (String, String) wmo(int? c) => switch (c) {
     null => ('·', ''),
-    0 => ('☀', 'Ясно'),
+    0 => ('☀️', 'Ясно'),
     1 => ('🌤', 'Переважно ясно'),
     2 => ('⛅', 'Мінлива хмарність'),
-    3 => ('☁', 'Хмарно'),
+    3 => ('☁️', 'Хмарно'),
     45 || 48 => ('🌫', 'Туман'),
     51 || 53 || 55 || 56 || 57 => ('🌦', 'Мряка'),
     61 || 63 || 80 || 81 => ('🌧', 'Дощ'),
     65 || 82 => ('🌧', 'Злива'),
     66 || 67 => ('🌧', 'Крижаний дощ'),
     71 || 73 || 77 || 85 => ('🌨', 'Сніг'),
-    75 || 86 => ('❄', 'Сильний сніг'),
-    95 || 96 || 99 => ('⛈', 'Гроза'),
-    _ => ('☁', ''),
+    75 || 86 => ('❄️', 'Сильний сніг'),
+    95 || 96 || 99 => ('⛈️', 'Гроза'),
+    _ => ('☁️', ''),
   };
 
   static String _t(double? v) => v == null ? '—' : '${v.round() == 0 ? 0 : v.round()}°'.replaceFirst('-', '−');
+
+  /// Kp з астромодуля станції (op astro) — запам'ятати для віджета.
+  static Future<void> rememberAstro(Map<String, dynamic> a) async {
+    final kp = (a['kp'] as Map?)?.cast<String, dynamic>();
+    final p = await SharedPreferences.getInstance();
+    await p.setString(
+      _astroKey,
+      jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'kp': kp?['now'], 'status': kp?['status'] ?? ''}),
+    );
+  }
+
+  static Future<Map<String, dynamic>> _astro() async {
+    final p = await SharedPreferences.getInstance();
+    try {
+      final j = (jsonDecode(p.getString(_astroKey) ?? '{}') as Map).cast<String, dynamic>();
+      final at = (j['at'] as num?)?.toInt() ?? 0;
+      return DateTime.now().millisecondsSinceEpoch - at < 6 * 3600000 ? j : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Рядок «астро»: схід–захід Сонця, Місяць, Kp.
+  static String astroLine(Forecast? fc, Map<String, dynamic> astro, DateTime t) {
+    String hm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final (ph, il) = moonPhase(t);
+    final kp = (astro['kp'] as num?)?.toDouble();
+    final st = '${astro['status'] ?? ''}';
+    return [
+      if (fc?.sunrise != null && fc?.sunset != null) '🌅 ${hm(fc!.sunrise!)}  🌇 ${hm(fc.sunset!)}',
+      '${moonIcon(ph)} $il%',
+      if (kp != null) '🧲 Kp ${kp.toStringAsFixed(1)}${st.isNotEmpty ? ' $st' : ''}',
+    ].join('   ');
+  }
+
+  /// Фон віджета: ніч / дощ / сніг / хмарно / день.
+  static String background(Forecast? fc, DateTime t) {
+    final rise = fc?.sunrise, set = fc?.sunset;
+    final night = rise != null && set != null
+        ? (t.hour * 60 + t.minute < rise.hour * 60 + rise.minute || t.hour * 60 + t.minute > set.hour * 60 + set.minute)
+        : (t.hour < 7 || t.hour >= 18);
+    final c = fc?.code;
+    if (c != null && (c >= 71 && c <= 77 || c == 85 || c == 86)) return 'snow';
+    if (c != null && (c >= 51 && c <= 67 || c >= 80 && c <= 82 || c >= 95)) return 'rain';
+    if (night) return 'night';
+    if (c == 3 || c == 45 || c == 48) return 'cloud';
+    return 'day';
+  }
 
   /// Рядки віджета.
   static Map<String, String> compose(
@@ -211,6 +285,7 @@ class WeatherSync {
     Forecast? fc,
     List<(DateTime, double)> plog, {
     DateTime? at,
+    Map<String, dynamic> astro = const {},
   }) {
     final s = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
     final out = (state['outdoor'] as Map?)?.cast<String, dynamic>();
@@ -244,11 +319,10 @@ class WeatherSync {
 
     final fcLine = [day(0, 'Сьогодні'), day(1, 'Завтра')].where((e) => e.isNotEmpty).join('   ');
     return {
-      'x_place': (cfg['loc_name'] ?? '').split(',').first.trim().isEmpty
-          ? 'Погода'
-          : (cfg['loc_name'] ?? '').split(',').first.trim(),
+      'x_place':
+          '📍 ${(cfg['loc_name'] ?? '').split(',').first.trim().isEmpty ? 'Погода' : (cfg['loc_name'] ?? '').split(',').first.trim()}',
       'x_time': '${two(t.hour)}:${two(t.minute)}',
-      'x_icon': icon,
+      'x_icon': background(fc, t) == 'night' && (fc?.code ?? 9) <= 1 ? '🌙' : icon,
       'x_desc': desc,
       'x_out': _t(tOut),
       'x_src': tOut == null ? 'надворі: немає даних' : (sensorOk ? 'надворі · датчик' : 'надворі · інтернет'),
@@ -262,6 +336,8 @@ class WeatherSync {
           ? ''
           : '${arrow(d)} ${d >= 0 ? '+' : '−'}${(d.abs() * k).toStringAsFixed(unit == 'inhg' ? 2 : 1)} за $hours год',
       'x_h': hOut == null ? '—' : '${hOut.round()} %',
+      'x_astro': astroLine(fc, astro, t),
+      'x_bg': background(fc, t),
       'x_fc': fcLine.isEmpty ? 'Прогноз з\'явиться, коли буде інтернет' : fcLine,
     };
   }
@@ -272,7 +348,7 @@ class WeatherSync {
     try {
       final s = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
       final plog = await logPressure((s['pressure'] as num?)?.toDouble());
-      final vals = compose(state, await _cfg(), await forecast(), plog);
+      final vals = compose(state, await _cfg(), await forecast(), plog, astro: await _astro());
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
       }
@@ -286,8 +362,15 @@ class WeatherSync {
   static void attach(Station st) {
     if (kIsWeb) return;
     String? last;
+    DateTime? astroAt;
     st.addListener(() {
-      if (st.offline || !st.connected || st.settings['lat'] == null) return;
+      if (st.offline || !st.connected) return;
+      final now = DateTime.now();
+      if (astroAt == null || now.difference(astroAt!) > const Duration(hours: 3)) {
+        astroAt = now;
+        st.request('astro', null, const Duration(seconds: 20)).then(rememberAstro).catchError((_) {});
+      }
+      if (st.settings['lat'] == null) return;
       final k =
           '${st.settings['lat']}|${st.settings['lon']}|${st.settings['wx_provider']}|${st.settings['loc_name']}|${st.settings['ptrend_h']}';
       if (k == last) return;

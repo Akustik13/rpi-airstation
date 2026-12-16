@@ -88,4 +88,31 @@ void main() {
     expect(j.tries, 2);
     expect(j.look, {'rot': 90, 'fit': '', 'align': 'center'});
   });
+
+  test('добірка «З фоторамки», коли спогадів нема: без прихованих, до 12, щодня інша', () {
+    final list = {
+      'list': [
+        for (var i = 0; i < 20; i++)
+          {
+            'name': 'p$i.jpg',
+            'meta': {'hidden': i == 3},
+          },
+      ],
+    };
+    final a = PhotoToday.fallbackAlbum(list, now: DateTime(2026, 12, 16));
+    final b = PhotoToday.fallbackAlbum(list, now: DateTime(2026, 12, 17));
+    expect(a.photos.length, 12);
+    expect(a.photos, isNot(contains('p3.jpg')));
+    expect(a.title, 'З фоторамки');
+    expect(a.photos.first, isNot(b.photos.first));
+    expect(PhotoToday.fallbackAlbum({'list': []}).photos, isEmpty);
+    final c = PhotoToday.fallbackAlbum(
+      list,
+      now: DateTime(2026, 12, 16),
+      photoOfDay: {'name': 'p7.jpg', 'title': 'Фото дня', 'sub': 'Яремче, 2024'},
+    );
+    expect(c.photos.first, 'p7.jpg');
+    expect(c.title, 'Фото дня');
+    expect(c.photos.where((e) => e == 'p7.jpg').length, 1);
+  });
 }

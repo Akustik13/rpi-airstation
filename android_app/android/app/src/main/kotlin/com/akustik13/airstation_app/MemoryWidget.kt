@@ -41,7 +41,7 @@ class MemoryWidget : HomeWidgetProvider() {
                 v.setViewVisibility(R.id.m_img, View.GONE)
             }
             v.setTextViewText(R.id.m_title, widgetData.getString("m_title", "Спогад дня"))
-            v.setTextViewText(R.id.m_sub, widgetData.getString("m_sub", "Альбом дня з'явиться зранку"))
+            v.setTextViewText(R.id.m_sub, widgetData.getString("m_sub", "Відкрийте додаток — підготую добірку"))
             v.setOnClickPendingIntent(
                 R.id.m_root,
                 HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java, Uri.parse("airstation://morning")),

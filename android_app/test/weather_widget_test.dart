@@ -12,6 +12,8 @@ final _om = {
     'temperature_2m_min': [-0.4, -2.0],
     'temperature_2m_max': [4.2, 1.6],
     'precipitation_probability_max': [80, 10],
+    'sunrise': ['2026-12-16T07:58', '2026-12-17T07:59'],
+    'sunset': ['2026-12-16T16:21', '2026-12-17T16:21'],
   },
 };
 
@@ -41,15 +43,30 @@ void main() {
       plog,
       at: now,
     );
-    expect(m['x_place'], 'Munich');
+    expect(m['x_place'], '📍 Munich');
+    expect(m['x_bg'], 'rain');
     expect(m['x_out'], '−2°');
     expect(m['x_src'], 'надворі · датчик');
     expect(m['x_h'], '81 %');
     expect(m['x_p'], '1014');
     expect(m['x_ptrend'], '↑ +1.6 за 3 год');
     expect(m['x_icon'], '🌧');
-    expect(m['x_fc'], 'Сьогодні 🌧 0°…4° · опади 80%   Завтра ☁ −2°…2°');
+    expect(m['x_fc'], 'Сьогодні 🌧 0°…4° · опади 80%   Завтра ☁️ −2°…2°');
     expect(m['x_time'], '19:05');
+    expect(m['x_astro'], startsWith('🌅 07:58  🌇 16:21   '));
+  });
+
+  test('Місяць і Kp', () {
+    // повня 2026-12-24 ≈ 01:28 UTC, новий місяць 2026-12-09
+    final (full, il) = moonPhase(DateTime.utc(2026, 12, 24, 1));
+    expect(full, closeTo(0.5, 0.03));
+    expect(il, greaterThan(98));
+    expect(moonIcon(full), '🌕');
+    expect(moonIcon(moonPhase(DateTime.utc(2026, 12, 9, 12)).$1), '🌑');
+    final line = WeatherSync.astroLine(null, {'kp': 3.7, 'status': 'спокійно'}, DateTime.utc(2026, 12, 24, 1));
+    expect(line, endsWith('🧲 Kp 3.7 спокійно'));
+    expect(WeatherSync.background(null, DateTime(2026, 12, 16, 22)), 'night');
+    expect(WeatherSync.background(Forecast(code: 3, at: DateTime(2026)), DateTime(2026, 12, 16, 12)), 'cloud');
   });
 
   test('без датчика — інтернет, тренд з прогнозу, мм рт. ст.', () {

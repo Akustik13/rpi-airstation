@@ -102,6 +102,7 @@ class PhotoToday {
   static const task = 'airstation_morning';
   static const maxPhotos = 30;
   static bool _busy = false;
+  static bool _have = false; // альбом на телефоні вже є
 
   /// Що робити, коли користувач торкнувся сповіщення / віджета (ставить main.dart).
   static void Function()? onOpen;
@@ -306,12 +307,29 @@ class PhotoToday {
   }
 
   /// Скласти, завантажити, оновити віджет і (якщо підбірка нова) сповістити.
-  static Future<DayAlbum?> prepare(Station st, {bool notify = true}) async {
-    final r = await st.request('photo_albums', {'photos': true}, const Duration(seconds: 30));
-    var a = fromAlbums(r);
+  /// [mark] — вважати ранковий альбом на сьогодні зробленим (false — лише «щоб віджет не був порожнім»).
+  static Future<DayAlbum?> prepare(Station st, {bool notify = true, bool mark = true}) async {
+    var a = DayAlbum(date: day(DateTime.now()), sections: const []);
+    try {
+      a = fromAlbums(await st.request('photo_albums', {'photos': true}, const Duration(seconds: 30)));
+    } catch (e) {
+      if (!'$e'.contains('unknown_op')) rethrow; // станція до 6.76 — лише фото з рамки
+    }
     final p = await SharedPreferences.getInstance();
-    await p.setString('photo_today_last', a.date);
-    if (a.photos.isEmpty) return null;
+    if (mark) await p.setString('photo_today_last', a.date);
+    var fallback = false;
+    if (a.photos.isEmpty) {
+      // спогадів сьогодні немає — добірка з фото рамки, щоб віджет і альбом не були порожні
+      Map<String, dynamic>? pod;
+      try {
+        // станція 6.79+: «фото дня» є завжди (особливий день → спогад → просто гарне фото)
+        final t = await st.request('photo_today', null, const Duration(seconds: 20));
+        pod = (t['photo_of_day'] as Map?)?.cast<String, dynamic>();
+      } catch (_) {}
+      a = fallbackAlbum(await st.request('photo_list', null, const Duration(seconds: 20)), photoOfDay: pod);
+      fallback = true;
+      if (a.photos.isEmpty) return null;
+    }
     final old = await cached();
     final same = old != null && old.sig == a.sig && old.files.length >= a.photos.length ~/ 2;
     a = same
@@ -319,8 +337,8 @@ class PhotoToday {
         : await prefetch(st, a);
     if (same) await p.setString('photo_today_album', jsonEncode(a.toJson()));
     await pushWidget(a);
-    final fresh = p.getString('photo_today_sig') != a.sig || a.special;
-    await p.setString('photo_today_sig', a.sig);
+    final fresh = !fallback && (p.getString('photo_today_sig') != a.sig || a.special);
+    if (!fallback) await p.setString('photo_today_sig', a.sig);
     if (notify && fresh) {
       final (t, b) = note(a);
       await Alerts.notify(7300, t, b, channel: 'photo_today', payload: _payload);
@@ -328,12 +346,64 @@ class PhotoToday {
     return a;
   }
 
+  /// Добірка «З фоторамки»: до 12 фото, щодня інші (зсув за датою).
+  static DayAlbum fallbackAlbum(Map<String, dynamic> list, {DateTime? now, Map<String, dynamic>? photoOfDay}) {
+    final n = now ?? DateTime.now();
+    final pod = photoOfDay;
+    if (pod != null && '${pod['name'] ?? ''}'.isNotEmpty) {
+      final rest = fallbackAlbum(list, now: n).photos.where((e) => e != pod['name']).take(11).toList();
+      return DayAlbum(
+        date: day(n),
+        sections: [
+          DaySection(
+            id: 'pod:${pod['id'] ?? pod['name']}',
+            title: '${pod['title'] ?? 'Фото дня'}',
+            sub: '${pod['sub'] ?? ''}',
+            desc: '${pod['caption'] ?? ''}',
+            photos: ['${pod['name']}'],
+          ),
+          if (rest.isNotEmpty) DaySection(id: 'frame:${day(n)}', title: 'З фоторамки', photos: rest),
+        ],
+      );
+    }
+    final all = [
+      for (final e in (list['list'] as List?) ?? [])
+        if (((e as Map)['meta'] as Map?)?['hidden'] != true) '${e['name']}',
+    ];
+    if (all.isEmpty) return DayAlbum(date: day(n), sections: const []);
+    final k = all.length <= 12 ? all.length : 12;
+    final start = (n.difference(DateTime(2024)).inDays * 7) % all.length;
+    final ph = [for (var i = 0; i < k; i++) all[(start + i) % all.length]];
+    return DayAlbum(
+      date: day(n),
+      sections: [DaySection(id: 'frame:${day(n)}', title: 'З фоторамки', sub: '${ph.length} фото', photos: ph)],
+    );
+  }
+
+  /// Віджет порожній (щойно додали, а альбому ще не було) — підготувати добірку зараз, без сповіщення.
+  static Future<void> ensure(Station st) async {
+    if (_have || _busy || kIsWeb || !st.connected || st.offline) return;
+    final c = await cached();
+    if (c != null && c.files.isNotEmpty) {
+      _have = true;
+      return;
+    }
+    _busy = true;
+    try {
+      await prepare(st, notify: false, mark: morningPassed());
+    } catch (e) {
+      debugPrint('[morning] ensure: $e');
+    } finally {
+      _busy = false;
+    }
+  }
+
   /// Віджет «Спогад дня»: обкладинка + назва.
   static Future<void> pushWidget(DayAlbum a) async {
     if (kIsWeb || a.photos.isEmpty) return;
     try {
       await HomeWidget.saveWidgetData<String>('m_img', a.files[a.photos.first] ?? '');
-      await HomeWidget.saveWidgetData<String>('m_title', a.title);
+      await HomeWidget.saveWidgetData<String>('m_title', '${a.special ? '🎉' : '✨'} ${a.title}');
       await HomeWidget.saveWidgetData<String>(
         'm_sub',
         [if (a.sub.isNotEmpty) a.sub, '${a.photos.length} фото'].join(' · '),
@@ -346,7 +416,8 @@ class PhotoToday {
 
   /// Додаток відкрито й станція на зв'язку: якщо ранок уже настав, а альбом сьогодні ще не готували — зробити.
   static Future<void> check(Station st) async {
-    if (_busy || kIsWeb || !enabled.value || !st.connected || st.offline || !morningPassed()) return;
+    if (_busy || kIsWeb || !st.connected || st.offline) return;
+    if (!enabled.value || !morningPassed()) return ensure(st);
     final p = await SharedPreferences.getInstance();
     if (p.getString('photo_today_last') == day(DateTime.now())) return;
     _busy = true;
@@ -357,6 +428,23 @@ class PhotoToday {
       debugPrint('[morning] $e');
     } finally {
       _busy = false;
+    }
+  }
+
+  /// З періодичної фонової задачі віджетів: якщо альбому ще нема (віджет щойно додали) — зробити через сервер.
+  static Future<void> ensureBackground() async {
+    if ((await cached())?.files.isNotEmpty ?? false) return;
+    final cfg = await Connector.savedCloud();
+    if (cfg == null || cfg.pass.isEmpty) return;
+    final p = await SharedPreferences.getInstance();
+    final st = Station();
+    try {
+      await st.connect(CloudTransport(cfg), pin: p.getString('pin'));
+      if (st.connected) await prepare(st, notify: false, mark: false);
+    } catch (e) {
+      debugPrint('[morning] ensure bg: $e');
+    } finally {
+      await st.disconnect();
     }
   }
 

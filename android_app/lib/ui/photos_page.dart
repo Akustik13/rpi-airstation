@@ -10,6 +10,7 @@ import 'albums_page.dart';
 import 'all_settings_page.dart';
 import 'common.dart';
 import 'day_album_page.dart';
+import 'frame_overlay_page.dart';
 import 'now_playing_page.dart';
 import '../services/send_queue.dart';
 import 'crop_photo_page.dart';
@@ -367,8 +368,7 @@ class _PhotosPageState extends State<PhotosPage> {
   String _settingsSummary() {
     final x = st.settings;
     final sec = int.tryParse(x['photo_sec'] ?? '') ?? 20;
-    final info = switch (x['photo_info']) { '0' => 'без написів', '2' => 'годинник і дані', _ => 'годинник' };
-    return 'кожні ${sec < 60 ? '$sec с' : '${sec ~/ 60} хв'} · $info · ${x['photo_order'] == 'shuffle' ? 'випадково' : 'по черзі'}';
+    return '${frameSummary(x)} · кожні ${sec < 60 ? '$sec с' : '${sec ~/ 60} хв'}';
   }
 
   Widget _selectionBar() {
@@ -528,195 +528,6 @@ class _PhotosPageState extends State<PhotosPage> {
   }
 
   // ── Налаштування показу ────────────────────────────────────────────────────
-  Widget _settingsCard() {
-    final s = st.settings;
-    final sec = int.tryParse(s['photo_sec'] ?? '') ?? 20;
-    final fit = s['photo_fit'] ?? 'auto';
-    final pos = s['photo_info_pos'] ?? 'bl';
-    final info = s['photo_info'] ?? '1';
-    final shuffle = s['photo_order'] == 'shuffle';
-    final sensors = (s['photo_sensors'] ?? 'temperature,humidity,co2').split(',').where((e) => e.isNotEmpty).toList();
-    const secs = [10, 20, 30, 60, 300, 900, 3600];
-    String secLbl(int v) => v < 60 ? '$v с' : (v < 3600 ? '${v ~/ 60} хв' : '1 год');
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SwitchListTile(
-            value: _frame,
-            onChanged: _setFrame,
-            secondary: Icon(Icons.photo_size_select_actual_outlined, color: _frame ? kAccent : kMuted),
-            title: const Text('Режим фоторамки'),
-            subtitle: Text(_frame ? 'Станція показує лише фото. Свайп на станції — наступне фото' : 'Фото — звичайний екран у каруселі',
-                style: const TextStyle(color: kMuted, fontSize: 12)),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 6),
-            child: Text('Змінювати фото кожні', style: TextStyle(color: kMuted, fontSize: 12)),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final v in secs)
-                ChoiceChip(
-                  label: Text(secLbl(v)),
-                  selected: v == sec,
-                  onSelected: (_) => st.saveSettings({'photo_sec': '$v'}).then((_) => setState(() {})),
-                ),
-            ]),
-          ),
-          const SizedBox(height: 12),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Text('Як вписувати фото в екран', style: TextStyle(color: kMuted, fontSize: 12)),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'auto', label: FittedBox(child: Text('Окремо'))),
-                ButtonSegment(value: 'cover', label: FittedBox(child: Text('Усі на весь'))),
-                ButtonSegment(value: 'fit', label: FittedBox(child: Text('Усі повністю'))),
-              ],
-              selected: {fit},
-              showSelectedIcon: false,
-              onSelectionChanged: (v) => st.saveSettings({'photo_fit': v.first}).then((_) => setState(() {})),
-            ),
-          ),
-          if (fit == 'auto') ...[
-            for (final (key, title, def) in const [
-              ('photo_fit_land', 'Горизонтальні', 'cover'),
-              ('photo_fit_port', 'Вертикальні', 'fit'),
-            ])
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 12, 0),
-                child: Row(children: [
-                  SizedBox(width: 112, child: Text(title)),
-                  Expanded(
-                    child: SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(value: 'cover', label: FittedBox(child: Text('На весь екран'))),
-                        ButtonSegment(value: 'fit', label: FittedBox(child: Text('Повністю'))),
-                      ],
-                      selected: {s[key] ?? def},
-                      showSelectedIcon: false,
-                      onSelectionChanged: (v) => st.saveSettings({key: v.first}).then((_) => setState(() {})),
-                    ),
-                  ),
-                ]),
-              ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
-              child: Text('«На весь екран» обрізає краї; для вертикальних краще «Повністю» — збоку розмитий фон.',
-                  style: TextStyle(color: kMuted, fontSize: 11)),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: '0', label: FittedBox(child: Text('Без написів'))),
-                ButtonSegment(value: '1', label: FittedBox(child: Text('Годинник'))),
-                ButtonSegment(value: '2', label: FittedBox(child: Text('+ датчики'))),
-              ],
-              selected: {info},
-              showSelectedIcon: false,
-              onSelectionChanged: (v) => st.saveSettings({'photo_info': v.first}).then((_) => setState(() {})),
-            ),
-          ),
-          if (info != '0') ...[
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Text('Де годинник і дата (датчики — у протилежному куті)', style: TextStyle(color: kMuted, fontSize: 12)),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final (v, l, ic) in const [
-                  ('tl', 'Вгорі ліворуч', Icons.north_west),
-                  ('tr', 'Вгорі праворуч', Icons.north_east),
-                  ('bl', 'Знизу ліворуч', Icons.south_west),
-                  ('br', 'Знизу праворуч', Icons.south_east),
-                ])
-                  ChoiceChip(
-                    avatar: Icon(ic, size: 16),
-                    label: Text(l),
-                    selected: v == pos,
-                    onSelected: (_) => st.saveSettings({'photo_info_pos': v}).then((_) => setState(() {})),
-                  ),
-              ]),
-            ),
-          ],
-          if (info == '2') ...[
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
-              child: Text('Які дані показувати (порядок — як вибирали)', style: TextStyle(color: kMuted, fontSize: 12)),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final (k, l) in const [
-                  ('temperature', 'Температура'),
-                  ('humidity', 'Вологість'),
-                  ('pressure', 'Тиск'),
-                  ('co2', 'CO₂'),
-                  ('voc_index', 'VOC'),
-                  ('nox_index', 'NOx'),
-                  ('pm2_5', 'PM2.5'),
-                  ('pm10', 'PM10'),
-                  ('outdoor', 'Надворі (датчик)'),
-                ])
-                  FilterChip(
-                    label: Text(l),
-                    selected: sensors.contains(k),
-                    onSelected: (on) {
-                      final n = [...sensors]..remove(k);
-                      if (on) n.add(k);
-                      st.saveSettings({'photo_sensors': n.join(',')}).then((_) => setState(() {}));
-                    },
-                  ),
-              ]),
-            ),
-            SwitchListTile(
-              value: s['photo_wx'] != '0',
-              onChanged: (v) => st.saveSettings({'photo_wx': v ? '1' : '0'}).then((_) => setState(() {})),
-              title: const Text('Погода з інтернету'),
-              subtitle: const Text('Іконка й температура надворі за прогнозом', style: TextStyle(color: kMuted, fontSize: 12)),
-              dense: true,
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'big', label: FittedBox(child: Text('Температура велика'))),
-                  ButtonSegment(value: 'row', label: FittedBox(child: Text('Усе в рядок'))),
-                ],
-                selected: {s['photo_layout'] ?? 'big'},
-                showSelectedIcon: false,
-                onSelectionChanged: (v) => st.saveSettings({'photo_layout': v.first}).then((_) => setState(() {})),
-              ),
-            ),
-          ],
-          SwitchListTile(
-            value: s['photo_alerts'] != '0',
-            onChanged: (v) => st.saveSettings({'photo_alerts': v ? '1' : '0'}).then((_) => setState(() {})),
-            title: const Text('Попередження на фото'),
-            subtitle: const Text('Лише коли щось не в нормі: CO₂, пил, VOC, вологість, температура',
-                style: TextStyle(color: kMuted, fontSize: 12)),
-            dense: true,
-          ),
-          SwitchListTile(
-            value: shuffle,
-            onChanged: (v) => st.saveSettings({'photo_order': v ? 'shuffle' : 'seq'}).then((_) => setState(() {})),
-            title: const Text('Випадковий порядок'),
-            dense: true,
-          ),
-        ]),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final actions = [
@@ -752,7 +563,7 @@ class _PhotosPageState extends State<PhotosPage> {
                 child: ListTile(
                   leading: Icon(Icons.system_update, color: kWarn),
                   title: Text('Станція ще не вміє фоторамку'),
-                  subtitle: Text('Оновіть станцію до версії 6.62 або новішої (Налаштування → Система → Оновити станцію).',
+                  subtitle: Text('Оновіть станцію до версії 6.62 або новішої (Налаштування → Оновлення й система).',
                       style: TextStyle(color: kMuted)),
                 ),
               )
@@ -810,18 +621,13 @@ class _PhotosPageState extends State<PhotosPage> {
                   const Divider(height: 1, indent: 56),
                   ListTile(
                     leading: const Icon(Icons.tune, color: kAccent),
-                    title: const Text('Налаштування рамки'),
+                    title: const Text('Що показувати на рамці'),
                     subtitle: Text(_settingsSummary(), style: const TextStyle(color: kMuted, fontSize: 12)),
                     trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => Scaffold(
-                        appBar: AppBar(title: const Text('Налаштування рамки')),
-                        body: ListenableBuilder(
-                          listenable: st,
-                          builder: (_, _) => ListView(padding: const EdgeInsets.all(16), children: [_settingsCard()]),
-                        ),
-                      ),
-                    )),
+                    onTap: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FrameOverlayPage(station: st)));
+                      if (mounted) setState(() {});
+                    },
                   ),
                 ]),
               ),

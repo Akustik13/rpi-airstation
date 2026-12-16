@@ -1,0 +1,713 @@
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../station.dart';
+import 'albums_page.dart';
+import 'common.dart';
+
+/// Готові набори «що показувати поверх фото» — від найпростішого.
+const framePresets = <(String, String, IconData, Map<String, String>)>[
+  (
+    'photo',
+    'Лише фото',
+    Icons.image_outlined,
+    {'photo_info': '0', 'photo_alerts': '0', 'photo_caption': '0', 'photo_wx': '0'},
+  ),
+  (
+    'clock',
+    'Фото + годинник',
+    Icons.schedule,
+    {'photo_info': '1', 'photo_alerts': '0', 'photo_caption': '0', 'photo_wx': '0'},
+  ),
+  (
+    'temp',
+    'Годинник + t°',
+    Icons.thermostat,
+    {
+      'photo_info': '2',
+      'photo_sensors': 'temperature',
+      'photo_layout': 'row',
+      'photo_alerts': '0',
+      'photo_caption': '0',
+      'photo_wx': '0',
+    },
+  ),
+  (
+    'all',
+    'Усе',
+    Icons.dashboard_outlined,
+    {
+      'photo_info': '2',
+      'photo_sensors': 'temperature,humidity,co2',
+      'photo_layout': 'big',
+      'photo_alerts': '1',
+      'photo_caption': '1',
+      'photo_wx': '1',
+    },
+  ),
+];
+
+/// Який набір зараз діє (або null — налаштовано вручну).
+String? currentPreset(Map<String, String> s) {
+  for (final (id, _, _, m) in framePresets) {
+    if (m.entries.every((e) => (s[e.key] ?? _def[e.key]) == e.value)) return id;
+  }
+  return null;
+}
+
+const _def = {
+  'photo_info': '1',
+  'photo_alerts': '1',
+  'photo_caption': '1',
+  'photo_wx': '1',
+  'photo_layout': 'big',
+  'photo_sensors': 'temperature,humidity,co2',
+  'photo_info_pos': 'bl',
+  'photo_data_pos': 'auto',
+  'photo_alert_pos': 'auto',
+  'photo_alert_style': 'compact',
+};
+
+/// Короткий підсумок для плитки «Що на рамці».
+String frameSummary(Map<String, String> s) {
+  final p = currentPreset(s);
+  if (p != null) return framePresets.firstWhere((e) => e.$1 == p).$2;
+  final v = {..._def, ...s};
+  return [
+    switch (v['photo_info']) {
+      '0' => 'без годинника',
+      '2' => 'годинник і дані',
+      _ => 'годинник',
+    },
+    if (v['photo_alerts'] != '0') 'попередження',
+    if (v['photo_caption'] != '0') 'підписи',
+  ].join(' · ');
+}
+
+/// «Що показувати на рамці»: набори одним дотиком + прев'ю 16:9 + детальні налаштування
+/// годинника, даних, попереджень і підписів (станція 6.74+, ключі photo_*).
+class FrameOverlayPage extends StatefulWidget {
+  const FrameOverlayPage({super.key, required this.station});
+  final Station station;
+  @override
+  State<FrameOverlayPage> createState() => _FrameOverlayPageState();
+}
+
+class _FrameOverlayPageState extends State<FrameOverlayPage> {
+  Station get st => widget.station;
+  Uint8List? _bg;
+
+  Map<String, String> get s => {..._def, ...st.settings};
+
+  @override
+  void initState() {
+    super.initState();
+    // поточне фото рамки — як тло прев'ю
+    st
+        .request('photo_list', null, const Duration(seconds: 15))
+        .then((r) async {
+          final cur = '${r['current'] ?? ''}';
+          final b = cur.isEmpty ? null : await Thumbs.get(st, cur);
+          if (mounted && b != null) setState(() => _bg = b);
+        })
+        .catchError((_) {});
+  }
+
+  Future<void> _set(Map<String, String> m) async {
+    await st.saveSettings(m);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = s;
+    final info = v['photo_info']!;
+    final preset = currentPreset(st.settings);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Що показувати на рамці')),
+      body: ListenableBuilder(
+        listenable: st,
+        builder: (context, _) => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          children: [
+            FrameOverlayPreview(
+              settings: v,
+              sensors: (st.state?['sensors'] as Map?)?.cast<String, dynamic>() ?? {},
+              bg: _bg,
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Так виглядатиме поверх фото (попередження — приклад)',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kMuted, fontSize: 11),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                for (final (id, label, icon, m) in framePresets)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: _PresetTile(label: label, icon: icon, selected: preset == id, onTap: () => _set(m)),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            // ── Годинник ──
+            _Section(
+              icon: Icons.schedule,
+              title: 'Годинник і дата',
+              on: info != '0',
+              onChanged: (x) => _set({'photo_info': x ? '1' : '0'}),
+              child: _PosPicker(
+                value: v['photo_info_pos']!,
+                options: const ['tl', 'tr', 'bl', 'br'],
+                onChanged: (p) => _set({'photo_info_pos': p}),
+              ),
+            ),
+            // ── Дані ──
+            _Section(
+              icon: Icons.thermostat,
+              title: 'Дані датчиків',
+              on: info == '2',
+              enabled: info != '0',
+              hint: info == '0' ? 'Спершу увімкніть годинник' : null,
+              onChanged: (x) => _set({'photo_info': x ? '2' : '1'}),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _label('Що саме'),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final (k, l) in const [
+                        ('temperature', 'Температура'),
+                        ('humidity', 'Вологість'),
+                        ('pressure', 'Тиск'),
+                        ('co2', 'CO₂'),
+                        ('voc_index', 'VOC'),
+                        ('nox_index', 'NOx'),
+                        ('pm2_5', 'PM2.5'),
+                        ('pm10', 'PM10'),
+                        ('outdoor', 'Надворі'),
+                      ])
+                        FilterChip(
+                          label: Text(l),
+                          selected: _sensors(v).contains(k),
+                          onSelected: (on) {
+                            final n = [..._sensors(v)]..remove(k);
+                            if (on) n.add(k);
+                            _set({'photo_sensors': n.join(',')});
+                          },
+                        ),
+                    ],
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: v['photo_wx'] != '0',
+                    onChanged: (x) => _set({'photo_wx': x ? '1' : '0'}),
+                    title: const Text('Погода з інтернету (іконка + t°)'),
+                  ),
+                  _label('Вигляд'),
+                  _Choice(
+                    value: v['photo_layout']!,
+                    options: const [('big', 'Велика t°'), ('row', 'Рядок'), ('col', 'Стовпчик'), ('card', 'На панелі')],
+                    onChanged: (x) => _set({'photo_layout': x}),
+                  ),
+                  _label('Де'),
+                  _PosPicker(
+                    value: v['photo_data_pos']!,
+                    options: const ['auto', 'tl', 'tr', 'bl', 'br'],
+                    onChanged: (p) => _set({'photo_data_pos': p}),
+                  ),
+                ],
+              ),
+            ),
+            // ── Попередження ──
+            _Section(
+              icon: Icons.warning_amber_rounded,
+              title: 'Попередження',
+              subtitle: 'Лише коли щось не в нормі: CO₂, пил, VOC, вологість, t°',
+              on: v['photo_alerts'] != '0',
+              onChanged: (x) => _set({'photo_alerts': x ? '1' : '0'}),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _label('Вигляд'),
+                  _Choice(
+                    value: v['photo_alert_style']!,
+                    options: const [
+                      ('compact', 'Коротко'),
+                      ('full', 'З порадою'),
+                      ('stack', 'Стовпчиком'),
+                      ('dots', 'Крапки'),
+                    ],
+                    onChanged: (x) => _set({'photo_alert_style': x}),
+                  ),
+                  _label('Де'),
+                  _PosPicker(
+                    value: v['photo_alert_pos']!,
+                    options: const ['auto', 'tl', 'tc', 'tr', 'bl', 'bc', 'br'],
+                    onChanged: (p) => _set({'photo_alert_pos': p}),
+                  ),
+                ],
+              ),
+            ),
+            // ── Підписи ──
+            _Section(
+              icon: Icons.subtitles_outlined,
+              title: 'Підпис: дата й місце зйомки',
+              subtitle: 'Вгорі по центру; назви тем і альбомів — теж тут',
+              on: v['photo_caption'] != '0',
+              onChanged: (x) => _set({'photo_caption': x ? '1' : '0'}),
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                value: st.settings['photo_geo'] != '0',
+                onChanged: (x) => _set({'photo_geo': x ? '1' : '0'}),
+                title: const Text('Назви місць за GPS'),
+              ),
+            ),
+            // ── Показ ──
+            const SectionTitle('Показ'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _label('Змінювати фото кожні'),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final x in const [10, 20, 30, 60, 300, 900, 3600])
+                          ChoiceChip(
+                            label: Text(x < 60 ? '$x с' : (x < 3600 ? '${x ~/ 60} хв' : '1 год')),
+                            selected: '$x' == (st.settings['photo_sec'] ?? '20'),
+                            onSelected: (_) => _set({'photo_sec': '$x'}),
+                          ),
+                      ],
+                    ),
+                    _label('Як вписувати фото'),
+                    _Choice(
+                      value: st.settings['photo_fit'] ?? 'auto',
+                      options: const [('auto', 'Окремо'), ('cover', 'На весь екран'), ('fit', 'Повністю')],
+                      onChanged: (x) => _set({'photo_fit': x}),
+                    ),
+                    if ((st.settings['photo_fit'] ?? 'auto') == 'auto')
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Горизонтальні — на весь екран, вертикальні — повністю з розмитим тлом',
+                          style: TextStyle(color: kMuted, fontSize: 11),
+                        ),
+                      ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: st.settings['photo_order'] == 'shuffle',
+                      onChanged: (x) => _set({'photo_order': x ? 'shuffle' : 'seq'}),
+                      title: const Text('Випадковий порядок'),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: st.settings['photo_fx'] != 'none',
+                      onChanged: (x) => _set({'photo_fx': x ? 'fade' : 'none'}),
+                      title: const Text('Плавний перехід'),
+                    ),
+                    if (st.settings.containsKey('photo_occasion'))
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: st.settings['photo_occasion'] != '0',
+                        onChanged: (x) => _set({'photo_occasion': x ? '1' : '0'}),
+                        title: const Text('Особливі дні — їхня підбірка'),
+                      ),
+                    if (st.settings.containsKey('photo_theme_every')) ...[
+                      _label('Вставляти фото тем'),
+                      _Choice(
+                        value: st.settings['photo_theme_every'] ?? '20',
+                        options: const [('0', 'Ні'), ('10', 'Кожні 10'), ('20', 'Кожні 20'), ('50', 'Кожні 50')],
+                        onChanged: (x) => _set({'photo_theme_every': x}),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<String> _sensors(Map<String, String> v) => v['photo_sensors']!.split(',').where((e) => e.isNotEmpty).toList();
+
+  Widget _label(String t) => Padding(
+    padding: const EdgeInsets.only(top: 10, bottom: 6),
+    child: Text(t, style: const TextStyle(color: kMuted, fontSize: 12)),
+  );
+}
+
+class _PresetTile extends StatelessWidget {
+  const _PresetTile({required this.label, required this.icon, required this.selected, required this.onTap});
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: selected ? kAccent.withValues(alpha: 0.18) : kCard,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: BorderSide(color: selected ? kAccent : Colors.transparent),
+    ),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        child: Column(
+          children: [
+            Icon(icon, color: selected ? kAccent : kMuted),
+            const SizedBox(height: 4),
+            Text(label, textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(fontSize: 11)),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _Section extends StatelessWidget {
+  const _Section({
+    required this.icon,
+    required this.title,
+    required this.on,
+    required this.onChanged,
+    required this.child,
+    this.subtitle,
+    this.hint,
+    this.enabled = true,
+  });
+  final IconData icon;
+  final String title;
+  final String? subtitle, hint;
+  final bool on, enabled;
+  final ValueChanged<bool> onChanged;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          secondary: Icon(icon, color: on ? kAccent : kMuted),
+          title: Text(title),
+          subtitle: (hint ?? subtitle) == null
+              ? null
+              : Text((hint ?? subtitle)!, style: const TextStyle(color: kMuted, fontSize: 12)),
+          value: on,
+          onChanged: enabled ? onChanged : null,
+        ),
+        if (on) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: child),
+      ],
+    ),
+  );
+}
+
+class _Choice extends StatelessWidget {
+  const _Choice({required this.value, required this.options, required this.onChanged});
+  final String value;
+  final List<(String, String)> options;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SegmentedButton<String>(
+    segments: [
+      for (final (v, l) in options)
+        ButtonSegment(
+          value: v,
+          label: FittedBox(child: Text(l)),
+        ),
+    ],
+    selected: {options.any((o) => o.$1 == value) ? value : options.first.$1},
+    showSelectedIcon: false,
+    onSelectionChanged: (x) => onChanged(x.first),
+  );
+}
+
+/// Вибір місця: маленький «екран» 16:9 з точками в кутах/по центру країв + «Авто».
+class _PosPicker extends StatelessWidget {
+  const _PosPicker({required this.value, required this.options, required this.onChanged});
+  final String value;
+  final List<String> options;
+  final ValueChanged<String> onChanged;
+
+  static Alignment align(String p) => switch (p) {
+    'tl' => Alignment.topLeft,
+    'tc' => Alignment.topCenter,
+    'tr' => Alignment.topRight,
+    'bl' => Alignment.bottomLeft,
+    'bc' => Alignment.bottomCenter,
+    _ => Alignment.bottomRight,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        SizedBox(
+          width: 160,
+          height: 90,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xFF1C2740),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0x33FFFFFF)),
+            ),
+            child: Stack(
+              children: [
+                for (final p in options.where((o) => o != 'auto'))
+                  Align(
+                    alignment: align(p),
+                    child: InkWell(
+                      onTap: () => onChanged(p),
+                      customBorder: const CircleBorder(),
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: value == p ? kAccent : Colors.transparent,
+                            border: Border.all(color: value == p ? kAccent : kMuted, width: 2),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        if (options.contains('auto'))
+          ChoiceChip(
+            label: const Text('Авто'),
+            tooltip: 'Навпроти годинника',
+            selected: value == 'auto',
+            onSelected: (_) => onChanged('auto'),
+          ),
+      ],
+    );
+  }
+}
+
+/// Прев'ю 16:9: де опиниться годинник, дані, попередження й підпис (як розставляє станція 6.74+).
+class FrameOverlayPreview extends StatelessWidget {
+  const FrameOverlayPreview({super.key, required this.settings, this.sensors = const {}, this.bg});
+  final Map<String, String> settings;
+  final Map<String, dynamic> sensors;
+  final Uint8List? bg;
+
+  /// Де фактично будуть дані й попередження (розв'язати «auto»).
+  static (String clock, String data, String alert) positions(Map<String, String> s) {
+    final c = s['photo_info_pos'] ?? 'bl';
+    var d = s['photo_data_pos'] ?? 'auto';
+    if (d == 'auto') d = c[0] + (c[1] == 'r' ? 'l' : 'r');
+    var a = s['photo_alert_pos'] ?? 'auto';
+    if (a == 'auto') a = '${c[0] == 't' ? 'b' : 't'}c';
+    return (c, d, a);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = {..._def, ...settings};
+    final info = s['photo_info']!;
+    final (cpos, dpos, apos) = positions(s);
+    const sh = [Shadow(blurRadius: 6, color: Colors.black87)];
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    const days = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд'];
+    const mons = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
+
+    String val(String k) {
+      final v = sensors[k];
+      return switch (k) {
+        'temperature' => '${(v as num?)?.toStringAsFixed(1) ?? '21.8'}°',
+        'humidity' => '${(v as num?)?.round() ?? 44}%',
+        'pressure' => '${(v as num?)?.round() ?? 1013} гПа',
+        'co2' => '${(v as num?)?.round() ?? 640} ppm',
+        'voc_index' => 'VOC ${(v as num?)?.round() ?? 90}',
+        'nox_index' => 'NOx ${(v as num?)?.round() ?? 1}',
+        'pm2_5' => 'PM2.5 ${(v as num?)?.round() ?? 5}',
+        'pm10' => 'PM10 ${(v as num?)?.round() ?? 7}',
+        'outdoor' => 'надворі −2°',
+        _ => k,
+      };
+    }
+
+    final items = s['photo_sensors']!.split(',').where((e) => e.isNotEmpty).toList();
+    final layout = s['photo_layout']!;
+    Widget data() {
+      final wx = s['photo_wx'] != '0'
+          ? const [
+              Text(
+                '🌧 3°',
+                style: TextStyle(color: Colors.white, fontSize: 11, shadows: sh),
+              ),
+            ]
+          : <Widget>[];
+      final right = dpos[1] == 'r';
+      if (layout == 'col' || layout == 'card') {
+        final col = Column(
+          crossAxisAlignment: right ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final k in items)
+              Text(
+                val(k),
+                style: const TextStyle(color: Colors.white, fontSize: 11, shadows: sh),
+              ),
+            ...wx,
+          ],
+        );
+        return layout == 'card'
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(color: const Color(0x99081018), borderRadius: BorderRadius.circular(8)),
+                child: col,
+              )
+            : col;
+      }
+      if (layout == 'big' && items.isNotEmpty) {
+        return Column(
+          crossAxisAlignment: right ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              val(items.first),
+              style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600, shadows: sh),
+            ),
+            if (items.length > 1 || wx.isNotEmpty)
+              Text(
+                [for (final k in items.skip(1)) val(k), if (wx.isNotEmpty) '🌧 3°'].join('  '),
+                style: const TextStyle(color: Colors.white70, fontSize: 10, shadows: sh),
+              ),
+          ],
+        );
+      }
+      return Text(
+        [for (final k in items) val(k), if (wx.isNotEmpty) '🌧 3°'].join('  '),
+        style: const TextStyle(color: Colors.white, fontSize: 11, shadows: sh),
+      );
+    }
+
+    Widget alert() {
+      final style = s['photo_alert_style']!;
+      Widget pill(String t) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: style == 'dots'
+            ? null
+            : BoxDecoration(color: const Color(0xCC7A4A05), borderRadius: BorderRadius.circular(10)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (style == 'dots') const Text('● ', style: TextStyle(color: kWarn, fontSize: 10)),
+            Text(
+              t,
+              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600, shadows: sh),
+            ),
+          ],
+        ),
+      );
+      return switch (style) {
+        'full' => pill('CO₂ 1350 — провітріть'),
+        'stack' => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [pill('CO₂ 1350 — провітріть'), const SizedBox(height: 2), pill('Сухо 28% — зволожте')],
+        ),
+        _ => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [pill('CO₂ 1350'), const SizedBox(width: 4), pill('Сухо 28%')],
+        ),
+      };
+    }
+
+    Widget at(String p, Widget w) => Positioned.fill(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Align(alignment: _PosPicker.align(p), child: w),
+      ),
+    );
+
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xFF5B86C5), Color(0xFFE8A47C), Color(0xFF2E4636)],
+                  stops: [0, 0.55, 0.56],
+                ),
+              ),
+            ),
+            if (bg != null)
+              Image.memory(bg!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => const SizedBox()),
+            if (s['photo_caption'] != '0' && !(apos == 'tc' && s['photo_alerts'] != '0'))
+              at(
+                'tc',
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(color: const Color(0x96081018), borderRadius: BorderRadius.circular(10)),
+                  child: const Text('16 груд 2023 · Яремче', style: TextStyle(color: Colors.white, fontSize: 10)),
+                ),
+              ),
+            if (info != '0')
+              at(
+                cpos,
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: cpos[1] == 'r' ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${two(now.hour)}:${two(now.minute)}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w600,
+                        shadows: sh,
+                      ),
+                    ),
+                    Text(
+                      '${days[now.weekday - 1]}, ${now.day} ${mons[now.month - 1]}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 10, shadows: sh),
+                    ),
+                  ],
+                ),
+              ),
+            if (info == '2' && (items.isNotEmpty || s['photo_wx'] != '0')) at(dpos, data()),
+            if (s['photo_alerts'] != '0') at(apos, alert()),
+          ],
+        ),
+      ),
+    );
+  }
+}

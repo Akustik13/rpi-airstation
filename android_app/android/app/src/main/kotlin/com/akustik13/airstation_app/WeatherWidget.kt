@@ -3,7 +3,6 @@ package com.akustik13.airstation_app
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Color
 import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetProvider
@@ -17,14 +16,16 @@ class WeatherWidget : HomeWidgetProvider() {
         widgetData: SharedPreferences,
     ) {
         val trend = widgetData.getString("x_ptrend", "") ?: ""
-        val trendColor = when {
-            trend.startsWith("⇈") || trend.startsWith("↑") -> Color.parseColor("#34D399")
-            trend.startsWith("⇊") -> Color.parseColor("#F87171")
-            trend.startsWith("↓") -> Color.parseColor("#FBBF24")
-            else -> Color.parseColor("#94A3B8")
+        val bg = when (widgetData.getString("x_bg", "day")) {
+            "night" -> R.drawable.wbg_night
+            "cloud" -> R.drawable.wbg_cloud
+            "rain" -> R.drawable.wbg_rain
+            "snow" -> R.drawable.wbg_snow
+            else -> R.drawable.wbg_day
         }
         for (id in appWidgetIds) {
             val v = RemoteViews(context.packageName, R.layout.weather_widget)
+            v.setInt(R.id.x_root, "setBackgroundResource", bg)
             v.setTextViewText(R.id.x_place, widgetData.getString("x_place", "Погода"))
             v.setTextViewText(R.id.x_time, widgetData.getString("x_time", ""))
             v.setTextViewText(R.id.x_icon, widgetData.getString("x_icon", "·"))
@@ -34,8 +35,8 @@ class WeatherWidget : HomeWidgetProvider() {
             v.setTextViewText(R.id.x_p, widgetData.getString("x_p", "—"))
             v.setTextViewText(R.id.x_punit, widgetData.getString("x_punit", "гПа"))
             v.setTextViewText(R.id.x_ptrend, trend)
-            v.setTextColor(R.id.x_ptrend, trendColor)
             v.setTextViewText(R.id.x_h, widgetData.getString("x_h", "—"))
+            v.setTextViewText(R.id.x_astro, widgetData.getString("x_astro", ""))
             v.setTextViewText(R.id.x_fc, widgetData.getString("x_fc", "Відкрийте додаток, щоб підключити станцію"))
             v.setOnClickPendingIntent(R.id.x_root, HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java))
             appWidgetManager.updateAppWidget(id, v)
