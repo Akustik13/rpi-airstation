@@ -228,8 +228,8 @@ class DemoTransport implements Transport {
         data = {'current': _photoCur, 'frame': _set['photo_frame'] == '1'};
       case 'photo_meta':
         final n = '${a['name']}';
-        final m = {'rot': 0, 'fit': '', 'align': 'center', 'hidden': false, ...?_photoMeta[n]};
-        for (final k in ['rot', 'fit', 'align', 'hidden']) {
+        final m = <String, dynamic>{'rot': 0, 'fit': '', 'align': 'center', 'hidden': false, 'crop': null, ...?_photoMeta[n]};
+        for (final k in ['rot', 'fit', 'align', 'hidden', 'crop']) {
           if (a.containsKey(k)) m[k] = a[k];
         }
         _photoMeta[n] = m;

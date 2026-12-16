@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../station.dart';
 import 'all_settings_page.dart';
 import 'common.dart';
+import 'crop_photo_page.dart';
 import 'frame_preview.dart';
 import 'send_photos_page.dart';
 
@@ -185,7 +186,12 @@ class _PhotosPageState extends State<PhotosPage> {
         return SafeArea(
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (_thumbs[name] != null)
+              if (_thumbs[name] != null && CropBox.fromJson(m['crop']) != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: CropBox(bytes: _thumbs[name]!, rot: (rot - thumbRot) % 360, crop: CropBox.fromJson(m['crop'])!),
+                )
+              else if (_thumbs[name] != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: FramePreview(
@@ -223,6 +229,34 @@ class _PhotosPageState extends State<PhotosPage> {
                   Text(rot == 0 ? 'без повороту' : '$rot°', style: const TextStyle(color: kMuted)),
                 ]),
               ),
+              ListTile(
+                leading: const Icon(Icons.crop, color: kAccent),
+                title: const Text('Кадрувати пальцями'),
+                subtitle: Text(
+                  CropBox.fromJson(m['crop']) != null
+                      ? 'свій кадр ×${CropBox.fromJson(m['crop'])!.z.toStringAsFixed(1)} — торкніться, щоб змінити'
+                      : 'вибрати, яку частину фото показувати',
+                  style: const TextStyle(color: kMuted, fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final meta = await Navigator.of(context).push<Map>(MaterialPageRoute(
+                    builder: (_) => CropPhotoPage(
+                      station: st,
+                      name: name,
+                      thumb: _thumbs[name],
+                      crop: CropBox.fromJson(m['crop']),
+                    ),
+                  ));
+                  if (meta != null) {
+                    p['meta'] = meta;
+                    _current = name;
+                    setSheet(() {});
+                    if (mounted) setState(() {});
+                  }
+                },
+              ),
+              if (CropBox.fromJson(m['crop']) == null) ...[
               const SizedBox(height: 10),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -255,6 +289,7 @@ class _PhotosPageState extends State<PhotosPage> {
                     ChoiceChip(label: Text(l), selected: m['align'] == v, onSelected: (_) => change({'align': v})),
                 ]),
               ),
+              ],
               SwitchListTile(
                 value: m['hidden'] != true,
                 onChanged: (v) => change({'hidden': !v}),

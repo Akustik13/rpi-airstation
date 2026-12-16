@@ -48,6 +48,7 @@ dependencies:
   flutter_foreground_task: ^11.0.3
   image: ^4.5.0
   mobile_scanner: ^7.5.1
+  ota_update: ^7.1.0
 
 dev_dependencies:
   flutter_test:

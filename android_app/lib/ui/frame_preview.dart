@@ -200,11 +200,19 @@ Crop clampCrop(double w, double h, Crop c) {
 
 /// Кадрування пальцями: тягнути — посунути, двома пальцями — зум. Кадр 16:9 = екран станції.
 class CropBox extends StatefulWidget {
-  const CropBox({super.key, required this.bytes, required this.rot, required this.crop, required this.onChange});
+  const CropBox({super.key, required this.bytes, required this.rot, required this.crop, this.onChange});
+
+  static Crop? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    double d(String k, double def) => (j[k] as num?)?.toDouble() ?? def;
+    return Crop(z: d('z', 1), cx: d('cx', 0.5), cy: d('cy', 0.5));
+  }
   final Uint8List bytes;
   final int rot;
   final Crop crop;
-  final ValueChanged<Crop> onChange;
+
+  /// null — лише показ (без жестів).
+  final ValueChanged<Crop>? onChange;
   @override
   State<CropBox> createState() => _CropBoxState();
 }
@@ -241,9 +249,10 @@ class _CropBoxState extends State<CropBox> {
           final (cw, _) = cropSize(w, h, c.z);
           final k = box.maxWidth / cw; // екранних точок на піксель картинки
           final left = box.maxWidth / 2 - c.cx * w * k, top = box.maxHeight / 2 - c.cy * h * k;
+          final on = widget.onChange;
           return GestureDetector(
-            onScaleStart: (_) => _start = c,
-            onScaleUpdate: (d) {
+            onScaleStart: on == null ? null : (_) => _start = c,
+            onScaleUpdate: on == null ? null : (d) {
               final st = _start ?? c;
               final z = st.z * d.scale;
               final (cw2, _) = cropSize(w, h, z.clamp(1.0, 8.0));
@@ -253,9 +262,9 @@ class _CropBoxState extends State<CropBox> {
               final ny = (d.pointerCount > 1 ? st.cy : cur.cy) - d.focalPointDelta.dy / (h * k2);
               final n = clampCrop(w, h, Crop(z: z, cx: nx, cy: ny));
               if (d.pointerCount > 1) _start = Crop(z: st.z, cx: n.cx, cy: n.cy);
-              widget.onChange(n);
+              on(n);
             },
-            onDoubleTap: () => widget.onChange(const Crop()),
+            onDoubleTap: on == null ? null : () => on(const Crop()),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: Stack(children: [

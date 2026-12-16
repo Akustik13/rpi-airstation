@@ -54,6 +54,16 @@ jobs:
         run: |
           flutter build apk --release --build-number=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk ../airstation.apk
+      # SHA-256 сертифіката підпису — додаток порівнює зі своїм і попереджає, якщо ключ змінився
+      - name: Signing fingerprint
+        id: sig
+        run: |
+          set +e
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          SIG=$("$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs ../airstation.apk \
+            | grep -m1 'SHA-256 digest' | awk '{print $NF}' | tr 'a-f' 'A-F')
+          echo "sig=$SIG" >> "$GITHUB_OUTPUT"
+          echo "Підпис: $SIG"
       - uses: actions/upload-artifact@v4
         with:
           name: airstation-apk
@@ -63,6 +73,9 @@ jobs:
         with:
           tag_name: app-b${{ github.run_number }}
           name: AirStation app (build ${{ github.run_number }}, ${{ github.ref_name }})
-          body: "Android-додаток AirStation. Встановлення: відкрити airstation.apk на телефоні (дозволити встановлення з невідомих джерел)."
+          body: |
+            Android-додаток AirStation. Встановлення: відкрити airstation.apk на телефоні (дозволити встановлення з невідомих джерел).
+
+            sig: ${{ steps.sig.outputs.sig }}
           files: airstation.apk
           make_latest: 'true'

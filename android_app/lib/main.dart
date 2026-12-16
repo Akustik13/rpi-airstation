@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'services/alerts.dart';
@@ -10,6 +12,7 @@ import 'services/update_check.dart';
 import 'station.dart';
 import 'transport/demo_transport.dart';
 import 'ui/common.dart';
+import 'ui/update_banner.dart';
 import 'ui/connect_page.dart';
 import 'ui/home_page.dart';
 
@@ -55,17 +58,22 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     ShareIn.init(nav, station);
     WidgetsBinding.instance.addObserver(this);
     Updater.check().catchError((_) => null);
+    _updTimer = Timer.periodic(const Duration(hours: 3), (_) => Updater.check().catchError((_) => null));
   }
+
+  Timer? _updTimer;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     // повернулись у додаток без зв'язку — пробуємо одразу
     if (s == AppLifecycleState.resumed && connector.enabled && (station.offline || station.lost)) connector.run();
+    if (s == AppLifecycleState.resumed) Updater.check().catchError((_) => null); // не частіше ніж раз на годину
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _updTimer?.cancel();
     ShareIn.dispose();
     super.dispose();
   }
@@ -80,23 +88,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       builder: (context, child) => Column(children: [
         ValueListenableBuilder<UpdateInfo?>(
           valueListenable: Updater.available,
-          builder: (context, u, _) => u == null
-              ? const SizedBox.shrink()
-              : Material(
-                  color: const Color(0xFF12324A),
-                  child: SafeArea(
-                    bottom: false,
-                    child: ListTile(
-                      leading: const Icon(Icons.system_update, color: kAccent),
-                      title: Text('Нова версія додатка (збірка ${u.build})'),
-                      subtitle: const Text('Завантажте APK і встановіть поверх поточного'),
-                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                        TextButton(onPressed: () => Updater.skip(u), child: const Text('Пізніше')),
-                        FilledButton(onPressed: () => Updater.download(u), child: const Text('Оновити')),
-                      ]),
-                    ),
-                  ),
-                ),
+          builder: (context, u, _) => u == null ? const SizedBox.shrink() : UpdateBanner(info: u, nav: nav),
         ),
         // Android 15+ малює додаток під системною панеллю (кнопки/жести) — відступаємо знизу,
         // щоб нижні кнопки, меню і списки не ховались під нею.
