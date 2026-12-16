@@ -10243,11 +10243,32 @@ def draw_menu():
             _draw_menu_basic()
             if _menu_msg[0]:
                 text_at(screen, _menu_msg[0], FNT_SMALL, C.YELLOW, 150, C.H - 8, 'bl')
+            _menu_level_btn()
             upd()
             return _menu_buttons_v14
-        return _draw_menu_v65()
+        pygame.display.update = lambda *a, **k: None
+        try:
+            r = _draw_menu_v65()
+        finally:
+            pygame.display.update = upd
+        _menu_level_btn()
+        upd()
+        return r
     finally:
         TABS[:] = _ALL_TABS
+
+
+def _menu_level_btn():
+    """v6.66: перемикач «Просте / Розширене меню» — завжди видно у шапці меню."""
+    uk = _uk()
+    adv = _menu_level() == 'advanced'
+    rect = pygame.Rect(C.W - 530, 14, 250, 50)
+    _menu_buttons_v14.append(('set:menu_level:' + ('simple' if adv else 'advanced'), rect))
+    fill_rect(screen, C.PANEL2 if adv else C.ACCENT_D, rect, radius=12)
+    stroke_rect(screen, C.ACCENT, rect, 2, radius=12)
+    lab = (('◂ Просте меню' if uk else '◂ Simple menu') if adv else
+           ('Розширене меню ▸' if uk else 'Advanced menu ▸'))
+    text_at(screen, lab, GUI.fit_font(lab, rect.w - 20, 20, True, minsize=12), C.WHITE, rect.centerx, rect.centery, 'mc')
 
 
 def _redraw_tabs(vis):
