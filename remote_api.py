@@ -12,6 +12,7 @@
 Модуль офлайн-стійкий: будь-яка помилка BLE/хмари лише пишеться в лог.
 """
 import json
+import os
 import re
 import threading
 import time
@@ -574,10 +575,15 @@ def start(hooks=None, log=print):
     if _started:
         return
     _started = True
-    try:    # потік стартує завжди; при ble_ctl=0 просто чекає (стан 'off')
+    if os.environ.get('AIRSTATION_SAFE') == '1':
+        # v6.48: безпечний режим після кількох падінь поспіль — Bluetooth не запускаємо
+        STATUS['ble'] = 'error: безпечний режим (програма падала) — BLE вимкнено'
+        log('remote_api: SAFE MODE, BLE skipped')
+    else:
+      try:    # потік стартує завжди; при ble_ctl=0 просто чекає (стан 'off')
         import ble_server
         ble_server.start(log=log)
-    except Exception as e:
+      except Exception as e:
         STATUS['ble'] = f'error: {e}'
         log(f'remote_api: BLE not started: {e}')
     try:

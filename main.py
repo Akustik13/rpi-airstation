@@ -8530,6 +8530,8 @@ HOOKS['set_setting'] = _hook_set_setting
 #        правильні одиниці), проста міні-шкала тиску вгорі, вигляд кожного
 #        елемента головного екрана (довге натискання → вибір величини й вигляду).
 # ══════════════════════════════════════════════════════════════════════════════
+_v12_gauge_v45 = _v12_gauge
+_SAFE_DRAW = [False]   # після помилки малювання — старі, перевірені шкали
 _RANGE_COLS = ((52, 120, 230), (38, 200, 170))   # синя = довгий період, бірюзова = 1 год
 
 
@@ -8693,7 +8695,10 @@ def _v12_gauge(rect, key='co2'):
 def _v12_graph(rect, key='co2'):
     style = db.get_setting('main_graph_style', 'bars')
     if style == 'gauge':
-        _v12_gauge(rect, key)
+        if _SAFE_DRAW[0]:
+            _v12_gauge_v45(rect, key)
+        else:
+            _v12_gauge(rect, key)
         return
     _lp_reg('graph', rect)
     _t, maxv, col, digits = _GRAPH_META.get(key, _GRAPH_META['co2'])
@@ -9139,13 +9144,62 @@ def _wx_pgraph(rect):
 _dcs_v46 = _draw_current_screen
 
 
+def _crash_note(where):
+    import traceback
+    tb = traceback.format_exc()
+    print(f'[{where}]', tb)
+    try:
+        d = os.path.expanduser('~/airstation_logs'); os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'crash.log'), 'a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + f'[{where}] v{_app_version()}\n' + tb + '\n')
+    except Exception:
+        pass
+    return tb
+
+
+def _app_version():
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'VERSION'), encoding='utf-8') as f:
+            return f.read().strip()
+    except Exception:
+        return '?'
+
+
 def _draw_current_screen():
+    """v6.48: помилка в малюванні більше не валить програму: лог → повтор зі старими
+    шкалами → якщо й це не вдалось, екран з текстом помилки (меню й оновлення доступні)."""
     _LP_ELEMS.clear()
     _BOXN[0] = 0
-    GUI.GAUGE_SCAN[0] = _gauge_style() == 'scan'
-    _dcs_v46()
-    if _LP['open']:
-        _lp_draw()
+    GUI.GAUGE_SCAN[0] = _gauge_style() == 'scan' and not _SAFE_DRAW[0]
+    try:
+        _dcs_v46()
+        if _LP['open']:
+            _lp_draw()
+        return
+    except Exception:
+        tb = _crash_note('draw')
+    if not _SAFE_DRAW[0]:
+        _SAFE_DRAW[0] = True
+        GUI.GAUGE_SCAN[0] = False
+        try:
+            _LP_ELEMS.clear(); _BOXN[0] = 0
+            _dcs_v46()
+            return
+        except Exception:
+            tb = _crash_note('draw-safe')
+    try:
+        screen.fill(C.BG)
+        text_at(screen, 'Помилка екрана — програма працює далі' if _uk() else 'Screen error — app keeps running',
+                FNT_BIG, C.ORANGE, 40, 40, 'tl')
+        yy = 100
+        for ln in tb.strip().splitlines()[-8:]:
+            text_at(screen, ln[:110], FNT_TINY, C.TEXT2, 40, yy, 'tl'); yy += 26
+        text_at(screen, 'Лог: ~/airstation_logs/crash.log. Тап зліва — меню (Оновлення в «Про пристрій»).',
+                FNT_SMALL, C.MUTED, 40, yy + 20, 'tl')
+        MAIN_RECTS['__menu__'] = pygame.Rect(0, 0, 200, C.H)
+        pygame.display.update()
+    except Exception:
+        pass
 
 
 _tick_slideshow_v46 = _tick_slideshow

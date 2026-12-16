@@ -12,6 +12,13 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
+# GLib-цикл D-Bus працює в окремому потоці (не в головному, де pygame). Старі
+# dbus-python без threads_init() можуть впасти (segfault) на першому ж виклику з потоку.
+try:
+    dbus.mainloop.glib.threads_init()
+except Exception:
+    pass
+
 import remote_api
 
 BLUEZ = 'org.bluez'
