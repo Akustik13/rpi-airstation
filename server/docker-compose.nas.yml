@@ -29,6 +29,7 @@ services:
       MQTT_WS_URL: ws://mosquitto:9001
       DATA_DIR: /data
       HISTORY_DAYS: "0"
+      PUBLIC_URL: ""                      # напр. https://akustik.synology.me:567
     depends_on:
       - mosquitto
     ports:
