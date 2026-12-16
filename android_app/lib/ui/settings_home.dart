@@ -11,6 +11,7 @@ import 'common.dart';
 import 'diag_page.dart';
 import 'gauge.dart';
 import 'home_page.dart' show ScheduleTab;
+import 'pair_scan_page.dart';
 import 'screens.dart';
 
 /// Налаштування: короткий список розділів, у кожному — лише своє.
@@ -206,6 +207,12 @@ class SettingsHome extends StatelessWidget {
             label: const Text('Усі налаштування одним списком'),
           ),
         ],
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PairScanPage(station: station))),
+          icon: const Icon(Icons.qr_code_scanner),
+          label: const Text('Підключити по QR зі станції'),
+        ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: () {

@@ -98,7 +98,14 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
                   ),
                 ),
         ),
-        Expanded(child: child!),
+        // Android 15+ малює додаток під системною панеллю (кнопки/жести) — відступаємо знизу,
+        // щоб нижні кнопки, меню і списки не ховались під нею.
+        Expanded(
+          child: ColoredBox(
+            color: kBg,
+            child: SafeArea(top: false, child: child!),
+          ),
+        ),
       ]),
       home: ListenableBuilder(
         listenable: station,

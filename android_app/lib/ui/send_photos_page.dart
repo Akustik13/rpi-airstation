@@ -57,16 +57,19 @@ class _SendPhotosPageState extends State<SendPhotosPage> {
         prepared.add((jpgName(f.name), await prepareJpeg(await f.readAsBytes())));
       }
       // 1) інтернет-сервер — найшвидше
-      final cfg = await Connector.savedCloud();
-      if (cfg != null && hubBase(cfg) != null) {
+      final c0 = await Connector.savedCloud();
+      final lan = await Connector.savedLan();
+      for (final c in [?c0, ?lan]) {
+        final cfg = await Connector.hubAuth(c);
+        if (hubBase(cfg) == null) continue;
         try {
-          setState(() => _status = 'Надсилаю через інтернет…');
+          setState(() => _status = c == lan ? 'Надсилаю через сервер у домашній мережі…' : 'Надсилаю через інтернет…');
           final names = await sendViaServer(cfg, prepared);
           for (final (i, n) in names.indexed) {
             if (i < _look.length && _changed(_look[i])) applyMetaWhenSynced(st, n, _look[i]);
           }
           if (_show && names.isNotEmpty) showWhenSynced(st, names.last);
-          _finish('Надіслано через інтернет: ${names.length}. На рамці за кілька секунд.');
+          _finish('Надіслано через сервер: ${names.length}. На рамці за кілька секунд.');
           return;
         } catch (e) {
           setState(() => _status = 'Інтернет не вдався ($e), пробую напряму…');

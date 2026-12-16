@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
+import 'pairing.dart';
 import '../transport/ble_transport.dart';
 import '../transport/cloud_transport.dart';
 
@@ -39,6 +40,24 @@ class Connector {
     );
   }
 
+  /// Той самий сервер у домашній мережі (якщо зовнішня адреса через проксі недоступна).
+  static Future<CloudConfig?> savedLan() async {
+    final c = await savedCloud();
+    if (c == null) return null;
+    final p = await SharedPreferences.getInstance();
+    final lan = (p.getString('cloud_lan') ?? (c.host == kDefaultCloudHost ? kDefaultLanHost : '')).trim();
+    if (lan.isEmpty || lan == c.host) return null;
+    return CloudConfig(host: lan, port: c.port, tls: c.tls, user: c.user, pass: c.pass, deviceId: c.deviceId);
+  }
+
+  /// Налаштування для завантаження фото через сервер: окремий логін додатку (hub_user), якщо є.
+  static Future<CloudConfig> hubAuth(CloudConfig c) async {
+    final p = await SharedPreferences.getInstance();
+    final u = p.getString('hub_user') ?? '';
+    if (u.isEmpty) return c;
+    return CloudConfig(host: c.host, port: c.port, tls: c.tls, user: u, pass: p.getString('hub_pass') ?? '', deviceId: c.deviceId);
+  }
+
   Future<String?> _pin() async => (await SharedPreferences.getInstance()).getString('pin');
 
   /// Спробувати підключитися зараз. true — підключено.
@@ -57,9 +76,16 @@ class Connector {
         if (await _try(() => st.connect(CloudTransport(cfg), pin: pin), const Duration(seconds: 15))) {
           return _ok();
         }
+        final lan = await savedLan();
+        if (lan != null) {
+          status.value = 'Пробую сервер у домашній мережі…';
+          if (await _try(() => st.connect(CloudTransport(lan), pin: pin), const Duration(seconds: 8))) {
+            return _ok();
+          }
+        }
       }
       status.value = 'Шукаю станцію по Bluetooth…';
-      final dev = await _findBle(p.getString('last_ble'));
+      final dev = await _findBle(p.getString('last_ble'), p.getString('last_ble_name'));
       if (dev != null) {
         status.value = 'Підключення по Bluetooth…';
         if (await _try(() => st.connect(BleTransport(dev.$1, name: dev.$2), pin: pin), const Duration(seconds: 25))) {
@@ -106,7 +132,7 @@ class Connector {
   }
 
   /// Знайти станцію: знайомий MAC або єдина AirStation в ефірі.
-  Future<(BluetoothDevice, String)?> _findBle(String? last) async {
+  Future<(BluetoothDevice, String)?> _findBle(String? last, [String? lastName]) async {
     try {
       if (!await FlutterBluePlus.isSupported) return null;
       if (FlutterBluePlus.adapterStateNow != BluetoothAdapterState.on) return null;
@@ -116,7 +142,10 @@ class Connector {
         for (final r in rs) {
           final isSt = r.advertisementData.serviceUuids.contains(nusService) ||
               r.advertisementData.advName.toLowerCase().contains('airstation');
-          if (r.device.remoteId.str == last && !done.isCompleted) {
+          final nm = r.advertisementData.advName;
+          final known = r.device.remoteId.str.toUpperCase() == last?.toUpperCase() ||
+              (lastName != null && lastName.isNotEmpty && nm == lastName);
+          if (known && !done.isCompleted) {
             done.complete((r.device, r.advertisementData.advName));
           }
           if (isSt) seen[r.device.remoteId.str] = r;

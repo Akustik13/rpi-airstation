@@ -11,6 +11,8 @@ import '../transport/cloud_transport.dart';
 import '../transport/demo_transport.dart';
 import '../transport/transport.dart';
 import 'common.dart';
+import 'pair_scan_page.dart';
+import '../services/pairing.dart';
 
 /// Вибір станції: Bluetooth поруч, хмара, або демо.
 class ConnectPage extends StatefulWidget {
@@ -136,6 +138,24 @@ class _ConnectPageState extends State<ConnectPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            Card(
+              color: const Color(0xFF12324A),
+              child: ListTile(
+                leading: const Icon(Icons.qr_code_scanner, color: kAccent, size: 32),
+                title: const Text('Сканувати QR на станції', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Меню → Додаток → «Підключити телефон». Без паролів — усе налаштується саме'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _busyId != null
+                    ? null
+                    : () async {
+                        await FlutterBluePlus.stopScan();
+                        if (!context.mounted) return;
+                        await Navigator.of(context)
+                            .push(MaterialPageRoute(builder: (_) => PairScanPage(station: widget.station)));
+                      },
+              ),
+            ),
+            const SizedBox(height: 8),
             Row(children: [
               const Expanded(child: SectionTitle('Bluetooth поруч')),
               if (_scanning)
@@ -236,6 +256,7 @@ class CloudSetupPage extends StatefulWidget {
 class _CloudSetupPageState extends State<CloudSetupPage> {
   final _host = TextEditingController(), _port = TextEditingController(text: '8883');
   final _user = TextEditingController(), _pass = TextEditingController(), _id = TextEditingController();
+  final _lan = TextEditingController(), _hubUser = TextEditingController(), _hubPass = TextEditingController();
   bool _tls = true;
 
   @override
@@ -243,11 +264,14 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
     super.initState();
     SharedPreferences.getInstance().then((p) {
       setState(() {
-        _host.text = p.getString('cloud_host') ?? '';
-        _port.text = p.getString('cloud_port') ?? '8883';
+        _host.text = p.getString('cloud_host') ?? kDefaultCloudHost;
+        _port.text = p.getString('cloud_port') ?? '443';
+        _lan.text = p.getString('cloud_lan') ?? kDefaultLanHost;
+        _hubUser.text = p.getString('hub_user') ?? '';
+        _hubPass.text = p.getString('hub_pass') ?? '';
         _user.text = p.getString('cloud_user') ?? '';
         _pass.text = p.getString('cloud_pass') ?? '';
-        _id.text = p.getString('cloud_device_id') ?? '';
+        _id.text = p.getString('cloud_device_id') ?? kDefaultDeviceId;
         _tls = p.getBool('cloud_tls') ?? true;
       });
     });
@@ -261,6 +285,9 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
     await p.setString('cloud_pass', _pass.text);
     await p.setString('cloud_device_id', _id.text.trim());
     await p.setBool('cloud_tls', _tls);
+    await p.setString('cloud_lan', _lan.text.trim());
+    await p.setString('hub_user', _hubUser.text.trim());
+    await p.setString('hub_pass', _hubPass.text);
     if (!mounted) return;
     Navigator.of(context).pop(CloudConfig(
       host: _host.text.trim(),
@@ -288,7 +315,8 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
         body: ListView(padding: const EdgeInsets.all(16), children: [
           const Text(
             'Вкажіть ті самі дані брокера, що й на станції (Налаштування → Хмара). '
-            'ID станції видно на станції або в додатку після підключення по Bluetooth.',
+            'ID станції видно на станції або в додатку після підключення по Bluetooth. '
+            'Простіше — відсканувати QR на станції.',
             style: TextStyle(color: kMuted),
           ),
           const SizedBox(height: 16),
@@ -298,6 +326,14 @@ class _CloudSetupPageState extends State<CloudSetupPage> {
           _f(_user, 'Логін'),
           _f(_pass, 'Пароль', obscure: true),
           _f(_id, 'ID станції (напр. airstation-pi5)'),
+          _f(_lan, 'Сервер у домашній мережі (запасний)'),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('Логін веб-панелі — для швидкого завантаження фото через сервер (необов\'язково)',
+                style: TextStyle(color: kMuted, fontSize: 12)),
+          ),
+          _f(_hubUser, 'Логін веб-панелі'),
+          _f(_hubPass, 'Пароль веб-панелі', obscure: true),
           FilledButton.icon(onPressed: _go, icon: const Icon(Icons.cloud_done_outlined), label: const Text('Підключитися')),
         ]),
       );
