@@ -37,6 +37,88 @@ _uploads = {}                     # tid -> {name, size, path, got, seq, ts, sha}
 _rev = [0]                        # росте при кожній зміні списку — main.py перечитує
 
 
+# ── Налаштування окремого фото (v6.64): ~/airstation_photos/.meta.json ───────
+#   rot   — додатковий поворот 0/90/180/270 (за годинниковою)
+#   fit   — '' (як для всіх) / auto / cover / fit
+#   align — кадр при обрізанні: center / top / bottom / left / right
+#   hidden — true: не показувати в рамці (лишається у списку)
+META_FILE = '.meta.json'
+META_KEYS = {'rot': (0, 90, 180, 270), 'fit': ('', 'auto', 'cover', 'fit'),
+             'align': ('center', 'top', 'bottom', 'left', 'right'), 'hidden': (False, True)}
+META_DEFAULT = {'rot': 0, 'fit': '', 'align': 'center', 'hidden': False}
+_meta_cache = {'mt': None, 'd': {}}
+
+
+def _meta_all():
+    p = os.path.join(PHOTO_DIR, META_FILE)
+    try:
+        mt = os.path.getmtime(p)
+    except Exception:
+        return {}
+    if _meta_cache['mt'] != mt:
+        try:
+            import json
+            with open(p, encoding='utf-8') as f:
+                d = json.load(f)
+            _meta_cache['d'] = d if isinstance(d, dict) else {}
+        except Exception:
+            _meta_cache['d'] = {}
+        _meta_cache['mt'] = mt
+    return _meta_cache['d']
+
+
+def meta(name):
+    m = dict(META_DEFAULT)
+    m.update(_meta_all().get(str(name), {}))
+    return m
+
+
+def set_meta(name, **kw):
+    import json
+    _path(name)                           # фото має існувати
+    with _lock:
+        d = dict(_meta_all())
+        m = dict(META_DEFAULT); m.update(d.get(name, {}))
+        for k, v in kw.items():
+            if k not in META_KEYS or v is None:
+                continue
+            if k == 'rot':
+                v = int(v) % 360
+            elif k == 'hidden':
+                v = v in (True, 1, '1', 'true')
+            else:
+                v = str(v)
+            if v not in META_KEYS[k]:
+                raise ValueError(f'bad_{k}')
+            m[k] = v
+        m = {k: v for k, v in m.items() if v != META_DEFAULT[k]}
+        if m:
+            d[name] = m
+        else:
+            d.pop(name, None)
+        p = os.path.join(PHOTO_DIR, META_FILE)
+        tmp = p + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, p)
+        _meta_cache['mt'] = None
+    _bump()
+    return meta(name)
+
+
+def _drop_meta(name):
+    try:
+        if name in _meta_all():
+            set_meta(name, **META_DEFAULT)
+    except Exception:
+        pass
+
+
+def rotate_extra(surf, rot):
+    import pygame as pg
+    return pg.transform.rotate(surf, -int(rot)) if rot else surf
+
+
 def rev():
     return _rev[0]
 
@@ -260,11 +342,12 @@ def thumb(name, size=200):
     """Мініатюра JPEG (base64) для списку в додатку. Кешується в .thumbs/."""
     size = max(48, min(int(size or 200), 400))
     p = _path(name)
-    key = hashlib.sha1(f'{name}|{os.path.getmtime(p)}|{size}|r'.encode()).hexdigest()[:16]
+    rot = meta(name)['rot']
+    key = hashlib.sha1(f'{name}|{os.path.getmtime(p)}|{size}|r{rot}'.encode()).hexdigest()[:16]
     tp = os.path.join(THUMB_DIR, key + '.jpg')
     if not os.path.exists(tp):
         pg = _pg()
-        s = load_upright(p)
+        s = rotate_extra(load_upright(p), rot)
         w, h = s.get_size()
         k = size / max(w, h)
         s = pg.transform.smoothscale(s, (max(1, int(w * k)), max(1, int(h * k))))
@@ -397,12 +480,13 @@ def delete(name):
         raise ValueError('cloud_photo')      # їх власник — сервер, видаляти там
     p = _path(name)
     os.remove(p)
+    _drop_meta(str(name))
     _bump()
     return {'deleted': os.path.basename(p)}
 
 
 # ── Протокол ──────────────────────────────────────────────────────────────────
-WRITE_OPS = {'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch'}
+WRITE_OPS = {'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta'}
 
 
 def handle_op(op, a, get_setting, set_setting, show=None):
@@ -410,7 +494,7 @@ def handle_op(op, a, get_setting, set_setting, show=None):
     ensure_dir()
     if op == 'photo_list':
         names = photos()
-        return {'list': [info(n) for n in names], 'current': get_setting('photo_cur', ''),
+        return {'list': [dict(info(n), meta=meta(n)) for n in names], 'current': get_setting('photo_cur', ''),
                 'frame': get_setting('photo_frame', '0') == '1', 'free_mb': free_mb(),
                 'max_bytes': MAX_BYTES, 'chunk': CHUNK, 'max_w': MAX_W, 'max_h': MAX_H}
     if op == 'photo_thumb':
@@ -426,6 +510,14 @@ def handle_op(op, a, get_setting, set_setting, show=None):
             if show:
                 show(r['name'])
         return r
+    if op == 'photo_meta':
+        # {name} — прочитати; {name, rot?, fit?, align?, hidden?} — змінити
+        kw = {k: a[k] for k in META_KEYS if k in a}
+        m = set_meta(a['name'], **kw) if kw else meta(a['name'])
+        if kw and show and a.get('show'):
+            set_setting('photo_cur', str(a['name']))
+            show(str(a['name']))
+        return {'name': a['name'], 'meta': m}
     if op == 'photo_delete':
         return delete(a['name'])
     if op == 'photo_show':

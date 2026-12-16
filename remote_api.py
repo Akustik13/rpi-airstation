@@ -474,7 +474,7 @@ def settings_schema():
 
 
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
-             'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch'}
+             'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta'}
 CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo']
 
 

@@ -9584,7 +9584,7 @@ def _draw_photo_screen():
             _PF['idx'] = lst.index(want)
         _PF['shown_at'] = time.time()
     if lst and _PF['shown_at'] and time.time() - _PF['shown_at'] >= _pf_sec():
-        _pf_step(1)
+        _pf_step(1, auto=True)
     if not _PF['shown_at']:
         _PF['shown_at'] = time.time()
     shown = _ui_shown[0] or not _auto_hide_enabled()
@@ -9600,7 +9600,7 @@ def _draw_photo_screen():
     else:
         _PF['idx'] = max(0, min(_PF['idx'], len(lst) - 1))
         name = lst[_PF['idx']]
-        fit = db.get_setting('photo_fit', 'auto')
+        fit = _pf_fit_key(name)      # v6.64: з урахуванням налаштувань цього фото
         key = (name, fit)
         if key != _PF['key']:
             prev = _PF['surf']
@@ -9874,7 +9874,7 @@ def _pf_info(x0=40):
             _pf_text(now.strftime('%H:%M'), cf, C.WHITE, lx, cy_top - 14, 'tl')
         val_y = cy_top - 14 + ch - 18          # низ рядка датчиків ≈ низ годинника
     else:
-        yb = C.H - 34
+        yb = C.H - 34 - (84 if shown else 0)   # над рядком «Це фото», коли панель відкрита
         if right:
             _pf_text(now.strftime('%H:%M'), cf, C.WHITE, rx, yb, 'br')
             _pf_text(date, df, C.TEXT2, rx - 4, yb - 112, 'br')
@@ -10009,6 +10009,136 @@ def _photo_tap(act):
             _PF['msg'] = (('Не видалено: ' if _uk() else 'Not deleted: ') + why, time.time())
         return
     _photo_tap_v63(act)
+
+
+
+# ── v6.64: налаштування кожного фото окремо (поворот, розміщення, кадр, приховати) ──
+_PF_ALIGN = ['center', 'top', 'bottom', 'left', 'right']
+
+
+def _pf_meta(name):
+    try:
+        return PF.meta(name) if PF is not None and name else dict(PF.META_DEFAULT if PF else {})
+    except Exception:
+        return {'rot': 0, 'fit': '', 'align': 'center', 'hidden': False}
+
+
+def _pf_fit_key(name):
+    m = _pf_meta(name)
+    return (m.get('fit') or db.get_setting('photo_fit', 'auto'), int(m.get('rot', 0)), m.get('align', 'center'))
+
+
+_pf_step_v64 = _pf_step
+
+
+def _pf_step(d, auto=False):
+    """Автоматично приховані фото пропускаються; вручну (свайп/стрілки) — показуються,
+    щоб їх можна було знову ввімкнути."""
+    _pf_step_v64(d)
+    if not auto:
+        return
+    lst = _PF['list']
+    for _ in range(len(lst)):
+        if not _pf_meta(lst[_PF['idx']]).get('hidden'):
+            return
+        _PF['idx'] = (_PF['idx'] + (1 if d >= 0 else -1)) % len(lst)
+
+
+def _pf_prepare(path, fit):
+    """fit — (розміщення, поворот, кадр) з _pf_fit_key або просто рядок."""
+    if isinstance(fit, tuple):
+        fit, rot, align = fit
+    else:
+        rot, align = 0, 'center'
+    img = PF.load_upright(path) if PF is not None else pygame.image.load(path)
+    if rot and PF is not None:
+        img = PF.rotate_extra(img, rot)
+    try:
+        img = img.convert()
+    except Exception:
+        pass
+    w, h = img.get_size()
+    if fit == 'auto':
+        fit = 'fit' if h > w * 1.05 else 'cover'   # вертикальні — повністю
+    out = pygame.Surface((C.W, C.H))
+    if fit == 'fit':
+        k = max(C.W / w, C.H / h)
+        bg = pygame.transform.smoothscale(img, (max(1, int(w * k / 24)), max(1, int(h * k / 24))))
+        bg = pygame.transform.smoothscale(bg, (int(w * k) + 2, int(h * k) + 2))
+        out.blit(bg, ((C.W - bg.get_width()) // 2, (C.H - bg.get_height()) // 2))
+        dim = pygame.Surface((C.W, C.H)); dim.fill((0, 0, 0)); dim.set_alpha(110)
+        out.blit(dim, (0, 0))
+        k = min(C.W / w, C.H / h)
+    else:
+        k = max(C.W / w, C.H / h)
+    nw, nh = max(1, round(w * k)), max(1, round(h * k))
+    if (nw, nh) != (w, h):
+        img = pygame.transform.smoothscale(img, (nw, nh))
+    x, y = (C.W - nw) // 2, (C.H - nh) // 2
+    if fit != 'fit':          # кадр: яку частину лишити при обрізанні
+        if align == 'top': y = 0
+        elif align == 'bottom': y = C.H - nh
+        elif align == 'left': x = 0
+        elif align == 'right': x = C.W - nw
+    out.blit(img, (x, y))
+    return out
+
+
+_pf_controls_v64 = _pf_controls
+
+
+def _pf_controls(left):
+    _pf_controls_v64(left)
+    lst = _PF['list']
+    if not lst or not (0 <= _PF['idx'] < len(lst)):
+        return
+    uk = _uk()
+    name = lst[_PF['idx']]
+    m = _pf_meta(name)
+    x = max(left, 0) + 20; h = 52; y = C.H - h - 16
+    _pf_text('Це фото:' if uk else 'This photo:', FNT_SMALL, C.TEXT2, x, y - 10, 'bl')
+    fit_l = {'': 'Розміщення: як усі' if uk else 'Fit: default', 'auto': 'Розміщення: авто' if uk else 'Fit: auto',
+             'cover': 'Весь екран' if uk else 'Fill', 'fit': 'Повністю' if uk else 'Whole'}
+    al_l = {'center': 'Кадр: центр', 'top': 'Кадр: верх', 'bottom': 'Кадр: низ',
+            'left': 'Кадр: ліво', 'right': 'Кадр: право'} if uk else \
+           {'center': 'Crop: center', 'top': 'Crop: top', 'bottom': 'Crop: bottom', 'left': 'Crop: left', 'right': 'Crop: right'}
+    specs = [
+        ('photo:m_rot', 190, ('↻ Повернути' if uk else '↻ Rotate') + (f'  {m["rot"]}°' if m['rot'] else ''), bool(m['rot'])),
+        ('photo:m_fit', 220, fit_l.get(m['fit'], m['fit']), bool(m['fit'])),
+        ('photo:m_align', 170, al_l.get(m['align'], m['align']), m['align'] != 'center'),
+        ('photo:m_hide', 200, ('Приховане — показати' if uk else 'Hidden — show') if m['hidden']
+                              else ('Не показувати' if uk else 'Hide'), m['hidden']),
+    ]
+    for act, w, lab, on in specs:
+        _pf_btn(act, (x, y, w, h), lab, on); x += w + 8
+
+
+_photo_tap_v64 = _photo_tap
+
+
+def _photo_tap(act):
+    a = act.split(':', 1)[1]
+    if not a.startswith('m_'):
+        return _photo_tap_v64(act)
+    _reveal_ui()
+    lst = _PF['list']
+    if not lst or not (0 <= _PF['idx'] < len(lst)) or PF is None:
+        return
+    name = lst[_PF['idx']]
+    m = _pf_meta(name)
+    try:
+        if a == 'm_rot':
+            PF.set_meta(name, rot=(int(m['rot']) + 90) % 360)
+        elif a == 'm_fit':
+            order = ['', 'auto', 'cover', 'fit']
+            PF.set_meta(name, fit=order[(order.index(m['fit']) + 1) % 4] if m['fit'] in order else '')
+        elif a == 'm_align':
+            PF.set_meta(name, align=_PF_ALIGN[(_PF_ALIGN.index(m['align']) + 1) % len(_PF_ALIGN)])
+        elif a == 'm_hide':
+            PF.set_meta(name, hidden=not m['hidden'])
+        _PF['shown_at'] = time.time()      # не перемикати фото одразу після зміни
+    except Exception as e:
+        _PF['msg'] = (str(e), time.time())
 
 
 if __name__ == '__main__':
