@@ -10772,5 +10772,325 @@ def _pf_prepare(path, fit):
     return pygame.transform.smoothscale(part, (C.W, C.H))
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.74 — фоторамка: як показувати дані й попередження (налаштовується в меню).
+#    photo_data_pos   auto|bl|br|tl|tr      — де дані сенсорів (auto = протилежний кут від годинника)
+#    photo_layout     big|row|col|card      — стиль даних (+ стовпчик і панель)
+#    photo_alert_style off|compact|full|stack|dots — вигляд попереджень (типово compact — в рядок)
+#    photo_alert_pos  auto|tl|tc|tr|bl|bc|br — де попередження (auto = протилежний край, по центру)
+#    Меню → вкладка «Фоторамка».
+# ══════════════════════════════════════════════════════════════════════════════
+_PF_DPOS = ('auto', 'bl', 'br', 'tl', 'tr')
+_PF_APOS = ('auto', 'tl', 'tc', 'tr', 'bl', 'bc', 'br')
+
+
+def _pf_set(key, default, allowed):
+    v = db.get_setting(key, default)
+    return v if v in allowed else default
+
+
+def _pf_alert_style():
+    if db.get_setting('photo_alerts', '1') != '1':
+        return 'off'
+    return _pf_set('photo_alert_style', 'compact', ('off', 'compact', 'full', 'stack', 'dots'))
+
+
+def _pf_alerts3():
+    """[(коротко, повністю, колір)]."""
+    out = []
+    old = db.get_setting('photo_alerts', '1')
+    for txt, col in _pf_alerts() if old == '1' else []:
+        out.append((txt.split(' — ')[0], txt, col))
+    return out
+
+
+def _pf_pill2(txt, col, x, y, f, a='l', bg=True):
+    """Пілюля з кольоровою крапкою; x — лівий (a='l') чи правий (a='r') край. Повертає Rect."""
+    tw, th = f.size(txt)
+    hgt = th + 16
+    r = pygame.Rect(0, 0, tw + hgt + 18, hgt)
+    if a == 'l':
+        r.topleft = (x, y)
+    else:
+        r.topright = (x, y)
+    if bg:
+        sf = pygame.Surface(r.size, pygame.SRCALPHA)
+        pygame.draw.rect(sf, (10, 12, 20, 190), sf.get_rect(), border_radius=hgt // 2)
+        screen.blit(sf, r.topleft)
+        pygame.draw.rect(screen, col, r, 2, border_radius=hgt // 2)
+        pygame.draw.circle(screen, col, (r.left + hgt // 2, r.centery), max(5, hgt // 6))
+        text_at(screen, txt, f, C.WHITE, r.left + hgt - 2, r.centery, 'ml')
+    else:
+        pygame.draw.circle(screen, (0, 0, 0), (r.left + hgt // 2 + 1, r.centery + 1), max(6, hgt // 5))
+        pygame.draw.circle(screen, col, (r.left + hgt // 2, r.centery), max(6, hgt // 5))
+        _pf_text(txt, f, C.WHITE, r.left + hgt - 2, r.centery, 'ml')
+    return r
+
+
+def _pf_draw_alerts(x0, shown, clock_top):
+    style = _pf_alert_style()
+    if style == 'off':
+        return
+    al = _pf_alerts3()
+    if not al:
+        return
+    pos = _pf_set('photo_alert_pos', 'auto', _PF_APOS)
+    if pos == 'auto':
+        pos = ('b' if clock_top else 't') + 'c'
+    top = pos[0] == 't'
+    left_lim = max(x0 - 40, 0) + 24 if shown else 24
+    right_lim = C.W - 24
+    y_top = 140 if shown else 20
+    y_bot = C.H - 20 - (84 if shown else 0)
+    if style == 'stack':
+        f = _wf(24, True)
+        items = [(full, col) for _s, full, col in al]
+    else:
+        f = _wf(22 if style != 'dots' else 24, True)
+        items = [((full if style == 'full' else short), col) for short, full, col in al]
+    bg = style != 'dots'
+    hgt = f.get_height() + 16
+    gap = 10
+    widths = [f.size(t)[0] + hgt + 18 for t, _c in items]
+    # розкласти по рядках (stack — кожне в окремому)
+    rows, cur, cw = [], [], 0
+    maxw = right_lim - left_lim
+    for (t, c), w in zip(items, widths):
+        if cur and (style == 'stack' or cw + gap + w > maxw):
+            rows.append((cur, cw)); cur, cw = [], 0
+        cur.append((t, c, w)); cw += (gap if cw else 0) + w
+    if cur:
+        rows.append((cur, cw))
+    busy = [pygame.Rect(r).inflate(12, 12) for r in _PF.get('busy', [])]
+    # рядки від краю всередину; кожен рядок обходить годинник і дані (не налазить)
+    y = y_top if top else y_bot - hgt
+    for row, rw in (rows if top else list(reversed(rows))):
+        if pos[1] == 'l':
+            x = left_lim
+        elif pos[1] == 'r':
+            x = right_lim - rw
+        else:
+            x = (left_lim + right_lim - rw) // 2
+        for _ in range(12):
+            rr = pygame.Rect(x, y, rw, hgt)
+            hit = [b for b in busy if b.colliderect(rr)]
+            if not hit:
+                break
+            y = (max(b.bottom for b in hit) + 4) if top else (min(b.top for b in hit) - 4 - hgt)
+        for t, c, w in row:
+            _pf_pill2(t, c, x, y, f, 'l', bg)
+            x += w + gap
+        busy.append(pygame.Rect(x - rw - gap, y, rw, hgt).inflate(0, 8))
+        y += (hgt + 8) if top else -(hgt + 8)
+
+
+def _pf_draw_data_list(items, wxi, top, at_left, x0, shown, card):
+    """Стовпчик «назва  значення» (col) або те саме на напівпрозорій панелі (card)."""
+    uk = _uk()
+    rows = [(lab, val, col, None) for _k, lab, val, col in items]
+    if wxi:
+        rows.append(('Надворі (інтернет)' if uk else 'Outside (web)', wxi[1], C.TEXT, wxi[0]))
+    if not rows:
+        return
+    lf, vf = _wf(22), _wf(34, True)
+    rh = vf.get_height() + 6
+    lw = max(lf.size(r[0])[0] for r in rows)
+    vw = max(vf.size(r[1])[0] + (50 if r[3] else 0) for r in rows)
+    pad = 18 if card else 0
+    W = lw + 24 + vw + 2 * pad
+    H = rh * len(rows) + 2 * pad
+    x = (x0 if at_left else C.W - 40 - W)
+    y = ((170 if shown else 40) if top else C.H - 34 - (84 if shown else 0) - H)
+    if card:
+        sf = pygame.Surface((W, H), pygame.SRCALPHA)
+        pygame.draw.rect(sf, (10, 12, 20, 170), sf.get_rect(), border_radius=18)
+        screen.blit(sf, (x, y))
+        pygame.draw.rect(screen, (255, 255, 255), (x, y, W, H), 1, border_radius=18)
+    yy = y + pad
+    for lab, val, col, icon in rows:
+        cy = yy + rh // 2
+        if card:
+            text_at(screen, lab, lf, C.TEXT2, x + pad, cy, 'ml')
+        else:
+            _pf_text(lab, lf, C.TEXT2, x + pad, cy, 'ml')
+        vx = x + W - pad
+        r = (text_at(screen, val, vf, col, vx, cy, 'mr') if card else _pf_text(val, vf, col, vx, cy, 'mr'))
+        if icon:
+            GUI.wx_icon(screen, r.left - 26, cy, 32, icon)
+        yy += rh
+
+
+_pf_info_v74 = _pf_info
+
+
+def _pf_info(x0=40):
+    """Годинник — як було (v6.63); дані й попередження — за налаштуваннями v6.74."""
+    mode = db.get_setting('photo_info', '1')
+    shown = x0 > 60
+    cpos = _pf_pos()
+    g = globals()
+    busy = []
+    _ta = g['text_at']
+
+    def _rec(*a, **k):
+        r = _ta(*a, **k)
+        try:
+            busy.append(pygame.Rect(r))
+        except Exception:
+            pass
+        return r
+    g['text_at'] = _rec                        # запам'ятати, де вже є написи — попередження їх обійдуть
+    _PF['force_mode'] = '1' if mode == '2' else None
+    try:
+        _pf_info_v66(x0)                       # лише годинник і дата
+    finally:
+        _PF['force_mode'] = None
+        g['text_at'] = _ta
+    g['text_at'] = _rec
+    try:
+        _pf_info_v74_data(x0, mode, shown, cpos, g)
+    finally:
+        g['text_at'] = _ta
+    _PF['busy'] = busy
+    _pf_draw_alerts(x0, shown, cpos[0] == 't')
+
+
+def _pf_info_v74_data(x0, mode, shown, cpos, g):
+    if mode == '2':
+        layout = db.get_setting('photo_layout', 'big')
+        dpos = _pf_set('photo_data_pos', 'auto', _PF_DPOS)
+        if dpos == 'auto':
+            dpos = cpos[0] + ('l' if cpos[1] == 'r' else 'r')
+        if layout in ('col', 'card'):
+            _pf_draw_data_list(_pf_items(), _pf_weather(), dpos[0] == 't', dpos[1] == 'l', x0, shown,
+                               layout == 'card')
+        else:
+            # big/row — старий код малює дані в куті, протилежному «годиннику»: підставляємо позицію
+            fake = dpos[0] + ('l' if dpos[1] == 'r' else 'r')
+            keep = (g['_pf_pos'], g['_pf_alerts'], g['_pf_info_v66'])
+            g['_pf_pos'] = lambda: fake
+            g['_pf_alerts'] = lambda: []
+            g['_pf_info_v66'] = lambda *_a, **_k: None
+            try:
+                _pf_info_v74(x0)
+            finally:
+                g['_pf_pos'], g['_pf_alerts'], g['_pf_info_v66'] = keep
+
+
+# ── Меню → «Фоторамка» ─────────────────────────────────────────────────────────
+i18n._TR.setdefault('tab_photo', ('Фоторамка', 'Photo frame'))
+if PF is not None and not any(k == 'photo' for k, _l in _ALL_TABS):
+    _ALL_TABS.insert(1, ('photo', 'Фоторамка'))
+    TABS[:] = _ALL_TABS
+_SIMPLE_TABS = ('basic', 'photo', 'screens', 'power', 'wx', 'app', 'bt')
+
+
+def _draw_menu_photo():
+    uk = _uk()
+    x, y = 150, 154
+    full = 1100
+
+    def card(cx, cy, cw, title, pairs, key, cur, prefix=None):
+        _v12_card((cx, cy, cw, 104), title, C.PURPLE)
+        _seg_toggle(cx + 18, cy + 48, cw - 28, 44, pairs, cur, prefix or ('set:' + key))
+
+    card(x, y, 520, 'Поверх фото' if uk else 'Overlay',
+         [('0', 'Нічого' if uk else 'None'), ('1', 'Годинник' if uk else 'Clock'),
+          ('2', 'Годинник + дані' if uk else 'Clock + data')], 'photo_info', db.get_setting('photo_info', '1'))
+    card(x + 540, y, full - 540, 'Годинник' if uk else 'Clock',
+         [('tl', '↖'), ('tr', '↗'), ('bl', '↙'), ('br', '↘')], 'photo_info_pos', _pf_pos())
+    y += 116
+    card(x, y, 520, 'Дані сенсорів — де' if uk else 'Sensor data — where',
+         [('auto', 'Авто' if uk else 'Auto'), ('tl', '↖'), ('tr', '↗'), ('bl', '↙'), ('br', '↘')],
+         'photo_data_pos', _pf_set('photo_data_pos', 'auto', _PF_DPOS))
+    card(x + 540, y, full - 540, 'Дані сенсорів — вигляд' if uk else 'Sensor data — style',
+         [('big', 'Велика t°' if uk else 'Big t°'), ('row', 'Рядок' if uk else 'Row'),
+          ('col', 'Стовпчик' if uk else 'Column'), ('card', 'Панель' if uk else 'Panel')],
+         'photo_layout', db.get_setting('photo_layout', 'big'))
+    y += 116
+    # які датчики (кнопки-перемикачі) + погода
+    _v12_card((x, y, full, 104), 'Що показувати' if uk else 'What to show', C.PURPLE)
+    sel = _pf_sel_keys()
+    keys = PF_SENSOR_KEYS + ['wx']
+    bw = (full - 28) // len(keys)
+    for i, k in enumerate(keys):
+        on = (db.get_setting('photo_wx', '1') == '1') if k == 'wx' else (k in sel)
+        lab = ('Погода' if uk else 'Weather') if k == 'wx' else _PF_LBL[k][0 if uk else 1]
+        rect = pygame.Rect(x + 18 + i * bw, y + 48, bw - 8, 44)
+        _menu_buttons_v14.append(('pfs:' + k, rect))
+        fill_rect(screen, C.ACCENT_D if on else C.PANEL2, rect, radius=9)
+        stroke_rect(screen, C.ACCENT if on else C.BORDER, rect, 2 if on else 1, radius=9)
+        text_at(screen, lab, GUI.fit_font(lab, rect.w - 8, 20, False, minsize=11), C.WHITE if on else C.TEXT2,
+                rect.centerx, rect.centery, 'mc')
+    y += 116
+    card(x, y, 600, 'Попередження (поза нормою)' if uk else 'Alerts (out of range)',
+         [('off', 'Вимк' if uk else 'Off'), ('compact', 'Коротко' if uk else 'Short'),
+          ('full', 'З порадою' if uk else 'With tip'), ('stack', 'Стовпчик' if uk else 'Stack'),
+          ('dots', 'Крапки' if uk else 'Dots')], 'photo_alert_style', _pf_alert_style())
+    card(x + 620, y, full - 620, 'Попередження — де' if uk else 'Alerts — where',
+         [('auto', 'Авто' if uk else 'Auto'), ('tl', '↖'), ('tc', '↑'), ('tr', '↗'), ('bl', '↙'), ('bc', '↓'),
+          ('br', '↘')], 'photo_alert_pos', _pf_set('photo_alert_pos', 'auto', _PF_APOS))
+
+
+_draw_menu_v74 = draw_menu
+
+
+def draw_menu():
+    if _menu_tab[0] != 'photo':
+        return _draw_menu_v74()
+    upd = pygame.display.update
+    pygame.display.update = lambda *a, **k: None
+    try:
+        _menu_tab[0] = 'basic'
+        _draw_menu_v74()                      # шапка, вкладки, вміст «Основне» — зафарбуємо
+        _menu_tab[0] = 'photo'
+        fill_rect(screen, C.BG, pygame.Rect(140, 146, C.W - 140, C.H - 146))
+        _menu_buttons_v14[:] = [b for b in _menu_buttons_v14
+                                if not (b[0].startswith('set:') and pygame.Rect(b[1]).top >= 146)]
+        vis = [t for t in _ALL_TABS if _menu_level() == 'advanced' or t[0] in _SIMPLE_TABS]
+        _redraw_tabs(vis)
+        _draw_menu_photo()
+        if _menu_msg[0]:
+            text_at(screen, _menu_msg[0], FNT_SMALL, C.YELLOW, 150, C.H - 8, 'bl')
+    finally:
+        _menu_tab[0] = 'photo'
+        pygame.display.update = upd
+    upd()
+    return _menu_buttons_v14
+
+
+_menu_hit_v74 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active']:
+        for label, rect in list(_menu_buttons_v14):
+            if not pygame.Rect(rect).collidepoint(pos):
+                continue
+            if label.startswith('pfs:'):
+                k = label[4:]
+                if k == 'wx':
+                    db.set_setting('photo_wx', '0' if db.get_setting('photo_wx', '1') == '1' else '1')
+                else:
+                    sel = _pf_sel_keys()
+                    sel = [s for s in sel if s != k] if k in sel else sel + [k]
+                    db.set_setting('photo_sensors', ','.join(sel))
+                if db.get_setting('photo_info', '1') != '2':
+                    db.set_setting('photo_info', '2')
+                _menu_msg[0] = T('saved')
+                return
+            if label.startswith('set:photo_alert_style:'):
+                v = label.split(':', 2)[2]
+                db.set_setting('photo_alerts', '0' if v == 'off' else '1')
+                if v != 'off':
+                    db.set_setting('photo_alert_style', v)
+                _menu_msg[0] = T('saved')
+                return
+            if label.startswith('set:photo_data_pos:') or label.startswith('set:photo_layout:'):
+                if db.get_setting('photo_info', '1') != '2':
+                    db.set_setting('photo_info', '2')
+    _menu_hit_v74(pos, buttons)
+
+
 if __name__ == '__main__':
     main()

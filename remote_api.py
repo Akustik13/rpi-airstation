@@ -191,7 +191,10 @@ SETTINGS = {
     # v6.66
     'photo_sensors':   _v_photo_sensors,
     'photo_wx':        _v_bool,
-    'photo_layout':    _v_choice('big', 'row'),
+    'photo_layout':    _v_choice('big', 'row', 'col', 'card'),
+    'photo_data_pos':  _v_choice('auto', 'bl', 'br', 'tl', 'tr'),
+    'photo_alert_style': _v_choice('compact', 'full', 'stack', 'dots'),
+    'photo_alert_pos': _v_choice('auto', 'tl', 'tc', 'tr', 'bl', 'bc', 'br'),
     'photo_alerts':    _v_bool,
     'photo_fit_land':  _v_choice('cover', 'fit'),
     'photo_fit_port':  _v_choice('cover', 'fit'),
@@ -213,7 +216,7 @@ DEFAULTS = {
     'metric_style': 'bars', 'box1_style': '', 'box2_style': '', 'box3_style': '',
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
-    'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
+    'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 # v6.69: власний сервер на Synology (server/docker-compose.nas.yml). Записуються в налаштування
@@ -453,8 +456,11 @@ SCHEMA = [
     _S('photo_info', 'Фоторамка', 'Поверх фото', 'choice', options=[['0', 'Нічого'], ['1', 'Годинник'], ['2', 'Годинник + датчики']]),
     _S('photo_sensors', 'Фоторамка', 'Які дані показувати', 'csv', hint='temperature, humidity, pressure, co2, voc_index, nox_index, pm2_5, pm10, outdoor'),
     _S('photo_wx', 'Фоторамка', 'Погода з інтернету', 'bool'),
-    _S('photo_layout', 'Фоторамка', 'Компоновка даних', 'choice', options=[['big', 'Температура велика, решта дрібно'], ['row', 'Усе в один рядок']]),
+    _S('photo_layout', 'Фоторамка', 'Компоновка даних', 'choice', options=[['big', 'Температура велика, решта дрібно'], ['row', 'Усе в один рядок'], ['col', 'Стовпчиком'], ['card', 'Стовпчиком на панелі']]),
+    _S('photo_data_pos', 'Фоторамка', 'Де дані сенсорів', 'choice', options=[['auto', 'Авто (навпроти годинника)'], ['bl', 'Знизу ліворуч'], ['br', 'Знизу праворуч'], ['tl', 'Вгорі ліворуч'], ['tr', 'Вгорі праворуч']]),
     _S('photo_alerts', 'Фоторамка', 'Попередження, коли показник не в нормі', 'bool'),
+    _S('photo_alert_style', 'Фоторамка', 'Вигляд попереджень', 'choice', options=[['compact', 'Коротко, в рядок'], ['full', 'В рядок з порадою'], ['stack', 'Стовпчиком з порадою'], ['dots', 'Крапки без фону']]),
+    _S('photo_alert_pos', 'Фоторамка', 'Де попередження', 'choice', options=[['auto', 'Авто (протилежний край)'], ['tl', 'Вгорі ліворуч'], ['tc', 'Вгорі по центру'], ['tr', 'Вгорі праворуч'], ['bl', 'Знизу ліворуч'], ['bc', 'Знизу по центру'], ['br', 'Знизу праворуч']]),
     _S('photo_info_pos', 'Фоторамка', 'Де годинник і дата', 'choice', options=[['bl', 'Знизу ліворуч'], ['br', 'Знизу праворуч'], ['tl', 'Вгорі ліворуч'], ['tr', 'Вгорі праворуч']], hint='датчики — у протилежному куті'),
     _S('photo_order', 'Фоторамка', 'Порядок', 'choice', options=[['seq', 'По черзі'], ['shuffle', 'Випадково']]),
     _S('photo_fx', 'Фоторамка', 'Перехід', 'choice', options=[['fade', 'Плавний'], ['none', 'Миттєвий']]),
@@ -505,7 +511,8 @@ ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
 SIMPLE_KEYS = {
     'start_mode', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
     'slideshow', 'slideshow_sec', 'carousel', 'bright_mode', 'bright_day', 'bright_night', 'bright_from',
-    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec',
+    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_wx', 'photo_layout',
+    'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos',
     'ble_name', 'remote_pin', 'wx_refresh', 'ota_check', 'ota_apply', 'menu_level',
 }
 
