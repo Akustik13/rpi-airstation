@@ -8179,12 +8179,12 @@ def _astro_retro(now, lang):
     return wx.retrograde_detail(now, lang)
 
 
-def _astro_sky(now, lang, moon_idx, moon_age):
+def _astro_sky(now, lang, moon_idx, moon_age, latlon=None):
     """v6.82: небо зараз. Астрономія завжди (планети в сузір'ях, рух, наступні ретрогради);
     астрологія (знаки, асцендент, аспекти, тлумачення) — лише якщо astro_astrology=1 (типово вимк.)."""
     try:
         import astro_calc
-        lat, lon = _wx_latlon()
+        lat, lon = latlon or _wx_latlon()
         utc = _astro_utc(now)
         out = {'astrology': False, 'bodies': astro_calc.sky(utc, lang),
                'next_retro': astro_calc.next_retro(utc, lang)}
@@ -8233,16 +8233,24 @@ def _astro_days(days, lang):
     return out
 
 
-def _hook_astro():
+def _hook_astro(loc=None):
+    """loc (v6.83) — {lat, lon, name, tz?} з телефона; без нього — локація станції."""
     import json as _json
     now = datetime.now()
     lang = i18n.get_lang()
-    sr, ss = _wx_sun()
+    if loc:
+        lat, _lon = loc['lat'], loc['lon']
+        tz = loc.get('tz') if loc.get('tz') is not None else _wx_tz()
+        sr, ss = wx.sun_times(lat, _lon, now, tz)
+        location = {'name': loc.get('name') or '', 'lat': lat, 'lon': _lon, 'source': 'args'}
+    else:
+        lat, _lon = _wx_latlon()
+        sr, ss = _wx_sun()
+        location = {'name': db.get_setting('loc_name', ''), 'lat': lat, 'lon': _lon, 'source': 'station'}
     age, illum, idx = wx.moon_phase()
     nd = net.get()
     kp = nd.get('kp')
     st = wx.kp_status(kp)
-    lat, _lon = _wx_latlon()
     aurora = wx.aurora_chance(kp, lat, lang)
     retro = _astro_retro(now, lang)
     try:
@@ -8265,11 +8273,58 @@ def _hook_astro():
         'forecast': wx.astro_forecast(kp, [r['planet'] for r in retro], idx, aurora, lang),
         'tip': wx.advice_of_day(now, kp=kp, uv=uv, moon_idx=idx, lang=lang),
         'storm': _astro_storm(kp, lang),
-        'sky': _astro_sky(now, lang, idx, age),
+        'sky': _astro_sky(now, lang, idx, age, (lat, _lon)),
+        'location': location,
         'sources': _astro_sources(),
         'disclaimer': 'для настрою, не медична порада' if lang == 'uk' else 'for fun, not medical advice',
     }
+    out['help'] = _ASTRO_HELP['uk' if lang == 'uk' else 'en']
+    ta = _astro_tip(out.get('sky'), out.get('retro') or [], lang)
+    out['tip_astro'] = ta
+    if ta:
+        out['tip'] = (out['tip'] + ' ' + ta).strip()
     return _json.loads(_json.dumps(out, ensure_ascii=False, default=str))
+
+
+_ASTRO_HELP = {
+    'uk': [
+        {'key': 'kp', 'title': 'Магнітні бурі (Kp)', 'text': 'Kp — індекс збурення магнітного поля Землі від 0 до 9, оновлюється кожні 3 години. До 3 — спокійно, 4 — неспокійно, 5 і вище — буря (G1…G5). Під час бур метеочутливі люди можуть гірше почуватися, а на півночі видно полярне сяйво. Дані — NOAA (США) або GFZ Потсдам.'},
+        {'key': 'retro', 'title': 'Ретроградна планета', 'text': 'Через різну швидкість руху Землі й планети здається, ніби планета на небі на кілька тижнів рухається назад. Це оптичний ефект, реальна орбіта не змінюється. В астрології такі періоди вважають часом перегляду старих справ.'},
+        {'key': 'constellation', 'title': "Сузір'я і знаки зодіаку", 'text': "Сузір'я — справжні ділянки неба, де зараз видно планету (їх 13 вздовж екліптики, з Змієносцем). Знаки зодіаку — астрологічний поділ екліптики на 12 рівних частин по 30°, вони не збігаються з сузір'ями."},
+        {'key': 'moon', 'title': 'Фаза й місячний день', 'text': 'Фаза — яка частина Місяця освітлена. Місячний день — доба від молодика (1…30), використовується в народних календарях.'},
+        {'key': 'asc', 'title': 'Асцендент і MC', 'text': 'Асцендент — знак зодіаку, що зараз сходить на сході для вашої локації; MC — найвища точка екліптики на небі. Залежать від місця й часу, тому рахуються для локації станції або телефона.'},
+        {'key': 'aspects', 'title': 'Аспекти', 'text': "Кути між планетами на небі. В астрології: з'єднання 0° (злиття), секстиль 60° і тригон 120° (гармонія), квадрат 90° і опозиція 180° (напруга). Орбіс — допустиме відхилення від точного кута."},
+        {'key': 'note', 'title': 'Важливо', 'text': 'Астрономічні дані (положення, фази, Kp) — точні розрахунки. Астрологічні тлумачення — для настрою, не наукова чи медична порада.'},
+    ],
+    'en': [
+        {'key': 'kp', 'title': 'Geomagnetic storms (Kp)', 'text': 'Kp is a 0–9 index of disturbance of Earth\'s magnetic field, updated every 3 hours. Up to 3 is quiet, 4 unsettled, 5+ a storm (G1…G5). Weather-sensitive people may feel worse; in the north aurora becomes visible. Data: NOAA (USA) or GFZ Potsdam.'},
+        {'key': 'retro', 'title': 'Retrograde planet', 'text': 'Because Earth and the planet move at different speeds, the planet seems to move backwards in the sky for a few weeks. It is an optical effect. Astrology treats it as a time to revisit old matters.'},
+        {'key': 'constellation', 'title': 'Constellations vs zodiac signs', 'text': 'Constellations are real sky regions where a planet is seen (13 along the ecliptic, incl. Ophiuchus). Zodiac signs are an astrological split of the ecliptic into 12 equal 30° parts and do not match constellations.'},
+        {'key': 'moon', 'title': 'Phase and lunar day', 'text': 'Phase is how much of the Moon is lit. Lunar day counts days since new moon (1…30), used in folk calendars.'},
+        {'key': 'asc', 'title': 'Ascendant and MC', 'text': 'Ascendant is the zodiac sign rising in the east for your location now; MC is the highest point of the ecliptic. Both depend on place and time.'},
+        {'key': 'aspects', 'title': 'Aspects', 'text': 'Angles between planets. In astrology: conjunction 0°, sextile 60° and trine 120° (harmony), square 90° and opposition 180° (tension). Orb is the allowed deviation.'},
+        {'key': 'note', 'title': 'Note', 'text': 'Astronomical data are precise calculations. Astrological interpretations are for fun, not scientific or medical advice.'},
+    ],
+}
+
+
+def _astro_tip(sky, retro, lang):
+    """v6.83: порада «за гороскопом» — лише коли увімкнена астрологія."""
+    if not sky or not sky.get('astrology'):
+        return ''
+    uk = lang == 'uk'
+    parts = []
+    ms = sky.get('moon_sign') or {}
+    if ms.get('sign'):
+        parts.append((f"Місяць у знаку {ms['sign']}: " if uk else f"Moon in {ms['sign']}: ") + ms.get('text', '') + '.')
+    asp = [a for a in (sky.get('aspects') or []) if 'moon' not in (a.get('a'), a.get('b'))]
+    if asp:
+        a = asp[0]
+        parts.append(f"{a['a_name']} {a['name'].lower()} {a['b_name']} — {a['text']}.")
+    adv = next((r.get('advice') for r in retro if r.get('advice')), '')
+    if adv:
+        parts.append(adv)
+    return ' '.join(parts)
 
 
 HOOKS['astro'] = _hook_astro

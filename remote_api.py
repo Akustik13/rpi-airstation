@@ -709,7 +709,15 @@ def _dispatch(op, a, session, pin):
             raise ValueError('action_unavailable')
         return {'done': name, 'result': r}
     if op == 'astro':
-        d = _hook('astro')
+        # v6.83: {lat, lon, name?, tz?} — порахувати місцезалежне для локації телефона
+        loc = None
+        if a.get('lat') is not None and a.get('lon') is not None:
+            lat, lon = float(a['lat']), float(a['lon'])
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError('bad_latlon')
+            loc = {'lat': lat, 'lon': lon, 'name': str(a.get('name') or '')[:60],
+                   'tz': (float(a['tz']) if a.get('tz') is not None else None)}
+        d = _hook('astro', loc) if loc else _hook('astro')
         if d is None:
             raise ValueError('astro_unavailable')
         return d

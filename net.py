@@ -278,7 +278,7 @@ def _fetch_kp_forecast():
     with urlopen(Request(url, headers=_UA), timeout=6) as r:
         rows = json.load(r)
     today = time.strftime('%Y-%m-%d', time.gmtime())
-    perday = {}
+    perday, slots = {}, {}
     for row in rows:
         t, kp = _row_kp(row)
         if kp is None or not t:
@@ -287,8 +287,11 @@ def _fetch_kp_forecast():
         if day < today:
             continue
         perday[day] = max(perday.get(day, 0), kp)
+        ts = _parse_ts(t)
+        if ts is not None:
+            slots.setdefault(day, []).append({'ts': int(ts), 'kp': kp})   # v6.83: 3-год. інтервали (UTC)
     days = sorted(perday.keys())
-    return [{'date': d, 'max': perday[d]} for d in days[:3]]
+    return [{'date': d, 'max': perday[d], 'slots': slots.get(d, [])} for d in days[:3]]
 
 def _worker(get_latlon):
     while True:

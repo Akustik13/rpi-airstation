@@ -347,3 +347,11 @@ mykolai|easter|valentine|halloween`. Категорії: відпустки = п
 * `sources` = `{kp: {selected, used, error, options}, kp_forecast, ephemeris, retro}`.
 Налаштування (група «Астро»): `astro_astrology` 0/1 (типово 0), `kp_source` `noaa`/`gfz` (GFZ Потсдам; при помилці — NOAA; прогноз завжди NOAA),
 `astro_zodiac` `tropical`/`sidereal`, `astro_retro_src` `calc`/`table`, `astro_aspects` 0/1, `astro_orb` `4/6/8`.
+
+### v6.83: astro для локації телефона, Kp по 3 год, довідка, порада гороскопа
+* `astro {lat?, lon?, name?, tz?}` — якщо передані lat/lon, місцезалежне (схід/захід Сонця, аврора, asc/mc) рахується для них
+  (`tz` — зміщення від UTC у годинах, інакше — як на станції). Kp — глобальний. Поза діапазоном → `err: bad_latlon`.
+* `location` = `{name, lat, lon, source: station|args}`.
+* `kp.days[]` = `{date, max, slots: [{ts (UTC, початок 3-год. інтервалу), kp}], storm}`.
+* `help[]` = `{key, title, text}` — коротка довідка: Kp, ретроград, сузір'я vs знаки, місячний день, асцендент, аспекти.
+* `tip_astro` — порада «за гороскопом» (Місяць у знаку, найточніший аспект, ретроград), лише при `astro_astrology=1`; тоді ж додається до `tip`.
