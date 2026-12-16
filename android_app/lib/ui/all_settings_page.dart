@@ -2,13 +2,22 @@ import 'package:material_ui/material_ui.dart';
 
 import '../station.dart';
 import 'common.dart';
+import 'screens.dart';
+import 'settings_home.dart' show ScreensPage;
 
 /// «Усі налаштування станції»: будується зі схеми станції (op `settings_schema`),
 /// тож нові налаштування з'являються в додатку без його оновлення.
 /// Якщо станція схеми ще не має — показує всі ключі з settings_get як текстові поля.
 class AllSettingsPage extends StatefulWidget {
-  const AllSettingsPage({super.key, required this.station});
+  const AllSettingsPage({super.key, required this.station, this.groups, this.title, this.header});
   final Station station;
+
+  /// Показати лише ці групи схеми (null — усі).
+  final List<String>? groups;
+  final String? title;
+
+  /// Додаткові віджети зверху (напр. пояснення).
+  final List<Widget>? header;
   @override
   State<AllSettingsPage> createState() => _AllSettingsPageState();
 }
@@ -25,11 +34,8 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
   }
 
   Future<void> _load() async {
-    try {
-      final r = await widget.station.request('settings_schema');
-      final list = (r['items'] ?? r['schema'] ?? r['list']) as List?;
-      _schema = (list ?? []).map((e) => (e as Map).cast<String, dynamic>()).toList();
-    } catch (e) {
+    _schema = await widget.station.loadSchema();
+    if (_schema == null) {
       _fallback = true;
       _schema = [
         for (final k in widget.station.settings.keys.toList()..sort())
@@ -48,24 +54,27 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
   Widget build(BuildContext context) {
     final sc = _schema;
     return Scaffold(
-      appBar: AppBar(title: const Text('Усі налаштування станції')),
+      appBar: AppBar(title: Text(widget.title ?? 'Усі налаштування станції')),
       body: sc == null
           ? const Center(child: CircularProgressIndicator())
           : ListenableBuilder(
               listenable: widget.station,
               builder: (context, _) {
                 final groups = <String, List<Map<String, dynamic>>>{};
+                final only = widget.groups;
                 for (final it in sc) {
+                  if (only != null && !only.contains('${it['group']}')) continue;
                   groups.putIfAbsent('${it['group'] ?? 'Інше'}', () => []).add(it);
                 }
                 return ListView(padding: const EdgeInsets.all(16), children: [
+                  ...?widget.header,
                   if (_fallback)
                     const Text('Станція ще не надсилає опис налаштувань — показую всі ключі як є. '
                         'Після оновлення станції тут будуть зручні перемикачі.',
                         style: TextStyle(color: kMuted)),
                   if (_err != null) Text(_err!, style: const TextStyle(color: kBad)),
                   for (final g in groups.entries) ...[
-                    SectionTitle(g.key),
+                    if (groups.length > 1 || widget.groups == null) SectionTitle(g.key),
                     Card(child: Column(children: [for (final it in g.value) _item(context, it)])),
                   ],
                 ]);
@@ -95,16 +104,23 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
         );
       case 'choice':
         final opts = ((it['options'] as List?) ?? []).map((o) => o is List ? ['${o[0]}', '${o[1]}'] : ['$o', '$o']).toList();
+        return choiceTile(title, hint, opts, v, (x) => st.saveSettings({key: x}));
+      case 'screens':
         return ListTile(
           title: Text(title),
-          subtitle: hint,
-          trailing: DropdownButton<String>(
-            value: opts.any((o) => o[0] == v) ? v : null,
-            underline: const SizedBox(),
-            items: [for (final o in opts) DropdownMenuItem(value: o[0], child: Text(o[1]))],
-            onChanged: (x) => st.saveSettings({key: x!}),
-          ),
+          subtitle: Text(st.carousel.map(screenName).join(', '), style: const TextStyle(color: kAccent)),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => Scaffold(
+              appBar: AppBar(title: const Text('Екрани станції')),
+              body: ListenableBuilder(listenable: st, builder: (_, _) => ScreensPage(station: st)),
+            ),
+          )),
         );
+      case 'screen':
+        final opts = [for (final id in st.screens) [id, screenName(id)]];
+        if (v.isNotEmpty && !st.screens.contains(v)) opts.insert(0, [v, screenName(v)]);
+        return choiceTile(title, hint, opts, v, (x) => st.saveSettings({key: x}));
       case 'time':
         return ListTile(
           title: Text(title),
@@ -201,6 +217,28 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
         },
       );
 }
+
+/// Вибір зі списку: назва зверху, список на всю ширину під нею —
+/// довгі підписи не «їдуть» за край екрана.
+Widget choiceTile(String title, Widget? hint, List<List<String>> opts, String v, ValueChanged<String> onSave) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title),
+        ?hint,
+        DropdownButton<String>(
+          isExpanded: true,
+          value: opts.any((o) => o[0] == v) ? v : null,
+          hint: Text(v.isEmpty ? '—' : v, style: const TextStyle(color: kMuted)),
+          items: [
+            for (final o in opts)
+              DropdownMenuItem(value: o[0], child: Text(o[1], overflow: TextOverflow.ellipsis, style: const TextStyle(color: kAccent))),
+          ],
+          onChanged: (x) {
+            if (x != null) onSave(x);
+          },
+        ),
+      ]),
+    );
 
 class _SliderItem extends StatefulWidget {
   const _SliderItem({

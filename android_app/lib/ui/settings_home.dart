@@ -1,0 +1,653 @@
+import 'dart:math';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../station.dart';
+import 'all_settings_page.dart';
+import 'app_settings.dart';
+import 'chart.dart';
+import 'common.dart';
+import 'diag_page.dart';
+import 'gauge.dart';
+import 'home_page.dart' show ScheduleTab;
+import 'screens.dart';
+
+/// Налаштування: короткий список розділів, у кожному — лише своє.
+/// «Як це виглядатиме на станції» — у розділах «Вигляд» та «Екрани» з мініатюрами.
+class SettingsHome extends StatelessWidget {
+  const SettingsHome({super.key, required this.station});
+  final Station station;
+
+  void _push(BuildContext context, String title, Widget Function() body) => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(title)),
+          body: ListenableBuilder(listenable: station, builder: (_, _) => body()),
+        ),
+      ));
+
+  void _group(BuildContext context, String title, List<String> groups, {List<Widget>? header}) =>
+      Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => AllSettingsPage(station: station, groups: groups, title: title, header: header)));
+
+  @override
+  Widget build(BuildContext context) {
+    final s = station.settings;
+    final car = station.carousel;
+    final hidden = station.allScreenIds.length - car.length;
+    final styleName = switch (s['gauge_style']) { 'needle' => 'стрілка', 'arc' => 'дуга', _ => 'скан' };
+    final tiles = <(IconData, String, String, VoidCallback)>[
+      (
+        Icons.palette_outlined,
+        'Вигляд на станції',
+        'Шкали: $styleName · графіки й бокси з попереднім переглядом',
+        () => _push(context, 'Вигляд на станції', () => LookPage(station: station)),
+      ),
+      (
+        Icons.view_carousel_outlined,
+        'Екрани станції',
+        '${car.length} в автопрокрутці${hidden > 0 ? ' · $hidden прихованих' : ''} · увімкнути, порядок',
+        () => _push(context, 'Екрани станції', () => ScreensPage(station: station)),
+      ),
+      (
+        Icons.brightness_6_outlined,
+        'Яскравість і розклад екрана',
+        switch (s['bright_mode']) { 'schedule' => 'за розкладом', 'daynight' => 'день/ніч', _ => 'постійна' } +
+            (s['screen_off'] == '1' ? ' · вимикається ${s['screen_off_from']}–${s['screen_off_to']}' : ''),
+        () => _push(context, 'Яскравість і розклад', () => ScheduleTab(station: station)),
+      ),
+      (
+        Icons.place_outlined,
+        'Місце, погода, одиниці',
+        [s['loc_name'], (s['pressure_unit'] ?? 'hpa').toLowerCase() == 'mmhg' ? 'мм рт. ст.' : 'гПа']
+            .where((e) => e != null && e.isNotEmpty)
+            .join(' · '),
+        () => _group(context, 'Місце, погода, одиниці', ['Головні', 'Погода']),
+      ),
+      (
+        Icons.speed,
+        'Барометр',
+        'Шкала ${s['gauge_p_mode'] == 'manual' ? 'вручну' : 'авто'} · хід тиску за ${switch (s['gauge_p_span']) { '1' => '1 год', '48' => '2 доби', _ => 'добу' }}',
+        () => _group(context, 'Барометр', ['Барометр']),
+      ),
+      (
+        Icons.bluetooth,
+        'Bluetooth, хмара, PIN',
+        '${s['ble_name'] ?? 'AirStation'} · хмара ${s['cloud_enabled'] == '1' ? 'увімкнена' : 'вимкнена'}',
+        () => _group(context, 'Bluetooth, хмара, PIN', ['Bluetooth', 'Хмара'], header: [_LocalPin(station: station)]),
+      ),
+      (
+        Icons.notifications_outlined,
+        'Сповіщення на телефоні',
+        'Пороги CO₂ і пилу, автопідключення, оновлення',
+        () => _push(context, 'Цей телефон', () => ListView(padding: const EdgeInsets.all(16), children: const [AppSettingsCard()])),
+      ),
+      (
+        Icons.health_and_safety_outlined,
+        'Діагностика',
+        'Самоперевірка Bluetooth і хмари на станції',
+        () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiagPage(station: station))),
+      ),
+      (
+        Icons.memory,
+        'Система',
+        'Оновлення станції, сенсори, перезавантаження',
+        () => _group(context, 'Система', ['Сенсори', 'Система']),
+      ),
+    ];
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
+      Card(
+        child: Column(children: [
+          for (final (i, t) in tiles.indexed) ...[
+            if (i > 0) const Divider(height: 1, indent: 56),
+            ListTile(
+              leading: Icon(t.$1, color: kAccent),
+              title: Text(t.$2),
+              subtitle: Text(t.$3, style: const TextStyle(color: kMuted, fontSize: 12), maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: t.$4,
+            ),
+          ],
+        ]),
+      ),
+      const SizedBox(height: 10),
+      TextButton.icon(
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AllSettingsPage(station: station))),
+        icon: const Icon(Icons.list_alt),
+        label: const Text('Усі налаштування списком (для досвідчених)'),
+      ),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: () {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          station.disconnect();
+        },
+        icon: const Icon(Icons.logout),
+        label: const Text('Відключитися від станції'),
+      ),
+    ]);
+  }
+}
+
+class _LocalPin extends StatelessWidget {
+  const _LocalPin({required this.station});
+  final Station station;
+  @override
+  Widget build(BuildContext context) => Card(
+        child: ListTile(
+          leading: const Icon(Icons.phone_android),
+          title: const Text('PIN, який пам\'ятає цей телефон'),
+          subtitle: Text(station.pin == null ? 'не задано' : 'задано', style: const TextStyle(color: kMuted)),
+          onTap: () async {
+            final c = TextEditingController();
+            final v = await showDialog<String>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('PIN для цього телефона'),
+                content: TextField(controller: c, obscureText: true, keyboardType: TextInputType.number, autofocus: true),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Скасувати')),
+                  FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Зберегти')),
+                ],
+              ),
+            );
+            if (v == null) return;
+            final p = await SharedPreferences.getInstance();
+            await p.setString('pin', v);
+            station.pin = v.isEmpty ? null : v;
+            if (v.isNotEmpty) await station.request('auth', {'pin': v}).catchError((_) => <String, dynamic>{});
+          },
+        ),
+      );
+}
+
+// ─────────────────────────────── Вигляд ───────────────────────────────
+
+const _sensOpts = [
+  ['co2', 'CO₂'], ['voc_index', 'VOC'], ['nox_index', 'NOx'], ['pm2_5', 'PM2.5'], ['pm10', 'PM10'],
+  ['temperature', 'Температура'], ['humidity', 'Вологість'], ['pressure', 'Тиск'], ['aqi', 'AQI'],
+];
+
+/// Вигляд на станції: кожен вибір — картка з мініатюрою на справжніх даних.
+class LookPage extends StatefulWidget {
+  const LookPage({super.key, required this.station});
+  final Station station;
+  @override
+  State<LookPage> createState() => _LookPageState();
+}
+
+class _LookPageState extends State<LookPage> {
+  bool _show = true;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      if (mounted) setState(() => _show = p.getBool('look_show') ?? true);
+    });
+  }
+
+  Future<void> _save(String key, String v, {String screen = 'air'}) async {
+    final st = widget.station;
+    await st.saveSettings({key: v});
+    if (_show && st.screens.contains(screen) && st.state?['screen'] != screen) {
+      await st.command('screen', {'to': screen});
+    }
+    st.shots.remove(screen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = widget.station;
+    final s = st.settings;
+    final metricStyle = s['metric_style'] ?? 'bars';
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+      Card(
+        child: SwitchListTile(
+          secondary: const Icon(Icons.visibility_outlined, color: kAccent),
+          title: const Text('Показувати зміни на станції'),
+          subtitle: const Text('Станція сама перейде на екран, де видно зміну', style: TextStyle(color: kMuted, fontSize: 12)),
+          value: _show,
+          onChanged: (v) async {
+            setState(() => _show = v);
+            (await SharedPreferences.getInstance()).setBool('look_show', v);
+          },
+        ),
+      ),
+      const SectionTitle('Шкали (стрілочні індикатори)'),
+      _Chooser(
+        station: st,
+        value: const {'needle', 'arc'}.contains(s['gauge_style']) ? s['gauge_style']! : 'scan',
+        options: const [['scan', 'Скан'], ['needle', 'Стрілка'], ['arc', 'Дуга']],
+        preview: (v) => _Preview(station: st, metric: 'pressure', kind: 'gauge', gaugeStyle: v),
+        onPick: (v) => _save('gauge_style', v),
+        height: 128,
+      ),
+      const SectionTitle('Великий графік (екран «Повітря»)'),
+      _MetricPick(
+        value: s['main_graph'] ?? 'co2',
+        onPick: (v) => _save('main_graph', v),
+      ),
+      _Chooser(
+        station: st,
+        value: s['main_graph_style'] ?? 'bars',
+        options: const [['bars', 'Гістограма'], ['line', 'Графік'], ['gauge', 'Стрілка']],
+        preview: (v) => _Preview(station: st, metric: s['main_graph'] ?? 'co2', kind: v),
+        onPick: (v) => _save('main_graph_style', v),
+      ),
+      for (final n in [1, 2, 3]) ...[
+        SectionTitle('Бокс $n'),
+        _MetricPick(
+          value: s['box$n'] ?? const ['co2', 'voc_index', 'nox_index'][n - 1],
+          onPick: (v) => _save('box$n', v),
+        ),
+        _Chooser(
+          station: st,
+          value: s['box${n}_style'] ?? '',
+          options: const [['', 'Типово'], ['bars', 'Стовпчики'], ['line', 'Графік'], ['gauge', 'Стрілка'], ['gradient', 'Градієнт']],
+          preview: (v) => _Preview(
+              station: st,
+              metric: s['box$n'] ?? const ['co2', 'voc_index', 'nox_index'][n - 1],
+              kind: v.isEmpty ? metricStyle : v),
+          onPick: (v) => _save('box${n}_style', v),
+        ),
+      ],
+      const SectionTitle('Клімат: температура, вологість, тиск'),
+      for (final (k, key, title) in const [
+        ('env_t_style', 'temperature', 'Температура'),
+        ('env_h_style', 'humidity', 'Вологість'),
+        ('env_p_style', 'pressure', 'Тиск'),
+      ]) ...[
+        Padding(padding: const EdgeInsets.fromLTRB(4, 6, 0, 4), child: Text(title, style: const TextStyle(color: kMuted))),
+        _Chooser(
+          station: st,
+          value: s[k] ?? (k == 'env_p_style' ? 'gauge' : 'line'),
+          options: const [['line', 'Графік'], ['bars', 'Стовпчики'], ['gauge', 'Стрілка'], ['none', 'Лише число']],
+          preview: (v) => _Preview(station: st, metric: key, kind: v),
+          onPick: (v) => _save(k, v),
+          height: 92,
+        ),
+      ],
+    ]);
+  }
+}
+
+class _MetricPick extends StatelessWidget {
+  const _MetricPick({required this.value, required this.onPick});
+  final String value;
+  final ValueChanged<String> onPick;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (final o in _sensOpts)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(label: Text(o[1]), selected: o[0] == value, onSelected: (_) => onPick(o[0])),
+              ),
+          ]),
+        ),
+      );
+}
+
+/// Ряд карток-варіантів з мініатюрою; вибраний — підсвічений.
+class _Chooser extends StatelessWidget {
+  const _Chooser({
+    required this.station,
+    required this.value,
+    required this.options,
+    required this.preview,
+    required this.onPick,
+    this.height = 104,
+  });
+  final Station station;
+  final String value;
+  final List<List<String>> options;
+  final Widget Function(String v) preview;
+  final ValueChanged<String> onPick;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: height + 30,
+        child: ListView(scrollDirection: Axis.horizontal, children: [
+          for (final o in options)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => onPick(o[0]),
+                child: Container(
+                  width: height * 1.15,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: kCard,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: o[0] == value ? kAccent : const Color(0xFF243049), width: o[0] == value ? 2 : 1),
+                  ),
+                  child: Column(children: [
+                    Expanded(child: IgnorePointer(child: preview(o[0]))),
+                    const SizedBox(height: 4),
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      if (o[0] == value) const Icon(Icons.check_circle, size: 14, color: kAccent),
+                      if (o[0] == value) const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(o[1],
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: o[0] == value ? kAccent : kMuted, fontWeight: FontWeight.w600)),
+                      ),
+                    ]),
+                  ]),
+                ),
+              ),
+            ),
+        ]),
+      );
+}
+
+/// Мініатюра того, як показник виглядатиме у вибраному стилі (на справжніх даних).
+class _Preview extends StatelessWidget {
+  const _Preview({required this.station, required this.metric, required this.kind, this.gaugeStyle});
+  final Station station;
+  final String metric;
+  final String kind; // bars | line | gauge | gradient | none
+  final String? gaugeStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = metricByKey(metric) ?? metrics.first;
+    final v = ((station.state?['sensors'] as Map?)?[metric] as num?)?.toDouble();
+    final day = (station.day[metric] ?? []).map((p) => p[1]).toList();
+    final sp = station.sparks[metric] ?? const <double>[];
+    final series = day.length > 3 ? day : sp;
+    switch (kind) {
+      case 'gauge':
+        return ArcGauge(
+          m: m,
+          value: v,
+          history: sp,
+          style: gaugeStyleOf(gaugeStyle ?? station.settings['gauge_style']),
+          ranges: station.scanRanges(metric),
+          band: metric == 'pressure' ? station.pressureBand : null,
+        );
+      case 'line':
+        return Column(children: [
+          _num(m, v),
+          Expanded(child: series.length > 1 ? Sparkline(series, color: m.line) : const SizedBox()),
+        ]);
+      case 'bars':
+        return Column(children: [
+          _num(m, v),
+          Expanded(child: MiniBars(values: series.length > 24 ? series.sublist(series.length - 24) : series, metric: metric)),
+        ]);
+      case 'gradient':
+        final lo = m.scale?[0] ?? (series.isEmpty ? 0 : series.reduce(min));
+        final hi = m.scale?[1] ?? (series.isEmpty ? 1 : series.reduce(max));
+        final f = v == null || hi <= lo ? 0.0 : ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+        return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          _num(m, v),
+          const SizedBox(height: 8),
+          LayoutBuilder(builder: (context, c) {
+            return SizedBox(
+              height: 14,
+              child: Stack(clipBehavior: Clip.none, children: [
+                Positioned.fill(
+                  top: 3,
+                  bottom: 3,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      gradient: const LinearGradient(colors: [kGood, kWarn, Color(0xFFFB923C), kBad]),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: f * (c.maxWidth - 4),
+                  top: 0,
+                  bottom: 0,
+                  child: Container(width: 4, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(2))),
+                ),
+              ]),
+            );
+          }),
+        ]);
+      default:
+        return Center(child: _num(m, v, big: true));
+    }
+  }
+
+  Widget _num(Metric m, double? v, {bool big = false}) => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text.rich(TextSpan(children: [
+          TextSpan(text: m.fmt(v), style: TextStyle(fontSize: big ? 26 : 15, fontWeight: FontWeight.w700)),
+          TextSpan(text: ' ${m.unit}', style: const TextStyle(fontSize: 10, color: kMuted)),
+        ])),
+      );
+}
+
+/// Стовпчики значень, кольори — норма/увага/погано.
+class MiniBars extends StatelessWidget {
+  const MiniBars({super.key, required this.values, required this.metric, this.gap = 1.5});
+  final List<double> values;
+  final String metric;
+  final double gap;
+  @override
+  Widget build(BuildContext context) => CustomPaint(painter: _BarsPainter(values, metric, gap), size: Size.infinite);
+}
+
+class _BarsPainter extends CustomPainter {
+  _BarsPainter(this.v, this.key, this.gap);
+  final List<double> v;
+  final String key;
+  final double gap;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (v.isEmpty) return;
+    final m = metricByKey(key);
+    var lo = v.reduce(min), hi = v.reduce(max);
+    if (m?.zones != null) lo = min(lo, m!.scale?[0] ?? 0);
+    final pad = (hi - lo) * 0.15 + (m?.digits == 0 ? 1 : 0.2);
+    lo -= pad;
+    final w = size.width / v.length;
+    for (var i = 0; i < v.length; i++) {
+      final f = ((v[i] - lo) / max(hi - lo, 1e-6)).clamp(0.06, 1.0);
+      final h = size.height * f;
+      final lv = normLevel(key, v[i]) ?? 0;
+      final col = key == 'pressure' ? kAccent : normColors[lv];
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(i * w + gap / 2, size.height - h, max(1, w - gap), h), const Radius.circular(2)),
+          Paint()..color = col.withValues(alpha: i == v.length - 1 ? 1 : 0.8));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BarsPainter o) => o.v != v || o.key != key;
+}
+
+// ─────────────────────────────── Екрани ───────────────────────────────
+
+/// Усі екрани станції (з прихованими): мініатюра, увімкнути/сховати, порядок, показати зараз.
+class ScreensPage extends StatefulWidget {
+  const ScreensPage({super.key, required this.station});
+  final Station station;
+  @override
+  State<ScreensPage> createState() => _ScreensPageState();
+}
+
+class _ScreensPageState extends State<ScreensPage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.station.refreshAll().catchError((_) {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = widget.station;
+    final car = st.carousel;
+    final ids = st.allScreenIds;
+    final cur = st.state?['screen']?.toString();
+    final def = st.settings['screen_id'];
+    final noAll = st.screensAll.isEmpty;
+    Future<void> move(String id, int d) async {
+      final l = List.of(car);
+      final i = l.indexOf(id), j = i + d;
+      if (i < 0 || j < 0 || j >= l.length) return;
+      l[i] = l[j];
+      l[j] = id;
+      await st.setCarousel(l);
+    }
+
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+      Text(
+        'Увімкнені екрани йдуть в автопрокрутці в цьому порядку. Вимкнені — приховані, '
+        'але їх завжди можна показати кнопкою «Показати».'
+        '${noAll ? '\nСтанція ще не повідомляє приховані екрани — оновіть її, щоб побачити всі.' : ''}',
+        style: const TextStyle(color: kMuted, fontSize: 12),
+      ),
+      const SizedBox(height: 10),
+      for (final id in ids)
+        _ScreenCard(
+          station: st,
+          id: id,
+          name: _nameOf(st, id),
+          on: car.contains(id),
+          current: id == cur,
+          isDefault: id == def,
+          first: car.indexOf(id) == 0,
+          last: car.indexOf(id) == car.length - 1,
+          onToggle: (v) {
+            if (!v && car.length <= 1) return;
+            st.setCarousel(v ? [...car, id] : car.where((e) => e != id).toList());
+          },
+          onUp: () => move(id, -1),
+          onDown: () => move(id, 1),
+          onShow: () => st.command('screen', {'to': id}),
+          onDefault: () => st.saveSettings({'screen_id': id}),
+        ),
+    ]);
+  }
+
+  static String _nameOf(Station st, String id) {
+    for (final e in st.screensAll) {
+      if ('${e['id']}' == id && e['name'] != null && '${e['name']}' != id) return '${e['name']}';
+    }
+    return screenName(id);
+  }
+}
+
+class _ScreenCard extends StatefulWidget {
+  const _ScreenCard({
+    required this.station,
+    required this.id,
+    required this.name,
+    required this.on,
+    required this.current,
+    required this.isDefault,
+    required this.first,
+    required this.last,
+    required this.onToggle,
+    required this.onUp,
+    required this.onDown,
+    required this.onShow,
+    required this.onDefault,
+  });
+  final Station station;
+  final String id, name;
+  final bool on, current, isDefault, first, last;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onUp, onDown, onShow, onDefault;
+  @override
+  State<_ScreenCard> createState() => _ScreenCardState();
+}
+
+class _ScreenCardState extends State<_ScreenCard> {
+  @override
+  void initState() {
+    super.initState();
+    widget.station.screenShot(widget.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = widget.station;
+    final img = st.shots[widget.id];
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        AspectRatio(
+          aspectRatio: 16 / 9,
+          child: Stack(fit: StackFit.expand, children: [
+            if (img != null)
+              Image.memory(img, fit: BoxFit.cover, gaplessPlayback: true)
+            else
+              Container(
+                color: const Color(0xFF0E1626),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.all(12),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(widget.id.contains('astro') ? Icons.nightlight_outlined : (widget.id.startsWith('wx') ? Icons.cloud_outlined : Icons.air),
+                      size: 36, color: kMuted),
+                  const SizedBox(height: 6),
+                  Text(
+                    st.shotsUnsupported ? 'Мініатюри з\'являться після оновлення станції' : 'Завантаження мініатюри…',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                ]),
+              ),
+            if (!widget.on) Container(color: const Color(0x99000000)),
+            Positioned(
+              left: 8,
+              top: 8,
+              child: Wrap(spacing: 6, children: [
+                if (widget.current) const _Tag('зараз на екрані', kAccent),
+                if (widget.isDefault) const _Tag('стартовий', kGood),
+                if (!widget.on) const _Tag('прихований', kMuted),
+              ]),
+            ),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+          child: Row(children: [
+            Expanded(child: Text(widget.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis)),
+            if (widget.on) ...[
+              IconButton(tooltip: 'Вище', onPressed: widget.first ? null : widget.onUp, icon: const Icon(Icons.arrow_upward)),
+              IconButton(tooltip: 'Нижче', onPressed: widget.last ? null : widget.onDown, icon: const Icon(Icons.arrow_downward)),
+            ],
+            Switch(value: widget.on, onChanged: widget.onToggle),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          child: Wrap(spacing: 8, children: [
+            TextButton.icon(onPressed: widget.onShow, icon: const Icon(Icons.cast, size: 18), label: const Text('Показати')),
+            if (!widget.isDefault)
+              TextButton.icon(onPressed: widget.onDefault, icon: const Icon(Icons.home_outlined, size: 18), label: const Text('Зробити стартовим')),
+            if (img != null)
+              TextButton.icon(
+                onPressed: () => st.screenShot(widget.id, force: true),
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('Оновити'),
+              ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag(this.text, this.color);
+  final String text;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.85), borderRadius: BorderRadius.circular(10)),
+        child: Text(text, style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w700)),
+      );
+}

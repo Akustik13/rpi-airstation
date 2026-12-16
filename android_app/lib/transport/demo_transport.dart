@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
+import 'demo_schema.dart';
 import 'transport.dart';
 
 /// Імітація станції без заліза — щоб подивитися додаток.
@@ -21,6 +23,8 @@ class DemoTransport implements Transport {
     'cloud_enabled': '0', 'cloud_host': '', 'cloud_port': '8883', 'cloud_tls': '1',
     'cloud_user': '', 'cloud_pass': '', 'cloud_device_id': 'airstation-pi5',
     'remote_pin': '', 'ble_ctl': '1', 'ble_name': 'AirStation', 'carousel': 'air,wx1,wx2,wx4,wx',
+    'main_graph': 'co2', 'main_graph_style': 'bars', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index',
+    'box1_style': '', 'box2_style': '', 'box3_style': '', 'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'screen_id': 'air',
   };
   static const _screens = ['air', 'wx1', 'wx2', 'wx4', 'wx', 'grid:astro_grid'];
 
@@ -72,7 +76,19 @@ class DemoTransport implements Transport {
       case 'state':
         data = _state();
       case 'screens':
-        data = {'current': _screen, 'list': _screens};
+        final car = '${_set['carousel']}'.split(',').where((e) => e.isNotEmpty).toList();
+        data = {
+          'current': _screen,
+          'list': car,
+          'all': [
+            for (final id in [...car, ..._screens.where((e) => !car.contains(e))]) {'id': id, 'name': id, 'on': car.contains(id)},
+          ],
+        };
+      case 'settings_schema':
+        data = {'items': jsonDecode(demoSchemaJson)};
+      case 'screen_shot':
+        _msgs.add({'id': m['id'], 'ok': false, 'err': 'unknown_op'});
+        return;
       case 'screen':
         final to = a['to'] as String;
         var i = _screens.indexOf(_screen);

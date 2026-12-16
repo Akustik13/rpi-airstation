@@ -82,11 +82,12 @@ class _ChartsViewState extends State<ChartsView> {
       ),
       const SizedBox(height: 12),
       SegmentedButton<int>(
+        showSelectedIcon: false,
         segments: const [
           ButtonSegment(value: 1, label: Text('1 год')),
           ButtonSegment(value: 6, label: Text('6 год')),
           ButtonSegment(value: 24, label: Text('Доба')),
-          ButtonSegment(value: 168, label: Text('Тиждень')),
+          ButtonSegment(value: 168, label: Text('7 днів')),
         ],
         selected: {_hours},
         onSelectionChanged: (v) {

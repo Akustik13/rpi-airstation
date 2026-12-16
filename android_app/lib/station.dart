@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +19,15 @@ class Station extends ChangeNotifier {
   Map<String, dynamic>? state; // останній знімок (docs/PROTOCOL.md §3)
   Map<String, String> settings = {};
   List<String> screens = [];
+
+  /// Усі екрани станції, разом із прихованими: [{id, name, on}] (якщо станція повідомляє).
+  List<Map<String, dynamic>> screensAll = [];
+
+  /// Мініатюри екранів (op screen_shot), кеш на сеанс.
+  final Map<String, Uint8List> shots = {};
+  final Set<String> _shotMissing = {};
+  Future<void> _shotQueue = Future.value();
+  bool shotsUnsupported = false;
   bool authRequired = false;
   String? pin;
   String? error;
@@ -29,11 +40,31 @@ class Station extends ChangeNotifier {
   /// Діапазон тиску (мін, макс) за період `gauge_p_span` год — внутрішня дуга барометра.
   (double, double)? pressureBand;
 
-  /// CO₂ по годинах за добу: [[ts, середнє], ...] — для гістограми на головній.
-  List<List<double>> co2Day = [];
+
+  /// Погодинні значення за добу: ключ -> [[ts, середнє], ...] (стовпчики на головній).
+  Map<String, List<List<double>>> day = {};
 
   /// Мін–макс за добу (для подвійної шкали стилю scan).
-  Map<String, (double, double)> dayRange = {};
+  (double, double)? dayRange(String k) {
+    final d = day[k];
+    if (d == null || d.length < 2) return null;
+    final v = d.map((p) => p[1]);
+    return (v.reduce(min), v.reduce(max));
+  }
+
+  /// Опис налаштувань станції (op settings_schema), кешується.
+  List<Map<String, dynamic>>? schema;
+  Future<List<Map<String, dynamic>>?> loadSchema({bool force = false}) async {
+    if (schema != null && !force) return schema;
+    try {
+      final r = await request('settings_schema');
+      final list = (r['items'] ?? r['schema'] ?? r['list']) as List?;
+      schema = (list ?? []).map((e) => (e as Map).cast<String, dynamic>()).toList();
+    } catch (_) {
+      schema = null;
+    }
+    return schema;
+  }
   DateTime? _sparkAt;
   bool _sparkBusy = false;
 
@@ -85,7 +116,60 @@ class Station extends ChangeNotifier {
     settings = s.map((k, v) => MapEntry(k, '$v'));
     final sc = await request('screens');
     screens = ((sc['list'] as List?) ?? []).map((e) => '$e').toList();
+    screensAll = ((sc['all'] as List?) ?? []).map((e) => (e as Map).cast<String, dynamic>()).toList();
     notifyListeners();
+  }
+
+  /// Екрани в автопрокрутці (порядок), з налаштування `carousel` або зі списку станції.
+  List<String> get carousel {
+    final c = (settings['carousel'] ?? '').split(',').where((e) => e.isNotEmpty).toList();
+    if (c.isNotEmpty) return c;
+    if (screensAll.isNotEmpty) return [for (final e in screensAll) if (e['on'] != false) '${e['id']}'];
+    return List.of(screens);
+  }
+
+  /// Усі відомі екрани: увімкнені за порядком, далі приховані.
+  List<String> get allScreenIds {
+    final ids = [for (final e in screensAll) '${e['id']}', ...screens];
+    final car = carousel;
+    return [...car, ...ids.where((i) => !car.contains(i)).toSet()];
+  }
+
+  Future<void> setCarousel(List<String> ids) async {
+    await saveSettings({'carousel': ids.join(',')});
+    try {
+      await refreshAll();
+    } catch (_) {}
+  }
+
+  /// Мініатюра екрана (JPEG) — null, якщо станція цього ще не вміє.
+  /// Запити йдуть по черзі: станція малює кожен екран до ~6 с.
+  Future<Uint8List?> screenShot(String id, {bool force = false}) {
+    final done = Completer<Uint8List?>();
+    _shotQueue = _shotQueue.then((_) async => done.complete(await _shot(id, force))).catchError((_) {});
+    return done.future;
+  }
+
+  Future<Uint8List?> _shot(String id, bool force) async {
+    if (!force && shots.containsKey(id)) return shots[id];
+    if (_t == null || shotsUnsupported || (!force && _shotMissing.contains(id))) return null;
+    try {
+      final r = await request('screen_shot', {'id': id, 'w': 320}, const Duration(seconds: 15));
+      final b = r['b64'];
+      if (b is! String) throw Exception('no image');
+      final img = base64Decode(b);
+      shots[id] = img;
+      notifyListeners();
+      return img;
+    } catch (e) {
+      if ('$e'.contains('unknown_op')) {
+        shotsUnsupported = true;
+      } else {
+        _shotMissing.add(id);
+      }
+      notifyListeners();
+      return null;
+    }
   }
 
   int get pressureSpan => int.tryParse(settings['gauge_p_span'] ?? '') ?? 24;
@@ -105,7 +189,7 @@ class Station extends ChangeNotifier {
   List<(double, double, int)> scanRanges(String k) {
     final cur = ((state?['sensors'] as Map?)?[k] as num?)?.toDouble();
     (double, double) withCur((double, double) r) => cur == null ? r : (min(r.$1, cur), max(r.$2, cur));
-    final long = k == 'pressure' ? pressureBand : dayRange[k];
+    final long = k == 'pressure' ? pressureBand : dayRange(k);
     final longH = k == 'pressure' ? pressureSpan : 24;
     final shortH = longH == 1 ? 3 : 1;
     final out = <(double, double, int)>[];
@@ -129,27 +213,17 @@ class Station extends ChangeNotifier {
     try {
       final keys = ((state?['sensors'] as Map?) ?? {}).keys.map((e) => '$e').toList();
       if (keys.contains('pressure')) await loadPressureBand();
-      if (keys.contains('co2')) {
-        try {
-          final r = await request('history', {'key': 'co2', 'hours': 24, 'points': 24});
-          co2Day = ((r['pts'] as List?) ?? [])
-              .map((e) => (e as List).map((x) => (x as num).toDouble()).toList())
-              .toList();
-          notifyListeners();
-        } catch (_) {}
-      }
       for (final k in keys) {
         if (_t == null) break;
         try {
           final r = await request('history', {'key': k, 'hours': 6, 'points': 36});
           sparks[k] = ((r['pts'] as List?) ?? []).map((e) => ((e as List)[1] as num).toDouble()).toList();
           notifyListeners();
-          if (k != 'pressure') {
-            final d = await request('history', {'key': k, 'hours': 24, 'points': 48});
-            final v = ((d['pts'] as List?) ?? []).map((e) => ((e as List)[1] as num).toDouble()).toList();
-            if (v.length > 1) dayRange[k] = (v.reduce(min), v.reduce(max));
-            notifyListeners();
-          }
+          final d = await request('history', {'key': k, 'hours': 24, 'points': 24});
+          day[k] = ((d['pts'] as List?) ?? [])
+              .map((e) => (e as List).map((x) => (x as num).toDouble()).toList())
+              .toList();
+          notifyListeners();
         } catch (_) {/* ключ без історії — пропускаємо */}
       }
     } finally {
@@ -170,8 +244,12 @@ class Station extends ChangeNotifier {
     state = null;
     sparks = {};
     pressureBand = null;
-    co2Day = [];
-    dayRange = {};
+    day = {};
+    schema = null;
+    shots.clear();
+    _shotMissing.clear();
+    shotsUnsupported = false;
+    screensAll = [];
     _sparkAt = null;
     if (t != null) await t.close();
     notifyListeners();
@@ -197,7 +275,7 @@ class Station extends ChangeNotifier {
     }
   }
 
-  Future<Map<String, dynamic>> request(String op, [Map<String, dynamic>? args]) {
+  Future<Map<String, dynamic>> request(String op, [Map<String, dynamic>? args, Duration timeout = const Duration(seconds: 10)]) {
     final t = _t;
     if (t == null) return Future.error(Exception('Немає з\'єднання'));
     final id = _nextId++;
@@ -208,7 +286,7 @@ class Station extends ChangeNotifier {
       if (!c.isCompleted) c.completeError(e);
       _pending.remove(id);
     });
-    return c.future.timeout(const Duration(seconds: 10), onTimeout: () {
+    return c.future.timeout(timeout, onTimeout: () {
       _pending.remove(id);
       throw TimeoutException('Станція не відповідає');
     });
