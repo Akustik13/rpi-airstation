@@ -34,13 +34,31 @@ class Updater {
   /// Знайдене оновлення (null — немає або ще не перевіряли).
   static final available = ValueNotifier<UpdateInfo?>(null);
   static String current = '';
+
+  /// Для сторінки «Про додаток»: що встановлено і що є на GitHub.
+  static String version = '', build = '', mySig = '';
+  static int? latestBuild;
+  static DateTime? latestAt, checkedAt;
+  static bool? latestSameKey;
+
+  /// Постійний ключ підпису (release, з 16.12.2026): SHA-256 сертифіката починається/закінчується так.
+  static bool get releaseKey => mySig.startsWith('A868') && mySig.endsWith('2926');
+
+  static Future<void> loadInfo() async {
+    if (kIsWeb) return;
+    final info = await PackageInfo.fromPlatform();
+    version = info.version;
+    build = info.buildNumber;
+    mySig = info.buildSignature.replaceAll(':', '').toUpperCase();
+    current = '${info.version} (збірка ${info.buildNumber})';
+  }
   static final progress = ValueNotifier<UpdateProgress?>(null);
 
   /// [force] — ігнорувати інтервал 6 год між перевірками.
   static Future<UpdateInfo?> check({bool force = false}) async {
     if (kIsWeb) return null;
     final info = await PackageInfo.fromPlatform();
-    current = '${info.version} (збірка ${info.buildNumber})';
+    await loadInfo();
     final p = await SharedPreferences.getInstance();
     final last = p.getInt('upd_checked') ?? 0;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -62,8 +80,11 @@ class Updater {
     }
     // CI дописує в опис релізу «sig: <SHA-256 сертифіката>» — порівнюємо зі своїм підписом
     final sig = RegExp(r'sig:\s*([0-9A-Fa-f]{64})').firstMatch('${j['body'] ?? ''}')?.group(1)?.toUpperCase();
-    final mySig = info.buildSignature.replaceAll(':', '').toUpperCase();
     final sameKey = (sig == null || mySig.isEmpty) ? null : sig == mySig;
+    latestBuild = remote;
+    latestAt = DateTime.tryParse('${j['published_at'] ?? ''}')?.toLocal();
+    latestSameKey = sameKey;
+    checkedAt = DateTime.now();
     final skip = p.getInt('upd_skip') ?? 0;
     available.value = (remote > mine && (force || remote != skip))
         ? UpdateInfo(remote, url, '${j['name'] ?? tag}', sameKey: sameKey)

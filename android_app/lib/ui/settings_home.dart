@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
+import '../services/update_check.dart';
+import 'about_page.dart';
 import 'all_settings_page.dart';
 import 'app_settings.dart';
 import 'chart.dart';
@@ -118,6 +120,12 @@ class SettingsHome extends StatelessWidget {
         'Сповіщення на телефоні',
         'Пороги CO₂ і пилу, автопідключення, оновлення',
         () => _push(context, 'Цей телефон', () => ListView(padding: const EdgeInsets.all(16), children: const [AppSettingsCard()])),
+      ),
+      (
+        Icons.info_outline,
+        'Про додаток і довідка',
+        'Версія ${Updater.version.isEmpty ? '' : '${Updater.version} (${Updater.build}) · '}оновлення · як користуватися',
+        () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())),
       ),
       (
         Icons.health_and_safety_outlined,
