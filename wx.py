@@ -441,3 +441,46 @@ def astro_forecast(kp, retro_list, moon_idx, aurora, lang='uk'):
     if not parts:
         parts.append('Спокійний астрофон — гарний день для звичних справ і планів.')
     return ' '.join(parts)
+
+
+# ── v6.81: що очікувати в дні магнітних бур (для віджета додатка) ────────────
+_STORM_TXT = {
+    'unsettled': (
+        ('Неспокійно', 'Магнітне поле неспокійне. Метеочутливі люди можуть відчути легку втому чи головний біль.',
+         'Висипайтесь, пийте воду, не перевантажуйтесь.'),
+        ('Unsettled', 'The magnetic field is unsettled. Weather-sensitive people may feel mild fatigue or a headache.',
+         'Sleep well, drink water, avoid overload.')),
+    'G1': (
+        ('Слабка буря G1', 'Можливі головний біль, сонливість, перепади настрою; у гіпертоніків — коливання тиску.',
+         'Менше кави й алкоголю, більше води й прогулянок. Гіпертонікам — частіше міряти тиск.'),
+        ('Minor storm G1', 'Possible headache, drowsiness, mood swings; blood pressure may fluctuate in hypertensive people.',
+         'Less coffee and alcohol, more water and walks. If you have hypertension, check your blood pressure more often.')),
+    'G2': (
+        ('Помірна буря G2', 'Частіші головний біль і втома, гірший сон; можливі стрибки артеріального тиску й пульсу.',
+         'Плануйте легший день, лягайте раніше. Ліки, призначені лікарем, — під рукою; тиск міряйте зранку й увечері.'),
+        ('Moderate storm G2', 'More headaches and fatigue, worse sleep; blood pressure and pulse may jump.',
+         'Plan a lighter day and go to bed earlier. Keep prescribed medicine at hand; check blood pressure morning and evening.')),
+    'G3': (
+        ('Сильна буря G3', 'Метеочутливі люди відчувають помітно: слабкість, безсоння, скачки тиску, серцебиття.',
+         'Без важких фізичних навантажень і стресу. Сердечникам і гіпертонікам — контроль тиску; погано — до лікаря.'),
+        ('Strong storm G3', 'Weather-sensitive people feel it clearly: weakness, insomnia, blood pressure swings, palpitations.',
+         'Avoid heavy exertion and stress. Heart or blood pressure issues: monitor closely; if unwell, see a doctor.')),
+    'G4': (
+        ('Дуже сильна буря G4+', 'Найсильніший вплив: виражена втома, головний біль, скачки тиску; можливі збої GPS і зв\'язку.',
+         'Відпочинок, вода, без перевантажень. Хронічні хвороби — суворо за рекомендаціями лікаря. Можливе полярне сяйво!'),
+        ('Severe storm G4+', 'Strongest effect: marked fatigue, headaches, blood pressure swings; GPS and radio glitches possible.',
+         'Rest, water, no overload. Chronic conditions: follow your doctor strictly. Aurora possible!')),
+}
+
+
+def storm_advice(kp, lang='uk'):
+    """Kp → {level, label, expect, advice} або None (спокійно, Kp < 4)."""
+    try:
+        k = float(kp)
+    except Exception:
+        return None
+    if k < 4:
+        return None
+    lvl = 'unsettled' if k < 5 else ('G1' if k < 6 else 'G2' if k < 7 else 'G3' if k < 8 else 'G4')
+    lab, exp, adv = _STORM_TXT[lvl][0 if lang == 'uk' else 1]
+    return {'level': lvl, 'label': lab, 'expect': exp, 'advice': adv}

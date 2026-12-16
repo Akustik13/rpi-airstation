@@ -8158,6 +8158,23 @@ def _draw_current_screen():
 
 
 # ── Астро-дані для додатка (op 'astro' у remote_api) ─────────────────────────
+def _astro_storm(kp, lang):
+    try:
+        return wx.storm_advice(kp, lang)
+    except Exception:
+        return None
+
+
+def _astro_days(days, lang):
+    """v6.81: прогноз Kp на 3 дні + для днів з бурею: storm {level, label, expect, advice}."""
+    out = []
+    for d in days:
+        e = dict(d)
+        e['storm'] = _astro_storm(e.get('max'), lang)
+        out.append(e)
+    return out
+
+
 def _hook_astro():
     import json as _json
     now = datetime.now()
@@ -8182,13 +8199,14 @@ def _hook_astro():
         'sun': {'rise': sr.strftime('%H:%M') if sr else None, 'set': ss.strftime('%H:%M') if ss else None},
         'kp': {'now': kp, 'status': st[0], 'storm': st[1] or None,
                'hist': [[int(t), k] for t, k in (nd.get('kp_hist') or [])],
-               'days': nd.get('kp_days') or [], 'updated': round(nd.get('kp_ts') or 0)},
+               'days': _astro_days(nd.get('kp_days') or [], lang), 'updated': round(nd.get('kp_ts') or 0)},
         'aurora': {'possible': bool(aurora.get('possible')), 'need_kp': aurora.get('need'), 'text': aurora.get('text')},
         'retro': [{'planet': r['planet'], 'glyph': r['glyph'], 'from': r['start'], 'to': r['end'],
                    'days_left': r['days_left'], 'progress': round(r['progress'], 2), 'phase': r['phase'],
                    'area': r['area'], 'advice': r['advice']} for r in retro],
         'forecast': wx.astro_forecast(kp, [r['planet'] for r in retro], idx, aurora, lang),
         'tip': wx.advice_of_day(now, kp=kp, uv=uv, moon_idx=idx, lang=lang),
+        'storm': _astro_storm(kp, lang),
         'disclaimer': 'для настрою, не медична порада' if lang == 'uk' else 'for fun, not medical advice',
     }
     return _json.loads(_json.dumps(out, ensure_ascii=False, default=str))

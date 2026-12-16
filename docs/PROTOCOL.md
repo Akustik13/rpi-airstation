@@ -330,3 +330,9 @@ mykolai|easter|valentine|halloween`. Категорії: відпустки = п
 * `photo_caption_pos` `tl/tc/tr/bl/bc/br` (типово `tc`) — де підпис фото (тема спогаду, дата й місце зйомки). Підпис обходить інші написи.
 * `photo_clock` `1/0` — годинник окремо від даних (дані: `photo_info` `2`).
 * `photo_time_fmt` `24` / `12`; `photo_date_fmt` `full` (Середа, 16.12.2026) / `short` (Ср, 16.12) / `date` / `off`; `photo_clock_size` `s/m/l`.
+
+### v6.81: astro — що очікувати в магнітні бурі
+`astro` уже мав `tip` (порада дня) і `forecast` (короткий прогноз). Нове:
+* `storm` — для поточного Kp: `{level: unsettled|G1|G2|G3|G4, label, expect, advice}` або `null` (спокійно, Kp < 4);
+* `kp.days[]` = `{date, max, storm}` — те саме для кожного дня прогнозу (3 дні).
+`expect` — самопочуття й тиск, `advice` — що робити. Мова — за мовою станції. Не медична порада (`disclaimer`).
