@@ -376,6 +376,7 @@ class _PhotosPageState extends State<PhotosPage> {
     final pos = s['photo_info_pos'] ?? 'bl';
     final info = s['photo_info'] ?? '1';
     final shuffle = s['photo_order'] == 'shuffle';
+    final sensors = (s['photo_sensors'] ?? 'temperature,humidity,co2').split(',').where((e) => e.isNotEmpty).toList();
     const secs = [10, 20, 30, 60, 300, 900, 3600];
     String secLbl(int v) => v < 60 ? '$v с' : (v < 3600 ? '${v ~/ 60} хв' : '1 год');
     return Card(
@@ -406,19 +407,51 @@ class _PhotosPageState extends State<PhotosPage> {
             ]),
           ),
           const SizedBox(height: 12),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Text('Як вписувати фото в екран', style: TextStyle(color: kMuted, fontSize: 12)),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: SegmentedButton<String>(
               segments: const [
-                ButtonSegment(value: 'auto', label: Text('Авто')),
-                ButtonSegment(value: 'cover', label: Text('Весь екран')),
-                ButtonSegment(value: 'fit', label: Text('Повністю')),
+                ButtonSegment(value: 'auto', label: FittedBox(child: Text('Окремо'))),
+                ButtonSegment(value: 'cover', label: FittedBox(child: Text('Усі на весь'))),
+                ButtonSegment(value: 'fit', label: FittedBox(child: Text('Усі повністю'))),
               ],
               selected: {fit},
               showSelectedIcon: false,
               onSelectionChanged: (v) => st.saveSettings({'photo_fit': v.first}).then((_) => setState(() {})),
             ),
           ),
+          if (fit == 'auto') ...[
+            for (final (key, title, def) in const [
+              ('photo_fit_land', 'Горизонтальні', 'cover'),
+              ('photo_fit_port', 'Вертикальні', 'fit'),
+            ])
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 12, 0),
+                child: Row(children: [
+                  SizedBox(width: 112, child: Text(title)),
+                  Expanded(
+                    child: SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'cover', label: FittedBox(child: Text('На весь екран'))),
+                        ButtonSegment(value: 'fit', label: FittedBox(child: Text('Повністю'))),
+                      ],
+                      selected: {s[key] ?? def},
+                      showSelectedIcon: false,
+                      onSelectionChanged: (v) => st.saveSettings({key: v.first}).then((_) => setState(() {})),
+                    ),
+                  ),
+                ]),
+              ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Text('«На весь екран» обрізає краї; для вертикальних краще «Повністю» — збоку розмитий фон.',
+                  style: TextStyle(color: kMuted, fontSize: 11)),
+            ),
+          ],
           const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -456,6 +489,64 @@ class _PhotosPageState extends State<PhotosPage> {
               ]),
             ),
           ],
+          if (info == '2') ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Text('Які дані показувати (порядок — як вибирали)', style: TextStyle(color: kMuted, fontSize: 12)),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final (k, l) in const [
+                  ('temperature', 'Температура'),
+                  ('humidity', 'Вологість'),
+                  ('pressure', 'Тиск'),
+                  ('co2', 'CO₂'),
+                  ('voc_index', 'VOC'),
+                  ('nox_index', 'NOx'),
+                  ('pm2_5', 'PM2.5'),
+                  ('pm10', 'PM10'),
+                  ('outdoor', 'Надворі (датчик)'),
+                ])
+                  FilterChip(
+                    label: Text(l),
+                    selected: sensors.contains(k),
+                    onSelected: (on) {
+                      final n = [...sensors]..remove(k);
+                      if (on) n.add(k);
+                      st.saveSettings({'photo_sensors': n.join(',')}).then((_) => setState(() {}));
+                    },
+                  ),
+              ]),
+            ),
+            SwitchListTile(
+              value: s['photo_wx'] != '0',
+              onChanged: (v) => st.saveSettings({'photo_wx': v ? '1' : '0'}).then((_) => setState(() {})),
+              title: const Text('Погода з інтернету'),
+              subtitle: const Text('Іконка й температура надворі за прогнозом', style: TextStyle(color: kMuted, fontSize: 12)),
+              dense: true,
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'big', label: FittedBox(child: Text('Температура велика'))),
+                  ButtonSegment(value: 'row', label: FittedBox(child: Text('Усе в рядок'))),
+                ],
+                selected: {s['photo_layout'] ?? 'big'},
+                showSelectedIcon: false,
+                onSelectionChanged: (v) => st.saveSettings({'photo_layout': v.first}).then((_) => setState(() {})),
+              ),
+            ),
+          ],
+          SwitchListTile(
+            value: s['photo_alerts'] != '0',
+            onChanged: (v) => st.saveSettings({'photo_alerts': v ? '1' : '0'}).then((_) => setState(() {})),
+            title: const Text('Попередження на фото'),
+            subtitle: const Text('Лише коли щось не в нормі: CO₂, пил, VOC, вологість, температура',
+                style: TextStyle(color: kMuted, fontSize: 12)),
+            dense: true,
+          ),
           SwitchListTile(
             value: shuffle,
             onChanged: (v) => st.saveSettings({'photo_order': v ? 'shuffle' : 'seq'}).then((_) => setState(() {})),
