@@ -20,6 +20,17 @@ docker compose logs -f
 ```
 Перевірка: відкрийте `http://localhost:8080` → логін `APP_USER` / `APP_PASS` з `.env`.
 
+## 1а. NAS (Synology Container Manager) — без копіювання файлів
+GitHub сам збирає образи `ghcr.io/akustik13/airstation-hub` і `airstation-mqtt` (amd64/arm64).
+1. Container Manager → **Проект → Створити**: назва `airstation`, шлях — нова тека `/docker/airstation`,
+   джерело «Створити docker-compose.yml» → вставте вміст `docker-compose.nas.yml`.
+2. **Замініть паролі** `change-me-…` на свої → Далі → Готово. Перевірка: `http://<IP NAS>:8080`.
+3. Панель керування → Портал входу → Додатково → **Зворотний проксі → Створити**:
+   джерело HTTPS, ім'я хоста `akustik.synology.me` (або піддомен), порт, напр. `8443`;
+   призначення HTTP `localhost` `8080`. Вкладка «Користувацький заголовок» → Створити → **WebSocket**.
+   На роутері прокиньте цей порт на NAS. Адреса для станції/телефону: `https://akustik.synology.me:8443`.
+4. Оновлення: Проект → airstation → Дія → «Створити» заново (Container Manager перетягне `latest`).
+
 ## 2. Reverse proxy
 Будь-який проксі, що вміє WebSocket. Головне — передати заголовки `Upgrade`/`Connection`
 (для `/mqtt` і `/api/<id>/events`) і дозволити великі завантаження (фото).

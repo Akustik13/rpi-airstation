@@ -1,0 +1,41 @@
+# AirStation для NAS (Synology Container Manager, Portainer тощо): готові образи з GitHub,
+# нічого збирати й копіювати не треба. Вставте цей файл у «Проект → Створити»
+# і ЗАМІНІТЬ усі паролі change-me-… на свої.
+services:
+  mosquitto:
+    image: ghcr.io/akustik13/airstation-mqtt:latest
+    container_name: airstation-mqtt
+    restart: unless-stopped
+    environment: &creds
+      STATION_ID: airstation-pi5          # логін станції = її ID
+      STATION_PASS: change-me-station
+      APP_USER: slavik                    # логін для телефону і веб-панелі
+      APP_PASS: change-me-app
+      HUB_MQTT_PASS: change-me-hub        # внутрішній, будь-який довгий
+      TZ: Europe/Kyiv
+    ports:
+      - "1883:1883"                       # MQTT для локальної мережі
+    volumes:
+      - mqtt-data:/mosquitto/data
+
+  hub:
+    image: ghcr.io/akustik13/airstation-hub:latest
+    container_name: airstation-hub
+    restart: unless-stopped
+    environment:
+      <<: *creds
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_WS_URL: ws://mosquitto:9001
+      DATA_DIR: /data
+      HISTORY_DAYS: "0"
+    depends_on:
+      - mosquitto
+    ports:
+      - "8080:8080"                       # на нього направте reverse proxy
+    volumes:
+      - hub-data:/data
+
+volumes:
+  mqtt-data:
+  hub-data:
