@@ -5250,7 +5250,7 @@ def _grid_data():
     klab = wx.kp_status(kp)[0]
     lat, lon = _wx_latlon()
     aurora = wx.aurora_chance(kp, lat, i18n.get_lang())
-    retro_detail = wx.retrograde_detail(now, i18n.get_lang())
+    retro_detail = _astro_retro(now, i18n.get_lang())
     retro_names = [d['planet'] for d in retro_detail]
     return {
         'time_hm': now.strftime('%H:%M'), 'time_s': now.strftime('%S'),
@@ -5877,7 +5877,7 @@ def _astro_do_refresh():
 def _draw_planet_detail(name):
     now = datetime.now()
     det = None
-    for d in wx.retrograde_detail(now, i18n.get_lang()):
+    for d in _astro_retro(now, i18n.get_lang()):
         if d['planet'] == name:
             det = d; break
     # затемнення + картка
@@ -8158,6 +8158,64 @@ def _draw_current_screen():
 
 
 # ── Астро-дані для додатка (op 'astro' у remote_api) ─────────────────────────
+def _astro_utc(now):
+    return datetime.utcfromtimestamp(time.mktime(now.timetuple()))
+
+
+def _astro_retro(now, lang):
+    """v6.82: ретрогради — розрахунок (astro_calc) або вшита таблиця 2026."""
+    if db.get_setting('astro_retro_src', 'calc') == 'calc':
+        try:
+            import astro_calc
+            out = []
+            for r in astro_calc.retro_detail(_astro_utc(now), lang):
+                info = wx._PLANET_INFO.get(astro_calc.NAMES[r['key']][0], ('', '')) \
+                    if db.get_setting('astro_astrology', '0') == '1' else ('', '')
+                r.update(area=info[0], advice=info[1])
+                out.append(r)
+            return out
+        except Exception as e:
+            print('astro_calc retro:', e)
+    return wx.retrograde_detail(now, lang)
+
+
+def _astro_sky(now, lang, moon_idx, moon_age):
+    """v6.82: небо зараз. Астрономія завжди (планети в сузір'ях, рух, наступні ретрогради);
+    астрологія (знаки, асцендент, аспекти, тлумачення) — лише якщо astro_astrology=1 (типово вимк.)."""
+    try:
+        import astro_calc
+        lat, lon = _wx_latlon()
+        utc = _astro_utc(now)
+        out = {'astrology': False, 'bodies': astro_calc.sky(utc, lang),
+               'next_retro': astro_calc.next_retro(utc, lang)}
+        if db.get_setting('astro_astrology', '0') == '1':
+            try:
+                orb = float(db.get_setting('astro_orb', '6'))
+            except Exception:
+                orb = 6.0
+            c = astro_calc.chart(utc, lat, lon, lang, db.get_setting('astro_zodiac', 'tropical'), orb, moon_age)
+            if db.get_setting('astro_aspects', '1') != '1':
+                c['aspects'] = []
+            out.update(c)
+            out['astrology'] = True
+        return out
+    except Exception as e:
+        print('astro sky:', e)
+        return None
+
+
+def _astro_sources():
+    try:
+        used = net.KP_SRC.get('used'); err = net.KP_SRC.get('error')
+    except Exception:
+        used, err = 'noaa', None
+    return {'kp': {'selected': db.get_setting('kp_source', 'noaa'), 'used': used, 'error': err,
+                   'options': [['noaa', 'NOAA SWPC'], ['gfz', 'GFZ Potsdam']]},
+            'kp_forecast': 'NOAA SWPC',
+            'ephemeris': 'local (Schlyter elements, ~0.1°)',
+            'retro': db.get_setting('astro_retro_src', 'calc')}
+
+
 def _astro_storm(kp, lang):
     try:
         return wx.storm_advice(kp, lang)
@@ -8186,7 +8244,7 @@ def _hook_astro():
     st = wx.kp_status(kp)
     lat, _lon = _wx_latlon()
     aurora = wx.aurora_chance(kp, lat, lang)
-    retro = wx.retrograde_detail(now, lang)
+    retro = _astro_retro(now, lang)
     try:
         uv, _e = _wx_uv()
     except Exception:
@@ -8207,6 +8265,8 @@ def _hook_astro():
         'forecast': wx.astro_forecast(kp, [r['planet'] for r in retro], idx, aurora, lang),
         'tip': wx.advice_of_day(now, kp=kp, uv=uv, moon_idx=idx, lang=lang),
         'storm': _astro_storm(kp, lang),
+        'sky': _astro_sky(now, lang, idx, age),
+        'sources': _astro_sources(),
         'disclaimer': 'для настрою, не медична порада' if lang == 'uk' else 'for fun, not medical advice',
     }
     return _json.loads(_json.dumps(out, ensure_ascii=False, default=str))
@@ -8227,6 +8287,7 @@ def _wx_provider():
 
 try:
     net.get_provider = _wx_provider
+    net.get_kp_source = lambda: db.get_setting('kp_source', 'noaa')
 except Exception:
     pass
 

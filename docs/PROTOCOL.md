@@ -336,3 +336,14 @@ mykolai|easter|valentine|halloween`. Категорії: відпустки = п
 * `storm` — для поточного Kp: `{level: unsettled|G1|G2|G3|G4, label, expect, advice}` або `null` (спокійно, Kp < 4);
 * `kp.days[]` = `{date, max, storm}` — те саме для кожного дня прогнозу (3 дні).
 `expect` — самопочуття й тиск, `advice` — що робити. Мова — за мовою станції. Не медична порада (`disclaimer`).
+
+### v6.82: астро — розрахунок неба на станції, джерела, астрологія окремо
+Ефемериди рахуються локально (`astro_calc.py`, елементи Schlyter, точність ~0.1°, без інтернету).
+`astro` нові поля:
+* `sky.astrology` — чи ввімкнена астрологія; `sky.bodies[]` = `{key, name, glyph, lon, constellation, speed °/добу, retro}` — Сонце, Місяць, планети в **справжніх сузір'ях** (з Змієносцем);
+  `sky.next_retro[]` = `{key, planet, glyph, start_date, in_days}` — наступні ретрогради Меркурія/Венери/Марса.
+* Лише якщо `astro_astrology=1`: `sky.zodiac`, `sun_sign`, `moon_sign {sign, glyph, deg, text}`, `asc`, `mc`, `lunar_day`, `planets[]` (знак, градус, стихія), `aspects[] {a_name, b_name, name, glyph, kind soft|hard|neutral, orb, text}`, `elements`.
+* `retro` тепер рахується на будь-який рік (`astro_retro_src calc`); `area`/`advice` — лише з астрологією.
+* `sources` = `{kp: {selected, used, error, options}, kp_forecast, ephemeris, retro}`.
+Налаштування (група «Астро»): `astro_astrology` 0/1 (типово 0), `kp_source` `noaa`/`gfz` (GFZ Потсдам; при помилці — NOAA; прогноз завжди NOAA),
+`astro_zodiac` `tropical`/`sidereal`, `astro_retro_src` `calc`/`table`, `astro_aspects` 0/1, `astro_orb` `4/6/8`.

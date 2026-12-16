@@ -133,6 +133,12 @@ SETTINGS = {
     'gauge_p_span':    _v_choice('1', '24', '48'),
     'gauge_style':     _v_choice('scan', 'needle', 'arc'),
     'wx_provider':     _v_choice('om_best', 'om_icon', 'om_ecmwf', 'om_gfs', 'metno'),
+    'kp_source':       _v_choice('noaa', 'gfz'),
+    'astro_astrology': _v_bool,
+    'astro_zodiac':    _v_choice('tropical', 'sidereal'),
+    'astro_retro_src': _v_choice('calc', 'table'),
+    'astro_aspects':   _v_bool,
+    'astro_orb':       _v_choice('4', '6', '8'),
     'gauge_p_min':     _v_int(850, 1095),
     'gauge_p_max':     _v_int(855, 1100),
     'pressure_unit':   lambda v: _v_choice('hpa', 'mmhg', 'inhg')(str(v).lower()),
@@ -221,7 +227,7 @@ DEFAULTS = {
     'bright_mode': 'const', 'bright_day': '100', 'bright_night': '30',
     'bright_from': '23:00', 'bright_to': '07:00', 'screen_off': '0',
     'screen_off_from': '00:00', 'screen_off_to': '06:00', 'wake_sec': '60',
-    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'scan', 'wx_provider': 'om_best', 'pressure_unit': 'hpa',
+    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'scan', 'wx_provider': 'om_best', 'kp_source': 'noaa', 'astro_astrology': '0', 'astro_zodiac': 'tropical', 'astro_retro_src': 'calc', 'astro_aspects': '1', 'astro_orb': '6', 'pressure_unit': 'hpa',
     'cloud_enabled': '0', 'cloud_port': '8883', 'cloud_tls': '1', 'ble_ctl': '1',
     'ble_name': NAME, 'lang': 'uk', 'temp_unit': 'c', 'pressure_mode': 'abs', 'temp_source': 'bmp280',
     'poll_sec': '5', 'graph_hours': '24', 'screen_id': 'air', 'main_graph': 'co2', 'main_graph_style': 'bars',
@@ -493,6 +499,13 @@ SCHEMA = [
     _S('photo_clock_size', 'Фоторамка', 'Розмір годинника', 'choice', options=[['s', 'Малий'], ['m', 'Середній'], ['l', 'Великий']]),
     _S('photo_geo', 'Фоторамка', 'Назви місць за GPS (OpenStreetMap)', 'bool',
        hint='координати центру поїздки надсилаються на nominatim.openstreetmap.org'),
+    # Астро (v6.82)
+    _S('kp_source', 'Астро', 'Джерело Kp (магнітні бурі)', 'choice', options=[['noaa', 'NOAA SWPC (США) — Kp + прогноз на 3 дні'], ['gfz', 'GFZ Потсдам — офіційний Kp (прогноз — NOAA)']]),
+    _S('astro_astrology', 'Астро', 'Астрологія (знаки, асцендент, аспекти, тлумачення)', 'bool', hint='типово вимкнено: лише астрономія — планети, сузір\'я, Місяць, Kp'),
+    _S('astro_zodiac', 'Астро', 'Зодіак', 'choice', options=[['tropical', 'Тропічний (західна астрологія)'], ['sidereal', 'Сидеричний (ведичний, Лахірі)']]),
+    _S('astro_retro_src', 'Астро', 'Ретрогради', 'choice', options=[['calc', 'Розрахунок на станції (будь-який рік)'], ['table', 'Таблиця 2026']]),
+    _S('astro_aspects', 'Астро', 'Аспекти між планетами', 'bool'),
+    _S('astro_orb', 'Астро', 'Орбіс аспектів', 'choice', options=[['4', '4° (лише точні)'], ['6', '6°'], ['8', '8° (більше аспектів)']]),
     # Погода і місце
     _S('wx_provider', 'Погода', 'Джерело прогнозу', 'choice',
        options=[['om_best', 'Open-Meteo (авто)'], ['om_icon', 'DWD ICON'], ['om_ecmwf', 'ECMWF IFS'],
@@ -543,6 +556,7 @@ SIMPLE_KEYS = {
     'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_wx', 'photo_layout',
     'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos', 'photo_caption', 'photo_caption_pos',
     'photo_clock', 'photo_time_fmt', 'photo_date_fmt', 'photo_clock_size',
+    'kp_source', 'astro_astrology',
     'ble_name', 'remote_pin', 'wx_refresh', 'ota_check', 'ota_apply', 'menu_level',
 }
 

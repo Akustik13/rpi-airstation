@@ -50,6 +50,7 @@ PROVIDERS = {
 }
 PROVIDER_ORDER = ['om_best', 'om_icon', 'om_ecmwf', 'om_gfs', 'metno']
 get_provider = lambda: 'om_best'     # main.py підміняє (читає налаштування wx_provider)
+get_kp_source = lambda: 'noaa'      # v6.82: kp_source noaa | gfz (main.py підміняє)
 _UA_METNO = {'User-Agent': 'airstation/1.0 github.com/Akustik13/rpi-airstation'}
 
 
@@ -222,7 +223,41 @@ def _parse_ts(s):
     except Exception:
         return None
 
+def _fetch_kp_hist_gfz():
+    """Kp з GFZ Потсдам (офіційне джерело індексу Kp, кожні 3 год, без ключа)."""
+    now = time.time()
+    a = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - 2 * 86400))
+    b = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))
+    url = f'https://kp.gfz-potsdam.de/app/json/?start={a}&end={b}&index=Kp'
+    with urlopen(Request(url, headers=_UA), timeout=8) as r:
+        js = json.load(r)
+    out = []
+    for t, k in zip(js.get('datetime') or [], js.get('Kp') or []):
+        ts = _parse_ts(str(t).replace('Z', ''))
+        if ts is not None and k is not None:
+            out.append((ts, float(k)))
+    if not out:
+        raise ValueError('gfz: no data')
+    return out[-8:]
+
+
+KP_SRC = {'used': 'noaa', 'error': None}
+
+
 def _fetch_kp_hist():
+    """Kp за обраним джерелом (GFZ → при помилці NOAA)."""
+    if (get_kp_source() or 'noaa') == 'gfz':
+        try:
+            h = _fetch_kp_hist_gfz()
+            KP_SRC.update(used='gfz', error=None)
+            return h
+        except Exception as e:
+            KP_SRC.update(error=f'gfz: {e}'[:80])
+    KP_SRC['used'] = 'noaa'
+    return _fetch_kp_hist_noaa()
+
+
+def _fetch_kp_hist_noaa():
     """Останні ~8 значень Kp по 3 год (доба): список (ts, kp)."""
     url = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'
     with urlopen(Request(url, headers=_UA), timeout=6) as r:
