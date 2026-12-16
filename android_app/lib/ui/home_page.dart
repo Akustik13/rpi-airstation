@@ -48,8 +48,21 @@ class _HomePageState extends State<HomePage> {
   void _openChart(String k) => setState(() {
         _chartKey = k;
         _chartGen++;
-        _tab = 2;
+        _tab = 1;
       });
+
+  void _openSensors() => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Усі датчики')),
+          body: ListenableBuilder(
+            listenable: widget.station,
+            builder: (_, _) => DashboardTab(station: widget.station, onOpenChart: (k) {
+              Navigator.of(context).pop();
+              _openChart(k);
+            }, full: true),
+          ),
+        ),
+      ));
 
   @override
   Widget build(BuildContext context) {
@@ -58,9 +71,9 @@ class _HomePageState extends State<HomePage> {
       listenable: st,
       builder: (context, _) {
         final pages = [
-          DashboardTab(station: st, onOpenChart: _openChart, onAll: () => setState(() => _tab = 1)),
-          DashboardTab(station: st, onOpenChart: _openChart, full: true),
+          DashboardTab(station: st, onOpenChart: _openChart, onAll: _openSensors),
           ChartsView(key: ValueKey('$_chartKey/$_chartGen'), station: st, initial: _chartKey),
+          PhotosPage(station: st, embedded: true),
           AstroTab(station: st),
           ControlTab(station: st),
         ];
@@ -103,8 +116,8 @@ class _HomePageState extends State<HomePage> {
             onDestinationSelected: (i) => setState(() => _tab = i),
             destinations: const [
               NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Головна'),
-              NavigationDestination(icon: Icon(Icons.sensors), label: 'Датчики'),
               NavigationDestination(icon: Icon(Icons.show_chart), label: 'Графіки'),
+              NavigationDestination(icon: Icon(Icons.photo_library_outlined), label: 'Фото'),
               NavigationDestination(icon: Icon(Icons.nightlight_outlined), label: 'Астро'),
               NavigationDestination(icon: Icon(Icons.tune), label: 'Керування'),
             ],
@@ -692,15 +705,6 @@ class _ControlTabState extends State<ControlTab> {
               body: ListenableBuilder(listenable: st, builder: (_, _) => ScreensPage(station: st)),
             ),
           )),
-        ),
-      ),
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.photo_library_outlined, color: kAccent),
-          title: const Text('Фоторамка'),
-          subtitle: const Text('Фото з телефона на станцію, режим фоторамки', style: TextStyle(color: kMuted)),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PhotosPage(station: st))),
         ),
       ),
       const SectionTitle('Автопрокрутка'),

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'services/alerts.dart';
+import 'ui/settings_home.dart' show loadMenuLevel;
 import 'services/update_check.dart';
 import 'station.dart';
 import 'transport/demo_transport.dart';
@@ -11,6 +12,7 @@ import 'ui/home_page.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   Alerts.init();
+  loadMenuLevel();
   runApp(const AirStationApp());
 }
 

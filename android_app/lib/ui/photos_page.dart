@@ -13,8 +13,11 @@ import 'common.dart';
 /// Вибір фото з галереї → стиснення на телефоні до ~1280 px → передача шматками
 /// (BLE або хмара, той самий протокол) → сітка мініатюр, показати / видалити.
 class PhotosPage extends StatefulWidget {
-  const PhotosPage({super.key, required this.station});
+  const PhotosPage({super.key, required this.station, this.embedded = false});
   final Station station;
+
+  /// true — як вкладка головного екрана (без власного AppBar).
+  final bool embedded;
 
   @override
   State<PhotosPage> createState() => _PhotosPageState();
@@ -421,9 +424,9 @@ class _PhotosPageState extends State<PhotosPage> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: SegmentedButton<String>(
               segments: const [
-                ButtonSegment(value: '0', label: Text('Без написів')),
-                ButtonSegment(value: '1', label: Text('Годинник')),
-                ButtonSegment(value: '2', label: Text('+ датчики')),
+                ButtonSegment(value: '0', label: FittedBox(child: Text('Без написів'))),
+                ButtonSegment(value: '1', label: FittedBox(child: Text('Годинник'))),
+                ButtonSegment(value: '2', label: FittedBox(child: Text('+ датчики'))),
               ],
               selected: {info},
               showSelectedIcon: false,
@@ -491,10 +494,7 @@ class _PhotosPageState extends State<PhotosPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Фоторамка'),
-        actions: [
+    final actions = [
           IconButton(
             tooltip: 'Усі налаштування фоторамки',
             icon: const Icon(Icons.tune),
@@ -502,8 +502,9 @@ class _PhotosPageState extends State<PhotosPage> {
                 builder: (_) => AllSettingsPage(station: st, groups: const ['Фоторамка'], title: 'Фоторамка'))),
           ),
           IconButton(tooltip: 'Оновити', icon: const Icon(Icons.refresh), onPressed: _sending ? null : _load),
-        ],
-      ),
+    ];
+    return Scaffold(
+      appBar: widget.embedded ? null : AppBar(title: const Text('Фоторамка'), actions: actions),
       floatingActionButton: _unsupported
           ? null
           : FloatingActionButton.extended(
@@ -516,6 +517,11 @@ class _PhotosPageState extends State<PhotosPage> {
         builder: (context, _) => RefreshIndicator(
           onRefresh: _load,
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 96), children: [
+            if (widget.embedded)
+              Row(children: [
+                const Expanded(child: Text('Фоторамка', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
+                ...actions,
+              ]),
             if (_unsupported)
               const Card(
                 child: ListTile(

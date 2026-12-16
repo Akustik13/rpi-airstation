@@ -26,7 +26,7 @@ class DemoTransport implements Transport {
     'cloud_user': '', 'cloud_pass': '', 'cloud_device_id': 'airstation-pi5',
     'remote_pin': '', 'ble_ctl': '1', 'ble_name': 'AirStation', 'carousel': 'air,wx1,wx2,wx4,wx',
     'main_graph': 'co2', 'main_graph_style': 'bars', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index',
-    'box1_style': '', 'box2_style': '', 'box3_style': '', 'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'screen_id': 'air',
+    'box1_style': '', 'box2_style': '', 'box3_style': '', 'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'screen_id': 'air', 'start_mode': 'station',
   };
   static const _screens = ['air', 'wx1', 'wx2', 'wx4', 'wx', 'grid:astro_grid'];
 

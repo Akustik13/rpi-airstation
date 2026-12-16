@@ -9,8 +9,11 @@ import 'settings_home.dart' show ScreensPage;
 /// тож нові налаштування з'являються в додатку без його оновлення.
 /// Якщо станція схеми ще не має — показує всі ключі з settings_get як текстові поля.
 class AllSettingsPage extends StatefulWidget {
-  const AllSettingsPage({super.key, required this.station, this.groups, this.title, this.header});
+  const AllSettingsPage({super.key, required this.station, this.groups, this.title, this.header, this.simpleOnly = false});
   final Station station;
+
+  /// Просте меню: лише пункти з `level: 'simple'` (якщо станція їх позначає).
+  final bool simpleOnly;
 
   /// Показати лише ці групи схеми (null — усі).
   final List<String>? groups;
@@ -62,8 +65,10 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
               builder: (context, _) {
                 final groups = <String, List<Map<String, dynamic>>>{};
                 final only = widget.groups;
+                final marked = sc.any((it) => it['level'] != null);
                 for (final it in sc) {
                   if (only != null && !only.contains('${it['group']}')) continue;
+                  if (widget.simpleOnly && marked && it['level'] != 'simple') continue;
                   groups.putIfAbsent('${it['group'] ?? 'Інше'}', () => []).add(it);
                 }
                 return ListView(padding: const EdgeInsets.all(16), children: [
