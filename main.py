@@ -10141,5 +10141,148 @@ def _photo_tap(act):
         _PF['msg'] = (str(e), time.time())
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.65 — що показувати після запуску (станція / фоторамка) і два рівні меню:
+#          «Просте» (вкладка «Основне» + найпотрібніше) і «Розширене» (усе).
+#          Ключі спільні з додатком: start_mode, menu_level, schema level.
+# ══════════════════════════════════════════════════════════════════════════════
+i18n._TR.setdefault('tab_basic', ('Основне', 'Basic'))
+i18n._TR['menu_sub'] = ('Просте меню — основне; «Розширене» — усі налаштування',
+                        'Simple menu: essentials; Advanced: everything')
+if not any(k == 'basic' for k, _l in TABS):
+    TABS.insert(0, ('basic', 'Основне'))
+_ALL_TABS = list(TABS)
+_SIMPLE_TABS = ('basic', 'screens', 'power', 'wx', 'app', 'bt')
+
+
+def _menu_level():
+    return db.get_setting('menu_level', 'simple')
+
+
+def _apply_start_mode():
+    mode = db.get_setting('start_mode', 'station')
+    try:
+        if mode == 'photo' and globals().get('PF') is not None:
+            db.set_setting('photo_frame', '1')
+            db.set_setting('screen_id', 'photo')
+        elif mode == 'station':
+            db.set_setting('photo_frame', '0')
+            if db.get_setting('screen_id', 'air') == 'photo':
+                lst = [s for s in _car_list() if s != 'photo']
+                db.set_setting('screen_id', lst[0] if lst else 'air')
+    except Exception as e:
+        print('start_mode:', e)
+
+
+_start_integrations_v65 = _start_integrations
+
+
+def _start_integrations():
+    _apply_start_mode()
+    _start_integrations_v65()
+
+
+def _draw_menu_basic():
+    uk = _uk()
+    x, y = 150, 158
+    W2 = 540
+
+    def card(cx, cy, cw, title, pairs, key, cur):
+        _v12_card((cx, cy, cw, 112), title, C.BLUE)
+        _seg_toggle(cx + 22, cy + 52, cw - 36, 46, pairs, cur, 'set:' + key)
+
+    card(x, y, W2, 'Після запуску показувати' if uk else 'Show after start',
+         [('station', 'Станцію' if uk else 'Station'), ('photo', 'Фоторамку' if uk else 'Photo frame')],
+         'start_mode', db.get_setting('start_mode', 'station'))
+    card(x + W2 + 20, y, 1100 - W2 - 20, 'Меню на станції' if uk else 'Station menu',
+         [('simple', 'Просте' if uk else 'Simple'), ('advanced', 'Розширене' if uk else 'Advanced')],
+         'menu_level', _menu_level())
+    y += 130
+    card(x, y, 340, 'Мова / Language', [('uk', 'УКР'), ('en', 'ENG')], 'lang', db.get_setting('lang', 'uk'))
+    card(x + 360, y, 300, 'Температура' if uk else 'Temperature', [('c', '°C'), ('f', '°F')],
+         'temp_unit', db.get_setting('temp_unit', 'c'))
+    card(x + 680, y, 420, 'Тиск' if uk else 'Pressure', [('hpa', 'hPa'), ('mmhg', 'мм рт.ст.'), ('inhg', 'inHg')],
+         'pressure_unit', db.get_setting('pressure_unit', 'hpa'))
+    y += 130
+    card(x, y, W2, 'Вигляд шкал' if uk else 'Gauge style',
+         [('scan', 'Скан'), ('needle', 'Стрілка' if uk else 'Needle'), ('arc', 'Дуга' if uk else 'Arc')],
+         'gauge_style', _gauge_style())
+    card(x + W2 + 20, y, 1100 - W2 - 20, 'Автопрокрутка екранів' if uk else 'Auto-scroll screens',
+         [('1', 'Увімк' if uk else 'On'), ('0', 'Вимк' if uk else 'Off')], 'slideshow', db.get_setting('slideshow', '0'))
+    y += 130
+    card(x, y, 1100, 'Великий графік на головному' if uk else 'Main chart style',
+         [('bars', 'Гістограма' if uk else 'Histogram'), ('line', 'Графік' if uk else 'Line'),
+          ('gauge', 'Стрілка' if uk else 'Needle')], 'main_graph_style', db.get_setting('main_graph_style', 'bars'))
+    hint = ('Утримай бокс чи графік на головному екрані 1,5 с — вибір величини й вигляду.\n'
+            'Більше налаштувань — «Меню на станції: Розширене».') if uk else \
+        ('Hold a box or chart on the home screen for 1.5 s to change it.\nMore settings: Station menu → Advanced.')
+    for i, ln in enumerate(hint.split('\n')):
+        text_at(screen, ln, FNT_TINY, C.MUTED, x, y + 120 + i * 22, 'tl')
+
+
+_draw_menu_v65 = draw_menu
+
+
+def draw_menu():
+    vis = [t for t in _ALL_TABS if _menu_level() == 'advanced' or t[0] in _SIMPLE_TABS]
+    if _menu_tab[0] not in [k for k, _l in vis]:
+        _menu_tab[0] = 'basic'
+    TABS[:] = vis
+    upd = pygame.display.update
+    try:
+        if _menu_tab[0] == 'basic':
+            pygame.display.update = lambda *a, **k: None
+            _menu_tab[0] = '__basic__'           # базова функція малює шапку й вкладки без вмісту
+            try:
+                _draw_menu_v65()
+            finally:
+                _menu_tab[0] = 'basic'
+                pygame.display.update = upd
+            # підсвітити «Основне»: перемалювати рядок вкладок
+            _redraw_tabs(vis)
+            _draw_menu_basic()
+            if _menu_msg[0]:
+                text_at(screen, _menu_msg[0], FNT_SMALL, C.YELLOW, 150, C.H - 8, 'bl')
+            upd()
+            return _menu_buttons_v14
+        return _draw_menu_v65()
+    finally:
+        TABS[:] = _ALL_TABS
+
+
+def _redraw_tabs(vis):
+    tx = 150; n = len(vis); tw = (C.W - 150 - 16) // n - 8
+    for key, _lab in vis:
+        rect = pygame.Rect(tx, 92, tw, 50)
+        sel = _menu_tab[0] == key
+        fill_rect(screen, C.ACCENT_D if sel else C.PANEL2, rect, radius=10)
+        stroke_rect(screen, C.ACCENT if sel else C.BORDER, rect, 1, radius=10)
+        lab = T('tab_' + key)
+        text_at(screen, lab, GUI.fit_font(lab, tw - 10, 20, False, minsize=11), C.WHITE if sel else C.TEXT2,
+                rect.centerx, rect.centery, 'mc')
+        tx += tw + 8
+
+
+_menu_hit_v65 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active']:
+        for label, rect in list(_menu_buttons_v14):
+            if label.startswith('set:') and pygame.Rect(rect).collidepoint(pos):
+                _k, key, val = label.split(':', 2)
+                db.set_setting(key, val)
+                if key == 'lang':
+                    try:
+                        i18n.set_lang(val)
+                    except Exception:
+                        pass
+                elif key == 'gauge_style':
+                    pass
+                _menu_msg[0] = T('saved')
+                return
+    _menu_hit_v65(pos, buttons)
+
+
 if __name__ == '__main__':
     main()

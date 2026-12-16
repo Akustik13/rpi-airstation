@@ -169,6 +169,9 @@ SETTINGS = {
     'i2c_bus':         _v_int(0, 20),
     # v6.62: фоторамка
     'photo_frame':     _v_bool,
+    # v6.65: що показувати після запуску і рівень меню станції
+    'start_mode':      _v_choice('station', 'photo'),
+    'menu_level':      _v_choice('simple', 'advanced'),
     'photo_sec':       _v_int(5, 3600),
     'photo_fit':       _v_choice('auto', 'cover', 'fit'),
     'photo_info_pos':  _v_choice('bl', 'br', 'tl', 'tr'),
@@ -190,7 +193,7 @@ DEFAULTS = {
     'metric_style': 'bars', 'box1_style': '', 'box2_style': '', 'box3_style': '',
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
-    'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_order': 'seq', 'photo_fx': 'fade',
+    'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_order': 'seq', 'photo_fx': 'fade',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 HISTORY_KEYS = {'temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index',
@@ -357,6 +360,7 @@ def _S(key, group, title, typ, **kw):
 
 SCHEMA = [
     # Головні
+    _S('start_mode', 'Головні', 'Після запуску показувати', 'choice', options=[['station', 'Станцію'], ['photo', 'Фоторамку']]),
     _S('lang', 'Головні', 'Мова', 'choice', options=[['uk', 'Українська'], ['en', 'English']]),
     _S('temp_unit', 'Головні', 'Одиниці температури', 'choice', options=[['c', '°C'], ['f', '°F']]),
     _S('pressure_unit', 'Головні', 'Одиниці тиску', 'choice', options=[['hpa', 'hPa'], ['mmhg', 'мм рт. ст.'], ['inhg', 'inHg']]),
@@ -447,6 +451,7 @@ SCHEMA = [
     _S('cloud_web', 'Хмара', 'Адреса веб-сервера (фото)', 'text', max=120,
        hint='порожньо = з поля «Сервер»; напр. http://192.168.1.10:8080'),
     # Система
+    _S('menu_level', 'Система', 'Меню на станції', 'choice', options=[['simple', 'Просте'], ['advanced', 'Розширене']]),
     _S('ota_check', 'Система', 'Перевірити оновлення станції', 'action'),
     _S('ota_apply', 'Система', 'Оновити станцію і перезавантажити', 'action', confirm=True),
     _S('reboot', 'Система', 'Перезавантажити Raspberry Pi', 'action', confirm=True),
@@ -454,10 +459,20 @@ SCHEMA = [
 ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
 
 
+# v6.65: «просте» меню (додаток і станція) — основне для користувача; решта — «розширене»
+SIMPLE_KEYS = {
+    'start_mode', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
+    'slideshow', 'slideshow_sec', 'carousel', 'bright_mode', 'bright_day', 'bright_night', 'bright_from',
+    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec',
+    'ble_name', 'remote_pin', 'wx_refresh', 'ota_check', 'ota_apply', 'menu_level',
+}
+
+
 def settings_schema():
     out = []
     for d in SCHEMA:
         e = dict(d)
+        e['level'] = 'simple' if e['key'] in SIMPLE_KEYS else 'advanced'
         if e['type'] != 'action':
             if e['key'] not in SETTINGS:
                 continue
