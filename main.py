@@ -8846,7 +8846,7 @@ def _metric_box(rect, key):
 _LP_ELEMS = []                     # [(id, Rect)] — заповнюється під час малювання
 _LP = {'t0': None, 'pos': None, 'moved': False, 'open': None, 'btns': [], 'pos_m': None, 'pos_f': None,
        'mv_m': False, 'mv_f': False}
-LONG_PRESS_SEC = 0.7
+LONG_PRESS_SEC = 1.5
 
 
 def _lp_reg(eid, rect):
@@ -9206,6 +9206,7 @@ def _draw_current_screen():
         _dcs_v46()
         if _LP['open']:
             _lp_draw()
+            pygame.display.update()   # екрани самі роблять update() до вікна — без цього його не видно
         return
     except Exception:
         tb = _crash_note('draw')
