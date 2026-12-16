@@ -1127,7 +1127,7 @@ def main():
                                 elif _grid_hit and _grid_hit.startswith('planet:'):
                                     _astro_detail[0] = _grid_hit.split(':', 1)[1]
                                 elif _grid_hit and _grid_hit.startswith('photo:'):
-                                    _photo_tap(_grid_hit)   # v6.61 фоторамка
+                                    _photo_tap(_grid_hit)   # v6.62 фоторамка
                                 else:
                                     if _ui_shown[0] or not _auto_hide_enabled():
                                         _reveal_ui()
@@ -9358,7 +9358,7 @@ HOOKS['screen_shot'] = _hook_screen_shot
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  v6.61 — Фоторамка: екран 'photo' (у каруселі) і режим фоторамки (photo_frame=1,
+#  v6.62 — Фоторамка: екран 'photo' (у каруселі) і режим фоторамки (photo_frame=1,
 #  лише фото). Фото — ~/airstation_photos (photoframe.py), приходять з телефона по
 #  BLE / з хмари. Свайп у режимі фоторамки гортає фото, тап — панель керування.
 # ══════════════════════════════════════════════════════════════════════════════

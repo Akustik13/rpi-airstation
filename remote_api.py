@@ -167,7 +167,7 @@ SETTINGS = {
     'outdoor_src':     _v_choice('ble', 'co2', 'off'),
     'time_mode':       _v_choice('network', 'manual'),
     'i2c_bus':         _v_int(0, 20),
-    # v6.61: фоторамка
+    # v6.62: фоторамка
     'photo_frame':     _v_bool,
     'photo_sec':       _v_int(5, 3600),
     'photo_fit':       _v_choice('cover', 'fit'),
@@ -403,7 +403,7 @@ SCHEMA = [
     _S('screen_off_from', 'Екран', 'Вимкнути о', 'time'),
     _S('screen_off_to', 'Екран', 'Увімкнути о', 'time'),
     _S('wake_sec', 'Екран', 'Дотик будить на', 'int', min=5, max=3600, step=5, unit='с'),
-    # Фоторамка (v6.61)
+    # Фоторамка (v6.62)
     _S('photo_frame', 'Фоторамка', 'Режим фоторамки (лише фото)', 'bool'),
     _S('photo_sec', 'Фоторамка', 'Змінювати фото кожні', 'int', min=5, max=3600, step=5, unit='с'),
     _S('photo_fit', 'Фоторамка', 'Розміщення фото', 'choice', options=[['cover', 'На весь екран (обрізати краї)'], ['fit', 'Повністю (розмитий фон)']]),
@@ -589,7 +589,7 @@ def _dispatch(op, a, session, pin):
             raise ValueError('astro_unavailable')
         return d
     if op.startswith('photo_'):
-        # v6.61: фоторамка — фото з телефона шматками (BLE/хмара), див. PROTOCOL.md §7
+        # v6.62: фоторамка — фото з телефона шматками (BLE/хмара), див. PROTOCOL.md §7
         import photoframe
         return photoframe.handle_op(op, a, get_setting, set_setting,
                                     show=lambda name=None: _hook('photo_show', name))
