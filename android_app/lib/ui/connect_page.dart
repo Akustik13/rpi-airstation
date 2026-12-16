@@ -7,12 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/connector.dart';
 import '../station.dart';
 import '../transport/ble_transport.dart';
-import '../transport/cloud_transport.dart';
 import '../transport/demo_transport.dart';
 import '../transport/transport.dart';
+import 'cloud_link_page.dart';
 import 'common.dart';
 import 'pair_scan_page.dart';
-import '../services/pairing.dart';
 
 /// Вибір станції: Bluetooth поруч, хмара, або демо.
 class ConnectPage extends StatefulWidget {
@@ -125,8 +124,9 @@ class _ConnectPageState extends State<ConnectPage> {
   }
 
   Future<void> _openCloud() async {
-    final cfg = await Navigator.of(context).push<CloudConfig>(MaterialPageRoute(builder: (_) => const CloudSetupPage()));
-    if (cfg != null) await _connect(CloudTransport(cfg), 'cloud');
+    await FlutterBluePlus.stopScan();
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => CloudLinkPage(station: widget.station)));
   }
 
   @override
@@ -153,6 +153,18 @@ class _ConnectPageState extends State<ConnectPage> {
                         await Navigator.of(context)
                             .push(MaterialPageRoute(builder: (_) => PairScanPage(station: widget.station)));
                       },
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.cloud_outlined, color: kAccent, size: 32),
+                title: const Text('Через інтернет'),
+                subtitle: const Text('Лише пароль сервера — і станція доступна звідусіль'),
+                trailing: _busyId == 'cloud'
+                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.chevron_right),
+                onTap: _busyId != null ? null : _openCloud,
               ),
             ),
             const SizedBox(height: 8),
@@ -194,18 +206,6 @@ class _ConnectPageState extends State<ConnectPage> {
                   ),
                 ),
               ),
-            const SectionTitle('Через інтернет'),
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.cloud_outlined, color: kAccent),
-                title: const Text('Хмара (MQTT)'),
-                subtitle: const Text('Керування станцією з будь-якого місця'),
-                trailing: _busyId == 'cloud'
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.chevron_right),
-                onTap: _busyId != null ? null : _openCloud,
-              ),
-            ),
             const SizedBox(height: 8),
             Card(
               child: ListTile(
@@ -244,98 +244,4 @@ class _ConnectPageState extends State<ConnectPage> {
       ),
     );
   }
-}
-
-/// Налаштування хмари на телефоні (ті самі дані, що в станції: cloud_*).
-class CloudSetupPage extends StatefulWidget {
-  const CloudSetupPage({super.key});
-  @override
-  State<CloudSetupPage> createState() => _CloudSetupPageState();
-}
-
-class _CloudSetupPageState extends State<CloudSetupPage> {
-  final _host = TextEditingController(), _port = TextEditingController(text: '8883');
-  final _user = TextEditingController(), _pass = TextEditingController(), _id = TextEditingController();
-  final _lan = TextEditingController(), _hubUser = TextEditingController(), _hubPass = TextEditingController();
-  bool _tls = true;
-
-  @override
-  void initState() {
-    super.initState();
-    SharedPreferences.getInstance().then((p) {
-      setState(() {
-        _host.text = p.getString('cloud_host') ?? kDefaultCloudHost;
-        _port.text = p.getString('cloud_port') ?? '443';
-        _lan.text = p.getString('cloud_lan') ?? kDefaultLanHost;
-        _hubUser.text = p.getString('hub_user') ?? '';
-        _hubPass.text = p.getString('hub_pass') ?? '';
-        _user.text = p.getString('cloud_user') ?? '';
-        _pass.text = p.getString('cloud_pass') ?? '';
-        _id.text = p.getString('cloud_device_id') ?? kDefaultDeviceId;
-        _tls = p.getBool('cloud_tls') ?? true;
-      });
-    });
-  }
-
-  Future<void> _go() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setString('cloud_host', _host.text.trim());
-    await p.setString('cloud_port', _port.text.trim());
-    await p.setString('cloud_user', _user.text.trim());
-    await p.setString('cloud_pass', _pass.text);
-    await p.setString('cloud_device_id', _id.text.trim());
-    await p.setBool('cloud_tls', _tls);
-    await p.setString('cloud_lan', _lan.text.trim());
-    await p.setString('hub_user', _hubUser.text.trim());
-    await p.setString('hub_pass', _hubPass.text);
-    await Connector.refreshPhoneCloud();
-    if (!mounted) return;
-    Navigator.of(context).pop(CloudConfig(
-      host: _host.text.trim(),
-      port: int.tryParse(_port.text.trim()) ?? 8883,
-      tls: _tls,
-      user: _user.text.trim(),
-      pass: _pass.text,
-      deviceId: _id.text.trim(),
-    ));
-  }
-
-  Widget _f(TextEditingController c, String label, {bool obscure = false, TextInputType? kb}) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: TextField(
-          controller: c,
-          obscureText: obscure,
-          keyboardType: kb,
-          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-        ),
-      );
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Хмара')),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          const Text(
-            'Вкажіть ті самі дані брокера, що й на станції (Налаштування → Хмара). '
-            'ID станції видно на станції або в додатку після підключення по Bluetooth. '
-            'Простіше — відсканувати QR на станції.',
-            style: TextStyle(color: kMuted),
-          ),
-          const SizedBox(height: 16),
-          _f(_host, 'Сервер: https://ваш-домен (через HTTPS) або хост брокера'),
-          _f(_port, 'Порт', kb: TextInputType.number),
-          SwitchListTile(value: _tls, onChanged: (v) => setState(() => _tls = v), title: const Text('TLS (шифрування)')),
-          _f(_user, 'Логін'),
-          _f(_pass, 'Пароль', obscure: true),
-          _f(_id, 'ID станції (напр. airstation-pi5)'),
-          _f(_lan, 'Сервер у домашній мережі (запасний)'),
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: Text('Логін веб-панелі — для швидкого завантаження фото через сервер (необов\'язково)',
-                style: TextStyle(color: kMuted, fontSize: 12)),
-          ),
-          _f(_hubUser, 'Логін веб-панелі'),
-          _f(_hubPass, 'Пароль веб-панелі', obscure: true),
-          FilledButton.icon(onPressed: _go, icon: const Icon(Icons.cloud_done_outlined), label: const Text('Підключитися')),
-        ]),
-      );
 }

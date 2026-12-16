@@ -10,8 +10,12 @@ import 'pairing.dart';
 
 /// Дані для підключення станції до нашого сервера.
 class Provision {
-  Provision({required this.host, required this.id, required this.user, required this.pass, this.port = 443, this.tls = true});
+  Provision({required this.host, required this.id, required this.user, required this.pass, this.port = 443, this.tls = true,
+      this.appUser = ''});
   final String host, id, user, pass;
+
+  /// Логін додатку на сервері (новий сервер повертає його, щоб вистачало лише пароля).
+  final String appUser;
   final int port;
   final bool tls;
 
@@ -29,6 +33,14 @@ class Provision {
 /// Сервер ще не вміє віддавати пароль станції (старий образ) — треба ввести вручну.
 class ProvisionUnsupported implements Exception {}
 
+/// Сервер не прийняв пароль. [needLogin] — ми не передавали логін, а старий сервер його вимагає.
+class ProvisionAuth implements Exception {
+  ProvisionAuth(this.needLogin);
+  final bool needLogin;
+  @override
+  String toString() => needLogin ? 'сервер просить ще й логін' : 'невірний пароль (або логін)';
+}
+
 /// Чи станція вже підключена до хмари (за її налаштуваннями).
 bool stationCloudReady(Station st) =>
     st.settings['cloud_enabled'] == '1' && (st.settings['cloud_pass'] ?? '').isNotEmpty &&
@@ -44,7 +56,7 @@ Future<Provision> fetchProvision(String host, String id, String user, String pas
   final r = await http.get(_base(host).replace(path: '/api/$id/provision'), headers: {
     'Authorization': 'Basic ${base64Encode(utf8.encode('$user:$pass'))}',
   }).timeout(const Duration(seconds: 15));
-  if (r.statusCode == 401 || r.statusCode == 403) throw Exception('невірний логін або пароль веб-панелі');
+  if (r.statusCode == 401 || r.statusCode == 403) throw ProvisionAuth(user.isEmpty);
   if (r.statusCode == 404 || r.statusCode == 405) throw ProvisionUnsupported();
   if (r.statusCode != 200) throw Exception('сервер: HTTP ${r.statusCode}');
   final j = jsonDecode(r.body) as Map<String, dynamic>;
@@ -55,6 +67,7 @@ Future<Provision> fetchProvision(String host, String id, String user, String pas
     pass: '${j['pass'] ?? ''}',
     port: int.tryParse('${j['port'] ?? 443}') ?? 443,
     tls: '${j['tls'] ?? 1}' != '0',
+    appUser: '${j['app_user'] ?? user}',
   );
 }
 

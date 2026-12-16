@@ -218,7 +218,7 @@ class SettingsHome extends StatelessWidget {
         OutlinedButton.icon(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CloudLinkPage(station: station))),
           icon: const Icon(Icons.cloud_upload_outlined),
-          label: const Text('Підключити станцію до інтернету'),
+          label: const Text('Підключення через інтернет'),
         ),
         const SizedBox(height: 8),
         OutlinedButton.icon(

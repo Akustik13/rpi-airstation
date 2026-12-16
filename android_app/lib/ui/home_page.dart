@@ -34,9 +34,9 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     // ?page=settings|look|screens|schedule — для скріншотів демо
     final pg = Uri.base.queryParameters['page'];
-    if (pg == 'wifi') {
-      WidgetsBinding.instance.addPostFrameCallback(
-          (_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WifiPage(station: widget.station))));
+    if (pg == 'wifi' || pg == 'cloud') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => pg == 'wifi' ? WifiPage(station: widget.station) : CloudLinkPage(station: widget.station))));
     } else if (pg != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final st = widget.station;
