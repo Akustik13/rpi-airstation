@@ -195,6 +195,43 @@ def _make_connectable(props, log):
     return ok
 
 
+MGMT_INSTANCE = '7'
+
+
+def _mgmt_adv_data(name):
+    import uuid as _uuid
+    u = _uuid.UUID(SERVICE_UUID).bytes[::-1].hex()
+    adv = '020106' + '11' + '07' + u                     # flags + повний список 128-біт UUID (21 байт)
+    nb = name.encode('utf-8')[:29]
+    rsp = '%02x09' % (len(nb) + 1) + nb.hex()             # повне ім'я — у scan response
+    return adv, rsp
+
+
+def _mgmt_adv_start(name, log):
+    import subprocess
+    adv, rsp = _mgmt_adv_data(name)
+    try:
+        subprocess.run(['sudo', '-n', 'btmgmt', 'rm-adv', MGMT_INSTANCE], capture_output=True, timeout=8)
+        r = subprocess.run(['sudo', '-n', 'btmgmt', 'add-adv', '-c', '-d', adv, '-s', rsp, MGMT_INSTANCE],
+                           capture_output=True, text=True, timeout=8)
+        out = (r.stdout + r.stderr).strip()
+        if r.returncode == 0 and 'added' in out.lower():
+            log('ble: реклама через btmgmt (обхід помилки BlueZ 5.82 Ext Advertising)')
+            return True
+        log('ble: btmgmt add-adv: ' + out[:100])
+    except Exception as e:
+        log(f'ble: btmgmt add-adv: {short_err(e)}')
+    return False
+
+
+def _mgmt_adv_stop(log):
+    import subprocess
+    try:
+        subprocess.run(['sudo', '-n', 'btmgmt', 'rm-adv', MGMT_INSTANCE], capture_output=True, timeout=8)
+    except Exception as e:
+        log(f'ble: btmgmt rm-adv: {short_err(e)}')
+
+
 def _close_bus(bus):
     """Закрити власне (private) D-Bus з'єднання. УВАГА: libdbus за замовчуванням має
     exit_on_disconnect=TRUE — закриття з'єднання робить _exit(1) усього процесу без
@@ -353,6 +390,13 @@ class Server:
                              f'"{adv.VARIANTS[adv.variant]}"')
                     adv_mgr.RegisterAdvertisement(dbus.ObjectPath(adv.path), {}, reply_handler=adv_ok,
                                                   error_handler=adv_err)
+                elif _mgmt_adv_start(name, self.log):
+                    # v6.54: BlueZ 5.82 + ядро 6.18 на Pi 5: bluetoothd шле Add Extended Advertising
+                    # Data з полем Flags, ядро відповідає Invalid Parameters (0x0d) — навіть для
+                    # bluetoothctl. Старий шлях MGMT Add Advertising (btmgmt add-adv) працює,
+                    # тож рекламуємо через нього; GATT-сервер лишається у bluetoothd.
+                    self.mgmt_adv = True
+                    adv_ok()
                 else:
                     fail('RegisterAdvertisement')(e)
 
@@ -372,6 +416,9 @@ class Server:
                     m.cancel() if hasattr(m, 'cancel') else m.remove()
                 except Exception:
                     pass
+            if getattr(self, 'mgmt_adv', False):
+                _mgmt_adv_stop(self.log)
+                self.mgmt_adv = False
             if self.advertising:
                 try:
                     dbus.Interface(bus.get_object(BLUEZ, adapter), ADV_MGR).UnregisterAdvertisement(
