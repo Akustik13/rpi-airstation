@@ -144,7 +144,8 @@ def status_text(uk=True):
 # ── Самоперевірка ────────────────────────────────────────────────────────────
 def _run(cmd, timeout=6):
     try:
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
+                           stdin=subprocess.DEVNULL)
         return r.returncode, r.stdout.decode('utf-8', 'replace').strip()
     except FileNotFoundError:
         return 127, 'not found'
