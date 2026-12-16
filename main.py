@@ -11296,5 +11296,52 @@ if PA is not None:
     PA.MEM_PERIOD['days'] = lambda: db.get_setting('photo_mem_days', '1')
 
 
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.78 — «Показати на станції» з додатка для фото, якого немає в поточній підбірці
+#  (спогади, особливий день, альбом): раніше рамка його ігнорувала. Тепер фото
+#  вставляється в список показу після поточного і показується одразу.
+# ══════════════════════════════════════════════════════════════════════════════
+_pf_refresh_v77 = _pf_refresh
+
+
+def _pf_extra_insert():
+    ex = _PF.get('extra')
+    if not ex:
+        return
+    if _PF.get('extra_src') != db.get_setting('photo_src', 'all') or PF is None or not PF.path_of(ex):
+        _PF['extra'] = None
+        return
+    lst = _PF['list']
+    if ex not in lst:
+        i = _PF['idx'] + 1 if 0 <= _PF['idx'] < len(lst) else len(lst)
+        lst.insert(i, ex)
+    cur = _PF['name'] or db.get_setting('photo_cur', '')
+    if cur == ex:
+        _PF['idx'] = lst.index(ex)
+        _PF['name'] = ex
+
+
+def _pf_refresh():
+    sig = _PF['sig']
+    _pf_refresh_v77()
+    if _PF['sig'] != sig:              # список перебудовано — повернути вставлене фото
+        _pf_extra_insert()
+
+
+_pf_show_v77 = _pf_show
+
+
+def _pf_show(name=None):
+    if name and PF is not None and PF.path_of(name) and name not in _PF['list']:
+        _PF['extra'] = name
+        _PF['extra_src'] = db.get_setting('photo_src', 'all')
+        _pf_extra_insert()
+    return _pf_show_v77(name)
+
+
+HOOKS['photo_show'] = _pf_show
+
+
 if __name__ == '__main__':
     main()
