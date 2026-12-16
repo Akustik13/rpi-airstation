@@ -1,0 +1,507 @@
+"""AirStation hub — веб-панель, REST API, історія метеоданих і фото для станції.
+
+Працює поруч із Mosquitto (docker-compose.yml). Назовні через reverse proxy віддається
+лише цей сервіс (порт 8080):
+  /               веб-панель
+  /api/...        REST API (Basic auth: APP_USER/APP_PASS)
+  /mqtt           MQTT поверх WebSocket (міст до Mosquitto; логін перевіряє сам брокер)
+  /healthz        перевірка живості (без авторизації)
+
+Станція й телефон говорять з брокером тим самим протоколом, що й по Bluetooth
+(docs/PROTOCOL.md §5): airstation/<id>/state|status|cmd|resp.
+"""
+import asyncio
+import base64
+import hashlib
+import hmac
+import io
+import json
+import logging
+import os
+import random
+import re
+import sqlite3
+import time
+from pathlib import Path
+
+import aiohttp
+import aiomqtt
+from aiohttp import web
+from PIL import Image, ImageOps
+
+log = logging.getLogger('hub')
+
+DATA = Path(os.environ.get('DATA_DIR', '/data'))
+MQTT_HOST = os.environ.get('MQTT_HOST', 'mosquitto')
+MQTT_PORT = int(os.environ.get('MQTT_PORT', '1883'))
+MQTT_WS_URL = os.environ.get('MQTT_WS_URL', 'ws://mosquitto:9001')
+HUB_MQTT_PASS = os.environ.get('HUB_MQTT_PASS', '')
+APP_USER = os.environ.get('APP_USER', '')
+APP_PASS = os.environ.get('APP_PASS', '')
+STATION_ID = os.environ.get('STATION_ID', '')
+STATION_PASS = os.environ.get('STATION_PASS', '')
+HISTORY_DAYS = float(os.environ.get('HISTORY_DAYS', '0') or 0)
+PHOTO_MAX = int(os.environ.get('PHOTO_MAX', '1280'))      # довга сторона, px
+PHOTO_QUALITY = int(os.environ.get('PHOTO_QUALITY', '85'))
+CMD_TIMEOUT = 15
+
+DEV_RE = re.compile(r'^[A-Za-z0-9_.-]{1,60}$')
+NAME_RE = re.compile(r'^[0-9a-f]{12,40}\.jpg$')
+STATIC = Path(__file__).with_name('static')
+
+
+# ── база історії ─────────────────────────────────────────────────────────────
+class DB:
+    def __init__(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.c = sqlite3.connect(str(path), check_same_thread=False)
+        self.c.execute('PRAGMA journal_mode=WAL')
+        self.c.executescript('''
+            CREATE TABLE IF NOT EXISTS samples(dev TEXT, ts INTEGER, key TEXT, v REAL,
+                                               PRIMARY KEY(dev, key, ts)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS devices(dev TEXT PRIMARY KEY, last_ts REAL,
+                                               status TEXT, state TEXT);
+        ''')
+        self.c.commit()
+
+    def add_state(self, dev, st):
+        ts = int(st.get('ts') or time.time())
+        rows = []
+        for group, prefix in (('sensors', ''), ('outdoor', 'out_')):
+            for k, v in (st.get(group) or {}).items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and k not in ('age', 'rssi'):
+                    rows.append((dev, ts, prefix + k, float(v)))
+        self.c.executemany('INSERT OR REPLACE INTO samples VALUES(?,?,?,?)', rows)
+        self.c.execute('INSERT INTO devices(dev, last_ts, state) VALUES(?,?,?) '
+                       'ON CONFLICT(dev) DO UPDATE SET last_ts=excluded.last_ts, state=excluded.state',
+                       (dev, time.time(), json.dumps(st, ensure_ascii=False)))
+        self.c.commit()
+        return len(rows)
+
+    def set_status(self, dev, status):
+        self.c.execute('INSERT INTO devices(dev, status) VALUES(?,?) '
+                       'ON CONFLICT(dev) DO UPDATE SET status=excluded.status', (dev, status))
+        self.c.commit()
+
+    def devices(self):
+        out = []
+        for dev, last_ts, status, state in self.c.execute(
+                'SELECT dev, last_ts, status, state FROM devices ORDER BY dev'):
+            out.append({'id': dev, 'last_ts': last_ts, 'status': status or 'unknown',
+                        'state': json.loads(state) if state else None})
+        return out
+
+    def keys(self, dev):
+        return [r[0] for r in self.c.execute(
+            'SELECT DISTINCT key FROM samples WHERE dev=? ORDER BY key', (dev,))]
+
+    def history(self, dev, key, t0, t1, points):
+        step = max(1.0, (t1 - t0) / points)
+        q = ('SELECT CAST((ts-?)/? AS INTEGER) b, AVG(ts), AVG(v), MIN(v), MAX(v) FROM samples '
+             'WHERE dev=? AND key=? AND ts>=? AND ts<=? GROUP BY b ORDER BY b')
+        return [[round(t), round(a, 2), round(lo, 2), round(hi, 2)]
+                for _, t, a, lo, hi in self.c.execute(q, (t0, step, dev, key, t0, t1))]
+
+    def raw(self, dev, t0, t1):
+        return self.c.execute('SELECT ts, key, v FROM samples WHERE dev=? AND ts>=? AND ts<=? '
+                              'ORDER BY ts, key', (dev, t0, t1))
+
+    def prune(self, days):
+        if days > 0:
+            self.c.execute('DELETE FROM samples WHERE ts<?', (time.time() - days * 86400,))
+            self.c.commit()
+
+
+# ── MQTT: запис історії, команди, живі події ────────────────────────────────
+class Bus:
+    def __init__(self, db):
+        self.db = db
+        self.client = None
+        self.pending = {}            # (dev, id) -> Future
+        self.listeners = {}          # dev -> set(asyncio.Queue)
+        self.connected = False
+
+    def _emit(self, dev, ev):
+        for q in list(self.listeners.get(dev, ())):
+            if q.qsize() < 100:
+                q.put_nowait(ev)
+
+    async def run(self):
+        while True:
+            try:
+                async with aiomqtt.Client(MQTT_HOST, MQTT_PORT, username='hub', password=HUB_MQTT_PASS,
+                                          identifier=f'hub-{random.randrange(1 << 30)}') as c:
+                    self.client, self.connected = c, True
+                    log.info('MQTT connected %s:%s', MQTT_HOST, MQTT_PORT)
+                    for t in ('state', 'status', 'resp'):
+                        await c.subscribe(f'airstation/+/{t}', qos=1)
+                    async for m in c.messages:
+                        try:
+                            self._on_message(str(m.topic), bytes(m.payload))
+                        except Exception as e:
+                            log.warning('bad message on %s: %s', m.topic, e)
+            except aiomqtt.MqttError as e:
+                log.warning('MQTT: %s, reconnect in 5 s', e)
+            self.client, self.connected = None, False
+            await asyncio.sleep(5)
+
+    def _on_message(self, topic, payload):
+        parts = topic.split('/')
+        if len(parts) != 3:
+            return
+        _, dev, kind = parts
+        if not DEV_RE.match(dev):
+            return
+        text = payload.decode('utf-8', 'replace')
+        if kind == 'status':
+            self.db.set_status(dev, text)
+            self._emit(dev, {'ev': 'status', 'data': text})
+        elif kind == 'state':
+            msg = json.loads(text)
+            st = msg.get('data') if isinstance(msg, dict) else None
+            if isinstance(st, dict):
+                self.db.add_state(dev, st)
+                self._emit(dev, {'ev': 'state', 'data': st})
+        elif kind == 'resp':
+            msg = json.loads(text)
+            fut = self.pending.pop((dev, msg.get('id')), None)
+            if fut and not fut.done():
+                fut.set_result(msg)
+
+    async def command(self, dev, op, args=None, pin=None, wait=True):
+        if self.client is None:
+            raise web.HTTPServiceUnavailable(text='MQTT broker not connected')
+        mid = random.randrange(10**6, 10**9)
+        msg = {'id': mid, 'op': op, 'args': args or {}}
+        if pin:
+            msg['pin'] = str(pin)
+        fut = asyncio.get_running_loop().create_future()
+        if wait:
+            self.pending[(dev, mid)] = fut
+        await self.client.publish(f'airstation/{dev}/cmd', json.dumps(msg, ensure_ascii=False), qos=1)
+        if not wait:
+            return {'id': mid, 'ok': True, 'data': {'sent': True}}
+        try:
+            return await asyncio.wait_for(fut, CMD_TIMEOUT)
+        except asyncio.TimeoutError:
+            self.pending.pop((dev, mid), None)
+            raise web.HTTPGatewayTimeout(text='station did not answer (offline?)')
+
+
+# ── фото ─────────────────────────────────────────────────────────────────────
+def photo_dir(dev):
+    d = DATA / 'photos' / dev
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def photo_list(dev):
+    items = []
+    for p in sorted(photo_dir(dev).glob('*.jpg'), key=lambda p: p.stat().st_mtime):
+        st = p.stat()
+        items.append({'name': p.name, 'size': st.st_size, 'sha1': p.stem, 'ts': int(st.st_mtime)})
+    return items
+
+
+def prepare_photo(raw):
+    """Зменшує фото під екран станції: JPEG, довга сторона PHOTO_MAX, орієнтація з EXIF."""
+    im = Image.open(io.BytesIO(raw))
+    im = ImageOps.exif_transpose(im)
+    if im.mode not in ('RGB', 'L'):
+        im = im.convert('RGB')
+    im.thumbnail((PHOTO_MAX, PHOTO_MAX), Image.LANCZOS)
+    out = io.BytesIO()
+    im.save(out, 'JPEG', quality=PHOTO_QUALITY, optimize=True, progressive=True)
+    data = out.getvalue()
+    return hashlib.sha1(data).hexdigest()[:16] + '.jpg', data
+
+
+# ── HTTP ─────────────────────────────────────────────────────────────────────
+def _basic(request):
+    h = request.headers.get('Authorization', '')
+    if not h.startswith('Basic '):
+        return None, None
+    try:
+        u, _, p = base64.b64decode(h[6:]).decode('utf-8').partition(':')
+        return u, p
+    except Exception:
+        return None, None
+
+
+def _eq(a, b):
+    return bool(a) and hmac.compare_digest(a.encode(), b.encode())
+
+
+def role_of(request):
+    u, p = _basic(request)
+    if u is None:
+        return None
+    if _eq(APP_USER, u) and _eq(APP_PASS, p):
+        return 'app'
+    if _eq(STATION_ID, u) and _eq(STATION_PASS, p):
+        return 'station'
+    return None
+
+
+@web.middleware
+async def auth_mw(request, handler):
+    path = request.path
+    if path in ('/healthz', '/mqtt'):
+        return await handler(request)
+    role = role_of(request)
+    if role == 'station':
+        # станції дозволено лише читати свої фото
+        m = re.match(r'^/api/([^/]+)/photos(/[^/]+)?$', path)
+        if request.method == 'GET' and m and m.group(1) == STATION_ID:
+            return await handler(request)
+        role = None
+    if role != 'app':
+        return web.Response(status=401, text='login required',
+                            headers={'WWW-Authenticate': 'Basic realm="AirStation", charset="UTF-8"'})
+    return await handler(request)
+
+
+def _dev(request):
+    dev = request.match_info['dev']
+    if not DEV_RE.match(dev):
+        raise web.HTTPBadRequest(text='bad device id')
+    return dev
+
+
+routes = web.RouteTableDef()
+
+
+@routes.get('/healthz')
+async def healthz(request):
+    return web.json_response({'ok': True, 'mqtt': request.app['bus'].connected})
+
+
+@routes.get('/')
+async def index(request):
+    return web.FileResponse(STATIC / 'index.html', headers={'Cache-Control': 'no-cache'})
+
+
+@routes.get('/api/devices')
+async def devices(request):
+    return web.json_response({'devices': request.app['db'].devices(), 'mqtt': request.app['bus'].connected})
+
+
+@routes.get('/api/{dev}/keys')
+async def keys(request):
+    return web.json_response({'keys': request.app['db'].keys(_dev(request))})
+
+
+@routes.get('/api/{dev}/history')
+async def history(request):
+    dev = _dev(request)
+    q = request.query
+    key = q.get('key', 'temperature')
+    t1 = float(q.get('to') or time.time())
+    t0 = float(q['from']) if q.get('from') else t1 - float(q.get('hours', 24)) * 3600
+    points = max(10, min(int(q.get('points', 300)), 5000))
+    pts = request.app['db'].history(dev, key, t0, t1, points)
+    return web.json_response({'key': key, 'from': t0, 'to': t1, 'pts': pts})
+
+
+@routes.get('/api/{dev}/export.csv')
+async def export_csv(request):
+    dev = _dev(request)
+    q = request.query
+    t1 = float(q.get('to') or time.time())
+    t0 = float(q['from']) if q.get('from') else t1 - float(q.get('hours', 24 * 30)) * 3600
+    resp = web.StreamResponse(headers={
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': f'attachment; filename="{dev}.csv"'})
+    await resp.prepare(request)
+    await resp.write('time,key,value\n'.encode())
+    buf = []
+    for ts, k, v in request.app['db'].raw(dev, t0, t1):
+        buf.append(f'{time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))},{k},{v}\n')
+        if len(buf) >= 2000:
+            await resp.write(''.join(buf).encode()); buf = []
+    await resp.write(''.join(buf).encode())
+    await resp.write_eof()
+    return resp
+
+
+@routes.post('/api/{dev}/cmd')
+async def cmd(request):
+    dev = _dev(request)
+    body = await request.json()
+    op = body.get('op')
+    if not isinstance(op, str) or not op:
+        raise web.HTTPBadRequest(text='op required')
+    resp = await request.app['bus'].command(dev, op, body.get('args'), body.get('pin'))
+    return web.json_response(resp)
+
+
+@routes.get('/api/{dev}/events')
+async def events(request):
+    """WebSocket з живими подіями станції: {ev:'state'|'status', data}."""
+    dev = _dev(request)
+    ws = web.WebSocketResponse(heartbeat=30)
+    await ws.prepare(request)
+    bus = request.app['bus']
+    q = asyncio.Queue()
+    bus.listeners.setdefault(dev, set()).add(q)
+    try:
+        for d in request.app['db'].devices():
+            if d['id'] == dev:
+                await ws.send_json({'ev': 'status', 'data': d['status']})
+                if d['state']:
+                    await ws.send_json({'ev': 'state', 'data': d['state']})
+        reader = asyncio.ensure_future(ws.receive())
+        while not ws.closed:
+            getter = asyncio.ensure_future(q.get())
+            done, _ = await asyncio.wait({getter, reader}, return_when=asyncio.FIRST_COMPLETED)
+            if getter in done:
+                await ws.send_json(getter.result())
+            else:
+                getter.cancel()
+                if reader.result().type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED,
+                                            aiohttp.WSMsgType.ERROR):
+                    break
+                reader = asyncio.ensure_future(ws.receive())
+    finally:
+        bus.listeners.get(dev, set()).discard(q)
+    return ws
+
+
+@routes.get('/api/{dev}/photos')
+async def photos(request):
+    return web.json_response({'photos': photo_list(_dev(request))})
+
+
+@routes.get('/api/{dev}/photos/{name}')
+async def photo_get(request):
+    dev, name = _dev(request), request.match_info['name']
+    if not NAME_RE.match(name):
+        raise web.HTTPNotFound()
+    p = photo_dir(dev) / name
+    if not p.exists():
+        raise web.HTTPNotFound()
+    return web.FileResponse(p, headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+
+
+async def _notify_photos(request, dev):
+    try:
+        await request.app['bus'].command(dev, 'photos_sync', wait=False)
+    except web.HTTPException:
+        pass   # станція заберe фото при наступному підключенні
+
+
+@routes.post('/api/{dev}/photos')
+async def photo_upload(request):
+    dev = _dev(request)
+    reader = await request.multipart()
+    added, errors = [], []
+    loop = asyncio.get_running_loop()
+    while True:
+        part = await reader.next()
+        if part is None:
+            break
+        if not part.filename:
+            continue
+        raw = await part.read(decode=False)
+        try:
+            name, data = await loop.run_in_executor(None, prepare_photo, raw)
+        except Exception as e:
+            errors.append({'file': part.filename, 'err': f'not an image: {e}'})
+            continue
+        p = photo_dir(dev) / name
+        tmp = p.with_suffix('.tmp')
+        tmp.write_bytes(data)
+        os.replace(tmp, p)
+        added.append({'name': name, 'size': len(data), 'from': part.filename})
+    if added:
+        await _notify_photos(request, dev)
+    return web.json_response({'added': added, 'errors': errors})
+
+
+@routes.delete('/api/{dev}/photos/{name}')
+async def photo_delete(request):
+    dev, name = _dev(request), request.match_info['name']
+    if not NAME_RE.match(name):
+        raise web.HTTPNotFound()
+    (photo_dir(dev) / name).unlink(missing_ok=True)
+    await _notify_photos(request, dev)
+    return web.json_response({'ok': True})
+
+
+@routes.get('/mqtt')
+async def mqtt_ws(request):
+    """Міст MQTT-over-WebSocket → Mosquitto. Дає станції й телефону доступ до брокера
+    через звичайний HTTPS reverse proxy (wss://<домен>/mqtt)."""
+    ws = web.WebSocketResponse(protocols=('mqtt', 'mqttv3.1'), max_msg_size=0, heartbeat=None)
+    await ws.prepare(request)
+    session = request.app['http']
+    try:
+        async with session.ws_connect(MQTT_WS_URL, protocols=('mqtt',), max_msg_size=0) as up:
+            async def down_to_up():
+                async for m in ws:
+                    if m.type == aiohttp.WSMsgType.BINARY:
+                        await up.send_bytes(m.data)
+                    elif m.type == aiohttp.WSMsgType.TEXT:
+                        await up.send_str(m.data)
+                    else:
+                        break
+                await up.close()
+
+            async def up_to_down():
+                async for m in up:
+                    if m.type == aiohttp.WSMsgType.BINARY:
+                        await ws.send_bytes(m.data)
+                    elif m.type == aiohttp.WSMsgType.TEXT:
+                        await ws.send_str(m.data)
+                    else:
+                        break
+                await ws.close()
+
+            tasks = [asyncio.ensure_future(down_to_up()), asyncio.ensure_future(up_to_down())]
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for t in tasks:
+                t.cancel()
+    except aiohttp.ClientError as e:
+        log.warning('mqtt bridge: broker unreachable: %s', e)
+    if not ws.closed:
+        await ws.close()
+    return ws
+
+
+async def _prune_loop(app):
+    while True:
+        try:
+            app['db'].prune(HISTORY_DAYS)
+        except Exception as e:
+            log.warning('prune: %s', e)
+        await asyncio.sleep(6 * 3600)
+
+
+async def _startup(app):
+    app['http'] = aiohttp.ClientSession()
+    app['tasks'] = [asyncio.ensure_future(app['bus'].run()), asyncio.ensure_future(_prune_loop(app))]
+
+
+async def _cleanup(app):
+    for t in app['tasks']:
+        t.cancel()
+    await app['http'].close()
+
+
+def make_app():
+    if not (APP_USER and APP_PASS):
+        raise SystemExit('APP_USER / APP_PASS не задані в .env')
+    app = web.Application(middlewares=[auth_mw], client_max_size=64 * 1024 * 1024)
+    app['db'] = DB(DATA / 'history.sqlite')
+    app['bus'] = Bus(app['db'])
+    app.add_routes(routes)
+    app.router.add_static('/static', STATIC)
+    app.on_startup.append(_startup)
+    app.on_cleanup.append(_cleanup)
+    return app
+
+
+if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    logging.getLogger('aiohttp.access').setLevel(logging.WARNING)
+    web.run_app(make_app(), port=int(os.environ.get('PORT', '8080')))

@@ -1,0 +1,37 @@
+# Свій сервер AirStation: брокер MQTT + hub (веб-панель, API, історія, фото).
+# Запуск:  cp .env.example .env  (змініть паролі)  →  docker compose up -d --build
+# Назовні (через reverse proxy) треба віддати лише hub: http://<ПК>:${HTTP_PORT:-8080}
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: airstation-mqtt
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/mosquitto/entrypoint.sh"]
+    env_file: .env
+    ports:
+      - "1883:1883"   # MQTT без шифрування — лише для локальної мережі
+    volumes:
+      - ./mosquitto/config:/mosquitto/config:ro
+      - ./mosquitto/entrypoint.sh:/mosquitto/entrypoint.sh:ro
+      - mqtt-data:/mosquitto/data
+
+  hub:
+    build: ./hub
+    container_name: airstation-hub
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_WS_URL: ws://mosquitto:9001
+      DATA_DIR: /data
+    depends_on:
+      - mosquitto
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    volumes:
+      - hub-data:/data   # база історії + фото
+
+volumes:
+  mqtt-data:
+  hub-data:
