@@ -7,6 +7,7 @@ import 'services/connector.dart';
 import 'services/home_cards.dart';
 import 'services/keep_alive.dart';
 import 'services/photo_today.dart';
+import 'services/send_queue.dart';
 import 'services/share_in.dart';
 import 'ui/settings_home.dart' show loadMenuLevel;
 import 'services/update_check.dart';
@@ -15,7 +16,9 @@ import 'transport/demo_transport.dart';
 import 'services/home_widget_sync.dart';
 import 'ui/common.dart';
 import 'ui/update_banner.dart';
-import 'ui/albums_page.dart';
+import 'package:home_widget/home_widget.dart';
+
+import 'ui/day_album_page.dart';
 import 'ui/connect_page.dart';
 import 'ui/home_page.dart';
 
@@ -57,13 +60,17 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     } else {
       BleKeeper(station);
       HomeWidgetSync.attach(station);
-      HomeWidgetSync.schedule();
+      HomeWidgetSync.schedule().then((_) => PhotoToday.schedule());
+      SendQueue.init(station); // недосланих з минулого разу — дошле
+      // тап по віджету «Спогад дня» → альбом дня
+      _widgetSub = HomeWidget.launches<String>((u) => u.host == 'morning' ? 'morning' : null).listen((_) => _openDay(),
+          onError: (_) {});
       // Спершу показуємо архів (якщо є), паралельно шукаємо станцію: сервер → Bluetooth.
       station.loadCache().then((_) => connector.run());
     }
     ShareIn.init(nav, station);
     // «Що за день»: свято / особлива дата / у цей день — раз на день після підключення
-    PhotoToday.onOpen = () => nav.currentState?.push(MaterialPageRoute(builder: (_) => AlbumsPage(station: station)));
+    PhotoToday.onOpen = _openDay;
     station.addListener(_photoToday);
     WidgetsBinding.instance.addObserver(this);
     Updater.check(force: true).catchError((_) => null); // холодний старт — завжди
@@ -71,6 +78,9 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
   }
 
   Timer? _updTimer;
+  StreamSubscription<String>? _widgetSub;
+
+  void _openDay() => nav.currentState?.push(MaterialPageRoute(builder: (_) => DayAlbumPage(station: station)));
 
   void _photoToday() {
     if (station.connected && !station.offline) PhotoToday.check(station);
@@ -88,6 +98,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     WidgetsBinding.instance.removeObserver(this);
     station.removeListener(_photoToday);
     _updTimer?.cancel();
+    _widgetSub?.cancel();
     ShareIn.dispose();
     super.dispose();
   }

@@ -99,6 +99,78 @@ class Alerts {
     );
   }
 
+  /// Ініціалізація без обробки запуску — для фонових задач (там init() не викликали).
+  static Future<bool> _ensure() async {
+    if (_ready || kIsWeb) return _ready;
+    try {
+      await _plugin.initialize(
+        settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+        onDidReceiveNotificationResponse: PhotoToday.handle,
+      );
+      _ready = true;
+    } catch (e) {
+      debugPrint('alerts bg init: $e');
+    }
+    return _ready;
+  }
+
+  static const _channels = <String, (String, String)>{
+    'photo_send': ('Фото на рамку', 'Чи дійшли фото, надіслані на фоторамку'),
+    'photo_today': ('Спогади й особливі дні', 'Ранковий альбом дня і особливі дати'),
+  };
+
+  /// Звичайне сповіщення (результат відправки фото, ранковий альбом…).
+  static Future<void> notify(int id, String title, String body, {String channel = 'photo_send', String? payload}) async {
+    if (!await _ensure()) return;
+    final (name, desc) = _channels[channel] ?? (channel, '');
+    try {
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        payload: payload,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(channel, name, channelDescription: desc, importance: Importance.defaultImportance),
+        ),
+      );
+    } catch (e) {
+      debugPrint('notify: $e');
+    }
+  }
+
+  /// Тихе сповіщення з прогресом (не можна змахнути, поки триває).
+  static Future<void> progress(int id, String title, String body, (int, int)? p) async {
+    if (!await _ensure()) return;
+    try {
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails('photo_send_progress', 'Надсилання фото',
+              channelDescription: 'Хід відправки фото на рамку',
+              importance: Importance.low,
+              priority: Priority.low,
+              ongoing: true,
+              onlyAlertOnce: true,
+              showProgress: p != null,
+              maxProgress: p?.$2 ?? 0,
+              progress: p?.$1 ?? 0,
+              indeterminate: p == null),
+        ),
+      );
+    } catch (e) {
+      debugPrint('progress: $e');
+    }
+  }
+
+  static Future<void> cancel(int id) async {
+    if (!_ready) return;
+    try {
+      await _plugin.cancel(id: id);
+    } catch (_) {}
+  }
+
   /// Тестове сповіщення з налаштувань.
   static Future<void> test() => _show('co2', 1350, thresholds['co2']!);
 }

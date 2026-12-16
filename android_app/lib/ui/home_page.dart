@@ -14,6 +14,8 @@ import '../services/home_cards.dart';
 import '../services/keep_alive.dart';
 import 'gauge.dart';
 import 'about_page.dart';
+import 'day_album_page.dart';
+import 'now_playing_page.dart';
 import 'chart.dart';
 import 'send_photos_page.dart';
 import 'cloud_link_page.dart';
@@ -59,6 +61,12 @@ class _HomePageState extends State<HomePage> {
     } else if (pg == 'wifi' || pg == 'cloud') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => pg == 'wifi' ? WifiPage(station: widget.station) : CloudLinkPage(station: widget.station))));
+    } else if (pg == 'now' || pg == 'day') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (!mounted) return;
+            Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => pg == 'now' ? NowPlayingPage(station: widget.station) : DayAlbumPage(station: widget.station)));
+          }));
     } else if (pg == 'about') {
       WidgetsBinding.instance.addPostFrameCallback(
           (_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())));

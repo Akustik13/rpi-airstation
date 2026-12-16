@@ -8,6 +8,8 @@ import '../station.dart';
 import '../transport/cloud_transport.dart';
 import '../ui/common.dart';
 import 'connector.dart';
+import 'photo_today.dart';
+import 'send_queue.dart';
 
 /// Віджет на домашньому екрані Android (AirWidget.kt): короткий підсумок + CO₂, t°, вологість.
 /// Оновлюється з додатку (коли приходять дані) і у фоні кожні ~15 хв через сервер (MQTT, retained state).
@@ -80,11 +82,16 @@ class HomeWidgetSync {
     });
   }
 
+  static Future<void>? _init;
+
+  /// Workmanager ініціалізується один раз (спільний для віджета, черги фото й ранкового альбому).
+  static Future<void> ensureInit() => _init ??= Workmanager().initialize(widgetBackground);
+
   /// Фонове оновлення кожні ~15 хв (мінімум Android), лише коли є мережа.
   static Future<void> schedule() async {
     if (kIsWeb) return;
     try {
-      await Workmanager().initialize(widgetBackground);
+      await ensureInit();
       await Workmanager().registerPeriodicTask(
         _task,
         _task,
@@ -125,5 +132,9 @@ class HomeWidgetSync {
 
 @pragma('vm:entry-point')
 void widgetBackground() {
-  Workmanager().executeTask((task, _) => HomeWidgetSync.refreshFromCloud());
+  Workmanager().executeTask((task, _) => switch (task) {
+        SendQueue.task => SendQueue.runBackground(),
+        PhotoToday.task => PhotoToday.runBackground(),
+        _ => HomeWidgetSync.refreshFromCloud(),
+      });
 }

@@ -9,6 +9,8 @@ import '../station.dart';
 import '../ui/send_photos_page.dart';
 
 /// Фото, якими «поділилися» з галереї (Android: Поділитися → AirStation).
+/// MainActivity — singleTask: повторне «Поділитися» приходить у той самий екземпляр додатка
+/// (onNewIntent → getMediaStream), а не створює новий поверх галереї.
 class ShareIn {
   static StreamSubscription? _sub;
 
@@ -21,6 +23,8 @@ class ShareIn {
       ];
       if (files.isEmpty) return;
       ReceiveSharingIntent.instance.reset();
+      // Сторінка «Фото на рамку» вже відкрита — додаємо туди, а не відкриваємо ще одну.
+      if (SendPhotosPage.addToOpen(files)) return;
       nav.currentState?.push(MaterialPageRoute(builder: (_) => SendPhotosPage(station: st, files: files)));
     }
 

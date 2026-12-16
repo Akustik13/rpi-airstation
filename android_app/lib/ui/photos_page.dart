@@ -9,6 +9,9 @@ import '../station.dart';
 import 'albums_page.dart';
 import 'all_settings_page.dart';
 import 'common.dart';
+import 'day_album_page.dart';
+import 'now_playing_page.dart';
+import '../services/send_queue.dart';
 import 'crop_photo_page.dart';
 import 'frame_preview.dart';
 import 'send_photos_page.dart';
@@ -754,8 +757,33 @@ class _PhotosPageState extends State<PhotosPage> {
                 ),
               )
             else ...[
+              const _QueueCard(),
               Card(
                 child: Column(children: [
+                  ListTile(
+                    leading: const Icon(Icons.slideshow, color: kAccent),
+                    title: const Text('Зараз на рамці'),
+                    subtitle: Text(
+                        _current.isEmpty ? 'Яке фото показується і що далі в черзі' : _current.split('/').last,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: kMuted, fontSize: 12)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NowPlayingPage(station: st)));
+                      if (mounted) _load();
+                    },
+                  ),
+                  const Divider(height: 1, indent: 56),
+                  ListTile(
+                    leading: const Icon(Icons.photo_library, color: kAccent),
+                    title: const Text('Альбом дня'),
+                    subtitle: const Text('Спогади й особливі дні — пролистати на телефоні',
+                        style: TextStyle(color: kMuted, fontSize: 12)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DayAlbumPage(station: st))),
+                  ),
+                  const Divider(height: 1, indent: 56),
                   SwitchListTile(
                     value: _frame,
                     onChanged: _setFrame,
@@ -868,6 +896,56 @@ class _PhotosPageState extends State<PhotosPage> {
             const Positioned(right: 4, bottom: 4, child: Icon(Icons.tune, size: 16, color: Colors.white)),
         ]),
       ),
+    );
+  }
+}
+
+
+/// Фото в черзі на рамку (надсилаються у фоні): скільки, що зараз, повторити / очистити.
+class _QueueCard extends StatelessWidget {
+  const _QueueCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<List<QueueItem>>(
+      valueListenable: SendQueue.items,
+      builder: (context, l, _) {
+        if (l.isEmpty) return const SizedBox.shrink();
+        final failed = l.where((e) => e.err.isNotEmpty).toList();
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.cloud_upload_outlined, color: kAccent),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text('У черзі на рамку: ${l.length} фото',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ]),
+              ValueListenableBuilder<String?>(
+                valueListenable: SendQueue.status,
+                builder: (_, s, _) => Padding(
+                  padding: const EdgeInsets.only(left: 36, top: 4),
+                  child: Text(
+                    s ?? (failed.isNotEmpty ? 'Не вдалося: ${failed.first.err}. Повторю автоматично.' : 'Чекає зв\'язку…'),
+                    style: const TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                ),
+              ),
+              if (SendQueue.status.value != null) const Padding(
+                padding: EdgeInsets.only(left: 36, top: 6, right: 8),
+                child: LinearProgressIndicator(),
+              ),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                TextButton(onPressed: () => SendQueue.clear(), child: const Text('Очистити')),
+                TextButton(onPressed: () => SendQueue.pump(), child: const Text('Надіслати зараз')),
+              ]),
+            ]),
+          ),
+        );
+      },
     );
   }
 }

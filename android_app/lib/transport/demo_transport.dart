@@ -21,7 +21,7 @@ class DemoTransport implements Transport {
     'screen_off_from': '01:00', 'screen_off_to': '06:00', 'wake_sec': '60',
     'slideshow': '1', 'slideshow_sec': '20', 'gauge_auto': '1', 'pressure_unit': 'hpa',
     'loc_name': 'Мюнхен', 'lat': '48.14', 'lon': '11.68', 'altitude_m': '520',
-    'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '2', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
+    'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '2', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_mem_days': '1', 'photo_fx': 'fade',
     'gauge_p_mode': 'auto', 'gauge_style': Uri.base.queryParameters['style'] ?? 'scan', 'gauge_p_span': '24', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3',
     'cloud_enabled': '0', 'cloud_host': '', 'cloud_port': '8883', 'cloud_tls': '1',
     'cloud_user': '', 'cloud_pass': '', 'cloud_device_id': 'airstation-pi5',
@@ -279,6 +279,19 @@ class DemoTransport implements Transport {
           'frame': _set['photo_frame'] == '1',
           'free_mb': 21400,
           'chunk': 3072,
+        };
+      case 'photo_now':
+        final i = _photos.indexOf(_photoCur).clamp(0, _photos.length - 1);
+        data = {
+          'source': _set['photo_src'] ?? 'all', 'title': 'Усі фото', 'source_title': 'Усі фото',
+          'current': _photos[i], 'idx': i, 'count': _photos.length,
+          'list': [
+            for (final n in _photos)
+              {'name': n, 'caption': n.startsWith('05') ? 'Яремче · липень 2024' : '', 'topic': '', 'desc': '',
+                'hidden': (_photoMeta[n]?['hidden'] ?? false) == true},
+          ],
+          'frame': _set['photo_frame'] == '1', 'on_screen': _set['photo_frame'] == '1', 'sec': 30, 'next_in': 17,
+          'order': _set['photo_order'] ?? 'seq',
         };
       case 'photo_albums':
         data = _demoAlbums();

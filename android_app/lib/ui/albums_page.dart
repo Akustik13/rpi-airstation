@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../station.dart';
 import '../services/photo_today.dart';
 import 'common.dart';
+import 'day_album_page.dart';
 
 /// Мініатюри фото станції (спільний кеш для альбомів).
 class Thumbs {
@@ -218,19 +219,9 @@ class _AlbumsPageState extends State<AlbumsPage> {
             subtitle: const Text('У сам день і напередодні рамка крутить лише їхню підбірку',
                 style: TextStyle(color: kMuted, fontSize: 12)),
           ),
-          ValueListenableBuilder<bool>(
-            valueListenable: PhotoToday.enabled,
-            builder: (_, on, _) => SwitchListTile(
-              value: on,
-              onChanged: (v) => PhotoToday.setEnabled(v),
-              secondary: const Icon(Icons.notifications_outlined, color: kAccent),
-              title: const Text('Сповіщення «Що за день»'),
-              subtitle: const Text('Раз на день: свято чи особлива дата і пропозиція переглянути підбірку',
-                  style: TextStyle(color: kMuted, fontSize: 12)),
-            ),
-          ),
         ]),
       ),
+      MorningCard(station: st),
       SectionTitle('Спогади · ${mems.length}'),
       if (mems.isEmpty)
         const Card(
@@ -785,4 +776,83 @@ Future<Map<String, dynamic>?> showAlbumEditor(BuildContext context, Map<String, 
       ),
     ),
   );
+}
+
+
+/// Налаштування ранкового альбому: вмикач, час сповіщення, як часто нова підбірка (станція photo_mem_days).
+class MorningCard extends StatefulWidget {
+  const MorningCard({super.key, required this.station});
+  final Station station;
+  @override
+  State<MorningCard> createState() => _MorningCardState();
+}
+
+class _MorningCardState extends State<MorningCard> {
+  Station get st => widget.station;
+  static const _days = {'1': 'щодня', '2': 'раз на 2 дні', '3': 'раз на 3 дні', '7': 'раз на тиждень', '14': 'раз на 2 тижні', '30': 'раз на місяць'};
+
+  @override
+  Widget build(BuildContext context) {
+    final md = st.settings['photo_mem_days'];
+    return Card(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: PhotoToday.enabled,
+        builder: (_, on, _) => Column(children: [
+          ListTile(
+            leading: const Icon(Icons.photo_library, color: kAccent),
+            title: const Text('Альбом дня'),
+            subtitle: const Text('Пролистати спогади й особливі дні на телефоні', style: TextStyle(color: kMuted, fontSize: 12)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DayAlbumPage(station: st))),
+          ),
+          const Divider(height: 1, indent: 56),
+          SwitchListTile(
+            value: on,
+            onChanged: (v) => PhotoToday.setEnabled(v),
+            secondary: const Icon(Icons.notifications_outlined, color: kAccent),
+            title: const Text('Ранкове сповіщення'),
+            subtitle: const Text('Альбом готується заздалегідь — відкривається миттєво, є й віджет «Спогад дня»',
+                style: TextStyle(color: kMuted, fontSize: 12)),
+          ),
+          if (on)
+            ValueListenableBuilder<String>(
+              valueListenable: PhotoToday.time,
+              builder: (_, t, _) => ListTile(
+                leading: const Icon(Icons.schedule, color: kMuted),
+                title: const Text('Час'),
+                trailing: Text(t, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                onTap: () async {
+                  final p = t.split(':');
+                  final r = await showTimePicker(
+                    context: context,
+                    initialTime: TimeOfDay(hour: int.tryParse(p.first) ?? 8, minute: int.tryParse(p.last) ?? 0),
+                  );
+                  if (r != null) {
+                    await PhotoToday.setTime('${r.hour.toString().padLeft(2, '0')}:${r.minute.toString().padLeft(2, '0')}');
+                  }
+                },
+              ),
+            ),
+          if (md != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Нова підбірка', style: TextStyle(color: kMuted, fontSize: 12)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final e in _days.entries)
+                    ChoiceChip(
+                      label: Text(e.value),
+                      selected: md == e.key,
+                      onSelected: (_) => st.saveSettings({'photo_mem_days': e.key}).then((_) => setState(() {})),
+                    ),
+                ]),
+                const SizedBox(height: 4),
+                const Text('Особливі дні (свята, річниці) — завжди в сам день', style: TextStyle(color: kMuted, fontSize: 11)),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
 }
