@@ -801,6 +801,17 @@ def _diary_user(request):
     return None
 
 
+def _diary_adopt(request, dev, uid):
+    """Записи, зроблені до появи акаунтів (без імені), переходять адміністратору."""
+    u = request.get('user') or {}
+    if u.get('admin') and not request.app.get('diary_adopted_' + dev):
+        n = request.app['diary'].c.execute("UPDATE diary SET person=? WHERE dev=? AND person=''", (uid, dev)).rowcount
+        request.app['diary'].c.commit()
+        request.app['diary_adopted_' + dev] = True
+        if n:
+            log.info('diary: %d old entries adopted by %s', n, uid)
+
+
 def _diary_visible(request, dev, uid):
     """Чиї щоденники бачить uid: сам + ті, хто поділився (особисто, з групою, з усією станцією).
     Правила доступу веде accounts.py (REST /api/{dev}/shares, kind='diary')."""
@@ -810,6 +821,9 @@ def _diary_visible(request, dev, uid):
     except Exception:
         owners = set()
     owners.add(uid)
+    if (request.get('user') or {}).get('admin'):
+        # адміністратор бачить і старі щоденники «за іменем» (до появи акаунтів)
+        owners.update(p for p in request.app['diary'].persons(dev) if p and not p.startswith('u_'))
     return [uid] + sorted(o for o in owners if o != uid)
 
 
@@ -819,6 +833,7 @@ def _diary_reader(request, dev):
     want = request.query.get('person')
     if uid is None:
         return want
+    _diary_adopt(request, dev, uid)
     if want is None or want == uid:
         return uid
     if want not in _diary_visible(request, dev, uid):
