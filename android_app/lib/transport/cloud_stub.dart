@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../services/presence.dart';
 import 'transport.dart';
 
 class CloudConfig {
@@ -10,8 +11,9 @@ class CloudConfig {
 }
 
 class CloudTransport implements Transport {
-  CloudTransport(this.cfg);
+  CloudTransport(this.cfg, {this.presence});
   final CloudConfig cfg;
+  final PhoneId? presence;
   bool brokerUp = false;
   String? peerStatus;
   num? lastStateTs;

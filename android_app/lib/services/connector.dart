@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../station.dart';
 import 'link_diag.dart';
 import 'pairing.dart';
+import 'presence.dart';
 import '../transport/ble_transport.dart';
 import '../transport/cloud_io.dart' show wsUrl, wsPort;
 import '../transport/cloud_transport.dart';
@@ -111,7 +112,7 @@ class Connector {
           '${wsUrl(cfg.host) != null ? ' порт ${wsPort(cfg.host)}' : ':${cfg.port}'} id=${cfg.deviceId}',
         );
         status.value = 'Підключення через інтернет…';
-        final ct = CloudTransport(cfg);
+        final ct = CloudTransport(cfg, presence: await PhoneId.me());
         final e = await _tryErr(() => st.connect(ct, pin: pin), const Duration(seconds: 15));
         if (e == null) {
           cloudError.value = null;
@@ -133,7 +134,8 @@ class Connector {
         if (lan != null) {
           status.value = 'Пробую сервер у домашній мережі…';
           debugPrint('[conn] LAN: ${lan.host}');
-          final e2 = await _tryErr(() => st.connect(CloudTransport(lan), pin: pin), const Duration(seconds: 8));
+          final me = await PhoneId.me();
+          final e2 = await _tryErr(() => st.connect(CloudTransport(lan, presence: me), pin: pin), const Duration(seconds: 8));
           if (e2 == null) {
             debugPrint('[conn] LAN: підключено');
             return _ok();

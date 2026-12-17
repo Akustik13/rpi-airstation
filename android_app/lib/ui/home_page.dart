@@ -21,6 +21,7 @@ import '../services/connector.dart';
 import '../services/home_cards.dart';
 import '../services/keep_alive.dart';
 import 'gauge.dart';
+import 'link_map.dart';
 import 'about_page.dart';
 import 'day_album_page.dart';
 import 'frame_overlay_page.dart';
@@ -1500,8 +1501,8 @@ class _PercentTileState extends State<_PercentTile> {
 }
 
 
-/// Як зараз підключений телефон — два маленькі значки в шапці: інтернет і Bluetooth.
-/// Активний — зелений, неактивний — сірий (зв'язок перервався — жовтий). Тап — подробиці.
+/// Хто з ким з'єднаний — маленька схема в шапці: станція, телефон, сервер і зелені
+/// стрілки там, де зв'язок є (сірі пунктирні — немає, жовті — перервався). Тап — подробиці.
 class LinkBadge extends StatelessWidget {
   const LinkBadge({super.key, required this.station});
   final Station station;
@@ -1509,39 +1510,17 @@ class LinkBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = station;
-    final l = st.label;
-    final live = !st.offline && st.connected;
-    Color col(bool active) =>
-        !active ? kMuted.withValues(alpha: 0.55) : (st.stationOffline ? kBad : st.lost ? kWarn : kGood);
-    final cloud = live && l.startsWith('Хмара');
-    final ble = live && l.startsWith('BLE');
+    final m = LinkMapModel.of(st);
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: () {
-        final m = st.moduleStatus;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text([
-            st.offline
-                ? 'Телефон не з\'єднаний зі станцією — показано збережені дані'
-                : ble
-                ? 'Телефон підключений по Bluetooth${st.lost ? ' (зв\'язок перервався)' : ''}'
-                : cloud
-                ? 'Телефон підключений через інтернет${st.lost ? ' (зв\'язок перервався)' : ''}'
-                : l,
-            if (st.stationOffline) LinkDiag(LinkProblem.stationOffline, since: st.stateAt).title
-            else if (m['cloud'] != null) 'Станція в інтернеті: ${m['cloud'] == 'connected' ? 'так' : m['cloud']}',
-            if (st.offline && connector.diag.value != null) connector.diag.value!.title,
-            if (connector.cloudError.value != null && !cloud) 'Інтернет: ${connector.cloudError.value}',
-          ].join('\n')),
-        ));
-      },
+      onTap: () => showLinkMapSheet(context, st, extra: [
+        if (st.offline) 'Показано збережені дані',
+        if (st.offline && connector.diag.value != null) connector.diag.value!.title,
+        if (connector.cloudError.value != null && m.ph == Link.off) 'Інтернет: ${connector.cloudError.value}',
+      ]),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(cloud ? Icons.cloud_done : Icons.cloud_outlined, size: 16, color: col(cloud)),
-          const SizedBox(width: 6),
-          Icon(ble ? Icons.bluetooth_connected : Icons.bluetooth, size: 16, color: col(ble)),
-        ]),
+        child: LinkMapIcon(m),
       ),
     );
   }

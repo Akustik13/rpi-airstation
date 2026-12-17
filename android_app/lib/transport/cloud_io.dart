@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:mqtt_client/mqtt_client.dart';
 import 'package:mqtt_client/mqtt_server_client.dart';
 
+import '../services/presence.dart';
 import 'transport.dart';
 
 class CloudConfig {
@@ -38,9 +39,12 @@ int wsPort(String host) {
 
 /// Телефон пише в `airstation/{id}/cmd`, читає `/resp`, `/state` (retained), `/status`.
 class CloudTransport implements Transport {
-  CloudTransport(this.cfg);
+  /// [presence] — лише для «живого» підключення з додатка (не для фонових віджетів):
+  /// телефон оголошує себе на сервері, щоб станція й веб-панель бачили, хто онлайн.
+  CloudTransport(this.cfg, {this.presence});
 
   final CloudConfig cfg;
+  final PhoneId? presence;
   final _msgs = StreamController<Map<String, dynamic>>.broadcast();
   final _alive = StreamController<bool>.broadcast();
   MqttServerClient? _c;
@@ -84,7 +88,19 @@ class CloudTransport implements Transport {
       ..autoReconnect = true
       ..logging(on: false)
       ..onDisconnected = (() => _alive.add(false));
-    c.connectionMessage = MqttConnectMessage().withClientIdentifier(cid).startClean();
+    final pr = presence;
+    final conn = MqttConnectMessage().withClientIdentifier(cid).startClean();
+    if (pr != null) {
+      // LWT: якщо телефон зникне без «до побачення» (вбили процес, пропала мережа) —
+      // брокер сам опублікує «офлайн» після keepAlive.
+      conn
+          .withWillTopic(_t('app/${pr.id}'))
+          .withWillMessage(jsonEncode(pr.payload(on: false)))
+          .withWillQos(MqttQos.atLeastOnce)
+          .withWillRetain();
+      c.onAutoReconnected = _announce;
+    }
+    c.connectionMessage = conn;
     _c = c;
     debugPrint('[conn] MQTT ${ws != null ? 'WebSocket $ws (порт ${wsPort(cfg.host)})' : '${cfg.host}:${cfg.port} tls=${cfg.tls}'} '
         'user=${cfg.user.isEmpty ? '-' : cfg.user} id=${cfg.deviceId}');
@@ -127,6 +143,18 @@ class CloudTransport implements Transport {
     c.subscribe(_t('resp'), MqttQos.atLeastOnce);
     c.subscribe(_t('state'), MqttQos.atMostOnce);
     c.subscribe(_t('status'), MqttQos.atLeastOnce);
+    _announce();
+  }
+
+  void _announce({bool on = true}) {
+    final c = _c, pr = presence;
+    if (c == null || pr == null) return;
+    try {
+      final b = MqttClientPayloadBuilder()..addUTF8String(jsonEncode(pr.payload(on: on)));
+      c.publishMessage(_t('app/${pr.id}'), MqttQos.atLeastOnce, b.payload!, retain: true);
+    } catch (e) {
+      debugPrint('[conn] присутність: $e');
+    }
   }
 
   @override
@@ -139,6 +167,10 @@ class CloudTransport implements Transport {
 
   @override
   Future<void> close() async {
+    if (presence != null && _c?.connectionStatus?.state == MqttConnectionState.connected) {
+      _announce(on: false);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
     _c?.disconnect();
     _c = null;
   }
