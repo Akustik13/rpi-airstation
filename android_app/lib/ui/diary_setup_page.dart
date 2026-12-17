@@ -17,6 +17,7 @@ class DiarySetupPage extends StatefulWidget {
 class _DiarySetupPageState extends State<DiarySetupPage> {
   late final DiaryProfile _p0;
   String _age = '', _sex = '';
+  final _life = <String, String>{};
   final _cond = <String>{}, _sym = <String>{}, _bel = <String>{}, _off = <String>{};
   final _rate = <String>['well'];
   bool _askWhy = true, _askPlace = true, _remind = false, _busy = false, _loading = true;
@@ -34,10 +35,13 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
     _p0 = p;
     _age = p.age;
     _sex = p.sex;
+    for (final q in diaryLifestyle) {
+      _life[q.$1] = p.life(q.$1);
+    }
     _cond.addAll(p.conditions);
     _sym.addAll(p.symptoms);
     _bel.addAll(p.beliefs);
-    _off.addAll(p.trackOff);
+    _off.addAll(p.offEff);
     _rate
       ..clear()
       ..addAll(p.rate);
@@ -59,6 +63,7 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
         final c = diaryConditions.firstWhere((x) => x.$1 == k);
         _sym.addAll(c.$4);
         _bel.addAll(c.$5);
+        if (diaryAllergyWanted([k], c.$5)) _off.remove('allergy');
         final first = c.$4.first;
         if (!_rate.contains(first) && _rate.length < diaryRateMax) _rate.add(first);
       });
@@ -84,7 +89,14 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
       'symptoms': _sym.where((s) => !_rate.contains(s)).toList(),
       'beliefs': _bel.toList(),
       'track_off': _off.toList(),
-      'extras': _sex == 'f' ? ['x_cycle'] : <String>[],
+      'track_on': [for (final g in diaryOptInTrack) if (!_off.contains(g)) g],
+      ..._life,
+      // деталі, які показати першими: цикл (жінка), алкоголь/спорт/кава — якщо це про людину
+      'extras': [
+        if (_sex == 'f') 'x_cycle',
+        for (final q in diaryLifestyle)
+          if (q.$4 != null && (_life[q.$1] ?? '').isNotEmpty && _life[q.$1] != q.$3.first.$1) q.$4!,
+      ],
       'ask_why': _askWhy,
       'ask_place': _askPlace,
       'remind': _remind,
@@ -120,6 +132,13 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
                 const SizedBox(height: 8),
                 _label('Стать'),
                 _choices([...diarySexes, ('', 'не вказувати')], _sex, (v) => setState(() => _sex = v)),
+              ]),
+              _section('Спосіб життя', 'Допоможе відрізнити вплив погоди від звичок', [
+                for (final q in diaryLifestyle) ...[
+                  _label(q.$2),
+                  _choices([...q.$3, ('', 'не вказувати')], _life[q.$1] ?? '', (v) => setState(() => _life[q.$1] = v)),
+                  const SizedBox(height: 8),
+                ],
               ]),
               _section('Що вас стосується?', 'Підкажу, що відстежувати', [
                 _wrap([

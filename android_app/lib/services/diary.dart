@@ -28,6 +28,9 @@ const diarySymptoms = [
   ('anxiety', 'Тривога', '😟'),
   ('dizzy', 'Запаморочення', '💫'),
   ('irritable', 'Дратівливість', '😤'),
+  ('runny', 'Нежить, чхання', '🤧'),
+  ('eyes', 'Сверблять, сльозяться очі', '👁️'),
+  ('breath', 'Важко дихати, кашель', '😮‍💨'),
 ];
 
 /// Уточнення (сервер diary.py CAUSES/PLACES/EXTRAS): питаємо лише коли погано (менше [diaryAskBelow]).
@@ -67,6 +70,8 @@ const diaryBeliefs = [
   ('retro', 'Ретроградні планети', '🪐'),
   ('air', 'Задуха в кімнаті', '🪟'),
   ('humid', 'Вологість', '💧'),
+  ('pollen', 'Цвітіння, пилок', '🌼'),
+  ('dust', 'Пил у повітрі', '🌫️'),
 ];
 
 /// Що система враховує сама (key, назва, емодзі, пояснення) — кожну групу можна вимкнути.
@@ -78,7 +83,15 @@ const diaryTrack = [
   ('air', 'Повітря в кімнаті', '🪟', 'CO₂ і леткі речовини VOC за 3 год, температура й вологість у кімнаті'),
   ('planets', 'Ретроградні планети', '🪐', 'скільки планет ретроградні, ретроградний Меркурій'),
   ('time', 'День тижня й пора доби', '🗓️', 'вихідні чи будні, ранок, день, вечір'),
+  ('allergy', 'Пилок і пил (алергія)', '🌼',
+      'пилок дерев, трав, бур\'янів і пил надворі (з інтернету, Європа); пил PM1, PM2.5, PM10 у кімнаті (датчик станції). '
+          'Вмикається для алергії'),
 ];
+
+/// Групи «за потреби»: аналізуються, лише якщо людині це потрібно (алергія, астма або здогадка про пилок/пил).
+const diaryOptInTrack = {'allergy'};
+bool diaryAllergyWanted(Iterable<String> conditions, Iterable<String> beliefs) =>
+    conditions.any((c) => c == 'allergy' || c == 'asthma') || beliefs.any((b) => b == 'pollen' || b == 'dust');
 
 /// «Що вас стосується?» → одразу пропонуємо симптоми й здогадки.
 const diaryConditions = [
@@ -90,9 +103,20 @@ const diaryConditions = [
   ('heart', 'Серце', '💓', ['pressure', 'dizzy', 'anxiety'], ['storm', 'pressure']),
   ('sleep', 'Проблеми зі сном', '😴', ['sleep', 'fatigue'], ['moon', 'air']),
   ('anxiety', 'Тривожність, стрес', '😟', ['anxiety', 'irritable', 'sleep'], ['moon', 'storm']),
+  ('allergy', 'Алергія (пилок, пил)', '🤧', ['runny', 'eyes', 'breath'], ['pollen', 'dust']),
+  ('asthma', 'Астма, чутливі легені', '🫁', ['breath', 'runny'], ['dust', 'pollen', 'air']),
 ];
 const diaryAges = [('<25', 'до 25'), ('25-44', '25–44'), ('45-64', '45–64'), ('65+', '65+')];
 const diarySexes = [('f', 'Жінка'), ('m', 'Чоловік')];
+
+/// Спосіб життя (сервер diary.py LIFESTYLE): ключ, питання, варіанти, деталь «Детальніше» для відповідей, крім першої.
+const diaryLifestyle = <(String, String, List<(String, String)>, String?)>[
+  ('life_smoke', 'Палите?', [('no', 'Ні'), ('some', 'Іноді'), ('daily', 'Щодня')], null),
+  ('life_alcohol', 'Алкоголь', [('no', 'Не п\'ю'), ('rare', 'Рідко'), ('week', 'Щотижня'), ('often', 'Часто')], 'x_alcohol'),
+  ('life_move', 'Скільки рухаєтесь за день', [('low', 'Мало, сидяча робота'), ('mid', 'Помірно'), ('high', 'Багато, на ногах')], null),
+  ('life_sport', 'Спорт, спортзал', [('no', 'Ні'), ('1-2', '1–2 рази на тиждень'), ('3+', '3 і більше')], 'x_sport'),
+  ('life_coffee', 'Кава', [('no', 'Не п\'ю'), ('1-2', '1–2 чашки'), ('3+', '3 і більше')], 'x_coffee'),
+];
 
 /// Профіль щоденника (сервер GET/PUT `/api/<id>/diary/profile`, приватний для кожної людини).
 class DiaryProfile {
@@ -118,6 +142,16 @@ class DiaryProfile {
   }
 
   List<String> get trackOff => _l('track_off');
+  List<String> get trackOn => _l('track_on');
+
+  /// Які групи фактично не аналізуються (сервер off_eff; без нього — рахуємо так само).
+  List<String> get offEff => j.containsKey('off_eff')
+      ? _l('off_eff')
+      : [
+          ...trackOff,
+          for (final g in diaryOptInTrack)
+            if (!trackOn.contains(g) && !trackOff.contains(g) && !diaryAllergyWanted(conditions, beliefs)) g,
+        ];
   bool get askWhy => j['ask_why'] != false;
   bool get askPlace => j['ask_place'] != false;
 
@@ -128,7 +162,12 @@ class DiaryProfile {
   /// Звіт сповіщенням: off | week | month.
   String get report => '${j['report'] ?? 'off'}';
 
+  String life(String key) => '${j[key] ?? ''}';
+
   Map<String, dynamic> toJson() => {
+        ...(Map.of(j)
+          ..remove('done')
+          ..remove('off_eff')),
         'age': age,
         'sex': sex,
         'conditions': conditions,
@@ -173,6 +212,9 @@ const diaryScores = [
   ('anxiety', 'Тривога', '😟', diaryPainWords),
   ('dizzy', 'Запаморочення', '💫', diaryPainWords),
   ('irritable', 'Дратівливість', '😤', diaryPainWords),
+  ('runny', 'Нежить, чхання', '🤧', diaryPainWords),
+  ('eyes', 'Очі (свербіж, сльози)', '👁️', diaryPainWords),
+  ('breath', 'Дихання, кашель', '😮‍💨', diaryPainWords),
 ];
 const diaryRateMax = 4;
 

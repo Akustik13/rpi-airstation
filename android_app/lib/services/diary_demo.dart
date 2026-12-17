@@ -8,7 +8,7 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
     return e;
   }
   if (path.endsWith('/profile')) {
-    if (method == 'PUT') _prof = {...?body, 'done': 1};
+    if (method == 'PUT') _prof = {...?body, 'done': 1}..remove('off_eff');
     return _prof;
   }
   if (method == 'DELETE' || method == 'PUT') return {'ok': true};

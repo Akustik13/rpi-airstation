@@ -21,6 +21,15 @@ void main() {
     expect(DiaryProfile().remind, isFalse);
   });
 
+  test('allergy group is opt-in', () {
+    expect(DiaryProfile().offEff, ['allergy']);
+    expect(DiaryProfile({'conditions': ['allergy']}).offEff, isEmpty);
+    expect(DiaryProfile({'beliefs': ['dust']}).offEff, isEmpty);
+    expect(DiaryProfile({'track_on': ['allergy'], 'track_off': ['moon']}).offEff, ['moon']);
+    expect(DiaryProfile({'off_eff': ['planets']}).offEff, ['planets']);
+    expect(DiaryProfile({'off_eff': ['x'], 'done': 1}).toJson().containsKey('off_eff'), isFalse);
+  });
+
   test('profile save caches and setupDone', () async {
     expect(await Diary.setupDone(), isFalse);
     final p = await Diary.saveProfile(DiaryProfile({'rate': ['headache'], 'remind': true}));
@@ -99,7 +108,12 @@ void main() {
     await t.tap(find.text('go'));
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    await t.ensureVisible(find.text('🤕 Мігрені, головний біль'));
+    final sc = find.byType(Scrollable).first;
+    await t.scrollUntilVisible(find.text('3 і більше').first, 200, scrollable: sc);
+    await t.pumpAndSettle();
+    await t.tap(find.text('3 і більше').first); // спорт 3+ разів на тиждень
+    await t.pump();
+    await t.scrollUntilVisible(find.text('🤕 Мігрені, головний біль'), 200, scrollable: sc);
     await t.pumpAndSettle();
     await t.tap(find.text('🤕 Мігрені, головний біль'));
     await t.pump();
@@ -108,5 +122,8 @@ void main() {
     await t.pumpAndSettle();
     expect(got?.rate, ['well', 'mood', 'headache']);
     expect(got?.beliefs, containsAll(['pressure', 'weather', 'air']));
+    expect(got?.life('life_sport'), '3+');
+    expect(got?.toJson()['extras'], ['x_sport']);
+    expect(got?.done, isTrue);
   });
 }
