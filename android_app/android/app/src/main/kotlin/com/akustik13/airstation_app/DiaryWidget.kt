@@ -92,6 +92,8 @@ class DiaryWidget : HomeWidgetProvider() {
                     .putLong("d_last_id", 0L).apply()
                 status = if (url.isEmpty()) "відкрийте додаток" else "у черзі"
             }
+            // погано — підказати, що причину можна вказати в додатку (там одне коротке питання)
+            if (v <= 2) status += " · тап — що вплинуло?"
             d.edit().putString("d_last", "$face $hhmm $status").apply()
             refresh(context, d)
             pending.finish()

@@ -7,7 +7,7 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
     _demo.add(e);
     return e;
   }
-  if (method == 'DELETE') return {'ok': true};
+  if (method == 'DELETE' || method == 'PUT') return {'ok': true};
   if (path.endsWith('/insights')) {
     return {
       'n': _demo.length,
@@ -15,6 +15,7 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
       'ready': true,
       'tested': 51,
       'summary': {'well': 3.4, 'mood': 3.6},
+      'causes_text': 'Коли було погано (9 разів): стрес — 3, не знаю, без причини — 2; без відповіді — 4',
       'findings': [
         {
           'text': 'Коли тиск за добу падає (зміна тиску за добу ≤ −2,3 гПа), самопочуття в середньому 2,4 проти 4,3',
@@ -50,15 +51,15 @@ final List<Map<String, dynamic>> _demo = () {
   final r = Random(3);
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   return [
-    for (var i = 0; i < 45; i++)
+    for (var i = 0; i < 46; i++)
       () {
         final dp = 6 * sin(i / 3.1) + r.nextDouble() - .5;
         final w = (3.4 + dp / 3 + r.nextDouble() - .5).round().clamp(1, 5);
         return <String, dynamic>{
           'id': i + 1,
-          'ts': now - (58 - i) * 86400 * 13 ~/ 10,
+          'ts': i == 45 ? now - 3600 : now - (58 - i) * 86400 * 13 ~/ 10,
           'tz': 60,
-          'well': w,
+          'well': i == 45 ? 2 : w,
           'mood': (3 + r.nextInt(3)).clamp(1, 5),
           'tags': dp < -3 ? ['headache'] : <String>[],
           'note': i % 11 == 0 ? 'після роботи' : '',

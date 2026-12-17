@@ -26,6 +26,8 @@ class _DiaryPageState extends State<DiaryPage> {
   DiaryInsights? _ins;
   String? _person; // чий щоденник показуємо
   int _queued = 0;
+  DiaryEntry? _ask; // недавній поганий запис без причини — спитати один раз
+  final _askTags = <String>{};
 
   @override
   void initState() {
@@ -62,6 +64,7 @@ class _DiaryPageState extends State<DiaryPage> {
       _list = r[0] as DiaryList;
       _ins = r[1] as DiaryInsights;
       if (_list!.me != null) _person ??= _list!.me;
+      await _findAsk();
       DiaryWidgetSync.push(tip: DiaryWidgetSync.tipText(_ins!));
     } catch (e) {
       _err = '$e';
@@ -69,6 +72,42 @@ class _DiaryPageState extends State<DiaryPage> {
     _queued = (await Diary.queue()).length;
     if (mounted) setState(() => _loading = false);
   }
+
+  /// Один ненав'язливий запит: останній запис за добу, де було погано, а причину не вказано
+  /// (зазвичай — відмітка з віджета). Відповіли чи пропустили — більше не питаємо.
+  Future<void> _findAsk() async {
+    final l = _list;
+    _ask = null;
+    _askTags.clear();
+    if (l == null || (l.me != null && _person != l.me) || l.entries.isEmpty) return;
+    final e = l.entries.last;
+    if (DateTime.now().difference(e.time) > const Duration(hours: 24) || !e.needsAsk) return;
+    if ((await Diary.asked()).contains(e.id)) return;
+    _ask = e;
+  }
+
+  Future<void> _answerAsk({bool skip = false}) async {
+    final e = _ask;
+    if (e == null) return;
+    await Diary.markAsked(e.id);
+    setState(() => _ask = null);
+    if (skip || _askTags.isEmpty) return;
+    try {
+      await Diary.update(e, tags: {...e.tags, ..._askTags}.toList());
+      await _load();
+    } catch (x) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$x')));
+    }
+  }
+
+  void _setScale(bool well, int? v) => setState(() {
+        if (well) {
+          _well = v;
+        } else {
+          _mood = v;
+        }
+        if (!diaryLow(_well, _mood)) _tags.removeWhere((t) => t.startsWith('c_') || t.startsWith('p_'));
+      });
 
   Future<void> _save() async {
     if (_well == null && _mood == null) {
@@ -157,6 +196,7 @@ class _DiaryPageState extends State<DiaryPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_ask != null) _askCard(_ask!),
             if (mine) _entryCard(l),
             if (_queued > 0)
               Padding(
@@ -234,20 +274,33 @@ class _DiaryPageState extends State<DiaryPage> {
             children: [
               const Text('Як ви зараз?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
               const SizedBox(height: 10),
-              _scale('Самопочуття', _well, (v) => setState(() => _well = v)),
+              _scale('Самопочуття', _well, (v) => _setScale(true, v)),
               const SizedBox(height: 12),
-              _scale('Настрій', _mood, (v) => setState(() => _mood = v)),
+              _scale('Настрій', _mood, (v) => _setScale(false, v)),
               const SizedBox(height: 12),
               const Text('Що турбує (необов\'язково)', style: TextStyle(color: kMuted, fontSize: 13)),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final s in diarySymptoms)
-                  FilterChip(
-                    label: Text('${s.$3} ${s.$2}'),
-                    selected: _tags.contains(s.$1),
-                    onSelected: (on) => setState(() => on ? _tags.add(s.$1) : _tags.remove(s.$1)),
-                  ),
+                for (final s in diarySymptoms) _chip(s, _tags),
               ]),
+              if (diaryLow(_well, _mood)) ...[
+                const SizedBox(height: 10),
+                _whyBox(_tags),
+              ],
+              Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 6),
+                  title: const Text('Детальніше (за бажанням)', style: TextStyle(color: kMuted, fontSize: 13)),
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Wrap(spacing: 6, runSpacing: 6, children: [for (final s in diaryExtras) _chip(s, _tags)]),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 10),
               TextField(
                 controller: _note,
@@ -278,6 +331,57 @@ class _DiaryPageState extends State<DiaryPage> {
         ),
       );
 
+  Widget _chip((String, String, String) s, Set<String> sel) => FilterChip(
+        label: Text('${s.$3} ${s.$2}'),
+        selected: sel.contains(s.$1),
+        onSelected: (on) => setState(() => on ? sel.add(s.$1) : sel.remove(s.$1)),
+      );
+
+  /// «З чим пов'язуєте?» + «Де були?» — лише коли погано, усе можна пропустити.
+  Widget _whyBox(Set<String> sel) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(border: Border.all(color: Colors.white12), borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('З чим пов\'язуєте? (можна пропустити)', style: TextStyle(color: kMuted, fontSize: 13)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [for (final s in diaryCauses) _chip(s, sel)]),
+          const SizedBox(height: 10),
+          const Text('Де були останні години?', style: TextStyle(color: kMuted, fontSize: 13)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [for (final s in diaryPlaces) _chip(s, sel)]),
+        ]),
+      );
+
+  Widget _askCard(DiaryEntry e) {
+    final today = DateUtils.isSameDay(e.time, DateTime.now());
+    final hhmm = _fmtTime(e.time).split(' ').last;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        color: kAccent.withValues(alpha: 0.10),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${today ? 'Сьогодні' : 'Учора'} о $hhmm було ${diaryFaces[e.well ?? e.mood ?? 0]} — що могло вплинути?',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            const Text('Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу.',
+                style: TextStyle(color: kMuted, fontSize: 12)),
+            const SizedBox(height: 10),
+            _whyBox(_askTags),
+            const SizedBox(height: 8),
+            Row(children: [
+              TextButton(onPressed: () => _answerAsk(skip: true), child: const Text('Пропустити')),
+              const Spacer(),
+              FilledButton(onPressed: _askTags.isEmpty ? null : () => _answerAsk(), child: const Text('Готово')),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Widget _insightsCard() {
     final ins = _ins;
     Widget body;
@@ -307,6 +411,7 @@ class _DiaryPageState extends State<DiaryPage> {
             style: const TextStyle(color: kMuted, fontSize: 13)),
         const SizedBox(height: 8),
         for (final f in ins.findings) _finding(f),
+        if (ins.causesText.isNotEmpty) Text(ins.causesText, style: const TextStyle(color: kMuted, fontSize: 13)),
       ]);
     }
     return Card(

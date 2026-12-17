@@ -29,8 +29,37 @@ const diarySymptoms = [
   ('irritable', 'Дратівливість', '😤'),
 ];
 
+/// Уточнення (сервер diary.py CAUSES/PLACES/EXTRAS): питаємо лише коли погано (менше [diaryAskBelow]).
+const diaryAskBelow = 3;
+const diaryCauses = [
+  ('c_stress', 'Стрес', '😣'),
+  ('c_sleep', 'Недосип', '🛌'),
+  ('c_ill', 'Хвороба, застуда', '🤒'),
+  ('c_tired', 'Перевтома', '🏋️'),
+  ('c_food', 'Їжа чи алкоголь', '🍷'),
+  ('c_weather', 'Мабуть, погода', '🌦️'),
+  ('c_none', 'Не знаю, без причини', '🤷'),
+];
+const diaryPlaces = [
+  ('p_home', 'Вдома', '🏠'),
+  ('p_out', 'Надворі', '🌳'),
+  ('p_work', 'На роботі', '🏢'),
+  ('p_road', 'У дорозі', '🚗'),
+];
+const diaryExtras = [
+  ('x_coffee', 'Багато кави', '☕'),
+  ('x_alcohol', 'Алкоголь', '🍺'),
+  ('x_sport', 'Спорт, рух', '🏃'),
+  ('x_nosport', 'Мало руху', '🛋️'),
+  ('x_meds', 'Ліки', '💊'),
+  ('x_screen', 'Довго за екраном', '💻'),
+  ('x_cycle', 'Менструальний цикл', '🩸'),
+];
+
+bool diaryLow(int? well, int? mood) => (well != null && well < diaryAskBelow) || (mood != null && mood < diaryAskBelow);
+
 String symptomLabel(String k) {
-  for (final s in diarySymptoms) {
+  for (final s in [...diarySymptoms, ...diaryCauses, ...diaryPlaces, ...diaryExtras]) {
     if (s.$1 == k) return '${s.$3} ${s.$2}';
   }
   return k;
@@ -48,6 +77,9 @@ class DiaryEntry {
   String get person => '${j['person'] ?? ''}';
   Map<String, dynamic> get f => ((j['factors'] as Map?) ?? const {}).cast<String, dynamic>();
   bool get pending => j['pending'] == true;
+
+  /// Погано, а причину/місце ще не вказали — можна один раз ненав'язливо спитати.
+  bool get needsAsk => diaryLow(well, mood) && !tags.any((t) => t.startsWith('c_') || t.startsWith('p_'));
 }
 
 class DiaryFinding {
@@ -68,6 +100,7 @@ class DiaryInsights {
   int get tested => (j['tested'] as num?)?.toInt() ?? 0;
   double? get avgWell => ((j['summary'] as Map?)?['well'] as num?)?.toDouble();
   double? get avgMood => ((j['summary'] as Map?)?['mood'] as num?)?.toDouble();
+  String get causesText => '${j['causes_text'] ?? ''}';
   List<DiaryFinding> get findings =>
       ((j['findings'] as List?) ?? const []).map((e) => DiaryFinding((e as Map).cast<String, dynamic>())).toList();
 }
@@ -177,6 +210,27 @@ class Diary {
   }
 
   static Future<void> delete(int id) async => _req('DELETE', '/api/{dev}/diary/$id');
+
+  /// Доповнити запис (уточнення причини): сервер приймає повний запис.
+  static Future<void> update(DiaryEntry e, {List<String>? tags}) async => _req('PUT', '/api/{dev}/diary/${e.id}', body: {
+        'well': e.well,
+        'mood': e.mood,
+        'tags': tags ?? e.tags,
+        'note': e.note,
+        'person': e.person,
+        'ts': e.time.millisecondsSinceEpoch ~/ 1000,
+        'tz': (e.j['tz'] as num?)?.toInt() ?? e.time.timeZoneOffset.inMinutes,
+      });
+
+  /// Записи, про які вже питали (щоб не питати двічі).
+  static const askedKey = 'diary_asked';
+  static Future<Set<int>> asked() async =>
+      ((await SharedPreferences.getInstance()).getStringList(askedKey) ?? const []).map(int.parse).toSet();
+  static Future<void> markAsked(int id) async {
+    final p = await SharedPreferences.getInstance();
+    final s = [...(p.getStringList(askedKey) ?? const <String>[]), '$id'];
+    await p.setStringList(askedKey, s.length > 50 ? s.sublist(s.length - 50) : s);
+  }
 
   static Future<void> _rememberLast(Object? r, Map<String, dynamic> b) async {
     if (kIsWeb || r is! Map) return;
