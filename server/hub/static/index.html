@@ -958,11 +958,12 @@ function dgSetup(){const M=dgMeta,P=dgProf;if(!M)return;
   // вибір стану одразу підказує симптоми й здогадки
   $$('#dgcond .chip').forEach(c=>c.addEventListener('click',()=>{if(!c.classList.contains('on'))return;const k=M.conditions.find(x=>x.key===c.dataset.k);
     k.symptoms.forEach(s=>$(`#dgpsym .chip[data-k="${s}"]`)?.classList.add('on'));
-    k.symptoms.slice(0,1).forEach(s=>{if($$('#dgrate .chip.on').length<(M.rate_max||4))$(`#dgrate .chip[data-k="${s}"]`)?.classList.add('on')});k.beliefs.forEach(b=>$(`#dgbel .chip[data-k="${b}"]`)?.classList.add('on'))}));
-  $('#dgtrack').innerHTML=(M.track||[]).map(t=>`<label style="display:block;line-height:1.5"><input type="checkbox" style="vertical-align:middle;margin-right:6px" data-k="${t.key}" ${(P.track_off||[]).includes(t.key)?'':'checked'}> ${t.emoji} <b>${esc(t.name)}</b> <span class="muted">— ${esc(t.desc)}</span></label>`).join('');
+    k.symptoms.slice(0,1).forEach(s=>{if($$('#dgrate .chip.on').length<(M.rate_max||4))$(`#dgrate .chip[data-k="${s}"]`)?.classList.add('on')});k.beliefs.forEach(b=>$(`#dgbel .chip[data-k="${b}"]`)?.classList.add('on'));
+    if(k.beliefs.some(b=>b==='pollen'||b==='dust')){const x=$('#dgtrack input[data-k="allergy"]');if(x)x.checked=true}}));
+  $('#dgtrack').innerHTML=(M.track||[]).map(t=>`<label style="display:block;line-height:1.5"><input type="checkbox" style="vertical-align:middle;margin-right:6px" data-k="${t.key}" data-opt="${t.opt_in?1:''}" ${(P.off_eff||P.track_off||(t.opt_in?[t.key]:[])).includes(t.key)?'':'checked'}> ${t.emoji} <b>${esc(t.name)}</b> <span class="muted">— ${esc(t.desc)}</span></label>`).join('');
   $('#dgaskwhy').checked=P.ask_why!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
 async function dgSetSave(){const on=id=>$$(id+' .chip.on').map(c=>c.dataset.k),seg=id=>$(id+' button.act')?.dataset.v||'';
-  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
+  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),track_on:$$('#dgtrack input').filter(i=>i.checked&&i.dataset.opt).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
     extras:body0Extras()};
   (dgMeta.lifestyle||[]).forEach(q=>{const v=seg('#dgl-'+q.key);body[q.key]=v;if(q.extra&&v&&v!==q.options[0].key)body.extras.push(q.extra)});
   const who=dgPerson??(localStorage.dgname||'');

@@ -34,6 +34,10 @@ OM_FORECAST = ('https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude=
 OM_ARCHIVE = ('https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lon}'
               '&hourly=temperature_2m,relative_humidity_2m,pressure_msl,wind_speed_10m,precipitation,cloud_cover'
               '&start_date={a}&end_date={b}&timezone=UTC&timeformat=unixtime')
+# Пилок і пил надворі (CAMS, Європа; пилок — у сезон цвітіння)
+OM_AQ = ('https://air-quality-api.open-meteo.com/v1/air-quality?latitude={lat}&longitude={lon}'
+         '&hourly=pm2_5,pm10,alder_pollen,birch_pollen,olive_pollen,grass_pollen,mugwort_pollen,ragweed_pollen'
+         '&past_days={past}&forecast_days=1&timezone=UTC&timeformat=unixtime')
 UA = {'User-Agent': 'AirStation-hub/1.0'}
 
 SYMPTOMS = [  # (ключ, назва, емодзі)
@@ -45,6 +49,9 @@ SYMPTOMS = [  # (ключ, назва, емодзі)
     ('anxiety', 'Тривога', '😟'),
     ('dizzy', 'Запаморочення', '💫'),
     ('irritable', 'Дратівливість', '😤'),
+    ('runny', 'Нежить, чхання', '🤧'),
+    ('eyes', 'Сверблять, сльозяться очі', '👁️'),
+    ('breath', 'Важко дихати, кашель', '😮‍💨'),
 ]
 SYM_NAME = {k: n for k, n, _ in SYMPTOMS}
 # Оцінки 1–5 (5 — добре): людина сама обирає, що оцінювати щоразу (напр. загальне самопочуття,
@@ -61,6 +68,9 @@ SCORE_ITEMS = [  # (ключ, назва шкали, емодзі, слова, �
     ('anxiety', 'Тривога', '😟', SCALE_PAIN, 3),
     ('dizzy', 'Запаморочення', '💫', SCALE_PAIN, 3),
     ('irritable', 'Дратівливість', '😤', SCALE_PAIN, 2),
+    ('runny', 'Нежить, чхання', '🤧', SCALE_PAIN, 3),
+    ('eyes', 'Очі (свербіж, сльози)', '👁️', SCALE_PAIN, 3),
+    ('breath', 'Дихання, кашель', '😮‍💨', SCALE_PAIN, 3),
 ]
 SCORE = {k: (n, e, w, t) for k, n, e, w, t in SCORE_ITEMS}
 RATE_KEYS = ('well', 'mood') + tuple(SCORE)    # що можна обрати для оцінки
@@ -102,6 +112,8 @@ BELIEFS = [
     ('retro', 'Ретроградні планети', '🪐', ('retro_n', 'merc_retro')),
     ('air', 'Задуха в кімнаті', '🪟', ('co2', 'voc')),
     ('humid', 'Вологість', '💧', ('h_out', 'h_in')),
+    ('pollen', 'Цвітіння, пилок', '🌼', ('pollen_tree', 'pollen_grass', 'pollen_weed')),
+    ('dust', 'Пил у повітрі', '🌫️', ('pm25_out', 'pm10_out', 'pm1_in', 'pm25_in', 'pm10_in')),
 ]
 BELIEF_FACTORS = {k: f for k, _, _, f in BELIEFS}
 # Що система враховує сама (групи для налаштувань «що відстежувати»; можна вимкнути)
@@ -117,7 +129,12 @@ TRACK_GROUPS = [  # (ключ, назва, емодзі, опис, фактор�
     ('planets', 'Ретроградні планети', '🪐', 'скільки планет ретроградні, ретроградний Меркурій',
      ('retro_n', 'merc_retro')),
     ('time', 'День тижня й пора доби', '🗓️', 'вихідні чи будні, ранок, день, вечір', ('weekend', 'part')),
+    ('allergy', 'Пилок і пил (алергія)', '🌼',
+     'пилок дерев, трав, бур\'янів і пил надворі (з інтернету, Європа); пил PM1, PM2.5, PM10 у кімнаті (датчик станції). '
+     'Вмикається для алергії', ('pollen_tree', 'pollen_grass', 'pollen_weed', 'pm25_out', 'pm10_out', 'pm1_in', 'pm25_in', 'pm10_in')),
 ]
+# Групи, які аналізуються лише коли людині це потрібно (інакше зайві перевірки дають випадкові «збіги»)
+OPT_IN_GROUPS = {'allergy': ({'allergy', 'asthma'}, {'pollen', 'dust'})}
 GROUP_FACTORS = {k: f for k, _, _, _, f in TRACK_GROUPS}
 # «Що вас стосується?» — з відповіді клієнт одразу підставляє симптоми й здогадки (suggest),
 # а аналіз ставить на перше місце те, що людина відстежує.
@@ -130,6 +147,8 @@ CONDITIONS = [  # (ключ, назва, емодзі, симптоми, здо�
     ('heart', 'Серце', '💓', ('pressure', 'dizzy', 'anxiety'), ('storm', 'pressure')),
     ('sleep', 'Проблеми зі сном', '😴', ('sleep', 'fatigue'), ('moon', 'air')),
     ('anxiety', 'Тривожність, стрес', '😟', ('anxiety', 'irritable', 'sleep'), ('moon', 'storm')),
+    ('allergy', 'Алергія (пилок, пил)', '🤧', ('runny', 'eyes', 'breath'), ('pollen', 'dust')),
+    ('asthma', 'Астма, чутливі легені', '🫁', ('breath', 'runny'), ('dust', 'pollen', 'air')),
 ]
 AGES = [('<25', 'до 25'), ('25-44', '25–44'), ('45-64', '45–64'), ('65+', '65 і більше')]
 SEXES = [('f', 'Жінка'), ('m', 'Чоловік')]
@@ -147,7 +166,7 @@ LIFESTYLE = [
 ]
 LIFE = {k: {v for v, _ in opts} for k, _, opts, _ in LIFESTYLE}
 PROFILE_KEYS = {'symptoms': list, 'extras': list, 'beliefs': list, 'conditions': list, 'track_off': list,
-                'rate': list,
+                'rate': list, 'track_on': list,
                 'ask_why': bool, 'ask_place': bool}
 
 
@@ -188,6 +207,18 @@ def clean_profile(body):
     return out
 
 
+def effective_off(prof):
+    """Вимкнені групи факторів: те, що людина зняла, плюс групи «за потреби», якщо вони їй не потрібні."""
+    prof = prof or {}
+    off = set(prof.get('track_off') or ())
+    for g, (conds, bels) in OPT_IN_GROUPS.items():
+        if g in (prof.get('track_on') or ()):
+            continue
+        if not (set(prof.get('conditions') or ()) & conds or set(prof.get('beliefs') or ()) & bels):
+            off.add(g)
+    return sorted(off)
+
+
 def focus_of(prof):
     """Що людина відстежує (симптоми з профілю + симптоми її станів) — для порядку висновків."""
     prof = prof or {}
@@ -225,6 +256,20 @@ FACTORS = {
     'kp_prev': ('Kp попередньої доби', '', 1, 'напередодні були магнітні бурі', 'напередодні було спокійно'),
     'moon_ill': ('Освітленість Місяця', '%', 0, 'Місяць ближче до повні', 'Місяць ближче до молодика'),
     'retro_n': ('Ретроградні планети', 'шт.', 0, 'більше ретроградних планет', 'менше ретроградних планет'),
+    # алергія: пилок — макс. за 12 год (зерен/м³), пил — середнє за 3 год (мкг/м³)
+    'pollen_tree': ('Пилок дерев (вільха, береза, олива) за 12 год', 'зерен/м³', 0, 'багато пилку дерев',
+                    'мало пилку дерев'),
+    'pollen_grass': ('Пилок трав за 12 год', 'зерен/м³', 0, 'багато пилку трав', 'мало пилку трав'),
+    'pollen_weed': ('Пилок бур\'янів (полин, амброзія) за 12 год', 'зерен/м³', 0, 'багато пилку бур\'янів',
+                    'мало пилку бур\'янів'),
+    'pm25_out': ('Пил PM2.5 надворі за 3 год', 'мкг/м³', 0, 'надворі запилено (PM2.5)', 'надворі чисте повітря'),
+    'pm10_out': ('Пил PM10 надворі за 3 год', 'мкг/м³', 0, 'надворі багато крупного пилу (PM10)',
+                 'надворі мало крупного пилу'),
+    'pm1_in': ('Найдрібніший пил PM1 у кімнаті за 3 год', 'мкг/м³', 0, 'у кімнаті більше найдрібнішого пилу (PM1)',
+               'у кімнаті мало найдрібнішого пилу'),
+    'pm25_in': ('Дрібний пил PM2.5 у кімнаті за 3 год', 'мкг/м³', 0, 'у кімнаті більше дрібного пилу (PM2.5)',
+                'у кімнаті мало дрібного пилу'),
+    'pm10_in': ('Пил PM10 у кімнаті за 3 год', 'мкг/м³', 0, 'у кімнаті більше пилу (PM10)', 'у кімнаті мало пилу'),
 }
 SIGNED = {'dp3', 'dp24', 'dt24'}
 # Категорії: ключ → (назва, {значення: підпис})
@@ -408,6 +453,8 @@ class Diary:
             CREATE TABLE IF NOT EXISTS wx(cell TEXT, ts INTEGER, temp REAL, hum REAL, pres REAL,
                 wind REAL, precip REAL, cloud REAL, PRIMARY KEY(cell, ts)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS aq(cell TEXT, ts INTEGER, pm25 REAL, pm10 REAL, tree REAL, grass REAL,
+                weed REAL, PRIMARY KEY(cell, ts)) WITHOUT ROWID;
         ''')
         cols = {r[1] for r in self.c.execute('PRAGMA table_info(diary)')}
         if 'scores' not in cols:   # v6.93: оцінки обраних шкал {headache: 2, sleep: 4}
@@ -555,6 +602,18 @@ class Diary:
                            (cell, int(t - 86400), int(t))).fetchone()
         return r[0] if r and r[1] >= 12 else None
 
+    def _aq(self, cell, t):
+        r = self.c.execute('SELECT MAX(tree), MAX(grass), MAX(weed), COUNT(*) FROM aq WHERE cell=? AND ts>? AND ts<=?',
+                           (cell, int(t - 12 * 3600), int(t))).fetchone()
+        out = {}
+        if r and r[3] >= 4:
+            out.update({k: v for k, v in zip(('pollen_tree', 'pollen_grass', 'pollen_weed'), r[:3]) if v is not None})
+        r = self.c.execute('SELECT AVG(pm25), AVG(pm10), COUNT(*) FROM aq WHERE cell=? AND ts>? AND ts<=?',
+                           (cell, int(t - 3 * 3600), int(t))).fetchone()
+        if r and r[2]:
+            out.update({k: v for k, v in zip(('pm25_out', 'pm10_out'), r[:2]) if v is not None})
+        return out
+
     def _kp_max(self, t0, t1):
         r = self.c.execute('SELECT MAX(kp), COUNT(*) FROM kp WHERE ts>? AND ts<=?', (int(t0), int(t1))).fetchone()
         return r[0] if r and r[1] >= 4 else None     # ≥ половини 3-годинних інтервалів
@@ -607,6 +666,15 @@ class Diary:
         put('h_in', self._sample(dev, 'humidity', ts), 0)
         put('co2', self._sample(dev, 'co2', ts, before=3 * 3600, after=0), 0)
         put('voc', self._sample(dev, 'voc_index', ts, before=3 * 3600, after=0), 0)
+        # пил у кімнаті за розміром частинок (SEN5x: pm1_0, pm2_5, pm10)
+        for k, sk in (('pm1_in', 'pm1_0'), ('pm25_in', 'pm2_5'), ('pm10_in', 'pm10')):
+            put(k, self._sample(dev, sk, ts, before=3 * 3600, after=0), 1)
+        # пилок і пил надворі (Open-Meteo air quality)
+        if cell:
+            a = self._aq(cell, ts)
+            if a:
+                for k, v in a.items():
+                    put(k, v, 1)
         # космос
         kp = self._kp_max(ts - 86400, ts)
         kp_prev = self._kp_max(ts - 2 * 86400, ts - 86400)
@@ -688,6 +756,30 @@ class Diary:
         have['at'] = time.time()
         self.kv_set(key, have)
 
+    async def ensure_aq(self, http, loc, t0, t1):
+        """Пилок і пил надворі (Open-Meteo air quality, до 92 днів назад) для клітинки 0.1°."""
+        if not loc:
+            return
+        cell = _cell(loc)
+        key = 'aq_cov_' + cell
+        have = self.kv_get(key, {'a': None, 'b': None, 'at': 0})
+        need_a = max(t0 - 86400, time.time() - 90 * 86400)
+        covered = have['a'] is not None and have['a'] <= need_a and have['b'] >= min(t1, time.time() - 2 * 3600)
+        if covered or time.time() - have.get('at', 0) < 3600:
+            return
+        rows = []
+        try:
+            past = min(92, int((time.time() - need_a) / 86400) + 2)
+            rows = _aq_rows(cell, await _get_json(http, OM_AQ.format(lat=loc[0], lon=loc[1], past=past)))
+        except Exception as ex:
+            log.warning('open-meteo aq: %s', ex)
+        if rows:
+            self.c.executemany('INSERT OR REPLACE INTO aq VALUES(?,?,?,?,?,?,?)', rows)
+            self.c.commit()
+            have = {'a': need_a if have['a'] is None else min(need_a, have['a']), 'b': max(r[1] for r in rows)}
+        have['at'] = time.time()
+        self.kv_set(key, have)
+
     async def refresh(self, http, dev, entries, loc):
         """Дораховує фактори записам без них або порахованим, коли даних ще не було."""
         stale = [e for e in entries if e['fts'] is None or e['fts'] < e['ts'] + 6 * 3600]
@@ -698,6 +790,7 @@ class Diary:
         if http is not None:
             await self.ensure_kp(http, t0, t1)
             await self.ensure_wx(http, loc, t0, t1)
+            await self.ensure_aq(http, loc, t0, t1)
         for e in stale:
             eloc = (e['lat'], e['lon']) if e['lat'] is not None else loc
             e['factors'] = self.compute_factors(dev, e, eloc)
@@ -741,6 +834,29 @@ def _om_rows(cell, js):
         if t is None or all(v is None for v in vals):
             continue
         out.append((cell, int(t), *vals))
+    return out
+
+
+def _aq_rows(cell, js):
+    """(cell, ts, pm25, pm10, дерева, трави, бур'яни); пилок — сума видів у групі."""
+    h = js.get('hourly') or {}
+
+    def col(k, i):
+        c = h.get(k) or []
+        return c[i] if i < len(c) else None
+
+    def total(keys, i):
+        v = [col(k, i) for k in keys]
+        v = [x for x in v if x is not None]
+        return sum(v) if v else None
+
+    out = []
+    for i, t in enumerate(h.get('time') or []):
+        row = (col('pm2_5', i), col('pm10', i), total(('alder_pollen', 'birch_pollen', 'olive_pollen'), i),
+               col('grass_pollen', i), total(('mugwort_pollen', 'ragweed_pollen'), i))
+        if t is None or all(v is None for v in row):
+            continue
+        out.append((cell, int(t), *row))
     return out
 
 
@@ -1099,7 +1215,8 @@ def meta():
         'ages': [{'key': k, 'name': n} for k, n in AGES],
         'scores': [{'key': k, 'name': n, 'emoji': e, 'words': w[1:], 'symptom_at': t} for k, n, e, w, t in SCORE_ITEMS],
         'rate_max': RATE_MAX,
-        'track': [{'key': k, 'name': n, 'emoji': e, 'desc': d} for k, n, e, d, _ in TRACK_GROUPS],
+        'track': [{'key': k, 'name': n, 'emoji': e, 'desc': d, 'opt_in': k in OPT_IN_GROUPS}
+                  for k, n, e, d, _ in TRACK_GROUPS],
         'sexes': [{'key': k, 'name': n} for k, n in SEXES],
         'lifestyle': [{'key': k, 'name': n, 'options': [{'key': a, 'name': b} for a, b in o], 'extra': x}
                       for k, n, o, x in LIFESTYLE],

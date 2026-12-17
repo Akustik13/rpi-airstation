@@ -1121,7 +1121,7 @@ async def diary_insights(request):
         log.warning('diary refresh: %s', ex)
     prof = d.profile(dev, person) or {}
     return web.json_response(diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
-                                                 track_off=prof.get('track_off')))
+                                                 track_off=diary_mod.effective_off(prof)))
 
 
 @routes.get('/api/{dev}/diary/profile')
@@ -1130,7 +1130,9 @@ async def diary_profile_get(request):
     {} — ще не налаштовано (клієнт пропонує коротке опитування)."""
     dev = _dev(request)
     # профіль приватний: з акаунтами — лише свій (навіть якщо щоденником поділились)
-    return web.json_response(request.app['diary'].profile(dev, _diary_person(request, request.query.get('person'))) or {})
+    prof = request.app['diary'].profile(dev, _diary_person(request, request.query.get('person'))) or {}
+    # off_eff — які групи факторів фактично не аналізуються (з урахуванням «за потреби», напр. алергія)
+    return web.json_response({**prof, 'off_eff': diary_mod.effective_off(prof)} if prof else {})
 
 
 @routes.put('/api/{dev}/diary/profile')
@@ -1141,7 +1143,8 @@ async def diary_profile_put(request):
     except (ValueError, TypeError, AttributeError) as ex:
         raise web.HTTPBadRequest(text=f'bad profile: {ex}')
     person = _diary_person(request, request.query.get('person'))
-    return web.json_response(request.app['diary'].set_profile(dev, person, prof))
+    prof = request.app['diary'].set_profile(dev, person, prof)
+    return web.json_response({**prof, 'off_eff': diary_mod.effective_off(prof)})
 
 
 @routes.get('/api/{dev}/diary.csv')
