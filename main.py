@@ -11772,5 +11772,47 @@ def _lp_hit(pos):
     return _lp_hit_v80(pos)
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# v6.85: дистанційне керування дисплеєм мишкою (веб-панель / додаток)
+# op touch {x, y, kind: tap|hold|swipe, x2?, y2?} — координати 0..1 від кадру
+# screen_shot. Події йдуть у звичайну чергу pygame як дотик пальцем (FINGER*),
+# тож працює все, що працює пальцем: меню, довгий затиск, свайпи.
+# ════════════════════════════════════════════════════════════════════════════
+def _hook_touch(x, y, kind='tap', x2=None, y2=None):
+    fd = getattr(pygame, 'FINGERDOWN', None)
+    fu = getattr(pygame, 'FINGERUP', None)
+    fm = getattr(pygame, 'FINGERMOTION', None)
+    if fd is None or fu is None:
+        raise ValueError('touch_unsupported')
+    x = min(max(float(x), 0.0), 1.0); y = min(max(float(y), 0.0), 1.0)
+    if kind == 'swipe':
+        x2 = min(max(float(x2 if x2 is not None else x), 0.0), 1.0)
+        y2 = min(max(float(y2 if y2 is not None else y), 0.0), 1.0)
+    else:
+        x2, y2 = x, y
+    hold = (LONG_PRESS_SEC + 0.3) if kind == 'hold' else (0.25 if kind == 'swipe' else 0.05)
+
+    def ev(t, px, py):
+        return pygame.event.Event(t, touch_id=-77, finger_id=0, x=px, y=py, dx=0.0, dy=0.0, pressure=1.0)
+
+    def run():
+        try:
+            pygame.event.post(ev(fd, x, y))
+            if kind == 'swipe' and fm is not None:
+                for i in range(1, 6):
+                    time.sleep(hold / 6)
+                    pygame.event.post(ev(fm, x + (x2 - x) * i / 6, y + (y2 - y) * i / 6))
+            else:
+                time.sleep(hold)
+            pygame.event.post(ev(fu, x2, y2))
+        except Exception as e:
+            print('touch', e)
+    threading.Thread(target=run, daemon=True).start()
+    return {'kind': kind, 'x': x, 'y': y, 'hold': hold}
+
+
+HOOKS['touch'] = _hook_touch
+
+
 if __name__ == '__main__':
     main()

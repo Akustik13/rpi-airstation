@@ -103,6 +103,26 @@ class DB:
         return [[round(t), round(a, 2), round(lo, 2), round(hi, 2)]
                 for _, t, a, lo, hi in self.c.execute(q, (t0, step, dev, key, t0, t1))]
 
+    def stats(self, dev, key, t0, t1, tz_sec=0):
+        days = [{'day': d, 'min': round(lo, 2), 'max': round(hi, 2), 'avg': round(a, 2), 'n': n}
+                for d, lo, hi, a, n in self.c.execute(
+                    "SELECT strftime('%Y-%m-%d', ts + ?, 'unixepoch') d, MIN(v), MAX(v), AVG(v), COUNT(*) "
+                    'FROM samples WHERE dev=? AND key=? AND ts>=? AND ts<=? GROUP BY d ORDER BY d',
+                    (tz_sec, dev, key, t0, t1))]
+        r = self.c.execute('SELECT MIN(v), MAX(v), AVG(v), COUNT(*) FROM samples '
+                           'WHERE dev=? AND key=? AND ts>=? AND ts<=?', (dev, key, t0, t1)).fetchone()
+        out = {'min': None, 'max': None, 'avg': None, 'n': 0, 'min_ts': None, 'max_ts': None, 'last': None}
+        if r and r[3]:
+            out.update(min=round(r[0], 2), max=round(r[1], 2), avg=round(r[2], 2), n=r[3])
+            for name, agg in (('min_ts', 'ASC'), ('max_ts', 'DESC')):
+                row = self.c.execute(f'SELECT ts FROM samples WHERE dev=? AND key=? AND ts>=? AND ts<=? '
+                                     f'ORDER BY v {agg} LIMIT 1', (dev, key, t0, t1)).fetchone()
+                out[name] = row[0] if row else None
+            row = self.c.execute('SELECT ts, v FROM samples WHERE dev=? AND key=? ORDER BY ts DESC LIMIT 1',
+                                 (dev, key)).fetchone()
+            out['last'] = [row[0], row[1]] if row else None
+        return days, out
+
     def raw(self, dev, t0, t1):
         return self.c.execute('SELECT ts, key, v FROM samples WHERE dev=? AND ts>=? AND ts<=? '
                               'ORDER BY ts, key', (dev, t0, t1))
@@ -363,6 +383,19 @@ async def history(request):
     return web.json_response({'key': key, 'from': t0, 'to': t1, 'pts': pts})
 
 
+@routes.get('/api/{dev}/stats')
+async def stats(request):
+    """Мін/макс/середнє по днях і за весь період (для «Аналізу» у веб-панелі)."""
+    dev = _dev(request)
+    q = request.query
+    key = q.get('key', 'temperature')
+    t1 = float(q.get('to') or time.time())
+    t0 = float(q['from']) if q.get('from') else t1 - float(q.get('days', 30)) * 86400
+    tz = max(-14 * 60, min(int(float(q.get('tz', 0))), 14 * 60)) * 60
+    days, total = request.app['db'].stats(dev, key, t0, t1, tz)
+    return web.json_response({'key': key, 'from': t0, 'to': t1, 'days': days, 'all': total})
+
+
 @routes.get('/api/{dev}/export.csv')
 async def export_csv(request):
     dev = _dev(request)
@@ -440,7 +473,25 @@ async def photo_get(request):
     p = photo_dir(dev) / name
     if not p.exists():
         raise web.HTTPNotFound()
+    w = request.query.get('w')
+    if w:
+        w = max(64, min(int(w), 1280))
+        t = DATA / 'thumbs' / dev / f'{w}_{name}'
+        if not t.exists():
+            await asyncio.get_running_loop().run_in_executor(None, _make_thumb, p, t, w)
+        p = t
     return web.FileResponse(p, headers={'Cache-Control': 'private, max-age=31536000, immutable'})
+
+
+def _make_thumb(src, dst, w):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    im = ImageOps.exif_transpose(Image.open(src))
+    if im.mode not in ('RGB', 'L'):
+        im = im.convert('RGB')
+    im.thumbnail((w, w * 2), Image.LANCZOS)
+    tmp = dst.with_suffix('.tmp')
+    im.save(tmp, 'JPEG', quality=82, optimize=True)
+    os.replace(tmp, dst)
 
 
 async def _notify_photos(request, dev):
@@ -484,6 +535,8 @@ async def photo_delete(request):
     if not NAME_RE.match(name):
         raise web.HTTPNotFound()
     (photo_dir(dev) / name).unlink(missing_ok=True)
+    for t in (DATA / 'thumbs' / dev).glob(f'*_{name}'):
+        t.unlink(missing_ok=True)
     await _notify_photos(request, dev)
     return web.json_response({'ok': True})
 
