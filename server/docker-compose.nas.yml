@@ -30,6 +30,9 @@ services:
       DATA_DIR: /data
       HISTORY_DAYS: "0"
       PUBLIC_URL: ""                      # напр. https://akustik.synology.me:567
+      # кнопка «Оновити сервер» у веб-панелі й додатку (через Watchtower нижче)
+      WATCHTOWER_URL: http://updater:8080
+      WATCHTOWER_TOKEN: change-me-update-token   # той самий, що в updater
     depends_on:
       - mosquitto
     ports:
@@ -38,15 +41,17 @@ services:
       - hub-data:/data
 
   # Автооновлення: раз на годину перевіряє нові образи з GitHub і перезапускає лише ці два контейнери.
+  # Плюс HTTP API (лише всередині цієї мережі, порт назовні не відкрито) — для кнопки «Оновити сервер».
   updater:
     image: containrrr/watchtower:latest
     container_name: airstation-updater
     restart: unless-stopped
     environment:
       TZ: Europe/Kyiv
+      WATCHTOWER_HTTP_API_TOKEN: change-me-update-token
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-    command: --interval 3600 --cleanup airstation-hub airstation-mqtt
+    command: --interval 3600 --cleanup --http-api-update --http-api-periodic-polls airstation-hub airstation-mqtt
 
 volumes:
   mqtt-data:

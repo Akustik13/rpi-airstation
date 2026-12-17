@@ -303,6 +303,9 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
       <div class="card"><h3>Оновлення станції</h3><div class="kv" id="ota"><div>Версія</div><div id="over">—</div></div>
         <div class="row" style="margin-top:10px"><button id="otachk">Перевірити оновлення</button><button id="otaapp" class="pri">Оновити і перезапустити</button></div>
         <p class="muted" id="otamsg"></p></div>
+      <div class="card"><h3>Оновлення сервера</h3><div class="kv" id="hubv"><div>Версія</div><div>—</div></div>
+        <div class="row" style="margin-top:10px"><button id="hubchk">Перевірити оновлення</button><button id="hubupd" class="pri" disabled>Оновити сервер</button></div>
+        <p class="muted" id="hubmsg"></p></div>
       <div class="card"><h3>Зв'язок</h3><div class="kv" id="conn"></div>
         <div class="row" style="margin-top:10px"><button id="diag">Діагностика</button><button id="reboot" class="bad">Перезавантажити Raspberry</button></div>
         <pre id="diagout" class="muted" style="white-space:pre-wrap;max-height:240px;overflow:auto"></pre></div>
@@ -641,6 +644,28 @@ $('#lbdl').onclick=()=>{const a=document.createElement('a');a.href=photos[lbi].u
 $('#lbdel').onclick=()=>busy($('#lbdel'),async()=>{if(!confirm('Видалити це фото?'))return;const dp=photos[lbi];await api(dp.url,{method:'DELETE'});allPhotos=allPhotos.filter(x=>x!==dp);renderPhotos();photos.length?openLb(lbi):$('#lb').classList.add('hide')});
 addEventListener('keydown',e=>{if($('#lb').classList.contains('hide'))return;if(e.key==='ArrowLeft')openLb(lbi-1);if(e.key==='ArrowRight')openLb(lbi+1);if(e.key==='Escape')$('#lb').classList.add('hide')});
 
+// ── оновлення сервера ──
+const shortSha=x=>x&&x!=='dev'?x.slice(0,7):'невідома';
+function hubShow(v){const L=v.latest;
+  $('#hubv').innerHTML=`<div>Зараз</div><div>${shortSha(v.sha)}${v.built?' · '+esc(new Date(v.built).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})):''}</div>`+
+    (L?`<div>Найновіша</div><div>${shortSha(L.sha)} · ${esc(new Date(L.date).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))}<br><span class="muted">${esc(L.msg)}</span></div>`:'');
+  const u=v.update||{};let m=v.error||'';
+  if(!m){if(u.state==='running')m='Оновлюю… сервер перезапуститься, сторінка оновиться сама.';
+    else if(u.state==='error')m='Помилка оновлення: '+u.error;
+    else if(v.building)m='Нова версія ще збирається на GitHub (кілька хвилин).';
+    else if(v.available)m='Є оновлення.';
+    else if(v.sha==='dev')m='Версію цього образу невідомо (старий образ) — оновіть один раз.';
+    else m='Сервер найновіший.'}
+  if(!v.updater)m+=' Кнопка оновлення ще не налаштована на NAS — Watchtower і так оновлює раз на годину.';
+  $('#hubmsg').textContent=m;$('#hubupd').disabled=!v.updater||u.state==='running'||!(v.available||v.sha==='dev')}
+async function loadHub(force){try{hubShow(await api('/api/hub/version'+(force?'?force=1':'')))}catch(e){$('#hubmsg').textContent=e.message}}
+$('#hubchk').onclick=()=>busy($('#hubchk'),()=>loadHub(true));
+$('#hubupd').onclick=()=>busy($('#hubupd'),async()=>{if(!confirm('Оновити сервер? Він перезапуститься, панель буде недоступна ~1 хв.'))return;
+  const old=(await api('/api/hub/version')).sha;await api('/api/hub/update',{method:'POST'});$('#hubmsg').textContent='Оновлюю… сервер перезапуститься, сторінка оновиться сама.';$('#hubupd').disabled=true;
+  const t0=Date.now();const poll=async()=>{try{const v=await api('/api/hub/version');if(v.sha!==old){location.reload();return}
+      if(v.update?.state==='done'){hubShow(v);toast('Нових образів немає');return}if(v.update?.state==='error'){hubShow(v);return}}catch(e){}
+    if(Date.now()-t0<300000)setTimeout(poll,5000)};setTimeout(poll,8000)});
+
 // ── налаштування ──
 const adv=()=>$('#sadv').checked;$('#sadv').checked=localStorage.sadv==='1';
 $('#sadv').onchange=()=>{localStorage.sadv=adv()?'1':'0';renderSets()};$('#sq').oninput=renderSets;
@@ -675,7 +700,7 @@ async function save(it,val){try{const r=await cmd('settings_set',{values:{[it.ke
 async function doAction(b){if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;await busy(b,async()=>{const r=await cmd('action',{name:b.dataset.act});toast('Виконано');return r})}
 
 // ── система ──
-async function loadSys(){if(!dev)return;const st=state?.status||{};
+async function loadSys(){loadHub();if(!dev)return;const st=state?.status||{};
   $('#conn').innerHTML=`<div>Сервер ↔ станція</div><div>${$('#dot').classList.contains('on')?'на зв\'язку':'немає зв\'язку'}</div><div>Bluetooth</div><div>${esc(st.ble)}</div><div>Хмара</div><div>${esc(st.cloud)}</div><div>Останні дані</div><div>${state?tfmt(state.ts):'—'}</div>`;
   try{const w=await cmd('wifi_status');$('#conn').innerHTML+=`<div>Wi-Fi</div><div>${esc(w.ssid||'—')}${w.signal!=null?' · '+w.signal+'%':''}${w.ip?' · '+esc(w.ip):''}</div>`}catch(e){}
   try{await ensureSchema();const acts=schema.filter(it=>it.type==='action'&&!['ota_check','ota_apply','reboot'].includes(it.key));
