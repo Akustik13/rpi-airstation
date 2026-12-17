@@ -136,6 +136,14 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
 .help summary{cursor:pointer;font-weight:600}.help details p,.help details li{color:var(--text2);font-size:14px}
 #lookbtn{background:none;border-color:transparent;font-size:17px;padding:4px 8px}
 @media(max-width:700px){nav{flex-wrap:nowrap;overflow-x:auto;width:100%;margin-left:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}nav::-webkit-scrollbar{display:none}nav button{flex:0 0 auto}}
+.dg-scale{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;max-width:460px}.dg-scale button{font-size:26px;line-height:1;padding:8px 2px;border-radius:12px;background:var(--card2);min-width:0}
+.dg-scale button small{display:block;font-size:10.5px;color:var(--mute);margin-top:3px;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:500px){.dg-scale button small{font-size:9px}}
+.dg-scale button.act{background:var(--accd);border-color:var(--acc)}
+.fnd{padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--mute);border-radius:10px;margin-bottom:8px;background:var(--card2)}
+.fnd.strong{border-left-color:var(--ok)}.fnd.medium{border-left-color:var(--acc)}.fnd.weak{border-left-color:var(--mute);opacity:.85}
+.fnd .st{font-size:11.5px;color:var(--mute);margin-top:3px}
+.dg-row td{vertical-align:top}.dg-row .em{font-size:20px}
 #login{position:fixed;inset:0;z-index:90;background:#0b1120f2;display:flex;align-items:center;justify-content:center;padding:16px}
 #login .card{width:min(380px,100%);display:flex;flex-direction:column;gap:10px}
 #login input,#people input,#acct input{width:100%;box-sizing:border-box}
@@ -162,6 +170,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <button data-tab="hist" title="Архів"><span class="ic">📈</span><span class="tx">Архів</span></button>
     <button data-tab="ana" title="Аналіз"><span class="ic">📊</span><span class="tx">Аналіз</span></button>
     <button data-tab="astro" title="Астро"><span class="ic">🌙</span><span class="tx">Астро</span></button>
+    <button data-tab="diary" title="Самопочуття"><span class="ic">💚</span><span class="tx">Самопочуття</span></button>
     <button data-tab="photo" title="Галерея"><span class="ic">🖼️</span><span class="tx">Галерея</span></button>
     <button data-tab="set" title="Налаштування"><span class="ic">⚙️</span><span class="tx">Налаштування</span></button>
     <button data-tab="ppl" title="Люди"><span class="ic">👥</span><span class="tx">Люди</span><span id="pplcnt" class="badge pend hide"></span></button>
@@ -281,6 +290,39 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <h2>Що це означає</h2><div id="axhelp" class="help"></div>
   </section>
 
+  <!-- САМОПОЧУТТЯ -->
+  <section id="t-diary" class="hide">
+    <div class="two">
+      <div class="card">
+        <h3>Як ви зараз?</h3>
+        <div class="muted">Самопочуття</div><div class="dg-scale" id="dgwell"></div>
+        <div class="muted" style="margin-top:10px">Настрій</div><div class="dg-scale" id="dgmood"></div>
+        <div class="muted" style="margin-top:10px">Що турбує (необов'язково)</div><div class="chips" id="dgsym"></div>
+        <div id="dgask" class="hide" style="margin-top:10px;padding:10px;border:1px dashed var(--line);border-radius:10px">
+          <div class="muted">З чим пов'язуєте? <small>(можна пропустити)</small></div><div class="chips" id="dgcause" style="margin-top:4px"></div>
+          <div class="muted" style="margin-top:8px">Де були останні години?</div><div class="chips" id="dgplace" style="margin-top:4px"></div>
+        </div>
+        <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Детальніше (за бажанням)</summary><div class="chips" id="dgextra" style="margin-top:6px"></div></details>
+        <div class="row" style="margin-top:10px"><input id="dgnote" placeholder="Нотатка (необов'язково)" maxlength="500" style="flex:1;min-width:200px"></div>
+        <div class="row" style="margin-top:10px">
+          <label class="row muted" id="dgwho">Хто <input id="dgname" placeholder="ім'я" maxlength="30" style="width:110px"></label>
+          <label class="row muted">Коли <input type="datetime-local" id="dgts"></label>
+          <span class="sp"></span><button class="pri" id="dgsave">Зберегти</button>
+        </div>
+        <div class="muted" id="dgmsg" style="margin-top:6px"></div>
+      </div>
+      <div class="card">
+        <h3 style="display:flex;align-items:center;gap:8px">Закономірності <span class="sp"></span><select id="dgperson" class="hide"></select><button id="dgre" title="Перерахувати">⟳</button></h3>
+        <div id="dgins" class="muted">завантажую…</div>
+        <p class="muted" style="margin-bottom:0">Це статистика ваших записів, а не діагноз: збіг не означає причину. Що більше записів (краще щодня, у різний час), то надійніші висновки.</p>
+      </div>
+    </div>
+    <div class="card" style="margin-top:12px"><h3>Останні 60 днів</h3><canvas id="dgchart" class="chart" style="height:230px;cursor:default"></canvas>
+      <div class="muted">Лінії — самопочуття і настрій (середнє за день, 1–5). Стовпчики знизу — магнітна активність Kp, ○/● — фаза Місяця.</div></div>
+    <div class="card" style="margin-top:12px"><h3 style="display:flex">Записи <span class="sp"></span><a id="dgcsv" href="#" download>⬇ CSV</a></h3>
+      <div class="tbl"><table id="dglist"></table></div></div>
+  </section>
+
   <!-- ДОВІДКА -->
   <section id="t-help" class="hide">
     <div class="help" id="helpbox"></div>
@@ -383,7 +425,7 @@ const busy=async(btn,f)=>{btn.disabled=true;try{return await f()}catch(e){toast(
 // ── вкладки ──
 function go(t){tab=t;$$('nav button').forEach(x=>x.classList.toggle('act',x.dataset.tab===t));
   $$('main>section').forEach(s=>s.classList.toggle('hide',s.id!=='t-'+t));location.hash=t;
-  ({ppl:loadPeople,astro:loadAstro,help:loadHelp,now:loadNow,disp:loadDisp,hist:loadHist,ana:loadAna,photo:loadPhotos,set:loadSets,sys:loadSys}[t]||(()=>0))()}
+  ({diary:loadDiary,ppl:loadPeople,astro:loadAstro,help:loadHelp,now:loadNow,disp:loadDisp,hist:loadHist,ana:loadAna,photo:loadPhotos,set:loadSets,sys:loadSys}[t]||(()=>0))()}
 $$('nav button').forEach(b=>b.onclick=()=>go(b.dataset.tab));
 addEventListener('hashchange',()=>{const t=location.hash.slice(1);if(t&&t!==tab&&document.getElementById('t-'+t))go(t)});
 $$('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
@@ -806,6 +848,67 @@ function drawAstro(){const a=astro;if(!a)return;const L=a.location||{};
   $('#axtip').innerHTML=`<p style="margin:0">${esc(a.tip||'')}</p>${a.forecast?`<p class="muted">${esc(a.forecast)}</p>`:''}`;$('#axdisc').textContent=a.disclaimer||'';
   $('#axhelp').innerHTML=(a.help||[]).map(h=>`<details><summary>${esc(h.title)}</summary><p>${esc(h.text)}</p></details>`).join('')}
 
+// ── щоденник самопочуття ──
+const DG_FACE=['','😣','🙁','😐','🙂','😄'],DG_TXT=['','Дуже погано','Погано','Нормально','Добре','Чудово'];
+let dgMeta=null,dgSel={well:null,mood:null,tags:new Set()},dgData=null,dgPerson=null;
+const MOON_IC={new:'●',waxing:'◐',full:'○',waning:'◑'};
+function dgScale(id,k){$(id).innerHTML=[1,2,3,4,5].map(v=>`<button data-v="${v}" title="${DG_TXT[v]}">${DG_FACE[v]}<small>${DG_TXT[v]}</small></button>`).join('');
+  $$(id+' button').forEach(b=>b.onclick=()=>{const v=+b.dataset.v;dgSel[k]=dgSel[k]===v?null:v;$$(id+' button').forEach(x=>x.classList.toggle('act',+x.dataset.v===dgSel[k]))})}
+function dgLocalNow(){const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16)}
+async function loadDiary(force){if(!dev)return;
+  if(!dgMeta){try{dgMeta=await api('/api/diary/meta')}catch(e){$('#dgins').textContent=e.message;return}
+    dgScale('#dgwell','well');dgScale('#dgmood','mood');
+    const chips=l=>(l||[]).map(s=>`<span class="chip" data-k="${s.key}">${s.emoji} ${esc(s.name)}</span>`).join('');
+    $('#dgsym').innerHTML=chips(dgMeta.symptoms);$('#dgcause').innerHTML=chips(dgMeta.causes);$('#dgplace').innerHTML=chips(dgMeta.places);$('#dgextra').innerHTML=chips(dgMeta.extras);
+    $$('#t-diary .dg-scale').forEach(x=>x.addEventListener('click',dgAsk));
+    $$('#dgsym .chip,#dgcause .chip,#dgplace .chip,#dgextra .chip').forEach(c=>c.onclick=()=>{const k=c.dataset.k;dgSel.tags.has(k)?dgSel.tags.delete(k):dgSel.tags.add(k);c.classList.toggle('on',dgSel.tags.has(k))});
+    $('#dgname').value=localStorage.dgname||'';$('#dgsave').onclick=dgSave;$('#dgre').onclick=()=>loadDiary(true);
+    $('#dgperson').onchange=()=>{dgPerson=$('#dgperson').value;loadDiary(true)}}
+  if(!$('#dgts').value)$('#dgts').value=dgLocalNow();
+  if(dgData&&!force){dgDraw();return}
+  const who=dgPerson??(localStorage.dgname||'');const pq=who!==''||dgData?.me?`&person=${encodeURIComponent(who)}`:'';
+  try{const [l,ins]=await Promise.all([api(`/api/${dev}/diary?days=60${pq}`),api(`/api/${dev}/diary/insights?days=365${pq}`)]);dgData={...l,ins};
+    if(l.me){$('#dgwho').classList.add('hide');if(dgPerson==null)dgPerson=l.me}
+    const ps=l.persons||[];$('#dgperson').classList.toggle('hide',ps.length<2);
+    $('#dgperson').innerHTML=ps.map(p=>`<option value="${esc(p)}">${p===l.me?'Мій щоденник':esc(p||'(без імені)')}</option>`).join('');
+    $('#dgperson').value=l.person??who;
+    $('#dgcsv').href=`/api/${dev}/diary.csv?${pq.slice(1)}`;dgDraw()}catch(e){$('#dgins').textContent=e.message}}
+// уточнення — лише коли погано (менше 3), щоб не набридати питаннями
+function dgAsk(){const lim=dgMeta?.ask_below||3,low=(dgSel.well&&dgSel.well<lim)||(dgSel.mood&&dgSel.mood<lim);$('#dgask').classList.toggle('hide',!low);
+  if(!low)$$('#dgcause .chip,#dgplace .chip').forEach(c=>{dgSel.tags.delete(c.dataset.k);c.classList.remove('on')})}
+async function dgSave(){if(!dgSel.well&&!dgSel.mood){toast('Оберіть самопочуття або настрій');return}
+  const name=$('#dgname').value.trim();localStorage.dgname=name;
+  const t=$('#dgts').value?new Date($('#dgts').value).getTime()/1000:Date.now()/1000;
+  await busy($('#dgsave'),async()=>{await api(`/api/${dev}/diary`,{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,tags:[...dgSel.tags],note:$('#dgnote').value,person:name,ts:Math.round(t),tz:-new Date().getTimezoneOffset()})});
+    toast('Записано 💚');dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
+    $('#dgnote').value='';$('#dgts').value=dgLocalNow();if(!dgData?.me)dgPerson=name;await loadDiary(true)})}
+async function dgDel(id){if(!confirm('Видалити запис?'))return;try{await api(`/api/${dev}/diary/${id}`,{method:'DELETE'});loadDiary(true)}catch(e){toast(e.message)}}
+function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
+  if(!ins.ready){const n=ins.n||0,need=ins.need||14;$('#dgins').innerHTML=`<p>Записів: <b>${n}</b> з ${need} потрібних для перших висновків.</p><div class="bar"><i style="width:${Math.min(100,n/need*100)}%"></i></div><p class="muted">Відмічайте самопочуття щодня, а краще двічі (вранці й увечері). Погоду, тиск, магнітні бурі й Місяць система додасть сама.</p>`}
+  else if(!(ins.findings||[]).length)$('#dgins').innerHTML=`<p>Записів: <b>${ins.n}</b>. Поки нічого помітного: ваше самопочуття не залежить від погоди, бур чи Місяця більше, ніж це буває випадково. Це теж результат 🙂</p>`;
+  else $('#dgins').innerHTML=`<p class="muted" style="margin-top:0">Записів: ${ins.n}. Перевірено зв'язків: ${ins.tested}. Середнє самопочуття ${fmt(ins.summary?.well,1)}, настрій ${fmt(ins.summary?.mood,1)}.</p>`+
+    ins.findings.map(f=>`<div class="fnd ${f.strength}">${esc(f.text)}<div class="st">${esc(f.strength_text)} · ${f.n} записів</div></div>`).join('');
+  if(ins.causes_text)$('#dgins').insertAdjacentHTML('beforeend',`<p class="muted">${esc(ins.causes_text)}</p>`);
+  const es=d.entries||[];
+  $('#dglist').innerHTML='<tr><th>Коли</th><th>Сам.</th><th>Настр.</th><th style="text-align:left">Симптоми / нотатка</th><th>Тиск Δдоба</th><th>Kp</th><th>Місяць</th><th></th></tr>'+
+    es.slice().reverse().map(e=>{const f=e.factors||{},sy=[...(dgMeta?.symptoms||[]),...(dgMeta?.causes||[]),...(dgMeta?.places||[]),...(dgMeta?.extras||[])];const tg=e.tags.map(t=>{const s=sy.find(x=>x.key===t);return s?s.emoji+' '+s.name:t}).join(', ');
+      return `<tr class="dg-row"><td>${new Date(e.ts*1000).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td class="em" title="${DG_TXT[e.well]||''}">${DG_FACE[e.well]||'—'}</td><td class="em" title="${DG_TXT[e.mood]||''}">${DG_FACE[e.mood]||'—'}</td>
+      <td style="text-align:left">${esc(tg)}${e.note?`<div class="muted">${esc(e.note)}</div>`:''}</td><td>${f.dp24!=null?(f.dp24>0?'+':'')+fmt(f.dp24,1):'—'}</td><td>${f.kp!=null?fmt(f.kp,1):'—'}</td><td>${MOON_IC[f.moon_phase]||''} ${f.moon_ill!=null?Math.round(f.moon_ill)+'%':''}</td>
+      <td><button onclick="dgDel(${e.id})" title="Видалити" style="padding:2px 8px">✕</button></td></tr>`}).join('');
+  dgChart(es)}
+function dgChart(es){const c=$('#dgchart'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;if(!W)return;c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);
+  const L=34,R=10,T=10,B=44,day=86400,now=Date.now()/1000,t0=Math.floor((now-60*day)/day)*day;const X=t=>L+(t-t0)/(now-t0)*(W-L-R),Y=v=>T+(5-v)/4*(H-T-B);
+  g.font='11px system-ui';g.fillStyle='#7d8bab';g.strokeStyle='#243150';
+  for(let v=1;v<=5;v++){g.beginPath();g.moveTo(L,Y(v));g.lineTo(W-R,Y(v));g.stroke();g.fillText(DG_FACE[v],8,Y(v)+4)}
+  const days={};es.forEach(e=>{const k=Math.floor((e.ts+(e.tz||0)*60)/day);(days[k]??=[]).push(e)});
+  const kb=H-B+4,kh=22;Object.entries(days).forEach(([k,list])=>{const kp=Math.max(...list.map(e=>e.factors?.kp??-1));const x=X(k*day+day/2);
+    if(kp>=0){g.fillStyle=kp>=5?'#f87171':kp>=4?'#fbbf24':'#34d39988';const h=Math.max(2,kp/9*kh);g.fillRect(x-3,kb+kh-h,6,h)}
+    const ph=list[0].factors?.moon_phase;if(ph==='full'||ph==='new'){g.fillStyle='#c4d0e6';g.fillText(ph==='full'?'○':'●',x-4,H-4)}});
+  [['well','#34d399'],['mood','#a78bfa']].forEach(([k,col])=>{const pts=Object.entries(days).map(([d,l])=>{const v=l.map(e=>e[k]).filter(v=>v!=null);return v.length?[d*day+day/2,v.reduce((a,b)=>a+b)/v.length]:null}).filter(Boolean).sort((a,b)=>a[0]-b[0]);
+    g.strokeStyle=col;g.fillStyle=col;g.lineWidth=2;g.beginPath();pts.forEach(([t,v],i)=>i?g.lineTo(X(t),Y(v)):g.moveTo(X(t),Y(v)));g.stroke();pts.forEach(([t,v])=>{g.beginPath();g.arc(X(t),Y(v),3,0,7);g.fill()})});
+  g.fillStyle='#34d399';g.fillText('● самопочуття',W-200,T+10);g.fillStyle='#a78bfa';g.fillText('● настрій',W-100,T+10)}
+
 // ── довідка ──
 const HELP=[
  ['Огляд','<p>Плитки — поточні показники. Кольорова смужка й мітка — оцінка (добре / помірно / погано). Стрілка — зміна за останню годину, графік — остання доба з мінімумом і максимумом. Клік по плитці відкриває її в «Архіві».</p><p>Кнопка 🎨 угорі — вигляд: меню зверху, іконками чи збоку, плитки з графіком / компактні / великі, групування, ширина на весь екран (для ПК).</p>'],
@@ -813,6 +916,7 @@ const HELP=[
  ['Архів і маркери','<ul><li>Виберіть до 4 показників — кожен має свою шкалу (ліва — перший, права — другий).</li><li>Період: кнопки або дати «з… по…». «мін–макс» — смуга розкиду в кожній точці.</li><li><b>Клік</b> — поставити маркер; він прив\'язується до найближчої точки графіка (вимикається «прив\'язка»).</li><li><b>Shift + клік</b> — горизонтальна лінія-рівень.</li><li><b>Правий клік</b> біля маркера чи лінії — прибрати; «Очистити маркери» — прибрати всі.</li><li>Таблиця під графіком показує час, значення й різницю між маркерами (і швидкість зміни за годину). Маркери зберігаються в браузері.</li><li>«CSV за період» — завантажити всі виміри для Excel.</li></ul>'],
  ['Аналіз','<p>Середнє, мінімум і максимум з часом, найбільший перепад за день, тенденція (друга половина періоду проти першої), діапазон по днях, таблиця й розподіл значень. Для CO₂, VOC, PM і вологості — частка часу в кожній зоні якості.</p>'],
  ['Астро','<p>Дані рахує станція: фаза Місяця, схід і захід Сонця, магнітні бурі (Kp, з прогнозом на 3 дні й порадами), ретроградні планети, положення планет у справжніх сузір\'ях. Перемикач «астрологія» вмикає знаки, аспекти й пораду за гороскопом (для настрою, не наука).</p>'],
+ ['Самопочуття','<p>Відмічайте, як почуваєтесь (смайл 1–5) і настрій, за бажанням — симптоми й нотатку. До кожного запису сервер сам додає погоду й тиск (і як він змінився за 3 год і добу), повітря в кімнаті, магнітні бурі Kp, фазу Місяця й ретроградні планети. Після 14 записів з’являються «Закономірності» — лише те, що виділяється сильніше за випадковий збіг. «Впевнено» — зв’язок стійкий, «помітно» — ймовірний, «можливо» — варто перевірити ще кількома тижнями записів.</p>'],
  ['Галерея','<ul><li>Перетягніть фото в рамку зверху — станція забере їх сама.</li><li>Клік — перегляд (стрілки ← → на клавіатурі), «Показати на рамці».</li><li>Галочки або Ctrl/Shift+клік — вибрати кілька, далі «В альбом…» чи «Видалити».</li><li>«Що показувати» — вибір альбому, категорії чи спогадів для фоторамки.</li></ul>'],
  ['Налаштування','<p>Усі налаштування станції з пошуком. Зміна зберігається одразу. «розширені» — показати й технічні. Позначка ↻ — застосується після перезапуску програми станції.</p>'],
  ['Система й оновлення','<p>«Перевірити оновлення» порівнює версію з GitHub. «Оновити і перезапустити» — станція завантажить нову версію й перезапуститься (~1 хв); нова версія з\'явиться тут сама. Тут же — стан зв\'язку, Wi-Fi, діагностика Bluetooth.</p>'],
