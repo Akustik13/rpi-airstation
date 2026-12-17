@@ -144,6 +144,12 @@ SETTINGS = {
     'pressure_unit':   lambda v: _v_choice('hpa', 'mmhg', 'inhg')(str(v).lower()),
     'loc_name':        _v_text(40),
     'lat':             _v_float(-90, 90),
+    'cal_temperature': _v_float(-20, 20),
+    'cal_humidity':    _v_float(-50, 50),
+    'cal_pressure':    _v_float(-100, 100),
+    'cal_co2':         _v_float(-2000, 2000),
+    'cal_voc_index':   _v_float(-200, 200),
+    'cal_nox_index':   _v_float(-200, 200),
     'lon':             _v_float(-180, 180),
     'altitude_m':      _v_int(-500, 9000),
     'cloud_enabled':   _v_bool,
@@ -227,7 +233,7 @@ DEFAULTS = {
     'bright_mode': 'const', 'bright_day': '100', 'bright_night': '30',
     'bright_from': '23:00', 'bright_to': '07:00', 'screen_off': '0',
     'screen_off_from': '00:00', 'screen_off_to': '06:00', 'wake_sec': '60',
-    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'scan', 'wx_provider': 'om_best', 'kp_source': 'noaa', 'astro_astrology': '0', 'astro_zodiac': 'tropical', 'astro_retro_src': 'calc', 'astro_aspects': '1', 'astro_orb': '6', 'pressure_unit': 'hpa',
+    'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'scan', 'wx_provider': 'om_best', 'kp_source': 'noaa', 'cal_temperature': '0', 'cal_humidity': '0', 'cal_pressure': '0', 'cal_co2': '0', 'cal_voc_index': '0', 'cal_nox_index': '0', 'astro_astrology': '0', 'astro_zodiac': 'tropical', 'astro_retro_src': 'calc', 'astro_aspects': '1', 'astro_orb': '6', 'pressure_unit': 'hpa',
     'cloud_enabled': '0', 'cloud_port': '8883', 'cloud_tls': '1', 'ble_ctl': '1',
     'ble_name': NAME, 'lang': 'uk', 'temp_unit': 'c', 'pressure_mode': 'abs', 'temp_source': 'bmp280',
     'poll_sec': '5', 'graph_hours': '24', 'screen_id': 'air', 'main_graph': 'co2', 'main_graph_style': 'bars',
@@ -389,7 +395,7 @@ def _history(key, hours=24, points=120):
         raise ValueError('bad key')
     hours = max(0.1, min(float(hours), 24 * 7))
     points = max(10, min(int(points), 500))
-    rows = db.query(key, hours)
+    rows = db.query_cal(key, hours)       # v6.84: з корекцією cal_<key>, як на головній
     if not rows:
         return []
     # усереднення по відрізках часу
@@ -499,6 +505,13 @@ SCHEMA = [
     _S('photo_clock_size', 'Фоторамка', 'Розмір годинника', 'choice', options=[['s', 'Малий'], ['m', 'Середній'], ['l', 'Великий']]),
     _S('photo_geo', 'Фоторамка', 'Назви місць за GPS (OpenStreetMap)', 'bool',
        hint='координати центру поїздки надсилаються на nominatim.openstreetmap.org'),
+    # Корекція датчиків (v6.84): зсув додається до показів, графіків та історії в додатку
+    _S('cal_temperature', 'Корекція датчиків', 'Температура', 'float', min=-20, max=20, step=0.1, unit='°C', hint='+ якщо датчик занижує, − якщо завищує'),
+    _S('cal_humidity', 'Корекція датчиків', 'Вологість', 'float', min=-50, max=50, step=1, unit='%'),
+    _S('cal_pressure', 'Корекція датчиків', 'Тиск', 'float', min=-100, max=100, step=0.1, unit='hPa'),
+    _S('cal_co2', 'Корекція датчиків', 'CO₂', 'float', min=-2000, max=2000, step=5, unit='ppm'),
+    _S('cal_voc_index', 'Корекція датчиків', 'VOC індекс', 'float', min=-200, max=200, step=1),
+    _S('cal_nox_index', 'Корекція датчиків', 'NOx індекс', 'float', min=-200, max=200, step=1),
     # Астро (v6.82)
     _S('kp_source', 'Астро', 'Джерело Kp (магнітні бурі)', 'choice', options=[['noaa', 'NOAA SWPC (США) — Kp + прогноз на 3 дні'], ['gfz', 'GFZ Потсдам — офіційний Kp (прогноз — NOAA)']]),
     _S('astro_astrology', 'Астро', 'Астрологія (знаки, асцендент, аспекти, тлумачення)', 'bool', hint='типово вимкнено: лише астрономія — планети, сузір\'я, Місяць, Kp'),
@@ -675,7 +688,8 @@ def _dispatch(op, a, session, pin):
     if op == 'settings_set':
         return _settings_set(a.get('values'))
     if op == 'history':
-        return {'key': a['key'], 'pts': _history(a['key'], a.get('hours', 24), a.get('points', 120))}
+        return {'key': a['key'], 'pts': _history(a['key'], a.get('hours', 24), a.get('points', 120)),
+                'cal': db.cal_offset(a['key'])}   # поле cal = корекцію вже враховано
     if op == 'subscribe':
         session.sub_interval = max(2, min(int(a.get('interval', 5)), 60))
         return {'interval': session.sub_interval}

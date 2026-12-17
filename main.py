@@ -403,7 +403,7 @@ def draw_chart(key: str):
     text_at(screen, f"{ch['label']} — last {int(hrs)}h", FNT_BIG, col, C.W//2, 6, 'tc')
 
     # Load data
-    rows = db.query(key, hrs)
+    rows = db.query_cal(key, hrs)
     if not rows:
         # Use in-memory history
         rows = [(i*5, v) for i, v in enumerate(history.get(key, []))]
@@ -2236,7 +2236,7 @@ def draw_chart(key: str):
     fill_rect(screen, C.PANEL2, (2,2,70,34), radius=5)
     text_at(screen, '← Back', FNT_SMALL, C.TEXT2, 37, 19, 'mc')
     try:
-        rows=db.query(key, hrs)
+        rows=db.query_cal(key, hrs)
     except Exception:
         rows=[]
     if not rows:
@@ -2801,7 +2801,7 @@ def draw_chart(key: str):
     text_at(screen, f"{T('gt_'+key)} — {int(hrs)} {T('hour_short')}", FNT_BIG, col, C.W//2, 14, 'tc')
     _back_btn()
     try:
-        rows = db.query(key, hrs)
+        rows = db.query_cal(key, hrs)
     except Exception:
         rows = []
     if not rows:
@@ -3199,7 +3199,7 @@ def _window_series(key, hours):
     rows = []
     if not args.nodb:
         try:
-            rows = db.query(key, hours)
+            rows = db.query_cal(key, hours)
         except Exception:
             rows = []
     if not rows:

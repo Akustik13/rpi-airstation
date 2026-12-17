@@ -66,6 +66,23 @@ def query(key, hours=24):
             (since,)).fetchall()
     return [(r['ts'], r[key]) for r in rows]
 
+def cal_offset(key):
+    """v6.84: зсув корекції датчика (налаштування cal_<key>), 0 якщо немає."""
+    try:
+        return float(get_setting('cal_' + key, '0') or 0)
+    except Exception:
+        return 0.0
+
+
+def query_cal(key, hours=24):
+    """Як query, але з корекцією cal_<key> — для графіків (у БД лишаються сирі значення)."""
+    off = cal_offset(key)
+    rows = query(key, hours)
+    if not off:
+        return rows
+    return [(t, v + off) for t, v in rows]
+
+
 def get_setting(k, default=''): 
     c = _get()
     with _lock:
