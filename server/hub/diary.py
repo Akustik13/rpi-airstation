@@ -1,0 +1,886 @@
+"""diary.py — щоденник самопочуття й пошук закономірностей (хаб, v6.91).
+
+Людина відмічає самопочуття й настрій (1–5), за бажанням симптоми й нотатку.
+До кожного запису хаб сам додає «фактори» на той момент:
+  • зі станції (таблиця samples): тиск і його зміна за 3/24 год, температура/вологість
+    надворі й у кімнаті, CO₂, VOC;
+  • з інтернету (кешується в SQLite): погода Open-Meteo для координат (якщо станція
+    не має вуличного датчика), Kp-індекс магнітних бур (GFZ Потсдам, остання доба — NOAA);
+  • розраховані локально (astro_calc.py — копія станційного модуля): фаза Місяця,
+    ретроградні планети; плюс вихідний/будній, пора доби.
+
+Аналіз (insights) шукає, що помітно відрізняється: кореляція Спірмена для чисел,
+порівняння груп (U-тест Манна–Уітні) для категорій і симптомів; поправка Бенджаміні–Хохберга
+на множинні перевірки. Текст висновків — простою українською. Це статистика, не діагноз.
+
+Модуль без залежностей окрім stdlib; мережеві завантаження — через aiohttp-сесію хаба.
+"""
+import json
+import logging
+import math
+import re
+import time
+from datetime import datetime, timezone
+
+import astro_calc
+
+log = logging.getLogger('hub.diary')
+
+KP_GFZ = 'https://kp.gfz-potsdam.de/app/json/?start={a}&end={b}&index=Kp'
+KP_NOAA = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'
+OM_FORECAST = ('https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}'
+               '&hourly=temperature_2m,relative_humidity_2m,pressure_msl,wind_speed_10m,precipitation,cloud_cover'
+               '&past_days={past}&forecast_days=1&timezone=UTC&timeformat=unixtime')
+OM_ARCHIVE = ('https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lon}'
+              '&hourly=temperature_2m,relative_humidity_2m,pressure_msl,wind_speed_10m,precipitation,cloud_cover'
+              '&start_date={a}&end_date={b}&timezone=UTC&timeformat=unixtime')
+UA = {'User-Agent': 'AirStation-hub/1.0'}
+
+SYMPTOMS = [  # (ключ, назва, емодзі)
+    ('headache', 'Головний біль', '🤕'),
+    ('pressure', 'Скаче тиск', '💓'),
+    ('joints', 'Ломить суглоби', '🦴'),
+    ('sleep', 'Поганий сон', '😴'),
+    ('fatigue', 'Втома', '🥱'),
+    ('anxiety', 'Тривога', '😟'),
+    ('dizzy', 'Запаморочення', '💫'),
+    ('irritable', 'Дратівливість', '😤'),
+]
+SYM_NAME = {k: n for k, n, _ in SYMPTOMS}
+# Уточнення — питаємо лише коли погано (1–2), і все необов'язкове.
+CAUSES = [  # «З чим пов'язуєте?»
+    ('c_stress', 'Стрес', '😣'),
+    ('c_sleep', 'Недосип', '🛌'),
+    ('c_ill', 'Хвороба, застуда', '🤒'),
+    ('c_tired', 'Перевтома', '🏋️'),
+    ('c_food', 'Їжа чи алкоголь', '🍷'),
+    ('c_weather', 'Мабуть, погода', '🌦️'),
+    ('c_none', 'Не знаю, без причини', '🤷'),
+]
+PLACES = [  # «Де були останні години?»
+    ('p_home', 'Вдома', '🏠'),
+    ('p_out', 'Надворі', '🌳'),
+    ('p_work', 'На роботі', '🏢'),
+    ('p_road', 'У дорозі', '🚗'),
+]
+EXTRAS = [  # «Детальніше» — лише якщо людина сама хоче
+    ('x_coffee', 'Багато кави', '☕'),
+    ('x_alcohol', 'Алкоголь', '🍺'),
+    ('x_sport', 'Спорт, рух', '🏃'),
+    ('x_nosport', 'Мало руху', '🛋️'),
+    ('x_meds', 'Ліки', '💊'),
+    ('x_screen', 'Довго за екраном', '💻'),
+    ('x_cycle', 'Менструальний цикл', '🩸'),
+]
+for _k, _n, _e in CAUSES + PLACES + EXTRAS:
+    SYM_NAME[_k] = _n
+# причини «не від погоди»: без цих днів перевіряємо погоду ще раз
+OTHER_CAUSES = {'c_stress', 'c_sleep', 'c_ill', 'c_tired', 'c_food'}
+CTX_PREFIX = ('c_', 'p_', 'x_')
+TAG_RE = re.compile(r'^[\w-]{1,24}$', re.U)
+PERSON_RE = re.compile(r'^[\w .-]{0,30}$', re.U)
+
+TARGETS = {'well': 'самопочуття', 'mood': 'настрій'}
+
+# Числові фактори: ключ → (назва, одиниця, знаків після коми, «коли більше», «коли менше»)
+FACTORS = {
+    'p':      ('Атмосферний тиск', 'гПа', 0, 'тиск високий', 'тиск низький'),
+    'dp3':    ('Зміна тиску за 3 год', 'гПа', 1, 'тиск за 3 год росте', 'тиск за 3 год падає'),
+    'dp24':   ('Зміна тиску за добу', 'гПа', 1, 'тиск за добу росте', 'тиск за добу падає'),
+    't_out':  ('Температура надворі', '°C', 0, 'надворі тепло', 'надворі холодно'),
+    'dt24':   ('Зміна температури за добу', '°C', 1, 'за добу теплішає', 'за добу холоднішає'),
+    'h_out':  ('Вологість надворі', '%', 0, 'надворі волого', 'надворі сухо'),
+    'wind':   ('Вітер', 'км/год', 0, 'вітряно', 'тихо'),
+    'precip': ('Опади за добу', 'мм', 1, 'дощить', 'без опадів'),
+    'cloud':  ('Хмарність', '%', 0, 'хмарно', 'ясно'),
+    't_in':   ('Температура в кімнаті', '°C', 1, 'у кімнаті тепло', 'у кімнаті прохолодно'),
+    'h_in':   ('Вологість у кімнаті', '%', 0, 'у кімнаті волого', 'у кімнаті сухо'),
+    'co2':    ('CO₂ у кімнаті за 3 год', 'ppm', 0, 'у кімнаті задушливо (багато CO₂)', 'у кімнаті свіже повітря'),
+    'voc':    ('Леткі речовини VOC за 3 год', '', 0, 'у повітрі більше летких речовин', 'повітря чистіше'),
+    'kp':     ('Магнітна активність Kp за добу', '', 1, 'магнітні бурі', 'магнітно спокійно'),
+    'kp_prev': ('Kp попередньої доби', '', 1, 'напередодні були магнітні бурі', 'напередодні було спокійно'),
+    'moon_ill': ('Освітленість Місяця', '%', 0, 'Місяць ближче до повні', 'Місяць ближче до молодика'),
+    'retro_n': ('Ретроградні планети', 'шт.', 0, 'більше ретроградних планет', 'менше ретроградних планет'),
+}
+SIGNED = {'dp3', 'dp24', 'dt24'}
+# Категорії: ключ → (назва, {значення: підпис})
+CATS = {
+    'storm': ('Магнітна буря (Kp ≥ 5)', {1: 'під час магнітної бурі', 0: 'без бурі'}),
+    'moon_phase': ('Фаза Місяця', {'new': 'на молодик', 'waxing': 'коли Місяць росте',
+                                   'full': 'у повню', 'waning': 'коли Місяць спадає'}),
+    'merc_retro': ('Ретроградний Меркурій', {1: 'коли Меркурій ретроградний', 0: 'коли Меркурій прямий'}),
+    'weekend': ('Вихідні', {1: 'у вихідні', 0: 'у будні'}),
+    'part': ('Пора доби', {'morning': 'зранку', 'day': 'вдень', 'evening': 'увечері', 'night': 'вночі'}),
+    'p_fall': ('Різке падіння тиску (≥ 4 гПа за 3 год)', {1: 'при різкому падінні тиску', 0: 'без різкого падіння'}),
+}
+PLANETS_RETRO = ('mercury', 'venus', 'mars', 'jupiter', 'saturn')
+
+
+# ── статистика (без numpy/scipy) ────────────────────────────────────────────
+def _betacf(a, b, x):
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > 1e-30 else 1e-30)
+    h = d
+    for m in range(1, 200):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d; d = 1e-30 if abs(d) < 1e-30 else d
+        c = 1.0 + aa / c; c = 1e-30 if abs(c) < 1e-30 else c
+        d = 1.0 / d; h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d; d = 1e-30 if abs(d) < 1e-30 else d
+        c = 1.0 + aa / c; c = 1e-30 if abs(c) < 1e-30 else c
+        d = 1.0 / d; de = d * c; h *= de
+        if abs(de - 1.0) < 3e-12:
+            break
+    return h
+
+
+def _betai(a, b, x):
+    if x <= 0:
+        return 0.0
+    if x >= 1:
+        return 1.0
+    lbt = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1 - x)
+    if x < (a + 1) / (a + b + 2):
+        return math.exp(lbt) * _betacf(a, b, x) / a
+    return 1.0 - math.exp(lbt) * _betacf(b, a, 1 - x) / b
+
+
+def t_pvalue(t, df):
+    """Двобічне p для t-статистики з df ступенями свободи."""
+    if df <= 0 or t != t:
+        return 1.0
+    return max(0.0, min(1.0, _betai(df / 2.0, 0.5, df / (df + t * t))))
+
+
+def _ranks(xs):
+    order = sorted(range(len(xs)), key=lambda i: xs[i])
+    r = [0.0] * len(xs)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and xs[order[j + 1]] == xs[order[i]]:
+            j += 1
+        avg = (i + j) / 2.0 + 1
+        for k in range(i, j + 1):
+            r[order[k]] = avg
+        i = j + 1
+    return r
+
+
+def _pearson(x, y):
+    n = len(x)
+    mx, my = sum(x) / n, sum(y) / n
+    sxy = sum((a - mx) * (b - my) for a, b in zip(x, y))
+    sxx = sum((a - mx) ** 2 for a in x)
+    syy = sum((b - my) ** 2 for b in y)
+    if sxx <= 0 or syy <= 0:
+        return 0.0
+    return sxy / math.sqrt(sxx * syy)
+
+
+def spearman(x, y):
+    """(rho, p) — рангова кореляція з t-наближенням."""
+    n = len(x)
+    if n < 4:
+        return 0.0, 1.0
+    r = _pearson(_ranks(x), _ranks(y))
+    r = max(-0.999999, min(0.999999, r))
+    t = r * math.sqrt((n - 2) / (1 - r * r))
+    return r, t_pvalue(t, n - 2)
+
+
+def _mean(v):
+    return sum(v) / len(v) if v else None
+
+
+def welch(a, b):
+    """(різниця середніх a−b, p) — t-тест Велча."""
+    na, nb = len(a), len(b)
+    if na < 2 or nb < 2:
+        return None, 1.0
+    ma, mb = _mean(a), _mean(b)
+    va = sum((x - ma) ** 2 for x in a) / (na - 1)
+    vb = sum((x - mb) ** 2 for x in b) / (nb - 1)
+    se2 = va / na + vb / nb
+    if se2 <= 0:
+        return ma - mb, (1.0 if ma == mb else 0.0)
+    t = (ma - mb) / math.sqrt(se2)
+    df = se2 ** 2 / ((va / na) ** 2 / max(na - 1, 1) + (vb / nb) ** 2 / max(nb - 1, 1) or 1e-12)
+    return ma - mb, t_pvalue(t, df)
+
+
+def mann_whitney(a, b):
+    """(різниця середніх a−b, p) — U-тест Манна–Уітні (нормальне наближення з поправкою
+    на зв'язки й неперервність). Стійкіший за t-тест на малих групах і шкалі 1–5."""
+    na, nb = len(a), len(b)
+    if na < 2 or nb < 2:
+        return None, 1.0
+    r = _ranks(list(a) + list(b))
+    u = sum(r[:na]) - na * (na + 1) / 2.0
+    n = na + nb
+    ties = {}
+    for v in list(a) + list(b):
+        ties[v] = ties.get(v, 0) + 1
+    tc = sum(t ** 3 - t for t in ties.values())
+    var = na * nb / 12.0 * ((n + 1) - tc / (n * (n - 1)))
+    diff = _mean(a) - _mean(b)
+    if var <= 0:
+        return diff, 1.0
+    z = (abs(u - na * nb / 2.0) - 0.5) / math.sqrt(var)
+    return diff, min(1.0, math.erfc(max(z, 0.0) / math.sqrt(2)))
+
+
+def bh_adjust(ps):
+    """Поправка Бенджаміні–Хохберга: список q-значень у тому ж порядку."""
+    n = len(ps)
+    order = sorted(range(n), key=lambda i: ps[i])
+    q = [1.0] * n
+    prev = 1.0
+    for rank in range(n, 0, -1):
+        i = order[rank - 1]
+        prev = min(prev, ps[i] * n / rank)
+        q[i] = prev
+    return q
+
+
+def _quantile(sorted_v, f):
+    if not sorted_v:
+        return None
+    k = (len(sorted_v) - 1) * f
+    lo, hi = int(math.floor(k)), int(math.ceil(k))
+    return sorted_v[lo] + (sorted_v[hi] - sorted_v[lo]) * (k - lo)
+
+
+# ── астрономія ──────────────────────────────────────────────────────────────
+def moon_info(ts):
+    dt = datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None)
+    pos = astro_calc.positions(dt)
+    elong = (pos['moon']['lon'] - pos['sun']['lon']) % 360.0
+    ill = (1 - math.cos(math.radians(elong))) / 2 * 100
+    if ill < 8:
+        phase = 'new'
+    elif ill > 92:
+        phase = 'full'
+    else:
+        phase = 'waxing' if elong < 180 else 'waning'
+    retro = [b for b in PLANETS_RETRO if pos[b]['retro']]
+    return {'moon_ill': round(ill, 1), 'moon_phase': phase, 'moon_sign': pos['moon']['sign'],
+            'retro': retro, 'retro_n': len(retro), 'merc_retro': int('mercury' in retro)}
+
+
+# ── сховище ─────────────────────────────────────────────────────────────────
+class Diary:
+    def __init__(self, conn):
+        self.c = conn
+        self.c.executescript('''
+            CREATE TABLE IF NOT EXISTS diary(id INTEGER PRIMARY KEY AUTOINCREMENT, dev TEXT, person TEXT,
+                ts INTEGER, tz INTEGER, well INTEGER, mood INTEGER, tags TEXT, note TEXT,
+                lat REAL, lon REAL, factors TEXT, fts REAL);
+            CREATE INDEX IF NOT EXISTS diary_dev_ts ON diary(dev, ts);
+            CREATE TABLE IF NOT EXISTS kp(ts INTEGER PRIMARY KEY, kp REAL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS wx(cell TEXT, ts INTEGER, temp REAL, hum REAL, pres REAL,
+                wind REAL, precip REAL, cloud REAL, PRIMARY KEY(cell, ts)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+        ''')
+        self.c.commit()
+
+    # kv
+    def kv_get(self, k, default=None):
+        r = self.c.execute('SELECT v FROM kv WHERE k=?', (k,)).fetchone()
+        return json.loads(r[0]) if r else default
+
+    def kv_set(self, k, v):
+        self.c.execute('INSERT OR REPLACE INTO kv VALUES(?,?)', (k, json.dumps(v)))
+        self.c.commit()
+
+    # записи
+    @staticmethod
+    def clean(body):
+        """Перевіряє тіло запиту; повертає dict полів або кидає ValueError."""
+        out = {}
+        for k in ('well', 'mood'):
+            v = body.get(k)
+            if v is None or v == '':
+                out[k] = None
+                continue
+            v = int(v)
+            if not 1 <= v <= 5:
+                raise ValueError(f'{k} must be 1..5')
+            out[k] = v
+        if out['well'] is None and out['mood'] is None:
+            raise ValueError('well or mood required')
+        tags = body.get('tags') or []
+        if isinstance(tags, str):
+            tags = [t for t in tags.split(',') if t]
+        tags = [str(t).strip() for t in tags][:16]
+        if any(not TAG_RE.match(t) for t in tags):
+            raise ValueError('bad tag')
+        out['tags'] = sorted(set(tags))
+        out['note'] = str(body.get('note') or '')[:500]
+        person = str(body.get('person') or '').strip()
+        if not PERSON_RE.match(person):
+            raise ValueError('bad person')
+        out['person'] = person
+        ts = float(body.get('ts') or time.time())
+        if ts > time.time() + 600 or ts < time.time() - 400 * 86400:
+            raise ValueError('bad ts')
+        out['ts'] = int(ts)
+        out['tz'] = max(-14 * 60, min(int(float(body.get('tz') or 0)), 14 * 60))   # хвилини до UTC
+        lat, lon = body.get('lat'), body.get('lon')
+        if lat is not None and lon is not None and lat != '' and lon != '':
+            lat, lon = float(lat), float(lon)
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError('bad lat/lon')
+            out['lat'], out['lon'] = round(lat, 3), round(lon, 3)   # без зайвої точності
+        else:
+            out['lat'] = out['lon'] = None
+        return out
+
+    def add(self, dev, e):
+        cur = self.c.execute('INSERT INTO diary(dev, person, ts, tz, well, mood, tags, note, lat, lon) '
+                             'VALUES(?,?,?,?,?,?,?,?,?,?)',
+                             (dev, e['person'], e['ts'], e['tz'], e['well'], e['mood'], ','.join(e['tags']),
+                              e['note'], e['lat'], e['lon']))
+        self.c.commit()
+        return cur.lastrowid
+
+    def update(self, dev, rid, e, owner=None):
+        """owner — якщо задано, змінити можна лише власний запис."""
+        n = self.c.execute('UPDATE diary SET person=?, ts=?, tz=?, well=?, mood=?, tags=?, note=?, '
+                           'lat=COALESCE(?, lat), lon=COALESCE(?, lon), fts=NULL WHERE dev=? AND id=? '
+                           'AND (? IS NULL OR person=?)',
+                           (e['person'], e['ts'], e['tz'], e['well'], e['mood'], ','.join(e['tags']), e['note'],
+                            e['lat'], e['lon'], dev, rid, owner, owner)).rowcount
+        self.c.commit()
+        return n
+
+    def delete(self, dev, rid, owner=None):
+        n = self.c.execute('DELETE FROM diary WHERE dev=? AND id=? AND (? IS NULL OR person=?)',
+                           (dev, rid, owner, owner)).rowcount
+        self.c.commit()
+        return n
+
+    def entries(self, dev, t0, t1, person=None):
+        q = ('SELECT id, person, ts, tz, well, mood, tags, note, lat, lon, factors, fts FROM diary '
+             'WHERE dev=? AND ts>=? AND ts<=?')
+        args = [dev, t0, t1]
+        if person is not None:
+            q += ' AND person=?'
+            args.append(person)
+        out = []
+        for rid, person_, ts, tz, well, mood, tags, note, lat, lon, f, fts in self.c.execute(q + ' ORDER BY ts', args):
+            out.append({'id': rid, 'person': person_ or '', 'ts': ts, 'tz': tz or 0, 'well': well, 'mood': mood,
+                        'tags': [t for t in (tags or '').split(',') if t], 'note': note or '',
+                        'lat': lat, 'lon': lon, 'factors': json.loads(f) if f else None, 'fts': fts})
+        return out
+
+    def persons(self, dev):
+        return [r[0] for r in self.c.execute(
+            'SELECT person, COUNT(*) n FROM diary WHERE dev=? GROUP BY person ORDER BY n DESC', (dev,))]
+
+    def save_factors(self, rid, f):
+        self.c.execute('UPDATE diary SET factors=?, fts=? WHERE id=?', (json.dumps(f), time.time(), rid))
+        self.c.commit()
+
+    # ── фактори ──────────────────────────────────────────────────────────────
+    def _sample(self, dev, key, t, before=1800, after=1800):
+        r = self.c.execute('SELECT AVG(v), COUNT(*) FROM samples WHERE dev=? AND key=? AND ts>=? AND ts<=?',
+                           (dev, key, int(t - before), int(t + after))).fetchone()
+        return r[0] if r and r[1] else None
+
+    def _wx_at(self, cell, t):
+        r = self.c.execute('SELECT ts, temp, hum, pres, wind, cloud FROM wx WHERE cell=? AND ts<=? AND ts>? '
+                           'ORDER BY ts DESC LIMIT 1', (cell, int(t), int(t - 3 * 3600))).fetchone()
+        return r
+
+    def _wx_precip(self, cell, t):
+        r = self.c.execute('SELECT SUM(precip), COUNT(*) FROM wx WHERE cell=? AND ts>? AND ts<=?',
+                           (cell, int(t - 86400), int(t))).fetchone()
+        return r[0] if r and r[1] >= 12 else None
+
+    def _kp_max(self, t0, t1):
+        r = self.c.execute('SELECT MAX(kp), COUNT(*) FROM kp WHERE ts>? AND ts<=?', (int(t0), int(t1))).fetchone()
+        return r[0] if r and r[1] >= 4 else None     # ≥ половини 3-годинних інтервалів
+
+    def compute_factors(self, dev, e, loc=None):
+        ts = e['ts']
+        f = {}
+
+        def put(k, v, nd=2):
+            if v is not None:
+                f[k] = round(v, nd)
+
+        # станція
+        p = self._sample(dev, 'pressure', ts)
+        p3 = self._sample(dev, 'pressure', ts - 3 * 3600)
+        p24 = self._sample(dev, 'pressure', ts - 86400)
+        t_out = self._sample(dev, 'out_temperature', ts)
+        t_out24 = self._sample(dev, 'out_temperature', ts - 86400)
+        h_out = self._sample(dev, 'out_humidity', ts)
+        # інтернет-погода (якщо немає станційних даних)
+        cell = _cell(loc) if loc else None
+        w = self._wx_at(cell, ts) if cell else None
+        w3 = self._wx_at(cell, ts - 3 * 3600) if cell else None
+        w24 = self._wx_at(cell, ts - 86400) if cell else None
+        if p is None and w and w[3] is not None:
+            p = w[3]
+            p3 = w3[3] if w3 else None
+            p24 = w24[3] if w24 else None
+        if t_out is None and w:
+            t_out = w[1]
+            t_out24 = w24[1] if w24 else None
+        if h_out is None and w:
+            h_out = w[2]
+        put('p', p, 1)
+        if p is not None and p3 is not None:
+            put('dp3', p - p3, 1)
+            f['p_fall'] = int(p - p3 <= -4)
+        if p is not None and p24 is not None:
+            put('dp24', p - p24, 1)
+        put('t_out', t_out, 1)
+        if t_out is not None and t_out24 is not None:
+            put('dt24', t_out - t_out24, 1)
+        put('h_out', h_out, 0)
+        if w:
+            put('wind', w[4], 0)
+            put('cloud', w[5], 0)
+        if cell:
+            put('precip', self._wx_precip(cell, ts), 1)
+        put('t_in', self._sample(dev, 'temperature', ts), 1)
+        put('h_in', self._sample(dev, 'humidity', ts), 0)
+        put('co2', self._sample(dev, 'co2', ts, before=3 * 3600, after=0), 0)
+        put('voc', self._sample(dev, 'voc_index', ts, before=3 * 3600, after=0), 0)
+        # космос
+        kp = self._kp_max(ts - 86400, ts)
+        kp_prev = self._kp_max(ts - 2 * 86400, ts - 86400)
+        put('kp', kp, 2)
+        put('kp_prev', kp_prev, 2)
+        if kp is not None:
+            f['storm'] = int(kp >= 5)
+        f.update(moon_info(ts))
+        # час
+        lt = time.gmtime(ts + e.get('tz', 0) * 60)
+        f['weekend'] = int(lt.tm_wday >= 5)
+        h = lt.tm_hour
+        f['part'] = 'night' if h < 5 else 'morning' if h < 11 else 'day' if h < 17 else 'evening' if h < 23 else 'night'
+        return f
+
+    # ── завантаження з інтернету ─────────────────────────────────────────────
+    async def ensure_kp(self, http, t0, t1):
+        """Підтягує Kp за [t0−2 доби, t1] з GFZ (+ остання доба з NOAA), не частіше раз на 3 год."""
+        have = self.kv_get('kp_cov', {'a': None, 'b': None, 'at': 0})
+        need_a = t0 - 2 * 86400
+        fresh = time.time() - have.get('at', 0) < 3 * 3600
+        covered = have['a'] is not None and have['a'] <= need_a and have['b'] >= min(t1, time.time() - 4 * 3600)
+        if covered or fresh:
+            return
+        a = need_a if have['a'] is None else min(need_a, have['a'])
+        rows = []
+        try:
+            url = KP_GFZ.format(a=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(a)),
+                                b=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time())))
+            js = await _get_json(http, url)
+            for t, k in zip(js.get('datetime') or [], js.get('Kp') or []):
+                ts = _parse_utc(t)
+                if ts is not None and k is not None and k >= 0:
+                    rows.append((ts, float(k)))
+        except Exception as ex:
+            log.warning('kp gfz: %s', ex)
+        try:
+            for row in await _get_json(http, KP_NOAA):
+                ts, k = _noaa_row(row)
+                if ts is not None and k is not None:
+                    rows.append((ts, k))
+        except Exception as ex:
+            log.warning('kp noaa: %s', ex)
+        if rows:
+            self.c.executemany('INSERT OR REPLACE INTO kp VALUES(?,?)', rows)
+            self.c.commit()
+            have = {'a': a if have['a'] is None else min(a, have['a']), 'b': max(r[0] for r in rows)}
+        have['at'] = time.time()
+        self.kv_set('kp_cov', have)
+
+    async def ensure_wx(self, http, loc, t0, t1):
+        """Погодинна погода Open-Meteo для клітинки 0.1° за [t0−1 доба, t1]."""
+        if not loc:
+            return
+        cell = _cell(loc)
+        key = 'wx_cov_' + cell
+        have = self.kv_get(key, {'a': None, 'b': None, 'at': 0})
+        need_a = t0 - 86400
+        covered = have['a'] is not None and have['a'] <= need_a and have['b'] >= min(t1, time.time() - 2 * 3600)
+        if covered or time.time() - have.get('at', 0) < 3600:
+            return
+        lat, lon = loc
+        rows = []
+        try:
+            past = int((time.time() - need_a) / 86400) + 2
+            if past <= 92:
+                url = OM_FORECAST.format(lat=lat, lon=lon, past=past)
+            else:
+                url = OM_ARCHIVE.format(lat=lat, lon=lon, a=time.strftime('%Y-%m-%d', time.gmtime(need_a)),
+                                        b=time.strftime('%Y-%m-%d', time.gmtime(time.time() - 2 * 86400)))
+            rows = _om_rows(cell, await _get_json(http, url))
+        except Exception as ex:
+            log.warning('open-meteo: %s', ex)
+        if rows:
+            self.c.executemany('INSERT OR REPLACE INTO wx VALUES(?,?,?,?,?,?,?,?)', rows)
+            self.c.commit()
+            have = {'a': need_a if have['a'] is None else min(need_a, have['a']),
+                    'b': max(r[1] for r in rows if r[2] is not None)}
+        have['at'] = time.time()
+        self.kv_set(key, have)
+
+    async def refresh(self, http, dev, entries, loc):
+        """Дораховує фактори записам без них або порахованим, коли даних ще не було."""
+        stale = [e for e in entries if e['fts'] is None or e['fts'] < e['ts'] + 6 * 3600]
+        if not stale:
+            return 0
+        t0 = min(e['ts'] for e in stale)
+        t1 = max(e['ts'] for e in stale)
+        if http is not None:
+            await self.ensure_kp(http, t0, t1)
+            await self.ensure_wx(http, loc, t0, t1)
+        for e in stale:
+            eloc = (e['lat'], e['lon']) if e['lat'] is not None else loc
+            e['factors'] = self.compute_factors(dev, e, eloc)
+            self.save_factors(e['id'], e['factors'])
+            e['fts'] = time.time()
+        return len(stale)
+
+
+def _cell(loc):
+    return f'{round(loc[0], 1):.1f},{round(loc[1], 1):.1f}'
+
+
+def _parse_utc(s):
+    if not s:
+        return None
+    s = str(s).replace('Z', '').replace('T', ' ').split('.')[0].split('+')[0]
+    try:
+        return int(datetime.strptime(s, '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).timestamp())
+    except ValueError:
+        return None
+
+
+def _noaa_row(row):
+    try:
+        if isinstance(row, dict):
+            return _parse_utc(row.get('time_tag')), float(row.get('Kp', row.get('kp')))
+        if isinstance(row, (list, tuple)):
+            return _parse_utc(row[0]), float(row[1])
+    except (TypeError, ValueError):
+        pass
+    return None, None
+
+
+def _om_rows(cell, js):
+    h = js.get('hourly') or {}
+    out = []
+    cols = [h.get(k) or [] for k in ('temperature_2m', 'relative_humidity_2m', 'pressure_msl',
+                                      'wind_speed_10m', 'precipitation', 'cloud_cover')]
+    for i, t in enumerate(h.get('time') or []):
+        vals = [c[i] if i < len(c) else None for c in cols]
+        if t is None or all(v is None for v in vals):
+            continue
+        out.append((cell, int(t), *vals))
+    return out
+
+
+async def _get_json(http, url):
+    async with http.get(url, headers=UA, timeout=20) as r:
+        r.raise_for_status()
+        return await r.json(content_type=None)
+
+
+# ── аналіз ──────────────────────────────────────────────────────────────────
+MIN_ENTRIES = 14
+MIN_GROUP = 4
+Q_MAX = 0.3
+
+
+def _low(name):
+    return name if name[:2] in ('Kp', 'CO', 'VO') else name[0].lower() + name[1:]
+
+
+def _fmt(v, nd, unit='', signed=False):
+    if v is None:
+        return '—'
+    s = f'{v:+.{nd}f}' if signed else f'{v:.{nd}f}'
+    s = s.replace('-', '−')
+    s = s.replace('.', ',')
+    return f'{s} {unit}'.strip()
+
+
+def _strength(p, q, n, small):
+    if q < 0.05 and n >= 20 and small >= 8:
+        return 'strong'
+    if q < 0.15:
+        return 'medium'
+    return 'weak'
+
+
+STRENGTH_UK = {'strong': 'впевнено', 'medium': 'помітно', 'weak': 'можливо — треба більше записів'}
+
+
+def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
+    """Повертає {'n', 'ready', 'need', 'summary', 'findings':[...]} для списку записів із factors."""
+    rows = [e for e in entries if e.get('factors')]
+    n = len(rows)
+    out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows),
+           'causes_text': causes_text(rows)}
+    if n < min_entries:
+        return out
+    tests = []    # (p, finding)
+
+    # 1) самопочуття/настрій ↔ числові фактори
+    for tk, tname in TARGETS.items():
+        for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
+            pairs = [(e['factors'][fk], e[tk]) for e in rows
+                     if e.get(tk) is not None and e['factors'].get(fk) is not None]
+            if len(pairs) < 10:
+                continue
+            xs = [a for a, _ in pairs]
+            if max(xs) - min(xs) < 1e-9:
+                continue
+            ys = [b for _, b in pairs]
+            rho, p = spearman(xs, ys)
+            sx = sorted(xs)
+            q1, q3 = _quantile(sx, 1 / 3), _quantile(sx, 2 / 3)
+            lo = [b for a, b in pairs if a <= q1]
+            hi = [b for a, b in pairs if a >= q3]
+            if len(lo) < 3 or len(hi) < 3 or q1 == q3:
+                continue
+            m_lo, m_hi = _mean(lo), _mean(hi)
+            worse_hi = m_hi < m_lo
+            word = hi_w if worse_hi else lo_w
+            thr = q3 if worse_hi else q1
+            sign = '≥' if worse_hi else '≤'
+            bad, good = (m_hi, m_lo) if worse_hi else (m_lo, m_hi)
+            text = (f'Коли {word} ({_low(fname)} {sign} {_fmt(thr, nd, unit, fk in SIGNED)}), {tname} '
+                    f'в середньому {_fmt(bad, 1)} проти {_fmt(good, 1)}')
+            tests.append((p, {
+                'kind': 'num', 'target': tk, 'factor': fk, 'label': fname, 'unit': unit,
+                'rho': round(rho, 2), 'p': round(p, 4), 'n': len(pairs), 'effect': round(good - bad, 2),
+                'lo': {'thr': round(q1, 2), 'mean': round(m_lo, 2), 'n': len(lo)},
+                'hi': {'thr': round(q3, 2), 'mean': round(m_hi, 2), 'n': len(hi)},
+                'text': text}))
+
+    # 2) самопочуття/настрій ↔ категорії
+    for tk, tname in TARGETS.items():
+        for ck, (cname, labels) in CATS.items():
+            for val, vlabel in labels.items():
+                a = [e[tk] for e in rows if e.get(tk) is not None and e['factors'].get(ck) == val]
+                b = [e[tk] for e in rows if e.get(tk) is not None and e['factors'].get(ck) is not None
+                     and e['factors'].get(ck) != val]
+                if len(a) < MIN_GROUP or len(b) < MIN_GROUP:
+                    continue
+                if len(labels) == 2 and val == list(labels)[1]:
+                    continue      # двійкова категорія — достатньо однієї сторони
+                diff, p = mann_whitney(a, b)
+                if diff is None:
+                    continue
+                better = 'краще' if diff > 0 else 'гірше'
+                text = (f'{vlabel[0].upper() + vlabel[1:]} {tname} {better}: в середньому '
+                        f'{_fmt(_mean(a), 1)} проти {_fmt(_mean(b), 1)} ({len(a)} записів проти {len(b)})')
+                tests.append((p, {
+                    'kind': 'cat', 'target': tk, 'factor': ck, 'value': val, 'label': cname,
+                    'p': round(p, 4), 'n': len(a) + len(b), 'effect': round(diff, 2),
+                    'mean_in': round(_mean(a), 2), 'n_in': len(a), 'mean_out': round(_mean(b), 2), 'n_out': len(b),
+                    'text': text}))
+
+    # 3) симптоми ↔ числові фактори (напр. головний біль і падіння тиску)
+    tag_counts = {}
+    for e in rows:
+        for t in e['tags']:
+            tag_counts[t] = tag_counts.get(t, 0) + 1
+    for tag, cnt in tag_counts.items():
+        if cnt < MIN_GROUP or n - cnt < MIN_GROUP or tag.startswith(CTX_PREFIX):
+            continue
+        sname = SYM_NAME.get(tag, tag)
+        for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
+            a = [e['factors'][fk] for e in rows if tag in e['tags'] and e['factors'].get(fk) is not None]
+            b = [e['factors'][fk] for e in rows if tag not in e['tags'] and e['factors'].get(fk) is not None]
+            if len(a) < MIN_GROUP or len(b) < MIN_GROUP:
+                continue
+            diff, p = mann_whitney(a, b)
+            if diff is None or abs(diff) < 1e-9:
+                continue
+            word = hi_w if diff > 0 else lo_w
+            sg = fk in SIGNED
+            text = (f'{sname} частіше, коли {word}: {_low(fname)} у такі дні в середньому '
+                    f'{_fmt(_mean(a), nd, unit, sg)} проти {_fmt(_mean(b), nd, unit, sg)}')
+            tests.append((p, {
+                'kind': 'sym', 'target': tag, 'factor': fk, 'label': fname, 'unit': unit,
+                'p': round(p, 4), 'n': len(a) + len(b), 'effect': round(diff, 2),
+                'mean_in': round(_mean(a), 2), 'n_in': len(a), 'mean_out': round(_mean(b), 2), 'n_out': len(b),
+                'text': text}))
+        for ck, (cname, labels) in CATS.items():
+            for val, vlabel in labels.items():
+                if len(labels) == 2 and val == list(labels)[1]:
+                    continue
+                inn = [e for e in rows if e['factors'].get(ck) == val]
+                out_ = [e for e in rows if e['factors'].get(ck) is not None and e['factors'].get(ck) != val]
+                if len(inn) < MIN_GROUP or len(out_) < MIN_GROUP:
+                    continue
+                k1 = sum(1 for e in inn if tag in e['tags'])
+                k2 = sum(1 for e in out_ if tag in e['tags'])
+                p1, p2 = k1 / len(inn), k2 / len(out_)
+                pp = (k1 + k2) / (len(inn) + len(out_))
+                se = math.sqrt(pp * (1 - pp) * (1 / len(inn) + 1 / len(out_)))
+                if se <= 0 or p1 <= p2:
+                    continue
+                z = (p1 - p2) / se
+                p = math.erfc(abs(z) / math.sqrt(2))
+                comma = ',' if vlabel.startswith('коли') else ''
+                text = (f'{sname} частіше{comma} {vlabel}: у {round(p1 * 100)}% таких записів '
+                        f'проти {round(p2 * 100)}% в інший час')
+                tests.append((p, {
+                    'kind': 'symcat', 'target': tag, 'factor': ck, 'value': val, 'label': cname,
+                    'p': round(p, 4), 'n': len(inn) + len(out_), 'effect': round(p1 - p2, 3),
+                    'rate_in': round(p1, 3), 'n_in': len(inn), 'rate_out': round(p2, 3), 'n_out': len(out_),
+                    'text': text}))
+
+    # 4) причини, місце, деталі ↔ самопочуття/настрій («коли стрес — самопочуття 2,1 проти 3,8»)
+    # Причини (c_) питаємо лише коли погано, тож порівнювати їх з усіма днями нечесно —
+    # для них є підсумок «з чим були пов'язані погані дні» (causes_text). Місце (p_) —
+    # лише серед записів, де його вказали; деталі (x_) — з усіма.
+    answered_place = [e for e in rows if any(t.startswith('p_') for t in e['tags'])]
+    for tag, cnt in tag_counts.items():
+        if not tag.startswith(('p_', 'x_')) or cnt < MIN_GROUP:
+            continue
+        pool = answered_place if tag.startswith('p_') else rows
+        for tk, tname in TARGETS.items():
+            a = [e[tk] for e in pool if e.get(tk) is not None and tag in e['tags']]
+            b = [e[tk] for e in pool if e.get(tk) is not None and tag not in e['tags']]
+            if len(a) < MIN_GROUP or len(b) < MIN_GROUP:
+                continue
+            diff, p = mann_whitney(a, b)
+            if diff is None:
+                continue
+            nm = SYM_NAME.get(tag, tag)
+            text = (f'{"Коли" if not tag.startswith("p_") else "Коли були"} «{nm.lower()}» — {tname} '
+                    f'в середньому {_fmt(_mean(a), 1)} проти {_fmt(_mean(b), 1)} ({len(a)} записів проти {len(b)})')
+            tests.append((p, {
+                'kind': 'ctx', 'target': tk, 'factor': tag, 'label': nm,
+                'p': round(p, 4), 'n': len(a) + len(b), 'effect': round(diff, 2),
+                'mean_in': round(_mean(a), 2), 'n_in': len(a), 'mean_out': round(_mean(b), 2), 'n_out': len(b),
+                'text': text}))
+
+    # 5) погода «у чистому вигляді»: без днів, коли людина сама назвала іншу причину
+    clean = [e for e in rows if not (set(e['tags']) & OTHER_CAUSES)]
+    if MIN_ENTRIES <= len(clean) < n:
+        for tk, tname in TARGETS.items():
+            for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
+                pairs = [(e['factors'][fk], e[tk]) for e in clean
+                         if e.get(tk) is not None and e['factors'].get(fk) is not None]
+                if len(pairs) < 10:
+                    continue
+                xs = [a for a, _ in pairs]
+                if max(xs) - min(xs) < 1e-9:
+                    continue
+                rho, p = spearman(xs, [b for _, b in pairs])
+                sx = sorted(xs)
+                q1, q3 = _quantile(sx, 1 / 3), _quantile(sx, 2 / 3)
+                lo = [b for a, b in pairs if a <= q1]
+                hi = [b for a, b in pairs if a >= q3]
+                if len(lo) < 3 or len(hi) < 3 or q1 == q3:
+                    continue
+                m_lo, m_hi = _mean(lo), _mean(hi)
+                worse_hi = m_hi < m_lo
+                bad, good = (m_hi, m_lo) if worse_hi else (m_lo, m_hi)
+                text = (f'Навіть без днів зі стресом, недосипом чи хворобою: коли {hi_w if worse_hi else lo_w}, '
+                        f'{tname} в середньому {_fmt(bad, 1)} проти {_fmt(good, 1)}')
+                tests.append((p, {
+                    'kind': 'clean', 'target': tk, 'factor': fk, 'label': fname, 'unit': unit,
+                    'rho': round(rho, 2), 'p': round(p, 4), 'n': len(pairs), 'effect': round(good - bad, 2),
+                    'lo': {'thr': round(q1, 2), 'mean': round(m_lo, 2), 'n': len(lo)},
+                    'hi': {'thr': round(q3, 2), 'mean': round(m_hi, 2), 'n': len(hi)},
+                    'text': text}))
+
+    if not tests:
+        return out
+    qs = bh_adjust([p for p, _ in tests])
+    found = []
+    for (p, fnd), q in zip(tests, qs):
+        if p > p_max or q > Q_MAX:      # q — з поправкою на те, що перевірок десятки
+            continue
+        fnd['q'] = round(q, 4)
+        small = min(fnd.get('n_in', 99), fnd.get('n_out', 99),
+                    fnd.get('lo', {}).get('n', 99), fnd.get('hi', {}).get('n', 99))
+        fnd['strength'] = _strength(p, q, fnd['n'], small)
+        fnd['strength_text'] = STRENGTH_UK[fnd['strength']]
+        found.append(fnd)
+    rank = {'strong': 0, 'medium': 1, 'weak': 2}
+    found.sort(key=lambda f: (rank[f['strength']], f['p']))
+    # не повторювати той самий фактор для того самого показника (напр. Kp і Kp-попередня)
+    # «і без днів зі стресом теж» — дописуємо до основного висновку замість дубля
+    base = {(f['target'], f['factor']): f for f in found if f['kind'] == 'num'}
+    kept = []
+    for f in found:
+        if f['kind'] == 'clean' and (f['target'], f['factor']) in base:
+            b = base[(f['target'], f['factor'])]
+            if not b.get('holds_clean'):
+                b['holds_clean'] = True
+                b['text'] += ' — і так само без днів зі стресом, недосипом чи хворобою'
+            continue
+        kept.append(f)
+    found = kept
+    seen, uniq = set(), []
+    for f in found:
+        k = (f['kind'], f['target'], f['factor'])
+        if k in seen:
+            continue
+        seen.add(k)
+        uniq.append(f)
+    out['findings'] = uniq[:25]
+    out['tested'] = len(tests)
+    return out
+
+
+def causes_text(rows):
+    """«Коли було погано (12 разів): стрес — 5, без причини — 4, недосип — 2.»"""
+    bad = [e for e in rows if min(e.get('well') or 9, e.get('mood') or 9) <= 2]
+    cnt = {}
+    for e in bad:
+        for t in e['tags']:
+            if t.startswith('c_'):
+                cnt[t] = cnt.get(t, 0) + 1
+    if len(bad) < 3 or not cnt:
+        return ''
+    parts = [f'{SYM_NAME.get(k, k).lower()} — {v}' for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])]
+    told = sum(1 for e in bad if any(t.startswith('c_') for t in e['tags']))
+    rest = f'; без відповіді — {len(bad) - told}' if len(bad) > told else ''
+    return f'Коли було погано ({len(bad)} разів): ' + ', '.join(parts) + rest
+
+
+def _summary(rows):
+    s = {}
+    for tk in TARGETS:
+        v = [e[tk] for e in rows if e.get(tk) is not None]
+        s[tk] = round(_mean(v), 2) if v else None
+    tags = {}
+    for e in rows:
+        for t in e['tags']:
+            tags[t] = tags.get(t, 0) + 1
+    s['tags'] = dict(sorted(tags.items(), key=lambda kv: -kv[1]))
+    return s
+
+
+def meta():
+    """Довідник для клієнтів: симптоми, фактори, категорії."""
+    return {
+        'symptoms': [{'key': k, 'name': n, 'emoji': e} for k, n, e in SYMPTOMS],
+        'causes': [{'key': k, 'name': n, 'emoji': e} for k, n, e in CAUSES],
+        'places': [{'key': k, 'name': n, 'emoji': e} for k, n, e in PLACES],
+        'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
+        'ask_below': 3,      # уточнення показувати, коли самопочуття чи настрій нижче 3
+        'factors': {k: {'name': v[0], 'unit': v[1], 'nd': v[2]} for k, v in FACTORS.items()},
+        'cats': {k: {'name': v[0], 'values': {str(a): b for a, b in v[1].items()}} for k, v in CATS.items()},
+        'targets': TARGETS,
+        'min_entries': MIN_ENTRIES,
+        'scale': {'1': 'Дуже погано', '2': 'Погано', '3': 'Нормально', '4': 'Добре', '5': 'Чудово'},
+    }
