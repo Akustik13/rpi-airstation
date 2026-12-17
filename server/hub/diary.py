@@ -74,6 +74,82 @@ EXTRAS = [  # «Детальніше» — лише якщо людина сам
 ]
 for _k, _n, _e in CAUSES + PLACES + EXTRAS:
     SYM_NAME[_k] = _n
+# Одноразове налаштування (профіль): «що, на вашу думку, на вас впливає?» — потім
+# аналіз чесно каже, підтверджують це записи чи ні.
+BELIEFS = [
+    ('pressure', 'Перепади тиску', '🌡️', ('p', 'dp3', 'dp24', 'p_fall')),
+    ('weather', 'Зміна погоди (похолодання, дощ, вітер)', '🌦️', ('t_out', 'dt24', 'precip', 'cloud', 'wind')),
+    ('storm', 'Магнітні бурі', '🧲', ('kp', 'kp_prev', 'storm')),
+    ('moon', 'Місяць, повня', '🌕', ('moon_ill', 'moon_phase')),
+    ('retro', 'Ретроградні планети', '🪐', ('retro_n', 'merc_retro')),
+    ('air', 'Задуха в кімнаті', '🪟', ('co2', 'voc')),
+    ('humid', 'Вологість', '💧', ('h_out', 'h_in')),
+]
+BELIEF_FACTORS = {k: f for k, _, _, f in BELIEFS}
+# Що система враховує сама (групи для налаштувань «що відстежувати»; можна вимкнути)
+TRACK_GROUPS = [  # (ключ, назва, емодзі, опис, фактори)
+    ('pressure', 'Атмосферний тиск', '🌡️', 'тиск і як він змінився за 3 год і добу (датчик станції)',
+     ('p', 'dp3', 'dp24', 'p_fall')),
+    ('weather', 'Погода надворі', '🌦️', 'температура, її зміна за добу, вологість, вітер, опади, хмарність',
+     ('t_out', 'dt24', 'h_out', 'wind', 'precip', 'cloud')),
+    ('storm', 'Магнітні бурі', '🧲', 'індекс Kp за добу і за попередню добу (GFZ, NOAA)', ('kp', 'kp_prev', 'storm')),
+    ('moon', 'Фаза Місяця', '🌕', 'освітленість, молодик, повня', ('moon_ill', 'moon_phase')),
+    ('air', 'Повітря в кімнаті', '🪟', 'CO₂ і леткі речовини VOC за 3 год, температура й вологість у кімнаті',
+     ('co2', 'voc', 't_in', 'h_in')),
+    ('planets', 'Ретроградні планети', '🪐', 'скільки планет ретроградні, ретроградний Меркурій',
+     ('retro_n', 'merc_retro')),
+    ('time', 'День тижня й пора доби', '🗓️', 'вихідні чи будні, ранок, день, вечір', ('weekend', 'part')),
+]
+GROUP_FACTORS = {k: f for k, _, _, _, f in TRACK_GROUPS}
+# «Що вас стосується?» — з відповіді клієнт одразу підставляє симптоми й здогадки (suggest),
+# а аналіз ставить на перше місце те, що людина відстежує.
+CONDITIONS = [  # (ключ, назва, емодзі, симптоми, здогадки)
+    ('meteo', 'Метеозалежність', '🌦️', ('headache', 'fatigue'), ('pressure', 'weather', 'storm')),
+    ('hyper', 'Підвищений тиск', '🔺', ('pressure', 'headache', 'dizzy'), ('pressure', 'storm')),
+    ('hypo', 'Знижений тиск', '🔻', ('pressure', 'dizzy', 'fatigue'), ('pressure', 'weather')),
+    ('migraine', 'Мігрені, головний біль', '🤕', ('headache',), ('pressure', 'weather', 'air')),
+    ('joints', 'Суглоби, ревматизм', '🦴', ('joints',), ('weather', 'humid', 'pressure')),
+    ('heart', 'Серце', '💓', ('pressure', 'dizzy', 'anxiety'), ('storm', 'pressure')),
+    ('sleep', 'Проблеми зі сном', '😴', ('sleep', 'fatigue'), ('moon', 'air')),
+    ('anxiety', 'Тривожність, стрес', '😟', ('anxiety', 'irritable', 'sleep'), ('moon', 'storm')),
+]
+AGES = [('<25', 'до 25'), ('25-44', '25–44'), ('45-64', '45–64'), ('65+', '65 і більше')]
+SEXES = [('f', 'Жінка'), ('m', 'Чоловік')]
+PROFILE_KEYS = {'symptoms': list, 'extras': list, 'beliefs': list, 'conditions': list, 'track_off': list,
+                'ask_why': bool, 'ask_place': bool}
+
+
+def clean_profile(body):
+    """Перевіряє профіль: {symptoms[], extras[], beliefs[], ask_why, ask_place}."""
+    out = {}
+    for k, t in PROFILE_KEYS.items():
+        v = body.get(k)
+        if v is None:
+            continue
+        if t is bool:
+            out[k] = bool(v)
+        else:
+            if not isinstance(v, list) or len(v) > 30 or any(not TAG_RE.match(str(x)) for x in v):
+                raise ValueError(f'{k}: list of keys')
+            out[k] = [str(x) for x in v]
+    if body.get('age') in {k for k, _ in AGES} | {''}:
+        out['age'] = body['age']
+    if body.get('sex') in {k for k, _ in SEXES} | {''}:
+        out['sex'] = body['sex']
+    out['done'] = int(time.time())
+    return out
+
+
+def focus_of(prof):
+    """Що людина відстежує (симптоми з профілю + симптоми її станів) — для порядку висновків."""
+    prof = prof or {}
+    f = set(prof.get('symptoms') or ())
+    for k, _, _, syms, _ in CONDITIONS:
+        if k in (prof.get('conditions') or ()):
+            f.update(syms)
+    return f
+
+
 # причини «не від погоди»: без цих днів перевіряємо погоду ще раз
 OTHER_CAUSES = {'c_stress', 'c_sleep', 'c_ill', 'c_tired', 'c_food'}
 CTX_PREFIX = ('c_', 'p_', 'x_')
@@ -381,6 +457,14 @@ class Diary:
         return [r[0] for r in self.c.execute(
             'SELECT person, COUNT(*) n FROM diary WHERE dev=? GROUP BY person ORDER BY n DESC', (dev,))]
 
+    # профіль (одноразове налаштування) — окремо для кожної людини
+    def profile(self, dev, person):
+        return self.kv_get(f'dprof:{dev}:{person or ""}')
+
+    def set_profile(self, dev, person, prof):
+        self.kv_set(f'dprof:{dev}:{person or ""}', prof)
+        return prof
+
     def save_factors(self, rid, f):
         self.c.execute('UPDATE diary SET factors=?, fts=? WHERE id=?', (json.dumps(f), time.time(), rid))
         self.c.commit()
@@ -626,9 +710,15 @@ def _strength(p, q, n, small):
 STRENGTH_UK = {'strong': 'впевнено', 'medium': 'помітно', 'weak': 'можливо — треба більше записів'}
 
 
-def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
-    """Повертає {'n', 'ready', 'need', 'summary', 'findings':[...]} для списку записів із factors."""
+def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=None, track_off=None):
+    """Повертає {'n', 'ready', 'need', 'summary', 'findings':[...], 'beliefs':[...]} для записів із factors.
+    beliefs — ключі BELIEFS, у які вірить людина: для кожного — чи підтверджують записи."""
+    off = set()
+    for g in track_off or ():
+        off.update(GROUP_FACTORS.get(g, ()))
     rows = [e for e in entries if e.get('factors')]
+    if off:   # вимкнені людиною групи факторів не аналізуємо
+        rows = [dict(e, factors={k: v for k, v in e['factors'].items() if k not in off}) for e in rows]
     n = len(rows)
     out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows),
            'causes_text': causes_text(rows)}
@@ -802,6 +892,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
                     'text': text}))
 
     if not tests:
+        out['beliefs'] = _belief_verdicts(beliefs, [], set(), out['ready'], off)
         return out
     qs = bh_adjust([p for p, _ in tests])
     found = []
@@ -815,7 +906,11 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
         fnd['strength_text'] = STRENGTH_UK[fnd['strength']]
         found.append(fnd)
     rank = {'strong': 0, 'medium': 1, 'weak': 2}
-    found.sort(key=lambda f: (rank[f['strength']], f['p']))
+    focus = set(focus or ())
+    for f in found:
+        f['focus'] = f['kind'] in ('sym', 'symcat') and f['target'] in focus
+    # спершу те, що людина відстежує (з профілю), далі — за силою
+    found.sort(key=lambda f: (rank[f['strength']] - (1 if f['focus'] and f['strength'] != 'weak' else 0), f['p']))
     # не повторювати той самий фактор для того самого показника (напр. Kp і Kp-попередня)
     # «і без днів зі стресом теж» — дописуємо до основного висновку замість дубля
     base = {(f['target'], f['factor']): f for f in found if f['kind'] == 'num'}
@@ -838,6 +933,35 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
         uniq.append(f)
     out['findings'] = uniq[:25]
     out['tested'] = len(tests)
+    out['beliefs'] = _belief_verdicts(beliefs, uniq, {t['factor'] for _, t in tests}, out['ready'], off)
+    return out
+
+
+def _belief_verdicts(beliefs, found, tested, ready, off=frozenset()):
+    """«Ви вважали, що впливають магнітні бурі» → чи видно це в записах."""
+    out = []
+    names = {k: n for k, n, _, _ in BELIEFS}
+    for b in beliefs or ():
+        if b not in BELIEF_FACTORS:
+            continue
+        fs = set(BELIEF_FACTORS[b])
+        # «впливає» = стає гірше; категорія з кращим самопочуттям — не підтвердження
+        hits = [f for f in found if f['factor'] in fs and not (f['kind'] == 'cat' and f['effect'] > 0)]
+        strong = [f for f in hits if f['strength'] in ('strong', 'medium')]
+        nm = names[b]
+        if fs <= set(off):
+            v, text = 'off', f'{nm}: не аналізую — вимкнено в налаштуваннях'
+        elif not ready:
+            v, text = 'wait', f'{nm}: перевірю, щойно буде досить записів'
+        elif strong:
+            v, text = 'yes', f'{nm}: так, у ваших записах це помітно. {strong[0]["text"]}'
+        elif hits:
+            v, text = 'maybe', f'{nm}: є натяк, але поки слабкий. {hits[0]["text"]}'
+        elif not fs & tested:
+            v, text = 'no_data', f'{nm}: бракує даних (немає вимірів для цього в дні записів)'
+        else:
+            v, text = 'no', f'{nm}: поки не видно — у такі дні ви почуваєтесь так само, як в інші'
+        out.append({'key': b, 'name': nm, 'verdict': v, 'text': text})
     return out
 
 
@@ -877,6 +1001,12 @@ def meta():
         'causes': [{'key': k, 'name': n, 'emoji': e} for k, n, e in CAUSES],
         'places': [{'key': k, 'name': n, 'emoji': e} for k, n, e in PLACES],
         'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
+        'beliefs': [{'key': k, 'name': n, 'emoji': e} for k, n, e, _ in BELIEFS],
+        'conditions': [{'key': k, 'name': n, 'emoji': e, 'symptoms': list(s), 'beliefs': list(b)}
+                       for k, n, e, s, b in CONDITIONS],
+        'ages': [{'key': k, 'name': n} for k, n in AGES],
+        'track': [{'key': k, 'name': n, 'emoji': e, 'desc': d} for k, n, e, d, _ in TRACK_GROUPS],
+        'sexes': [{'key': k, 'name': n} for k, n in SEXES],
         'ask_below': 3,      # уточнення показувати, коли самопочуття чи настрій нижче 3
         'factors': {k: {'name': v[0], 'unit': v[1], 'nd': v[2]} for k, v in FACTORS.items()},
         'cats': {k: {'name': v[0], 'values': {str(a): b for a, b in v[1].items()}} for k, v in CATS.items()},
