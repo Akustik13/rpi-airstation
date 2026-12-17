@@ -868,11 +868,29 @@ async def diary_add(request):
     rid = d.add(dev, e)
     ent = d.entries(dev, e['ts'], e['ts'])
     ent = [x for x in ent if x['id'] == rid]
+    # фактори одразу з того, що вже є (без інтернету — віджет чекає лічені секунди),
+    # а Kp/погоду дотягнемо у фоні й перерахуємо
+    loc = None
+    if e['lat'] is not None:
+        loc = await _diary_loc(request, dev, e)
+    else:
+        loc = d.kv_get('loc_' + dev)
+        loc = tuple(loc) if loc else None
     try:
-        await asyncio.wait_for(d.refresh(request.app['http'], dev, ent, await _diary_loc(request, dev, e)), 25)
+        await d.refresh(None, dev, ent, loc)
     except Exception as ex:
         log.warning('diary factors: %s', ex)
-    out = ent[0] if ent else {'id': rid}
+
+    async def later():
+        try:
+            again = d.entries(dev, e['ts'], e['ts'])
+            for x in again:
+                x['fts'] = None
+            await asyncio.wait_for(d.refresh(request.app['http'], dev, again, await _diary_loc(request, dev)), 120)
+        except Exception as ex:
+            log.warning('diary factors (bg): %s', ex)
+    asyncio.ensure_future(later())
+    out = dict(ent[0]) if ent else {'id': rid}
     out.pop('fts', None)
     return web.json_response(out)
 
