@@ -45,6 +45,13 @@ PHOTO_MAX = int(os.environ.get('PHOTO_MAX', '1280'))      # коротка ст�
 PHOTO_QUALITY = int(os.environ.get('PHOTO_QUALITY', '92'))
 PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/')   # напр. https://akustik.synology.me:567
 CMD_TIMEOUT = 15
+# Оновлення сервера з веб-панелі/додатка: версія вшита при збірці образу (GIT_SHA),
+# найновіша — з GitHub, оновлення робить Watchtower через свій HTTP API (без docker.sock у хабі).
+HUB_SHA = os.environ.get('HUB_SHA', 'dev')
+HUB_BUILT = os.environ.get('HUB_BUILT', '')
+GH_REPO = os.environ.get('GH_REPO', 'Akustik13/rpi-airstation')
+WATCHTOWER_URL = os.environ.get('WATCHTOWER_URL', '').rstrip('/')      # напр. http://updater:8080
+WATCHTOWER_TOKEN = os.environ.get('WATCHTOWER_TOKEN', '')
 
 DEV_RE = re.compile(r'^[A-Za-z0-9_.-]{1,60}$')
 NAME_RE = re.compile(r'^[0-9a-f]{12,40}\.jpg$')
@@ -342,6 +349,84 @@ routes = web.RouteTableDef()
 @routes.get('/healthz')
 async def healthz(request):
     return web.json_response({'ok': True, 'mqtt': request.app['bus'].connected})
+
+
+# ── версія й оновлення самого сервера ───────────────────────────────────────
+_latest_cache = {'t': 0.0, 'v': None}
+_update_state = {'t': 0, 'state': 'idle', 'error': ''}
+
+
+async def _gh_json(session, url):
+    async with session.get(url, headers={'Accept': 'application/vnd.github+json',
+                                         'User-Agent': 'airstation-hub'}) as r:
+        if r.status != 200:
+            raise RuntimeError(f'GitHub {r.status}')
+        return await r.json()
+
+
+async def _latest(force=False):
+    """Останній коміт у server/ на main і стан збірки його образу (кеш 5 хв)."""
+    if not force and _latest_cache['v'] and time.time() - _latest_cache['t'] < 300:
+        return _latest_cache['v']
+    timeout = aiohttp.ClientTimeout(total=10)
+    async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as s:
+        c = (await _gh_json(s, f'https://api.github.com/repos/{GH_REPO}/commits'
+                               f'?path=server&sha=main&per_page=1'))[0]
+        v = {'sha': c['sha'], 'date': c['commit']['committer']['date'],
+             'msg': (c['commit']['message'] or '').split('\n')[0][:120], 'build': None}
+        try:
+            runs = (await _gh_json(s, f'https://api.github.com/repos/{GH_REPO}/actions/runs'
+                                      f'?head_sha={c["sha"]}&per_page=10'))['workflow_runs']
+            run = next((x for x in runs if x.get('name') == 'server images'), None)
+            if run:
+                v['build'] = run['conclusion'] or run['status']   # success | in_progress | failure…
+        except Exception:
+            pass
+    _latest_cache.update(t=time.time(), v=v)
+    return v
+
+
+@routes.get('/api/hub/version')
+async def hub_version(request):
+    out = {'sha': HUB_SHA, 'built': HUB_BUILT, 'updater': bool(WATCHTOWER_URL and WATCHTOWER_TOKEN),
+           'update': dict(_update_state)}
+    try:
+        lat = await _latest(force=request.query.get('force') == '1')
+        out['latest'] = lat
+        known = HUB_SHA not in ('', 'dev')
+        out['available'] = known and lat['sha'] != HUB_SHA and lat.get('build') in (None, 'success')
+        out['building'] = known and lat['sha'] != HUB_SHA and lat.get('build') in ('queued', 'in_progress', 'waiting')
+    except Exception as e:
+        out['error'] = f'не вдалося спитати GitHub: {e}'
+    return web.json_response(out)
+
+
+@routes.post('/api/hub/update')
+async def hub_update(request):
+    """Просить Watchtower негайно оновити контейнери хаба й брокера. Хаб при цьому
+    перезапуститься, тож відповідаємо одразу, а запит до Watchtower іде у фоні."""
+    if not (WATCHTOWER_URL and WATCHTOWER_TOKEN):
+        raise web.HTTPServiceUnavailable(
+            text='Оновлення з панелі не налаштоване: потрібні WATCHTOWER_URL і WATCHTOWER_TOKEN '
+                 '(див. server/docker-compose.nas.yml). Watchtower і так оновлює раз на годину.')
+    if _update_state['state'] == 'running' and time.time() - _update_state['t'] < 600:
+        return web.json_response({'ok': True, 'state': 'running'})
+    _update_state.update(t=int(time.time()), state='running', error='')
+
+    async def run():
+        try:
+            timeout = aiohttp.ClientTimeout(total=600)
+            async with aiohttp.ClientSession(timeout=timeout) as s:
+                async with s.post(f'{WATCHTOWER_URL}/v1/update',
+                                  headers={'Authorization': f'Bearer {WATCHTOWER_TOKEN}'}) as r:
+                    if r.status >= 300:
+                        raise RuntimeError(f'Watchtower {r.status}: {(await r.text())[:200]}')
+            _update_state.update(state='done')     # нових образів не було (інакше хаб уже б перезапустився)
+        except Exception as e:
+            _update_state.update(state='error', error=str(e))
+            log.warning('hub update: %s', e)
+    asyncio.get_running_loop().create_task(run())
+    return web.json_response({'ok': True, 'state': 'running'})
 
 
 @routes.get('/')

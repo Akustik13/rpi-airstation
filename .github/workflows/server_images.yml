@@ -33,6 +33,9 @@ jobs:
           context: ${{ matrix.context }}
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            BUILT=${{ github.event.head_commit.timestamp }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: |
             ghcr.io/${{ steps.owner.outputs.lc }}/airstation-${{ matrix.name }}:latest
