@@ -25,6 +25,7 @@ import 'now_playing_page.dart';
 import 'chart.dart';
 import 'send_photos_page.dart';
 import 'cloud_link_page.dart';
+import 'updates_page.dart';
 import 'wifi_page.dart';
 import 'charts_page.dart';
 import 'photos_page.dart';
@@ -1233,6 +1234,16 @@ class _ControlTabState extends State<ControlTab> {
             for (final s in st.allScreenIds)
               ChoiceChip(label: Text(screenName(s)), selected: s == cur, onSelected: (_) => st.command('screen', {'to': s})),
           ],
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.system_update_alt, color: kAccent),
+            title: const Text('Оновлення'),
+            subtitle: const Text('Додаток, сервер і станція — перевірити й оновити', style: TextStyle(color: kMuted)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => UpdatesPage(station: st))),
+          ),
         ),
         const SizedBox(height: 10),
         Card(
