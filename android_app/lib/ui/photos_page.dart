@@ -35,6 +35,15 @@ class _PhotosPageState extends State<PhotosPage> {
   Station get st => widget.station;
 
   List<Map<String, dynamic>> _photos = [];
+
+  /// Фільтр галереї (як на вебі): all — усі, cloud — надіслані через сервер (теки cloud/), local — зі станції.
+  String _src = 'all';
+  bool _isCloud(Map<String, dynamic> p) => '${p['name']}'.startsWith('cloud/');
+  List<Map<String, dynamic>> get _shown => switch (_src) {
+    'cloud' => _photos.where(_isCloud).toList(),
+    'local' => _photos.where((p) => !_isCloud(p)).toList(),
+    _ => _photos,
+  };
   String _current = '';
   String _source = 'all';
   bool _frame = false;
@@ -423,7 +432,7 @@ class _PhotosPageState extends State<PhotosPage> {
             TextButton(
                 onPressed: () => setState(() => _sel
                   ..clear()
-                  ..addAll(_photos.map((p) => '${p['name']}'))),
+                  ..addAll(_shown.map((p) => '${p['name']}'))),
                 child: const Text('Усі')),
             IconButton(tooltip: 'Скасувати вибір', onPressed: () => setState(_sel.clear), icon: const Icon(Icons.close)),
           ]),
@@ -638,6 +647,20 @@ class _PhotosPageState extends State<PhotosPage> {
                 const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
               else if (_err != null)
                 Card(child: ListTile(leading: const Icon(Icons.error_outline, color: kBad), title: Text(_err!)))
+              else if (_photos.isNotEmpty && _photos.any(_isCloud))
+                ...[
+                  Wrap(spacing: 8, children: [
+                    for (final (k, l) in [
+                      ('all', 'Усі · ${_photos.length}'),
+                      ('cloud', 'Через сервер · ${_photos.where(_isCloud).length}'),
+                      ('local', 'Зі станції · ${_photos.where((p) => !_isCloud(p)).length}'),
+                    ])
+                      ChoiceChip(label: Text(l), selected: _src == k, onSelected: (_) => setState(() => _src = k)),
+                  ]),
+                  const SizedBox(height: 8),
+                ],
+              if (_loading && _photos.isEmpty || _err != null)
+                const SizedBox.shrink()
               else if (_photos.isEmpty)
                 const Card(
                   child: ListTile(
@@ -654,7 +677,7 @@ class _PhotosPageState extends State<PhotosPage> {
                   mainAxisSpacing: 8,
                   crossAxisSpacing: 8,
                   childAspectRatio: 16 / 11,
-                  children: [for (final p in _photos) _tile(p)],
+                  children: [for (final p in _shown) _tile(p)],
                 ),
             ],
           ]),
