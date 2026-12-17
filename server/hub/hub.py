@@ -29,6 +29,9 @@ import aiomqtt
 from aiohttp import web
 from PIL import Image, ImageOps
 
+import accounts
+import mqtt_guard
+
 log = logging.getLogger('hub')
 
 DATA = Path(os.environ.get('DATA_DIR', '/data'))
@@ -374,12 +377,17 @@ def role_of(request):
     return None
 
 
+PUBLIC_PATHS = {'/', '/healthz', '/mqtt', '/api/auth/enter', '/api/auth/logout'}
+
+
 @web.middleware
 async def auth_mw(request, handler):
     path = request.path
-    if path in ('/healthz', '/mqtt') or path in PUBLIC_FILES:
+    if path in PUBLIC_PATHS or path in PUBLIC_FILES:
+        if path.startswith('/api/auth/'):
+            _who(request)             # «створити акаунт» зі старим паролем = адміністратор
         return await handler(request)
-    role = role_of(request)
+    role = _who(request)
     if role == 'station':
         # станції дозволено лише читати свої фото
         m = re.match(r'^/api/([^/]+)/photos(/[^/]+)?$', path)
@@ -394,9 +402,30 @@ async def auth_mw(request, handler):
             raise web.HTTPForbidden(text='app login required')
         role = None
     if role != 'app':
-        return web.Response(status=401, text='login required',
-                            headers={'WWW-Authenticate': 'Basic realm="AirStation", charset="UTF-8"'})
+        # без WWW-Authenticate: веб-панель показує власну форму входу замість вікна браузера
+        return web.Response(status=401, text='login required')
+    accounts.check_access(request.app['acc'], request, path)
     return await handler(request)
+
+
+def _who(request):
+    """Роль запиту: 'station' | 'app' | None; для людини з акаунтом — request['user']."""
+    request['user'] = None
+    role = role_of(request)
+    if role is None:
+        u, p = _basic(request)
+        user = accounts.identify(request.app['acc'], request, u, p)
+        if user is accounts.LEGACY:
+            role, request['legacy'] = 'app', True
+            request['user'] = request.app['acc'].first_admin()
+        elif user:
+            role, request['user'] = 'app', user
+    elif role == 'app':
+        # старий спільний пароль: якщо адміністратор уже має акаунт — це він
+        request['user'] = request.app['acc'].first_admin()
+        request['legacy'] = True
+    request['role'] = role
+    return role
 
 
 def _dev(request):
@@ -515,7 +544,7 @@ async def provision(request):
     (+ cloud_enabled=1), тож пароль станції руками вводити не треба.
     host — PUBLIC_URL; якщо не задано, поля немає і додаток підставляє адресу,
     якою сам зайшов (проксі може не передати порт)."""
-    if role_of(request) != 'app':
+    if request.get('role') != 'app':
         raise web.HTTPForbidden(text='app login required')
     dev = _dev(request)
     if dev != STATION_ID:
@@ -530,7 +559,7 @@ async def provision(request):
 @routes.get('/api/devices')
 async def devices(request):
     bus = request.app['bus']
-    devs = request.app['db'].devices()
+    devs = accounts.filter_devices(request.app['acc'], request, request.app['db'].devices())
     for d in devs:
         d['links'] = bus.links(d['id'], d)
     return web.json_response({'devices': devs, 'mqtt': bus.connected})
@@ -795,18 +824,93 @@ async def st_photo_delete(request):
 @routes.get('/mqtt')
 async def mqtt_ws(request):
     """Міст MQTT-over-WebSocket → Mosquitto. Дає станції й телефону доступ до брокера
-    через звичайний HTTPS reverse proxy (wss://<домен>/mqtt)."""
+    через звичайний HTTPS reverse proxy (wss://<домен>/mqtt).
+    Службові логіни йдуть до брокера як є; людину з акаунтом (email + пароль або 'token' +
+    токен входу) перевіряє сам хаб і пускає лише до топіків її станцій (mqtt_guard)."""
     ws = web.WebSocketResponse(protocols=('mqtt', 'mqttv3.1'), max_msg_size=0, heartbeat=None)
     await ws.prepare(request)
     session = request.app['http']
+    acc = request.app['acc']
+    split = mqtt_guard.Splitter()
+    guard = None
+    first = None
+    # 1) чекаємо CONNECT (перший пакет), вирішуємо: напряму чи через охоронця
+    try:
+        async for m in ws:
+            if m.type != aiohttp.WSMsgType.BINARY:
+                break
+            pkts = split.feed(m.data)
+            if pkts:
+                first = pkts
+                break
+    except mqtt_guard.Reject:
+        first = None
+    if not first or first[0][0] >> 4 != mqtt_guard.CONNECT:
+        await ws.close()
+        return ws
+    h, body = first[0]
+    raw_first = bytes([h]) + mqtt_guard._varint(len(body)) + body
+    try:
+        c = mqtt_guard.parse_connect(body)
+    except mqtt_guard.Reject:
+        c = None                                         # MQTT 5 тощо — лише службові логіни
+    except Exception:
+        await ws.close()
+        return ws
+    login, pw = (c or {}).get('user') or '', (c or {}).get('pw') or ''
+    service = (c is None or login in (STATION_ID, 'hub', APP_USER) or _eq(APP_PASS, pw)
+               or ('@' not in login and login != 'token'))
+    if not service:
+        user = acc.verify(login, pw) if '@' in login else acc.by_token(pw)
+        if user is accounts.LEGACY:
+            service, user = True, None
+        elif not user:
+            await ws.send_bytes(mqtt_guard.connack(4))
+            await ws.close()
+            return ws
+        if user is not None:
+            uid = user['id']
+            guard = mqtt_guard.Guard(user, lambda: acc.stations_of(acc.user(uid) or {'id': uid}))
+            if not guard.devs():
+                await ws.send_bytes(mqtt_guard.connack(5))
+                await ws.close()
+                return ws
+            if c['will_t'] is not None and not mqtt_guard.can_publish(c['will_t'].decode('utf-8', 'replace'),
+                                                                     guard.devs()):
+                await ws.send_bytes(mqtt_guard.connack(5))
+                await ws.close()
+                return ws
+            raw_first = mqtt_guard.build_connect(c, APP_USER, APP_PASS)
+            acc.seen_client(uid, c['cid'].decode('utf-8', 'replace').split('~')[0], via='mqtt',
+                            ip=(request.headers.get('X-Forwarded-For', '').split(',')[0].strip()
+                                or request.remote or ''))
+            ws['as_cid'] = c['cid'].decode('utf-8', 'replace').split('~')[0]
+            request.app['mqtt_users'].setdefault(uid, set()).add(ws)
+    rest = first[1:]
     try:
         async with session.ws_connect(MQTT_WS_URL, protocols=('mqtt',), max_msg_size=0) as up:
+            await up.send_bytes(raw_first)
+
+            async def send_up(pkts):
+                for hh, bb in pkts:
+                    if guard is not None:
+                        why = guard.check(hh, bb)
+                        if why:
+                            log.warning('mqtt guard: %s denied %s', guard.user['email'], why)
+                            return False
+                    await up.send_bytes(bytes([hh]) + mqtt_guard._varint(len(bb)) + bb)
+                return True
+
             async def down_to_up():
+                if not await send_up(rest):
+                    return
                 async for m in ws:
                     if m.type == aiohttp.WSMsgType.BINARY:
-                        await up.send_bytes(m.data)
-                    elif m.type == aiohttp.WSMsgType.TEXT:
-                        await up.send_str(m.data)
+                        try:
+                            if not await send_up(split.feed(m.data)):
+                                break
+                        except mqtt_guard.Reject:
+                            break
                     else:
                         break
                 await up.close()
@@ -827,9 +931,21 @@ async def mqtt_ws(request):
                 t.cancel()
     except aiohttp.ClientError as e:
         log.warning('mqtt bridge: broker unreachable: %s', e)
+    finally:
+        if guard is not None:
+            request.app['mqtt_users'].get(guard.user['id'], set()).discard(ws)
     if not ws.closed:
         await ws.close()
     return ws
+
+
+def _kick_mqtt(app):
+    """Розірвати MQTT-з'єднання людини (доступ забрали) — додаток перепідключиться
+    і отримає лише дозволені станції."""
+    def kick(uid, dev=None):
+        for w in list(app['mqtt_users'].get(uid, ())):
+            asyncio.ensure_future(w.close())
+    return kick
 
 
 async def _prune_loop(app):
@@ -859,6 +975,11 @@ def make_app():
     app = web.Application(middlewares=[auth_mw], client_max_size=64 * 1024 * 1024)
     app['db'] = DB(DATA / 'history.sqlite')
     app['bus'] = Bus(app['db'])
+    app['acc'] = accounts.Accounts(app['db'].c, STATION_ID, STATION_PASS, APP_PASS)
+    app['mqtt_users'] = {}
+    app['acc'].kick = _kick_mqtt(app)
+    app['acc'].online = lambda: {(uid, w.get('as_cid')) for uid, ws in app['mqtt_users'].items() for w in ws}
+    app.add_routes(accounts.routes)     # раніше за /api/{dev}/… — щоб /api/me не сприймалось як станція
     app.add_routes(routes)
     app.router.add_static('/static', STATIC)
     app.on_startup.append(_startup)

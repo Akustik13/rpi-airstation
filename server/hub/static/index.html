@@ -143,6 +143,16 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
 .help summary{cursor:pointer;font-weight:600}.help details p,.help details li{color:var(--text2);font-size:14px}
 #lookbtn{background:none;border-color:transparent;font-size:17px;padding:4px 8px}
 @media(max-width:700px){nav{flex-wrap:nowrap;overflow-x:auto;width:100%;margin-left:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}nav::-webkit-scrollbar{display:none}nav button{flex:0 0 auto}}
+#login{position:fixed;inset:0;z-index:90;background:#0b1120f2;display:flex;align-items:center;justify-content:center;padding:16px}
+#login .card{width:min(380px,100%);display:flex;flex-direction:column;gap:10px}
+#login input,#people input,#acct input{width:100%;box-sizing:border-box}
+#acct{position:fixed;right:12px;top:56px;z-index:80;width:min(340px,94vw);display:flex;flex-direction:column;gap:8px}
+#acctbtn{background:none;border-color:transparent;font-size:17px;padding:4px 8px}
+.ppl{display:flex;flex-direction:column;gap:8px}.ppl .pc{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card2)}
+.ppl .av{width:36px;height:36px;border-radius:50%;background:var(--accd);display:flex;align-items:center;justify-content:center;font-weight:700;flex:0 0 auto}
+.ppl .devs{font-size:13px;color:var(--text2)}.ppl .devs b{color:var(--ok)}.badge{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);margin-left:6px}
+.badge.own{border-color:var(--acc)}.badge.pend{border-color:var(--warn);color:var(--warn)}
+#invqr svg{width:180px;height:180px;border-radius:8px}
 </style>
 </head>
 <body>
@@ -153,6 +163,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
   <select id="dev"></select>
   <span id="upd" class="muted"></span>
   <button id="lookbtn" title="Вигляд панелі">🎨</button>
+  <button id="acctbtn" title="Мій акаунт">👤</button>
   <nav>
     <button data-tab="now" class="act" title="Огляд"><span class="ic">◉</span><span class="tx">Огляд</span></button>
     <button data-tab="disp" title="Дисплей"><span class="ic">🖥️</span><span class="tx">Дисплей</span></button>
@@ -161,6 +172,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <button data-tab="astro" title="Астро"><span class="ic">🌙</span><span class="tx">Астро</span></button>
     <button data-tab="photo" title="Галерея"><span class="ic">🖼️</span><span class="tx">Галерея</span></button>
     <button data-tab="set" title="Налаштування"><span class="ic">⚙️</span><span class="tx">Налаштування</span></button>
+    <button data-tab="ppl" title="Люди"><span class="ic">👥</span><span class="tx">Люди</span><span id="pplcnt" class="badge pend hide"></span></button>
     <button data-tab="sys" title="Система"><span class="ic">🛠️</span><span class="tx">Система</span></button>
     <button data-tab="help" title="Довідка"><span class="ic">❓</span><span class="tx">Довідка</span></button>
   </nav>
@@ -176,6 +188,15 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
   <div><div class="muted">Групувати показники</div><span class="seg" data-l="group"><button data-v="1">Так</button><button data-v="0">Ні</button></span></div>
   <div><div class="muted">Ширина</div><span class="seg" data-l="wide"><button data-v="0">Звичайна</button><button data-v="1">На весь екран</button></span></div>
 </div>
+<div id="login" class="hide"><form class="card" id="loginf">
+  <h3 style="margin:0">Вхід в AirStation</h3>
+  <input id="lemail" type="email" autocomplete="username" placeholder="Email">
+  <input id="lpass" type="password" autocomplete="current-password" placeholder="Пароль" required>
+  <input id="lname" placeholder="Ваше ім'я (для нового акаунта)" class="hide">
+  <button class="pri" type="submit">Увійти</button>
+  <p class="muted" style="margin:0;font-size:13px">Новий email — акаунт створиться сам. Без email — старий спільний пароль сервера.</p>
+  <p id="lerr" style="color:var(--bad);margin:0"></p></form></div>
+<div id="acct" class="card hide"></div>
 <main>
   <div id="offbar" class="hide" style="margin:0 0 14px;padding:10px 14px;border-radius:12px;border:1px solid var(--bad);background:#f8717122;color:#fecaca;display:flex;gap:10px;align-items:center"><b style="color:var(--bad)">● Станція офлайн</b><span id="offtxt"></span></div>
   <!-- ОГЛЯД -->
@@ -309,6 +330,22 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <p class="muted">Зміна зберігається одразу. Позначені ↻ застосуються після перезапуску програми станції.</p>
   </section>
 
+  <!-- ЛЮДИ -->
+  <section id="t-ppl" class="hide">
+    <div class="two">
+      <div class="card"><h3>Хто має доступ до станції</h3><div id="pend"></div><div id="people" class="ppl"></div></div>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card" id="invcard"><h3>Запросити людину</h3>
+          <p class="muted" style="margin-top:0">Людина встановлює додаток і сканує цей QR — і одразу бачить станцію. Код діє 24 години, один раз.</p>
+          <div class="row"><button id="invnew" class="pri">Створити запрошення</button><label class="muted"><input type="checkbox" id="invown" style="width:auto"> як співвласника</label></div>
+          <div id="invqr" class="row" style="margin-top:10px;align-items:flex-start"></div>
+          <div class="row" style="margin-top:8px"><input id="addemail" type="email" placeholder="або email уже зареєстрованої людини" style="flex:1"><button id="addbtn">Додати</button></div></div>
+        <div class="card"><h3>Групи</h3><p class="muted" style="margin-top:0">Для спільного доступу, наприклад щоденник лише для «Сім'ї».</p>
+          <div id="groups" class="ppl"></div>
+          <div class="row" style="margin-top:8px"><input id="gname" placeholder="Нова група" style="flex:1"><button id="gadd">Створити</button></div></div>
+      </div>
+    </div>
+  </section>
   <!-- СИСТЕМА -->
   <section id="t-sys" class="hide">
     <div class="two">
@@ -344,7 +381,12 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function fmt(v,d){return typeof v!=='number'?(v??'—'):d!=null?v.toFixed(d):Math.abs(v)>=100?v.toFixed(0):v.toFixed(1)}
 const tfmt=(t,o)=>new Date(t*1000).toLocaleString('uk-UA',Object.assign({hour12:false},o||{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}));
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('show'),3000)}
-async function api(path,opt={}){const r=await fetch(path,opt);if(!r.ok)throw new Error((await r.text())||r.status);return r.headers.get('content-type')?.includes('json')?r.json():r.text()}
+const CID=localStorage.as_cid||(localStorage.as_cid='web-'+Math.random().toString(36).slice(2,10));
+const CNAME=(navigator.userAgentData?.platform||navigator.platform||'')+' · '+((navigator.userAgent.match(/(Edg|OPR|Firefox|Chrome|Safari)\//)||[,'Браузер'])[1].replace('Edg','Edge').replace('OPR','Opera'));
+let ME=null;
+async function api(path,opt={}){opt.headers=Object.assign({'X-Client-Id':CID,'X-Client-Name':encodeURIComponent(CNAME),'X-Client-Platform':'web'},opt.headers||{});
+  const r=await fetch(path,opt);if(r.status===401&&!path.startsWith('/api/auth/')){showLogin();throw new Error('Потрібно увійти')}
+  if(!r.ok)throw new Error((await r.text())||r.status);return r.headers.get('content-type')?.includes('json')?r.json():r.text()}
 const ERR={bad_pin:'Потрібен PIN',unknown_op:'Станція ще не вміє цього — оновіть її (Система)',touch_unavailable:'Станція ще не вміє керування мишкою — оновіть її'};
 async function cmd(op,args={}){const r=await api(`/api/${dev}/cmd`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op,args})});
   if(!r.ok)throw new Error(ERR[r.err]||r.err);return r.data}
@@ -353,7 +395,7 @@ const busy=async(btn,f)=>{btn.disabled=true;try{return await f()}catch(e){toast(
 // ── вкладки ──
 function go(t){tab=t;$$('nav button').forEach(x=>x.classList.toggle('act',x.dataset.tab===t));
   $$('main>section').forEach(s=>s.classList.toggle('hide',s.id!=='t-'+t));location.hash=t;
-  ({astro:loadAstro,help:loadHelp,now:loadNow,disp:loadDisp,hist:loadHist,ana:loadAna,photo:loadPhotos,set:loadSets,sys:loadSys}[t]||(()=>0))()}
+  ({ppl:loadPeople,astro:loadAstro,help:loadHelp,now:loadNow,disp:loadDisp,hist:loadHist,ana:loadAna,photo:loadPhotos,set:loadSets,sys:loadSys}[t]||(()=>0))()}
 $$('nav button').forEach(b=>b.onclick=()=>go(b.dataset.tab));
 addEventListener('hashchange',()=>{const t=location.hash.slice(1);if(t&&t!==tab&&document.getElementById('t-'+t))go(t)});
 $$('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
@@ -810,9 +852,67 @@ const HELP=[
  ['Галерея','<ul><li>Перетягніть фото в рамку зверху — станція забере їх сама.</li><li>Клік — перегляд (стрілки ← → на клавіатурі), «Показати на рамці».</li><li>Галочки або Ctrl/Shift+клік — вибрати кілька, далі «В альбом…» чи «Видалити».</li><li>«Що показувати» — вибір альбому, категорії чи спогадів для фоторамки.</li></ul>'],
  ['Налаштування','<p>Усі налаштування станції з пошуком. Зміна зберігається одразу. «розширені» — показати й технічні. Позначка ↻ — застосується після перезапуску програми станції.</p>'],
  ['Система й оновлення','<p>«Перевірити оновлення» порівнює версію з GitHub. «Оновити і перезапустити» — станція завантажить нову версію й перезапуститься (~1 хв); нова версія з\'явиться тут сама. Тут же — стан зв\'язку, Wi-Fi, діагностика Bluetooth.</p>'],
- ['Доступ і пароль','<p>Панель відкривається з будь-якої мережі за адресою https://akustik.synology.me:567. Логін можна залишити порожнім — потрібен лише пароль. У Chrome: ⋮ → «Встановити AirStation», щоб мати іконку на робочому столі.</p>']];
+ ['Доступ і пароль','<p>Панель відкривається з будь-якої мережі за адресою https://akustik.synology.me:567. Вхід — email і пароль особистого акаунта (новий email — акаунт створиться сам) або, як раніше, лише старий спільний пароль. У Chrome: ⋮ → «Встановити AirStation», щоб мати іконку на робочому столі.</p>'],
+ ['Люди','<p>Кожен має свій акаунт. Нова людина: встановлює додаток, сканує QR станції (або запрошення з вкладки «Люди») і вводить email та пароль. Зі звичайного QR станції приходить запит — власник тисне «Дозволити». QR-запрошення пускає одразу. Тут видно, хто має доступ і з яких телефонів заходив (● — на зв\'язку зараз). Групи — щоб ділитися, наприклад, щоденником лише з частиною людей. Забули пароль: адміністратор задає тимчасовий (поки на сервері немає пошти).</p>']];
 function loadHelp(){$('#helpbox').innerHTML=HELP.map(([t,h],i)=>`<details ${i<3?'open':''}><summary>${t}</summary>${h}</details>`).join('')+(astro?.help||[]).map(h=>`<details><summary>Астро: ${esc(h.title)}</summary><p>${esc(h.text)}</p></details>`).join('')}
 
+// ── акаунти: вхід, мій акаунт, люди станції ──
+function showLogin(){$('#login').classList.remove('hide');setTimeout(()=>($('#lemail').value?$('#lpass'):$('#lemail')).focus(),50)}
+$('#lemail').oninput=()=>{$('#lname').classList.toggle('hide',!$('#lemail').value.includes('@'))};
+$('#loginf').onsubmit=async e=>{e.preventDefault();$('#lerr').textContent='';
+  try{const r=await fetch('/api/auth/enter',{method:'POST',headers:{'content-type':'application/json','X-Client-Id':CID,'X-Client-Name':encodeURIComponent(CNAME)},
+      body:JSON.stringify({email:$('#lemail').value.trim(),password:$('#lpass').value,name:$('#lname').value.trim(),cookie:true,client_id:CID,client_name:CNAME,platform:'web'})});
+    if(!r.ok)throw new Error(await r.text());location.reload()}catch(err){$('#lerr').textContent=err.message}};
+async function loadMe(){try{ME=await api('/api/me')}catch(e){return}
+  const n=(ME.pending||[]).length;$('#pplcnt').textContent=n;$('#pplcnt').classList.toggle('hide',!n);
+  $('#acctbtn').title=ME.user?`${ME.user.name} (${ME.user.email})`:'Старий спільний пароль'}
+const ago=t=>{if(!t)return'—';const d=Date.now()/1000-t;return d<120?'щойно':d<3600?Math.round(d/60)+' хв тому':d<86400?Math.round(d/3600)+' год тому':tfmt(t,{day:'2-digit',month:'2-digit'})};
+$('#acctbtn').onclick=()=>{const a=$('#acct');if(!a.classList.contains('hide')){a.classList.add('hide');return}
+  const u=ME?.user;a.innerHTML=u?`<b>${esc(u.name)}</b><span class="muted">${esc(u.email)}${u.admin?' · адміністратор':''}</span>
+    <input id="aname" value="${esc(u.name)}" placeholder="Ім'я"><button id="asave">Зберегти ім'я</button>
+    <details><summary class="muted">Змінити пароль</summary><input id="aold" type="password" placeholder="Поточний пароль"><input id="anew" type="password" placeholder="Новий (від 6 символів)"><button id="apw">Змінити</button></details>
+    <div class="muted" style="font-size:13px">Мої пристрої:</div><div class="devs">${uniq(ME.clients||[]).map(c=>`${c.online?'<b>●</b> ':''}${esc(c.name)} · ${ago(c.last_seen)}`).join('<br>')||'—'}</div>
+    <button id="aout" class="bad">Вийти</button>`
+   :`<b>Ви увійшли старим спільним паролем</b><p class="muted" style="margin:0">Створіть особистий акаунт — тоді зможете запрошувати людей і бачити, хто підключений. Ви станете адміністратором і власником станції.</p>
+    <input id="nemail" type="email" placeholder="Email"><input id="nname" placeholder="Ім'я"><input id="npass" type="password" placeholder="Пароль (від 6 символів)">
+    <button id="ncreate" class="pri">Створити акаунт</button><button id="aout" class="bad">Вийти</button>`;
+  a.classList.remove('hide');
+  $('#aout').onclick=async()=>{await fetch('/api/auth/logout',{method:'POST'});location.reload()};
+  if(u){$('#asave').onclick=e=>busy(e.target,async()=>{await api('/api/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('#aname').value})});toast('Збережено');loadMe()});
+    $('#apw').onclick=e=>busy(e.target,async()=>{await api('/api/me',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:$('#aold').value,new_password:$('#anew').value,cookie:true})});toast('Пароль змінено')})}
+  else $('#ncreate').onclick=e=>busy(e.target,async()=>{await api('/api/auth/enter',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({email:$('#nemail').value.trim(),name:$('#nname').value.trim(),password:$('#npass').value,cookie:true,client_id:CID,client_name:CNAME})});location.reload()})};
+const uniq=cs=>cs.filter((c,i)=>cs.findIndex(x=>x.name===c.name)===i);
+async function loadPeople(){if(!dev)return;await loadMe();
+  const d=await api(`/api/${dev}/members`);const own=d.owner;
+  $('#invcard').classList.toggle('hide',!own);
+  const pend=d.members.filter(m=>m.status==='pending'),act=d.members.filter(m=>m.status==='active');
+    const phones=m=>uniq(m.clients||[]).map(c=>`${c.online?'<b>● на зв\'язку</b> ':''}${c.platform==='web'?'💻':'📱'} ${esc(c.name)}${c.app_ver?' · '+esc(c.app_ver):''} · ${ago(c.last_seen)}`).join('<br>')||'<span class="muted">ще не заходив з телефона</span>';
+  const card=(m,btns)=>`<div class="pc"><div class="av">${esc((m.name||'?')[0].toUpperCase())}</div><div style="flex:1;min-width:0">
+     <div><b>${esc(m.name)}</b>${m.role==='owner'?'<span class="badge own">власник</span>':''}${m.status==='pending'?'<span class="badge pend">просить доступ</span>':''}${m.id===d.me?'<span class="badge">це ви</span>':''}</div>
+     <div class="muted" style="font-size:13px">${esc(m.email)}${m.note?' · «'+esc(m.note)+'»':''}</div><div class="devs">${phones(m)}</div></div><div class="row">${btns}</div></div>`;
+  $('#pend').innerHTML=pend.length?'<h3 style="margin:4px 0 8px;color:var(--warn)">Просять доступ</h3><div class="ppl">'+pend.map(m=>card(m,
+     `<button class="pri" data-act="approve" data-u="${m.id}">Дозволити</button><button class="bad" data-act="deny" data-u="${m.id}">Відхилити</button>`)).join('')+'</div><h3 style="margin:14px 0 8px">Учасники</h3>':'';
+  $('#people').innerHTML=act.map(m=>card(m,(own&&m.id!==d.me?`<button data-act="role" data-role="${m.role==='owner'?'member':'owner'}" data-u="${m.id}">${m.role==='owner'?'Зробити учасником':'Зробити власником'}</button><button class="bad" data-act="remove" data-u="${m.id}">Прибрати</button>`
+      :m.id===d.me&&m.role!=='owner'?`<button class="bad" data-act="remove" data-u="${m.id}">Покинути станцію</button>`:'')
+      +((ME?.legacy||ME?.user?.admin)&&m.id!==d.me?`<button data-pw="${m.id}" title="Забув пароль">🔑</button>`:''))).join('')||'<p class="muted">Ще нікого. Створіть особистий акаунт (👤 угорі) — і станете власником.</p>';
+  $$('#t-ppl [data-act]').forEach(b=>b.onclick=()=>busy(b,async()=>{if(b.dataset.act==='remove'&&!confirm('Прибрати доступ?'))return;
+    await api(`/api/${dev}/members/${b.dataset.u}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:b.dataset.act,role:b.dataset.role})});loadPeople()}));
+  $$('#t-ppl [data-pw]').forEach(b=>b.onclick=()=>busy(b,async()=>{if(!confirm('Задати людині новий тимчасовий пароль? Старий перестане діяти.'))return;
+    const r=await api(`/api/users/${b.dataset.pw}/password`,{method:'POST'});prompt('Тимчасовий пароль (передайте людині, вона змінить його в 👤):',r.password)}));
+  const nm=id=>(d.members.find(m=>m.id===id)||{}).name||id;
+  $('#groups').innerHTML=d.groups.map(g=>`<div class="pc" style="flex-direction:column"><div class="row" style="justify-content:space-between;width:100%"><b>${esc(g.name)}</b><button class="bad" data-gdel="${g.id}">✕</button></div>
+     <div class="row">${act.map(m=>`<label class="muted" style="font-size:13px"><input type="checkbox" style="width:auto" data-g="${g.id}" data-u="${m.id}" ${g.members.includes(m.id)?'checked':''}> ${esc(m.name)}</label>`).join('')}</div></div>`).join('')||'<p class="muted">Груп ще немає.</p>';
+  $$('#groups [data-g]').forEach(c=>c.onchange=()=>api(`/api/${dev}/groups/${c.dataset.g}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({[c.checked?'add':'remove']:[c.dataset.u]})}).catch(e=>toast(e.message)));
+  $$('#groups [data-gdel]').forEach(b=>b.onclick=()=>busy(b,async()=>{if(!confirm('Видалити групу?'))return;await api(`/api/${dev}/groups/${b.dataset.gdel}`,{method:'DELETE'});loadPeople()}))}
+$('#gadd').onclick=e=>busy(e.target,async()=>{const n=$('#gname').value.trim();if(!n)return;await api(`/api/${dev}/groups`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:n})});$('#gname').value='';loadPeople()});
+$('#addbtn').onclick=e=>busy(e.target,async()=>{await api(`/api/${dev}/members`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:$('#addemail').value.trim()})});$('#addemail').value='';toast('Додано');loadPeople()});
+$('#invnew').onclick=e=>busy(e.target,async()=>{const r=await api(`/api/${dev}/invites`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({role:$('#invown').checked?'owner':'member'})});
+  const svg=await api(`/api/${dev}/invites/${r.code}/qr.svg`);
+  $('#invqr').innerHTML=`${svg}<div><div class="muted">Код для введення вручну</div><div style="font-size:26px;font-weight:700;letter-spacing:3px">${r.code}</div><div class="muted">діє до ${tfmt(r.expires)}</div></div>`});
+setInterval(()=>{if(!document.hidden)loadMe()},60000);
+
+loadMe();
 loadDevices().catch(e=>toast(e.message));
 </script>
 </body>

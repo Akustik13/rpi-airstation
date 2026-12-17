@@ -1138,6 +1138,8 @@ def main():
                                         if rect.collidepoint(up_pos):
                                             if key == '__bt__':
                                                 _menu_tab[0] = 'bt'; state = State.MENU
+                                            elif key == '__pair__':
+                                                _pair_open(); state = State.MENU     # v6.90 швидке підключення
                                             elif key == '__photo__':
                                                 _pf_toggle_frame(); state = State.MAIN   # v6.63
                                             elif key == '__menu__' or key == '__hburger__':
@@ -10842,11 +10844,15 @@ def _draw_menu_app_v14():
         '2. Натисніть «Сканувати QR станції».',
         '3. Наведіть камеру на цей код — далі все само:',
         '    Bluetooth, PIN і хмара налаштуються автоматично.',
+        '4. Введіть email і пароль (новий email = новий акаунт).',
+        '    Якщо станцією вже хтось керує — власник дозволить.',
     ] if uk else [
         '1. Open the AirStation app on your phone.',
         '2. Tap "Scan station QR".',
         '3. Point the camera at this code — Bluetooth, PIN',
         '    and cloud are set up automatically.',
+        '4. Enter email and password (new email = new account).',
+        '    If the station has an owner, they approve you.',
     ])
     yy = 226
     for ln in lines:
@@ -12021,6 +12027,49 @@ def _draw_menu_bt_v14():
     for t, c in _links_lines(L):
         text_at(screen, t, GUI.fit_font(t, rw - 186, 16, False, minsize=11), c, rx + 166, yy, 'tl')
         yy += 26
+
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.90 — кілька людей на станції: кнопка «Підключити телефон» на боковій панелі.
+#          Тап → QR підключення (v6.70) на весь екран меню: людина сканує його в
+#          додатку, входить email+паролем і отримує доступ (власник — одразу,
+#          інші — після дозволу власника в додатку чи веб-панелі «Люди»).
+# ══════════════════════════════════════════════════════════════════════════════
+_sidebar_v90 = _sidebar
+
+
+def _phone_icon(cx, cy, col):
+    r = pygame.Rect(0, 0, 14, 22)
+    r.center = (cx, cy)
+    pygame.draw.rect(screen, col, r, 2, border_radius=3)
+    pygame.draw.line(screen, col, (r.centerx - 2, r.bottom - 4), (r.centerx + 2, r.bottom - 4), 2)
+    pygame.draw.line(screen, col, (r.right + 4, cy - 5), (r.right + 7, cy - 8), 2)
+    pygame.draw.line(screen, col, (r.right + 4, cy + 1), (r.right + 9, cy + 1), 2)
+
+
+def _sidebar(active_key):
+    left = _sidebar_v90(active_key)
+    try:
+        exit_r = MAIN_RECTS.get('__exit__')
+        top = 94 + 6 * 68 - 4                         # під останнім пунктом меню
+        bottom = (exit_r.top if exit_r else C.H - 160) - 8
+        h = min(52, bottom - top)
+        if h >= 40:
+            rect = pygame.Rect(14, top, left - 28, h)
+            on = _pair_on()
+            fill_rect(screen, C.ACCENT_D, rect, radius=12)
+            stroke_rect(screen, C.ACCENT if not on else C.GREEN, rect, 1, radius=12)
+            col = C.GREEN if on else C.BLUE
+            _phone_icon(40, rect.centery, col)
+            l1, l2 = ('Підключити', 'телефон (QR)') if _uk() else ('Connect', 'phone (QR)')
+            f = GUI.font(19, False)
+            text_at(screen, l1, f, C.WHITE, 72, rect.centery - 11, 'ml')
+            text_at(screen, l2, f, C.TEXT2, 72, rect.centery + 11, 'ml')
+            MAIN_RECTS['__pair__'] = rect
+    except Exception as e:
+        print('sidebar pair:', e)
+    return left
 
 
 if __name__ == '__main__':
