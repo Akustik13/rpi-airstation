@@ -23,6 +23,13 @@ button.bad{border-color:var(--bad);color:#fecaca}button:disabled{opacity:.5;curs
 a{color:var(--acc)}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--mute);display:inline-block}
 .dot.on{background:var(--ok)}.dot.off{background:var(--bad)}
+#lnkbtn{background:none;border:1px solid var(--line);border-radius:10px;padding:1px 6px;cursor:pointer;line-height:0}
+#lnkbtn svg{width:58px;height:32px}
+#lnkpop{position:fixed;z-index:50;top:58px;left:12px;width:min(420px,calc(100vw - 24px))}
+#lnkpop svg{width:150px;height:84px;flex:none}
+#lnkpop .row{display:flex;gap:14px;align-items:center}
+#lnkpop ul{margin:0;padding:0;list-style:none;font-size:14px;line-height:1.7}
+#lnkpop li.on{color:var(--ok)}#lnkpop li.off{color:var(--mute)}
 nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}nav button{border-color:transparent;background:none}nav button.act{background:var(--accd);border-color:var(--acc)}
 main{padding:16px 18px;max-width:1280px;margin:0 auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
@@ -141,6 +148,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
 <body>
 <header>
   <span id="dot" class="dot" title="зв'язок зі станцією"></span>
+  <button id="lnkbtn" title="Хто з ким з'єднаний"></button>
   <img src="/icon-192.png" alt="" style="width:26px;height:26px;border-radius:6px"><h1>AirStation</h1>
   <select id="dev"></select>
   <span id="upd" class="muted"></span>
@@ -157,6 +165,10 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <button data-tab="help" title="Довідка"><span class="ic">❓</span><span class="tx">Довідка</span></button>
   </nav>
 </header>
+<div id="lnkpop" class="card hide"><b>Хто з ким з'єднаний</b>
+  <div class="row" style="margin-top:8px"><span id="lnkbig"></span><ul id="lnktxt"></ul></div>
+  <p class="muted" style="font-size:12px;margin:8px 0 0">Зелена стрілка — зв'язок є, сіра пунктирна — немає.
+  Bluetooth — пряме з'єднання телефона зі станцією, працює і без сервера.</p></div>
 <div id="look" class="card hide">
   <h3 style="margin:0;display:flex;justify-content:space-between;align-items:center">Вигляд панелі <button id="lookx" style="padding:2px 9px">✕</button></h3>
   <div><div class="muted">Меню</div><span class="seg" data-l="nav"><button data-v="top">Зверху</button><button data-v="icons">Іконки</button><button data-v="side">Збоку</button><button data-v="mini">Збоку вузьке</button></span></div>
@@ -352,13 +364,37 @@ async function loadDevices(){const d=await api('/api/devices');const sel=$('#dev
   if(!d.devices.length){$('#tiles').innerHTML='<p class="muted">Станція ще не підключалась до сервера. Увімкніть «Хмару» в налаштуваннях станції.</p>';return}
   dev=localStorage.dev&&d.devices.some(x=>x.id===localStorage.dev)?localStorage.dev:d.devices[0].id;sel.value=dev;connect()}
 $('#dev').onchange=e=>{dev=localStorage.dev=e.target.value;schema=null;connect()};
-function connect(){if(ws)ws.close();state=null;render();
+function connect(){if(ws)ws.close();state=null;links=null;renderLinks();render();
   ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/${dev}/events`);
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.ev==='state'){state=m.data;render()} if(m.ev==='status'){stStatus=m.data;$('#dot').className='dot '+(m.data==='online'?'on':'off');$('#dot').title='станція: '+m.data}offCheck()};
+    if(m.ev==='state'){state=m.data;render()} if(m.ev==='links'){links=m.data;renderLinks()} if(m.ev==='status'){stStatus=m.data;$('#dot').className='dot '+(m.data==='online'?'on':'off');$('#dot').title='станція: '+m.data}offCheck()};
   ws.onclose=ev=>{if(ev.target===ws)setTimeout(()=>{if(ev.target===ws)connect()},5000)};
   api(`/api/${dev}/keys`).then(k=>{keys=k.keys;fillKeys()});go(location.hash.slice(1)||tab)}
 let stStatus=null;
+// ── схема з'єднань: станція · сервер · телефон (як на станції й у додатку) ──
+let links=null;
+function linkSvg(L){L=L||{};const G='#34d399',M='#58647c';
+  const P={st:[50,13],ph:[13,43],sv:[87,43]};
+  const ln=(a,b,on)=>{const [x1,y1]=P[a],[x2,y2]=P[b],dx=x2-x1,dy=y2-y1,n=Math.hypot(dx,dy),k=11/n;
+    return `<line x1="${x1+dx*k}" y1="${y1+dy*k}" x2="${x2-dx*k}" y2="${y2-dy*k}" stroke="${on?G:M}" stroke-width="${on?2.4:1.4}"`+
+      (on?' marker-start="url(#la)" marker-end="url(#la)"':' stroke-dasharray="3 3"')+'/>'};
+  const phOn=L.sp==='on'||L.ph==='on',svOn=L.mqtt!==false;
+  const c=on=>on?G:M;
+  return `<svg viewBox="0 0 100 56" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs><marker id="la" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L6 3L0 6z" fill="${G}"/></marker></defs>
+  ${ln('st','ph',L.sp==='on')}${ln('st','sv',L.sh==='on')}${ln('ph','sv',L.ph==='on')}
+  <g stroke="${c(L.sh==='on'||L.sp==='on')}" stroke-width="2"><rect x="41" y="5" width="18" height="12" rx="2"/><path d="M50 17v3M45 21h10"/></g>
+  <g stroke="${c(phOn)}" stroke-width="2"><rect x="8" y="35" width="10" height="16" rx="2.2"/><path d="M12 47.5h2"/></g>
+  <g stroke="${c(svOn)}" stroke-width="2"><path d="M80 49h14a4 4 0 0 0 0-8a6 6 0 0 0-11-3a5 5 0 0 0-3 11z"/></g></svg>`}
+function renderLinks(){const L=links||{};$('#lnkbtn').innerHTML=linkSvg(L);$('#lnkbig').innerHTML=linkSvg(L);
+  const names=(L.phones||[]).map(p=>p.name).join(', ');
+  const rows=[[L.sh==='on','Станція ⇄ сервер: '+(L.sh==='on'?'на зв\'язку':(stStatus==='offline'?'станція офлайн':'немає даних від станції'))],
+    [L.ph==='on','Телефон ⇄ сервер: '+(L.ph==='on'?names:'жоден телефон не підключений')],
+    [L.sp==='on','Телефон ⇄ станція (Bluetooth): '+(L.sp==='on'?'підключений':L.sp==='unknown'?'невідомо':'ні')]];
+  if(L.mqtt===false)rows.unshift([false,'Сервер не з\'єднаний зі своїм MQTT-брокером']);
+  $('#lnktxt').innerHTML=rows.map(([on,t])=>`<li class="${on?'on':'off'}">${esc(t)}</li>`).join('')}
+$('#lnkbtn').onclick=e=>{e.stopPropagation();$('#lnkpop').classList.toggle('hide')};
+document.addEventListener('click',e=>{if(!e.target.closest('#lnkpop'))$('#lnkpop').classList.add('hide')});
 function offCheck(){const ts=state?.ts,age=ts?Date.now()/1000-ts:null;
   const off=stStatus==='offline'||(age!=null&&age>180);const bar=$('#offbar');bar.classList.toggle('hide',!off||!dev);
   if(off){const d=ts?new Date(ts*1000):null;const same=d&&d.toDateString()===new Date().toDateString();

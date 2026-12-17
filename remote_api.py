@@ -26,6 +26,24 @@ _hooks = {}
 # стан модулів (станція, додаток): ble = off/starting/advertising/connected/no_lib/error: …
 #                                  cloud = off/connecting/connected/no_lib/error: …
 STATUS = {'ble': 'off', 'cloud': 'off'}
+
+# Телефони, що зараз на сервері (retained-топік airstation/<id>/app/<phone_id> з LWT,
+# docs/PROTOCOL.md §5.3). Заповнює cloud_link; поки станція не в хмарі — невідомо.
+PEERS = {}          # phone_id -> {'name', 'on', 'ble', 'ts'}
+
+
+def links():
+    """Хто з ким з'єднаний — так, як це бачить станція.
+    sp: станція↔телефон по Bluetooth; sh: станція↔сервер; ph: телефон↔сервер
+    (on | off | unknown — невідомо, бо станція сама не на сервері)."""
+    ble = STATUS.get('ble') == 'connected'
+    cloud = STATUS.get('cloud') == 'connected'
+    phones = [dict(id=k, **{x: v.get(x) for x in ('name', 'ble')})
+              for k, v in sorted(PEERS.items()) if v.get('on')] if cloud else []
+    return {'sp': 'on' if ble else 'off',
+            'sh': 'on' if cloud else 'off',
+            'ph': ('on' if phones else 'off') if cloud else 'unknown',
+            'phones': phones}
 _started = False
 _log = print
 
@@ -339,6 +357,7 @@ def state():
         'sensors': sensors,
         'outdoor': out,
         'status': dict(STATUS),
+        'links': links(),
     }
 
 

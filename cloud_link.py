@@ -55,6 +55,8 @@ def _on_connect(client, userdata, flags, rc, *a):
     remote_api.STATUS['cloud'] = 'connected'
     _log('cloud_link: connected')
     client.subscribe(_topic('cmd'), qos=1)
+    remote_api.PEERS.clear()
+    client.subscribe(_topic('app/+'), qos=1)      # присутність телефонів (§5.3)
     client.publish(_topic('status'), 'online', qos=1, retain=True)
     _publish_state()
     _photos_sync()
@@ -84,6 +86,7 @@ def parse_host(host, port, tls):
 def _on_disconnect(client, userdata, *a):
     if _stale(client):
         return
+    remote_api.PEERS.clear()       # без сервера не знаємо, хто з телефонів онлайн
     if _client is None:            # зупинено нами
         remote_api.STATUS['cloud'] = 'off'
         return
@@ -98,7 +101,24 @@ def _on_connect_fail(client, userdata, *a):
     remote_api.STATUS['cloud'] = 'error: server unreachable, retrying'
 
 
+def _on_presence(topic, payload):
+    """airstation/<id>/app/<phone_id>: {"on":1,"name":..,"ble":0|1,"ts":..}; порожньо = прибрати."""
+    pid = topic.rsplit('/', 1)[-1][:40]
+    try:
+        d = json.loads(payload) if payload else None
+    except Exception:
+        d = None
+    if not isinstance(d, dict):
+        remote_api.PEERS.pop(pid, None)
+        return
+    remote_api.PEERS[pid] = {'name': str(d.get('name') or 'Телефон')[:40], 'on': bool(d.get('on')),
+                             'ble': bool(d.get('ble')), 'ts': d.get('ts') or time.time()}
+
+
 def _on_message(client, userdata, msg):
+    if '/app/' in msg.topic:
+        _on_presence(msg.topic, msg.payload)
+        return
     try:
         req = json.loads(msg.payload)
     except Exception:
@@ -125,9 +145,19 @@ def _publish_state():
         _log(f'cloud_link: publish failed: {e}')
 
 
+def _links_sig():
+    return repr((sorted(remote_api.STATUS.items()), remote_api.links()))
+
+
 def _pub_loop():
-    while not _stop.wait(STATE_EVERY):
-        _publish_state()
+    """Стан — раз на STATE_EVERY с, а при зміні зв'язків (BLE/хмара/телефони) — одразу,
+    щоб схема з'єднань у веб-панелі й додатку оновлювалась за секунди."""
+    last, sig = time.time(), _links_sig()
+    while not _stop.wait(3):
+        s = _links_sig()
+        if s != sig or time.time() - last >= STATE_EVERY:
+            sig, last = s, time.time()
+            _publish_state()
 
 
 def start(log=print):

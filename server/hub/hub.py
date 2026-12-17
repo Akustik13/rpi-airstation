@@ -45,6 +45,7 @@ PHOTO_MAX = int(os.environ.get('PHOTO_MAX', '1280'))      # коротка ст�
 PHOTO_QUALITY = int(os.environ.get('PHOTO_QUALITY', '92'))
 PUBLIC_URL = os.environ.get('PUBLIC_URL', '').rstrip('/')   # напр. https://akustik.synology.me:567
 CMD_TIMEOUT = 15
+STATION_STALE = 150         # с без стану → станція вважається офлайн (публікує раз на 60 с)
 # Оновлення сервера з веб-панелі/додатка: версія вшита при збірці образу (GIT_SHA),
 # найновіша — з GitHub, оновлення робить Watchtower через свій HTTP API (без docker.sock у хабі).
 HUB_SHA = os.environ.get('HUB_SHA', 'dev')
@@ -150,6 +151,47 @@ class Bus:
         self.pending = {}            # (dev, id) -> Future
         self.listeners = {}          # dev -> set(asyncio.Queue)
         self.connected = False
+        self.phones = {}             # dev -> {phone_id: {name, on, ble, ts}} (PROTOCOL §5.3)
+        self._links_sent = {}        # dev -> останні розіслані links
+
+    def links(self, dev, row=None):
+        """Хто з ким з'єднаний — як це бачить сервер. sh: станція↔сервер (status online
+        і свіжий стан); ph: хоч один телефон на сервері; sp: станція↔телефон по Bluetooth
+        (зі стану станції або з присутності телефона). on | off | unknown."""
+        if row is None:
+            row = next((d for d in self.db.devices() if d['id'] == dev), None) or {}
+        st = row.get('state') or {}
+        fresh = bool(row.get('last_ts')) and time.time() - row['last_ts'] < STATION_STALE
+        sh = row.get('status') == 'online' and fresh
+        phones = [{'id': k, 'name': v.get('name') or 'Телефон', 'ble': bool(v.get('ble'))}
+                  for k, v in sorted(self.phones.get(dev, {}).items()) if v.get('on')]
+        st_l = st.get('links') if isinstance(st.get('links'), dict) else {}
+        if sh and st_l:
+            sp = st_l.get('sp') == 'on'
+        else:
+            sp = any(p['ble'] for p in phones)
+        return {'sh': 'on' if sh else 'off',
+                'ph': 'on' if phones else 'off',
+                'sp': 'on' if sp else ('off' if sh or phones else 'unknown'),
+                'phones': phones, 'mqtt': self.connected,
+                'station_seen': row.get('last_ts')}
+
+    def emit_links(self, dev, force=False):
+        l = self.links(dev)
+        key = {k: v for k, v in l.items() if k != 'station_seen'}
+        if force or self._links_sent.get(dev) != key:
+            self._links_sent[dev] = key
+            self._emit(dev, {'ev': 'links', 'data': l})
+
+    async def links_loop(self):
+        """Станція могла зникнути без LWT (свіжість стану) — перевірка раз на 15 с."""
+        while True:
+            await asyncio.sleep(15)
+            for dev in list(self.listeners):
+                try:
+                    self.emit_links(dev)
+                except Exception as e:
+                    log.warning('links %s: %s', dev, e)
 
     def _emit(self, dev, ev):
         for q in list(self.listeners.get(dev, ())):
@@ -165,6 +207,8 @@ class Bus:
                     log.info('MQTT connected %s:%s', MQTT_HOST, MQTT_PORT)
                     for t in ('state', 'status', 'resp'):
                         await c.subscribe(f'airstation/+/{t}', qos=1)
+                    self.phones.clear()
+                    await c.subscribe('airstation/+/app/+', qos=1)
                     async for m in c.messages:
                         try:
                             self._on_message(str(m.topic), bytes(m.payload))
@@ -177,6 +221,9 @@ class Bus:
 
     def _on_message(self, topic, payload):
         parts = topic.split('/')
+        if len(parts) == 4 and parts[2] == 'app' and DEV_RE.match(parts[1]):
+            self._on_presence(parts[1], parts[3][:40], payload)
+            return
         if len(parts) != 3:
             return
         _, dev, kind = parts
@@ -186,17 +233,33 @@ class Bus:
         if kind == 'status':
             self.db.set_status(dev, text)
             self._emit(dev, {'ev': 'status', 'data': text})
+            self.emit_links(dev)
         elif kind == 'state':
             msg = json.loads(text)
             st = msg.get('data') if isinstance(msg, dict) else None
             if isinstance(st, dict):
                 self.db.add_state(dev, st)
                 self._emit(dev, {'ev': 'state', 'data': st})
+                self.emit_links(dev)
         elif kind == 'resp':
             msg = json.loads(text)
             fut = self.pending.pop((dev, msg.get('id')), None)
             if fut and not fut.done():
                 fut.set_result(msg)
+
+    def _on_presence(self, dev, pid, payload):
+        """airstation/<dev>/app/<phone_id> (retained + LWT від телефона)."""
+        try:
+            d = json.loads(payload) if payload else None
+        except Exception:
+            d = None
+        ph = self.phones.setdefault(dev, {})
+        if isinstance(d, dict):
+            ph[pid] = {'name': str(d.get('name') or 'Телефон')[:40], 'on': bool(d.get('on')),
+                       'ble': bool(d.get('ble')), 'ts': d.get('ts')}
+        else:
+            ph.pop(pid, None)
+        self.emit_links(dev)
 
     async def command(self, dev, op, args=None, pin=None, wait=True):
         if self.client is None:
@@ -466,7 +529,11 @@ async def provision(request):
 
 @routes.get('/api/devices')
 async def devices(request):
-    return web.json_response({'devices': request.app['db'].devices(), 'mqtt': request.app['bus'].connected})
+    bus = request.app['bus']
+    devs = request.app['db'].devices()
+    for d in devs:
+        d['links'] = bus.links(d['id'], d)
+    return web.json_response({'devices': devs, 'mqtt': bus.connected})
 
 
 @routes.get('/api/{dev}/keys')
@@ -546,6 +613,7 @@ async def events(request):
                 await ws.send_json({'ev': 'status', 'data': d['status']})
                 if d['state']:
                     await ws.send_json({'ev': 'state', 'data': d['state']})
+                await ws.send_json({'ev': 'links', 'data': bus.links(dev, d)})
         reader = asyncio.ensure_future(ws.receive())
         while not ws.closed:
             getter = asyncio.ensure_future(q.get())
@@ -775,7 +843,8 @@ async def _prune_loop(app):
 
 async def _startup(app):
     app['http'] = aiohttp.ClientSession()
-    app['tasks'] = [asyncio.ensure_future(app['bus'].run()), asyncio.ensure_future(_prune_loop(app))]
+    app['tasks'] = [asyncio.ensure_future(app['bus'].run()), asyncio.ensure_future(_prune_loop(app)),
+                    asyncio.ensure_future(app['bus'].links_loop())]
 
 
 async def _cleanup(app):

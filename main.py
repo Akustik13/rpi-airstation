@@ -11879,6 +11879,149 @@ def _v12_gauge(rect, key='co2'):
     if st and st != '—':
         text_at(screen, st, FNT_SMALL, sc, x + w - 18, y + 10, 'tr')
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.89 — схема з'єднань «станція · сервер · телефон» (як у додатку й веб-панелі).
+#  Трикутник: станція вгорі, телефон зліва, сервер справа. Живий зв'язок — зелена
+#  лінія зі стрілками, нема — сіра пунктирна. Дані: remote_api.links()
+#  (BLE і хмара станції + присутність телефонів на сервері, PROTOCOL §5.3).
+#  Пігулка замінює значок BT у бічній панелі/шапці; тап → Меню → Bluetooth,
+#  де картка «Хто з ким з'єднаний» з поясненнями.
+# ══════════════════════════════════════════════════════════════════════════════
+_LINK_OFF = (88, 100, 124)
+
+
+def _links_now():
+    try:
+        import remote_api
+        return remote_api.links()
+    except Exception:
+        return {'sp': 'off', 'sh': 'off', 'ph': 'unknown', 'phones': []}
+
+
+def _dash_line(a, b, col, w=1, on=4, off=4):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = max(1.0, math.hypot(dx, dy))
+    t = 0.0
+    while t < n:
+        t2 = min(n, t + on)
+        pygame.draw.line(screen, col, (a[0] + dx * t / n, a[1] + dy * t / n),
+                         (a[0] + dx * t2 / n, a[1] + dy * t2 / n), w)
+        t += on + off
+
+
+def _link_arrow(a, b, live, s, w):
+    """Лінія між вузлами a→b, укорочена на s з обох кінців; живий — стрілки на кінцях."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = max(1.0, math.hypot(dx, dy)); ux, uy = dx / n, dy / n
+    p1 = (a[0] + ux * s, a[1] + uy * s); p2 = (b[0] - ux * s, b[1] - uy * s)
+    if not live:
+        _dash_line(p1, p2, _LINK_OFF, 1, max(2, w + 1), max(2, w + 1))
+        return
+    pygame.draw.line(screen, C.GREEN, p1, p2, w)
+    ah = 2 + w * 1.6
+    for (px, py), (vx, vy) in ((p2, (ux, uy)), (p1, (-ux, -uy))):
+        pygame.draw.polygon(screen, C.GREEN, [(px + vx * 1, py + vy * 1),
+                                              (px - vx * ah - vy * ah * 0.6, py - vy * ah + vx * ah * 0.6),
+                                              (px - vx * ah + vy * ah * 0.6, py - vy * ah - vx * ah * 0.6)])
+
+
+def _node_glyph(kind, cx, cy, s, col):
+    w = max(1, int(s / 6))
+    if kind == 'station':           # екран на ніжці
+        r = pygame.Rect(0, 0, int(s * 1.5), int(s * 1.0)); r.center = (cx, cy - s * 0.12)
+        pygame.draw.rect(screen, col, r, w, border_radius=max(1, int(s / 6)))
+        pygame.draw.line(screen, col, (cx, r.bottom), (cx, r.bottom + s * 0.25), w)
+        pygame.draw.line(screen, col, (cx - s * 0.35, r.bottom + s * 0.3), (cx + s * 0.35, r.bottom + s * 0.3), w)
+    elif kind == 'phone':
+        r = pygame.Rect(0, 0, int(s * 0.8), int(s * 1.35)); r.center = (cx, cy)
+        pygame.draw.rect(screen, col, r, w, border_radius=max(1, int(s / 5)))
+        pygame.draw.line(screen, col, (cx - s * 0.12, r.bottom - w - s * 0.12), (cx + s * 0.12, r.bottom - w - s * 0.12), w)
+    else:                           # хмара-сервер
+        k = s / 10.0
+        for ox, oy, rr in ((-3.2, 1.6, 3.2), (0.6, -1.0, 4.2), (4.0, 1.8, 2.9)):
+            pygame.draw.circle(screen, col, (int(cx + ox * k), int(cy + oy * k)), max(2, int(rr * k)), w)
+        pygame.draw.line(screen, col, (cx - 3.2 * k, cy + 4.8 * k), (cx + 4.0 * k, cy + 4.8 * k), w)
+
+
+def _links_icon(rect, L=None, w=2):
+    """Схема в прямокутнику rect. Повертає (вузли, L)."""
+    L = L or _links_now()
+    x, y, rw, rh = rect
+    s = min(rh * 0.32, rw * 0.15)
+    st = (x + rw / 2, y + s * 0.75 + 1)
+    ph = (x + s * 0.65, y + rh - s * 0.75 - 1)
+    sv = (x + rw - s * 0.75, y + rh - s * 0.75 - 1)
+    _link_arrow(st, ph, L.get('sp') == 'on', s * 0.85, w)
+    _link_arrow(st, sv, L.get('sh') == 'on', s * 0.85, w)
+    _link_arrow(ph, sv, L.get('ph') == 'on', s * 0.85, w)
+    phone_on = L.get('sp') == 'on' or L.get('ph') == 'on'
+    _node_glyph('station', st[0], st[1], s, C.GREEN)
+    _node_glyph('phone', ph[0], ph[1], s, C.GREEN if phone_on else _LINK_OFF)
+    _node_glyph('server', sv[0], sv[1], s, C.GREEN if L.get('sh') == 'on' else _LINK_OFF)
+    return {'station': st, 'phone': ph, 'server': sv}, L
+
+
+def _bt_badge(x, y, right=False, reg=True):
+    """v6.89: пігулка зі схемою з'єднань (замість «BT …»). Червона рамка — помилка BT."""
+    _sh, _lo, col, st = _bt_state()
+    r = pygame.Rect(0, 0, 96, 34)
+    if right:
+        r.midright = (x, y)
+    else:
+        r.midleft = (x, y)
+    fill_rect(screen, C.SIDEBAR, r, radius=12)
+    stroke_rect(screen, C.RED if st == 'error' else C.BORDER, r, 1, radius=12)
+    _links_icon(r.inflate(-18, -6), w=1)
+    if reg:
+        MAIN_RECTS['__bt__'] = r.inflate(8, 10)
+    return r
+
+
+def _links_lines(L):
+    uk = _uk()
+    phones = L.get('phones') or []
+    names = ', '.join(p.get('name') or '?' for p in phones[:3]) + (' …' if len(phones) > 3 else '')
+    sp = L.get('sp') == 'on'; sh = L.get('sh') == 'on'; ph = L.get('ph')
+    cloud = remote_api_status('cloud')
+    out = [
+        (('Телефон ⇄ станція: Bluetooth' if uk else 'Phone ⇄ station: Bluetooth') if sp else
+         ('Bluetooth: телефон не підключений' if uk else 'Bluetooth: no phone'), C.GREEN if sp else C.MUTED),
+        (('Станція ⇄ сервер: підключено' if uk else 'Station ⇄ server: connected') if sh else
+         (('Сервер: вимкнено в налаштуваннях' if uk else 'Server: disabled') if cloud == 'off' else
+          ('Сервер: немає зв\'язку' if uk else 'Server: no connection')), C.GREEN if sh else C.MUTED),
+        ((('Телефон ⇄ сервер: ' if uk else 'Phone ⇄ server: ') + names) if ph == 'on' else
+         (('Телефонів на сервері немає' if uk else 'No phones on the server') if ph == 'off' else
+          ('Телефон ⇄ сервер: невідомо' if uk else 'Phone ⇄ server: unknown')), C.GREEN if ph == 'on' else C.MUTED),
+    ]
+    return out
+
+
+def remote_api_status(k):
+    try:
+        import remote_api
+        return remote_api.STATUS.get(k, '')
+    except Exception:
+        return ''
+
+
+_draw_menu_bt_v88 = _draw_menu_bt_v14
+
+
+def _draw_menu_bt_v14():
+    """Картка «Журнал» праворуч унизу → «Хто з ким з'єднаний» (журнал лишився у файлі)."""
+    _draw_menu_bt_v88()
+    uk = _uk()
+    x, y = 150, 156
+    rx = x + 574; rw = 1100 - 574
+    ly = y + 418; lh = y + 314 + 230 - ly
+    _v12_card((rx, ly, rw, lh), 'Хто з ким з\'єднаний' if uk else 'Who is connected', C.GREEN)
+    L = _links_now()
+    _links_icon(pygame.Rect(rx + 14, ly + 40, 140, lh - 48), L, w=3)
+    yy = ly + 46
+    for t, c in _links_lines(L):
+        text_at(screen, t, GUI.fit_font(t, rw - 186, 16, False, minsize=11), c, rx + 166, yy, 'tl')
+        yy += 26
+
 
 if __name__ == '__main__':
     main()
