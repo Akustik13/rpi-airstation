@@ -93,7 +93,7 @@ class HomeWidgetSync {
     };
   }
 
-  static const logKeys = ['co2', 'temperature', 'humidity', 'pm2_5', 'voc_index', 'pm1_0', 'pm4_0', 'pm10'];
+  static const logKeys = ['co2', 'temperature', 'humidity', 'pm2_5', 'voc_index', 'nox_index', 'pm1_0', 'pm4_0', 'pm10'];
 
   /// Історія за добу для графіка віджета: погодинні точки станції (`st.day`, коли додаток на зв'язку)
   /// + власні записи з кожного оновлення (і у фоні — тоді станція історію не дає).
@@ -244,7 +244,29 @@ class HomeWidgetSync {
               : lineChart(series, zones: zonesFor(wp.airChart), decimals: dec),
         );
         vals['w_chart'] = f.path;
-        vals['w_chart_lbl'] = chartLabel(wp.airChart, pts);
+        vals['w_chart_lbl'] = '${chartLabel(wp.airChart, pts)} · тап по плитці — інший графік';
+        vals['w_chart_key'] = wp.airChart;
+      }
+      // графік для кожної плитки заздалегідь: тап по кільцю CO₂ чи плитці перемикає графік без додатка
+      final vocKey = sensors['voc_index'] is num ? 'voc_index' : 'nox_index';
+      vals['w_voc_key'] = vocKey;
+      if (wp.airChart != 'off') {
+        for (final k in ['co2', 'temperature', 'humidity', 'pm2_5', vocKey]) {
+          final kp = log[k] ?? const [];
+          vals['w_chart_$k'] = '';
+          vals['w_lbl_$k'] = '';
+          if (kp.length < 2) continue;
+          final f = File('${dir0.path}/air_chart_$k.png');
+          final series = [for (final e in kp) (DateTime.fromMillisecondsSinceEpoch((e[0] * 1000).round()), e[1])];
+          final dec = metricByKey(k)?.digits == 0 ? 0 : 1;
+          await f.writeAsBytes(
+            wp.bars
+                ? barChart(series, zones: zonesFor(k), decimals: dec, fromZero: k.startsWith('pm'), now: DateTime.now())
+                : lineChart(series, zones: zonesFor(k), decimals: dec),
+          );
+          vals['w_chart_$k'] = f.path;
+          vals['w_lbl_$k'] = chartLabel(k, kp);
+        }
       }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
