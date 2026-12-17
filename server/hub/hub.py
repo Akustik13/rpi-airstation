@@ -29,6 +29,8 @@ import aiomqtt
 from aiohttp import web
 from PIL import Image, ImageOps
 
+import diary as diary_mod
+
 log = logging.getLogger('hub')
 
 DATA = Path(os.environ.get('DATA_DIR', '/data'))
@@ -764,6 +766,171 @@ async def mqtt_ws(request):
     return ws
 
 
+# ── щоденник самопочуття (v6.91, diary.py) ──────────────────────────────────
+async def _diary_loc(request, dev, e=None):
+    """Координати для погоди/Місяця: із запису → збережені → налаштування станції (lat/lon)."""
+    d = request.app['diary']
+    if e and e.get('lat') is not None:
+        loc = [e['lat'], e['lon']]
+        d.kv_set('loc_' + dev, loc)
+        return tuple(loc)
+    loc = d.kv_get('loc_' + dev)
+    if loc:
+        return tuple(loc)
+    try:
+        r = await asyncio.wait_for(request.app['bus'].command(dev, 'settings_get', {'keys': ['lat', 'lon']}), 5)
+        data = (r or {}).get('data') or {}
+        loc = [round(float(data['lat']), 3), round(float(data['lon']), 3)]
+        d.kv_set('loc_' + dev, loc)
+        return tuple(loc)
+    except Exception:
+        return None
+
+
+def _diary_person(request, given=None):
+    """Чий це запис: коли є акаунти — завжди власник логіну, інакше — ім'я з запиту."""
+    uid = _diary_user(request)
+    return uid if uid is not None else given
+
+
+def _diary_user(request):
+    """id користувача, якщо хаб має акаунти (accounts.py кладе request['user']); інакше None."""
+    u = request.get('user')
+    if isinstance(u, dict) and u.get('id') is not None:
+        return str(u['id'])[:30]
+    return None
+
+
+def _diary_visible(request, dev, uid):
+    """Чиї щоденники бачить uid: сам + ті, хто поділився (особисто, з групою, з усією станцією).
+    Правила доступу веде accounts.py (REST /api/{dev}/shares, kind='diary')."""
+    try:
+        import accounts
+        owners = set(accounts.visible_owners(request.app['db'].c, uid, kind='diary', dev=dev))
+    except Exception:
+        owners = set()
+    owners.add(uid)
+    return [uid] + sorted(o for o in owners if o != uid)
+
+
+def _diary_reader(request, dev):
+    """Чий щоденник читати: ?person= (якщо дозволено) або свій. Без акаунтів — як попросили."""
+    uid = _diary_user(request)
+    want = request.query.get('person')
+    if uid is None:
+        return want
+    if want is None or want == uid:
+        return uid
+    if want not in _diary_visible(request, dev, uid):
+        raise web.HTTPForbidden(text='diary not shared with you')
+    return want
+
+
+def _diary_body_error(ex):
+    return web.HTTPBadRequest(text=f'bad entry: {ex}')
+
+
+@routes.get('/api/diary/meta')
+async def diary_meta(request):
+    return web.json_response(diary_mod.meta())
+
+
+@routes.get('/api/{dev}/diary')
+async def diary_list(request):
+    dev = _dev(request)
+    q = request.query
+    t1 = float(q.get('to') or time.time() + 600)
+    t0 = float(q['from']) if q.get('from') else t1 - float(q.get('days', 90)) * 86400
+    d = request.app['diary']
+    person = _diary_reader(request, dev)
+    ents = d.entries(dev, t0, t1, person)
+    if q.get('factors', '1') != '0':
+        try:
+            await d.refresh(request.app['http'], dev, ents, await _diary_loc(request, dev))
+        except Exception as ex:
+            log.warning('diary refresh: %s', ex)
+    for e in ents:
+        e.pop('fts', None)
+    uid = _diary_user(request)
+    persons = _diary_visible(request, dev, uid) if uid is not None else d.persons(dev)
+    return web.json_response({'entries': ents, 'persons': persons, 'me': uid, 'person': person})
+
+
+@routes.post('/api/{dev}/diary')
+async def diary_add(request):
+    dev = _dev(request)
+    try:
+        e = diary_mod.Diary.clean(await request.json())
+    except (ValueError, TypeError) as ex:
+        raise _diary_body_error(ex)
+    e['person'] = _diary_person(request, e['person'])
+    d = request.app['diary']
+    rid = d.add(dev, e)
+    ent = d.entries(dev, e['ts'], e['ts'])
+    ent = [x for x in ent if x['id'] == rid]
+    try:
+        await asyncio.wait_for(d.refresh(request.app['http'], dev, ent, await _diary_loc(request, dev, e)), 25)
+    except Exception as ex:
+        log.warning('diary factors: %s', ex)
+    out = ent[0] if ent else {'id': rid}
+    out.pop('fts', None)
+    return web.json_response(out)
+
+
+@routes.put('/api/{dev}/diary/{rid:\\d+}')
+async def diary_update(request):
+    dev = _dev(request)
+    try:
+        e = diary_mod.Diary.clean(await request.json())
+    except (ValueError, TypeError) as ex:
+        raise _diary_body_error(ex)
+    owner = _diary_person(request)
+    e['person'] = owner if owner is not None else e['person']
+    if not request.app['diary'].update(dev, int(request.match_info['rid']), e, owner):
+        raise web.HTTPNotFound(text='no such entry')
+    return web.json_response({'ok': True})
+
+
+@routes.delete('/api/{dev}/diary/{rid:\\d+}')
+async def diary_delete(request):
+    dev = _dev(request)
+    if not request.app['diary'].delete(dev, int(request.match_info['rid']), _diary_person(request)):
+        raise web.HTTPNotFound(text='no such entry')
+    return web.json_response({'ok': True})
+
+
+@routes.get('/api/{dev}/diary/insights')
+async def diary_insights(request):
+    dev = _dev(request)
+    q = request.query
+    t1 = time.time() + 600
+    t0 = t1 - float(q.get('days', 365)) * 86400
+    d = request.app['diary']
+    ents = d.entries(dev, t0, t1, _diary_reader(request, dev))
+    try:
+        await d.refresh(request.app['http'], dev, ents, await _diary_loc(request, dev))
+    except Exception as ex:
+        log.warning('diary refresh: %s', ex)
+    return web.json_response(diary_mod.insights(ents))
+
+
+@routes.get('/api/{dev}/diary.csv')
+async def diary_csv(request):
+    dev = _dev(request)
+    d = request.app['diary']
+    ents = d.entries(dev, 0, time.time() + 600, _diary_reader(request, dev))
+    fkeys = list(diary_mod.FACTORS) + [k for k in diary_mod.CATS if k not in diary_mod.FACTORS]
+    lines = [','.join(['time', 'person', 'well', 'mood', 'tags', 'note'] + fkeys)]
+    for e in ents:
+        f = e['factors'] or {}
+        t = time.strftime('%Y-%m-%d %H:%M', time.gmtime(e['ts'] + e['tz'] * 60))
+        note = '"' + e['note'].replace('"', '""') + '"'
+        lines.append(','.join([t, e['person'], str(e['well'] or ''), str(e['mood'] or ''),
+                               ' '.join(e['tags']), note] + [str(f.get(k, '')) for k in fkeys]))
+    return web.Response(text='\n'.join(lines) + '\n', content_type='text/csv', charset='utf-8',
+                        headers={'Content-Disposition': f'attachment; filename="{dev}-diary.csv"'})
+
+
 async def _prune_loop(app):
     while True:
         try:
@@ -790,6 +957,7 @@ def make_app():
     app = web.Application(middlewares=[auth_mw], client_max_size=64 * 1024 * 1024)
     app['db'] = DB(DATA / 'history.sqlite')
     app['bus'] = Bus(app['db'])
+    app['diary'] = diary_mod.Diary(app['db'].c)
     app.add_routes(routes)
     app.router.add_static('/static', STATIC)
     app.on_startup.append(_startup)
