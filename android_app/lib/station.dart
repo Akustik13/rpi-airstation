@@ -230,12 +230,29 @@ class Station extends ChangeNotifier {
     }
   }
 
+  /// Зсув корекції датчика, який станція ще не врахувала в історії. Станція 6.84+ сама додає
+  /// корекцію `cal_<key>` до точок history і пише `cal` у відповідь; старіша віддає сирі значення з БД,
+  /// тоді як «зараз» (state) уже скориговане, і графік розходиться з числом.
+  static double historyOffset(Map<String, dynamic> resp, String key, Map<String, String> settings) {
+    if (resp.containsKey('cal')) return 0;
+    return double.tryParse(settings['cal_$key'] ?? '') ?? 0;
+  }
+
+  /// Історія показника з корекцією датчиків: [[ts, v], …].
+  Future<List<List<double>>> history(String key, {num hours = 24, int points = 120}) async {
+    final r = await request('history', {'key': key, 'hours': hours, 'points': points});
+    final off = historyOffset(r, key, settings);
+    return [
+      for (final e in (r['pts'] as List?) ?? [])
+        [((e as List)[0] as num).toDouble(), (e[1] as num).toDouble() + off],
+    ];
+  }
+
   int get pressureSpan => int.tryParse(settings['gauge_p_span'] ?? '') ?? 24;
 
   Future<void> loadPressureBand() async {
     try {
-      final r = await request('history', {'key': 'pressure', 'hours': pressureSpan, 'points': 60});
-      final v = ((r['pts'] as List?) ?? []).map((e) => ((e as List)[1] as num).toDouble()).toList();
+      final v = (await history('pressure', hours: pressureSpan, points: 60)).map((e) => e[1]).toList();
       pressureBand = v.length > 1 ? (v.reduce(min), v.reduce(max)) : null;
       notifyListeners();
     } catch (_) {}
@@ -274,13 +291,9 @@ class Station extends ChangeNotifier {
       for (final k in keys) {
         if (_t == null) break;
         try {
-          final r = await request('history', {'key': k, 'hours': 6, 'points': 36});
-          sparks[k] = ((r['pts'] as List?) ?? []).map((e) => ((e as List)[1] as num).toDouble()).toList();
+          sparks[k] = (await history(k, hours: 6, points: 36)).map((e) => e[1]).toList();
           notifyListeners();
-          final d = await request('history', {'key': k, 'hours': 24, 'points': 24});
-          day[k] = ((d['pts'] as List?) ?? [])
-              .map((e) => (e as List).map((x) => (x as num).toDouble()).toList())
-              .toList();
+          day[k] = await history(k, hours: 24, points: 24);
           notifyListeners();
         } catch (_) {/* ключ без історії — пропускаємо */}
       }

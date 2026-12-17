@@ -96,11 +96,11 @@ class _WidgetsPageState extends State<WidgetsPage> {
                   ),
                 ),
                 const SectionTitle('Що показувати'),
-                _card('🌿', 'Повітря', 'Стан повітря, CO₂ / t° / вологість зі стрілками тренду', [
+                _card('🌿', 'Повітря', 'Кільце CO₂, t°, вологість, PM2.5, VOC зі стрілками тренду', [
                   const Text('Графік за добу (з кольоровими зонами)', style: TextStyle(color: kMuted, fontSize: 12)),
                   const SizedBox(height: 6),
                   _chips(WidgetPrefs.airCharts, p.airChart, (v) => _set(p.copyWith(airChart: v))),
-                  _switch('Міні-шкали під числами', p.airBars, (v) => _set(p.copyWith(airBars: v))),
+                  _switch('Підписи рівня: норма / посередньо / погано', p.airBars, (v) => _set(p.copyWith(airBars: v))),
                 ]),
                 _card('⛅', 'Погода', 'Прогноз за координатами станції, тиск, схід/захід', [
                   _switch('Графік температури на добу', p.wxChart, (v) => _set(p.copyWith(wxChart: v))),

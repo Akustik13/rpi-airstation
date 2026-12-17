@@ -435,6 +435,22 @@ class WeatherSync {
     return (hist.length > 8 ? hist.sublist(hist.length - 8) : hist, days.take(3).toList());
   }
 
+  /// Прогноз Kp по 3 год після останнього виміру (station 6.83+ kp.days[].slots): до 8 стовпчиків (доба).
+  static List<(DateTime, double)> stormNext(Map<String, dynamic> astro, {DateTime? at}) {
+    final (hist, _) = stormSeries(astro, at: at);
+    final after = hist.isEmpty ? (at ?? DateTime.now()).subtract(const Duration(hours: 3)) : hist.last.$1;
+    final out = <(DateTime, double)>[];
+    for (final d in ((astro['days'] as List?) ?? []).whereType<Map>()) {
+      for (final sl in ((d['slots'] as List?) ?? []).whereType<Map>()) {
+        if (sl['ts'] is! num || sl['kp'] is! num) continue;
+        final t = DateTime.fromMillisecondsSinceEpoch(((sl['ts'] as num) * 1000).round());
+        if (t.isAfter(after)) out.add((t, (sl['kp'] as num).toDouble()));
+      }
+    }
+    out.sort((a, b) => a.$1.compareTo(b.$1));
+    return out.take(8).toList();
+  }
+
   static Future<Map<String, dynamic>> _astro() async {
     final p = await SharedPreferences.getInstance();
     try {
@@ -637,7 +653,7 @@ class WeatherSync {
       final (hist, days) = stormSeries(astro);
       if (hist.isNotEmpty || days.isNotEmpty) {
         final f = File('${dir.path}/kp_chart.png');
-        await f.writeAsBytes(kpChart(hist, days));
+        await f.writeAsBytes(kpChart(hist, days, next: stormNext(astro)));
         storm['k_chart'] = f.path;
       }
       for (final e in storm.entries) {

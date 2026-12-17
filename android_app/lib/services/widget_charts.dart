@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
-import '../ui/common.dart' show zoneBands, bandColor;
+import '../ui/common.dart' show zoneBands, bandColor, metricByKey;
 
 /// Міні-графіки для віджетів (малюються в Dart → PNG, віджет показує картинку).
 /// Працює й у фоновій задачі: лише чистий Dart, без Flutter-рендерингу.
@@ -99,10 +99,20 @@ img.Color kpColor(double kp) => kp >= 7
 
 /// Kp: стовпчики за останню добу (по 3 год) + прогноз максимумів на наступні дні (прозоріші),
 /// пунктир на Kp 5 — межа бурі.
-Uint8List kpChart(List<(DateTime, double)> hist, List<(String, double)> days, {int w = 720, int h = 170}) {
+/// Kp: минулі 3-годинні значення (суцільні) + прогноз — по 3 год ([next], якщо станція дала slots)
+/// або максимум по днях ([days]); біла лінія з трикутником — де ми зараз у часі.
+Uint8List kpChart(
+  List<(DateTime, double)> hist,
+  List<(String, double)> days, {
+  List<(DateTime, double)> next = const [],
+  DateTime? now,
+  int w = 720,
+  int h = 170,
+}) {
   final im = img.Image(width: w, height: h, numChannels: 4);
   img.fill(im, color: _c(0, 0, 0, 0));
-  final n = hist.length + days.length;
+  final fut = next.isNotEmpty;
+  final n = hist.length + (fut ? next.length : days.length);
   if (n == 0) return img.encodePng(im);
   const top = 24, bottom = 26, padX = 10, maxKp = 9.0;
   final ch = h - top - bottom;
@@ -149,9 +159,31 @@ Uint8List kpChart(List<(DateTime, double)> hist, List<(String, double)> days, {i
   for (final (i, (t, k)) in hist.indexed) {
     bar(i, k, t.hour.toString().padLeft(2, '0'), false);
   }
-  for (final (j, (d, k)) in days.indexed) {
-    bar(hist.length + j, k, d, true);
+  if (fut) {
+    for (final (j, (t, k)) in next.indexed) {
+      bar(hist.length + j, k, t.hour.toString().padLeft(2, '0'), true);
+    }
+  } else {
+    for (final (j, (d, k)) in days.indexed) {
+      bar(hist.length + j, k, d, true);
+    }
   }
+  // «зараз»: усередині останнього минулого інтервалу (кожен стовпчик = 3 год від його часу)
+  final t = now ?? DateTime.now();
+  double pos = hist.length.toDouble();
+  if (hist.isNotEmpty) {
+    final f = t.difference(hist.last.$1).inMinutes / 180;
+    pos = hist.length - 1 + f.clamp(0.0, 1.0);
+  }
+  final nx = (padX + slot * pos).round();
+  for (var y = top - 6; y < h - bottom; y += 2) {
+    _box(im, nx - 1, y, nx + 1, y + 1, _c(255, 255, 255, 230));
+  }
+  img.fillPolygon(
+    im,
+    vertices: [img.Point(nx - 8, top - 14), img.Point(nx + 8, top - 14), img.Point(nx, top - 4)],
+    color: _c(255, 255, 255),
+  );
   return img.encodePng(im);
 }
 
@@ -228,4 +260,60 @@ Uint8List lineChart(
     t = t.add(const Duration(hours: 1));
   }
   return img.encodePng(im);
+}
+
+
+/// Кільцева шкала 270° для віджета (як на станції): кольорові зони, заповнено до значення, біла мітка.
+/// Числа віджет пише поверх (TextView), тут лише графіка.
+Uint8List ringGauge(String key, double? v, {int size = 300}) {
+  final im = img.Image(width: size, height: size, numChannels: 4);
+  img.fill(im, color: _c(0, 0, 0, 0));
+  final m = metricByKey(key);
+  final sc = m?.scale ?? const [0.0, 100.0];
+  final lo = sc[0], hi = sc[1];
+  final bands = zoneBands(key);
+  final cx = size / 2, cy = size / 2;
+  final rOut = size / 2 - 6, rIn = rOut - size * 0.09;
+  const start = 135.0, sweep = 270.0;
+  final frac = v == null ? -1.0 : ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+  img.Color colAt(double val, bool filled) {
+    var c = const _Rgb(0x94, 0xA3, 0xB8);
+    for (final (a, b, l) in bands) {
+      if (val >= a && val <= b) {
+        final k = bandColor(l);
+        c = _Rgb((k.r * 255).round(), (k.g * 255).round(), (k.b * 255).round());
+        break;
+      }
+    }
+    return _c(c.r, c.g, c.b, filled ? 255 : 70);
+  }
+
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      final dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      final r = sqrt(dx * dx + dy * dy);
+      if (r < rIn - 1 || r > rOut + 1) continue;
+      var ang = atan2(dy, dx) * 180 / pi; // 0 = праворуч, за годинниковою
+      if (ang < 0) ang += 360;
+      var t = (ang - start) % 360;
+      if (t > sweep) continue;
+      final f = t / sweep;
+      final c = colAt(lo + f * (hi - lo), f <= frac);
+      // м'які краї
+      final edge = min(r - (rIn - 1), (rOut + 1) - r).clamp(0.0, 1.0);
+      im.setPixel(x, y, _c(c.r.toInt(), c.g.toInt(), c.b.toInt(), (c.a * edge).round()));
+    }
+  }
+  if (frac >= 0) {
+    final a = (start + frac * sweep) * pi / 180;
+    final rm = (rIn + rOut) / 2;
+    img.fillCircle(im, x: (cx + rm * cos(a)).round(), y: (cy + rm * sin(a)).round(), radius: (size * 0.06).round(),
+        color: _c(255, 255, 255));
+  }
+  return img.encodePng(im);
+}
+
+class _Rgb {
+  const _Rgb(this.r, this.g, this.b);
+  final int r, g, b;
 }

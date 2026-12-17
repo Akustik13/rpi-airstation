@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:home_widget/home_widget.dart';
+import 'package:material_ui/material_ui.dart' show Color;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
@@ -61,6 +62,7 @@ class HomeWidgetSync {
         1 => '😐',
         _ => '😷',
       },
+      ...tiles(s),
       'w_co2_pct': '${pct(s['co2'], 400, 2000)}',
       'w_t_pct': '${pct(s['temperature'], 10, 35)}',
       'w_h_pct': '${pct(s['humidity'], 0, 100)}',
@@ -155,18 +157,50 @@ class HomeWidgetSync {
         .trim();
   }
 
+  static String hex(Color c) =>
+      '#${((c.r * 255).round() << 16 | (c.g * 255).round() << 8 | (c.b * 255).round()).toRadixString(16).padLeft(6, '0')}';
+
+  /// Плитки віджета: значення, підпис рівня (норма / посередньо / погано) і його колір.
+  /// w_co2 (кільце), w_t, w_h, w_pm (PM2.5), w_voc (VOC, або NOx, якщо VOC нема).
+  static Map<String, String> tiles(Map<String, dynamic> s) {
+    final out = <String, String>{};
+    final voc = s['voc_index'] is num ? 'voc_index' : 'nox_index';
+    for (final (w, k) in [('w_co2', 'co2'), ('w_t', 'temperature'), ('w_h', 'humidity'), ('w_pm', 'pm2_5'), ('w_voc', voc)]) {
+      final v = s[k];
+      final b = v is num ? bandOf(k, v) : null;
+      out['${w}_lvl'] = b == null ? '' : bandName(k, b.$3);
+      out['${w}_col'] = b == null ? '#94A3B8' : hex(bandColor(b.$3));
+    }
+    String f(String k, int d) => (s[k] as num?)?.toStringAsFixed(d) ?? '—';
+    out['w_pm'] = f('pm2_5', 1);
+    out['w_voc'] = f(voc, 0);
+    out['w_voc_name'] = voc == 'voc_index' ? 'VOC' : 'NOx';
+    return out;
+  }
+
   static Future<void> push(Map<String, dynamic> state, {Map<String, List<List<double>>>? day}) async {
     if (kIsWeb) return;
     try {
       final vals = compose(state);
       final sensors = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
       final log = await _log(sensors, day);
-      for (final (k, w, eps) in const [('co2', 'w_co2', 30.0), ('temperature', 'w_t', 0.3), ('humidity', 'w_h', 2.0)]) {
+      for (final (k, w, eps) in const [
+        ('co2', 'w_co2', 30.0),
+        ('temperature', 'w_t', 0.3),
+        ('humidity', 'w_h', 2.0),
+        ('pm2_5', 'w_pm', 3.0),
+        ('voc_index', 'w_voc', 15.0),
+      ]) {
         final a = trend(log[k], eps);
         if (a.isNotEmpty && vals[w] != '—') vals[w] = '${vals[w]} $a';
       }
       final wp = await WidgetPrefs.load();
       final pts = log[wp.airChart] ?? const [];
+      final dir0 = Directory('${(await getApplicationSupportDirectory()).path}/widgets');
+      if (!dir0.existsSync()) dir0.createSync(recursive: true);
+      final ring = File('${dir0.path}/air_ring.png');
+      await ring.writeAsBytes(ringGauge('co2', (sensors['co2'] as num?)?.toDouble()));
+      vals['w_ring'] = ring.path;
       vals['w_chart'] = '';
       vals['w_chart_lbl'] = '';
       vals['w_bars'] = wp.airBars ? '1' : '0';

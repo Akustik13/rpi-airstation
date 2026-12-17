@@ -43,10 +43,7 @@ class _ChartsViewState extends State<ChartsView> {
     });
     try {
       for (final k in [_key, ?_cmp]) {
-        final r = await widget.station.request('history', {'key': k, 'hours': _hours, 'points': 160});
-        _data[k] = ((r['pts'] as List?) ?? [])
-            .map((e) => (e as List).map((x) => (x as num).toDouble()).toList())
-            .toList();
+        _data[k] = await widget.station.history(k, hours: _hours, points: 160);
       }
     } catch (e) {
       _err = '$e';
