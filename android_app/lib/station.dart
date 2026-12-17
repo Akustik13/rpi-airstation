@@ -36,6 +36,22 @@ class Station extends ChangeNotifier {
   bool connecting = false;
   bool lost = false;
 
+  /// Сервер повідомив (retained `/status`), що станція офлайн.
+  bool peerOffline = false;
+
+  /// Час останніх даних станції (state.ts).
+  DateTime? get stateAt {
+    final ts = state?['ts'];
+    return ts is num && ts > 0 ? DateTime.fromMillisecondsSinceEpoch((ts * 1000).round()) : null;
+  }
+
+  /// Телефон на зв'язку із сервером, але сама станція офлайн (LWT або дані старші за 3 хв).
+  bool get stationOffline {
+    if (!connected || offline) return false;
+    final at = stateAt;
+    return peerOffline || (at != null && DateTime.now().difference(at) > const Duration(minutes: 3));
+  }
+
   /// Міні-графіки для плиток огляду: ключ -> значення за останні 6 год.
   Map<String, List<double>> sparks = {};
 
@@ -136,6 +152,7 @@ class Station extends ChangeNotifier {
     connecting = true;
     error = null;
     lost = false;
+    peerOffline = false;
     this.pin = (pin == null || pin.isEmpty) ? null : pin;
     notifyListeners();
     try {
@@ -156,6 +173,7 @@ class Station extends ChangeNotifier {
       loadSparks();
       _ping = Timer.periodic(const Duration(seconds: 30), (_) {
         request('subscribe', {'interval': 3}).catchError((_) => <String, dynamic>{});
+        if (stationOffline) notifyListeners(); // плашка «станція офлайн», коли дані застаріли
       });
     } catch (e) {
       error = _human(e);
@@ -349,6 +367,11 @@ class Station extends ChangeNotifier {
       Alerts.check((state!['sensors'] as Map?)?.cast<String, dynamic>());
       if (_sparkAt != null && DateTime.now().difference(_sparkAt!).inMinutes >= 5) loadSparks();
       saveCache();
+      notifyListeners();
+      return;
+    }
+    if (m['ev'] == 'peer') {
+      peerOffline = m['status'] == 'offline';
       notifyListeners();
       return;
     }

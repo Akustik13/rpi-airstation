@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint;
@@ -44,6 +45,21 @@ class CloudTransport implements Transport {
   final _alive = StreamController<bool>.broadcast();
   MqttServerClient? _c;
 
+  /// Для діагностики, чому не вдалося: чи підключився сервер, що в retained `/status`, `ts` останнього стану.
+  bool brokerUp = false;
+  String? peerStatus;
+  num? lastStateTs;
+
+  /// Чи резолвиться адреса сервера (відрізняє «немає інтернету» від «сервер не відповідає»).
+  static Future<bool> hostResolves(String host) async {
+    final h = Uri.tryParse(host.contains('://') ? host : 'x://$host')?.host ?? host;
+    try {
+      return (await InternetAddress.lookup(h).timeout(const Duration(seconds: 4))).isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   String _t(String part) => 'airstation/${cfg.deviceId}/$part';
 
   @override
@@ -86,17 +102,25 @@ class CloudTransport implements Transport {
           : 'Брокер не прийняв з\'єднання: ${c.connectionStatus}');
     }
     debugPrint('[conn] MQTT підключено');
+    brokerUp = true;
     c.updates!.listen((events) {
       for (final e in events) {
         final p = e.payload as MqttPublishMessage;
         final text = utf8.decode(p.payload.message, allowMalformed: true);
         if (e.topic.endsWith('/status')) {
+          peerStatus = text;
           _alive.add(text == 'online');
+          _msgs.add({'ev': 'peer', 'status': text});
           continue;
         }
         try {
           final m = jsonDecode(text);
-          if (m is Map<String, dynamic>) _msgs.add(m);
+          if (m is Map<String, dynamic>) {
+            if (m['ev'] == 'state' && m['data'] is Map && (m['data'] as Map)['ts'] is num) {
+              lastStateTs = (m['data'] as Map)['ts'] as num;
+            }
+            _msgs.add(m);
+          }
         } catch (_) {}
       }
     });

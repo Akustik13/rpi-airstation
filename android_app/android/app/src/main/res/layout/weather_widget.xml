@@ -270,6 +270,7 @@
         android:orientation="vertical"
         android:visibility="gone">
         <TextView
+            android:id="@+id/x_tlbl"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="🌡 Температура · 2 доби"

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
+import 'link_diag.dart';
 import 'pairing.dart';
 import '../transport/ble_transport.dart';
 import '../transport/cloud_io.dart' show wsUrl, wsPort;
@@ -24,6 +25,9 @@ class Connector {
 
   /// Остання помилка підключення через інтернет (показується в UI); null — не було / вдалося.
   final cloudError = ValueNotifier<String?>(null);
+
+  /// Чому немає зв'язку через інтернет: немає інтернету / сервер / станція офлайн (null — невідомо або все добре).
+  final diag = ValueNotifier<LinkDiag?>(null);
 
   /// Чи телефон знає, як підключатись через інтернет (сервер + ID + пароль збережені).
   static final phoneCloudReady = ValueNotifier<bool?>(null);
@@ -107,14 +111,24 @@ class Connector {
           '${wsUrl(cfg.host) != null ? ' порт ${wsPort(cfg.host)}' : ':${cfg.port}'} id=${cfg.deviceId}',
         );
         status.value = 'Підключення через інтернет…';
-        final e = await _tryErr(() => st.connect(CloudTransport(cfg), pin: pin), const Duration(seconds: 15));
+        final ct = CloudTransport(cfg);
+        final e = await _tryErr(() => st.connect(ct, pin: pin), const Duration(seconds: 15));
         if (e == null) {
           cloudError.value = null;
+          diag.value = null;
           debugPrint('[conn] хмара: підключено');
           return _ok();
         }
         cloudError.value = e;
         debugPrint('[conn] хмара: не вдалося — $e');
+        diag.value = LinkDiag.of(
+          brokerUp: ct.brokerUp,
+          peerStatus: ct.peerStatus,
+          stateTs: ct.lastStateTs,
+          dnsOk: ct.brokerUp || await CloudTransport.hostResolves(cfg.host),
+          host: (Uri.tryParse(cfg.host)?.host ?? '').isEmpty ? cfg.host : Uri.parse(cfg.host).host,
+        );
+        debugPrint('[conn] діагностика: ${diag.value?.title ?? '—'}');
         final lan = await savedLan();
         if (lan != null) {
           status.value = 'Пробую сервер у домашній мережі…';
@@ -161,6 +175,7 @@ class Connector {
 
   bool _ok() {
     _fails = 0;
+    if (!(st.label.startsWith('BLE') && diag.value?.problem == LinkProblem.stationOffline)) diag.value = null;
     _retry?.cancel();
     status.value = null;
     return true;

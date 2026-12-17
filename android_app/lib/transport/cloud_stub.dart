@@ -12,6 +12,10 @@ class CloudConfig {
 class CloudTransport implements Transport {
   CloudTransport(this.cfg);
   final CloudConfig cfg;
+  bool brokerUp = false;
+  String? peerStatus;
+  num? lastStateTs;
+  static Future<bool> hostResolves(String host) async => true;
   @override
   String get label => 'Хмара · ${cfg.deviceId}';
   @override

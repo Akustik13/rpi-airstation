@@ -19,10 +19,10 @@ void _box(img.Image im, int x1, int y1, int x2, int y2, img.Color c) {
   }
 }
 
-/// Погодинна температура (наступні ~24 год): крива з заливкою, підписи t° кожні 3 год,
-/// години знизу, блакитні стовпчики — ймовірність опадів.
+/// Погодинна температура: крива з заливкою, підписи t° кожні 3–6 год, години знизу,
+/// блакитні стовпчики — ймовірність опадів. З [now]: минуле — на світлішому тлі, пунктир і плашка з часом — «зараз».
 /// [hours] — (час, t°, ймовірність опадів %).
-Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 170}) {
+Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 170, DateTime? now}) {
   final im = img.Image(width: w, height: h, numChannels: 4);
   img.fill(im, color: _c(0, 0, 0, 0));
   if (hours.length < 2) return img.encodePng(im);
@@ -34,6 +34,13 @@ Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 
   double x(int i) => padX + i * (w - 2 * padX) / (hours.length - 1);
   double y(double t) => top + (1 - (t - lo) / span) * ch;
 
+  // «зараз»: позиція за часом між першою й останньою точкою
+  final t0 = hours.first.$1, t1 = hours.last.$1;
+  int? nowX;
+  if (now != null && now.isAfter(t0) && now.isBefore(t1)) {
+    nowX = (padX + now.difference(t0).inMinutes / max(1, t1.difference(t0).inMinutes) * (w - 2 * padX)).round();
+    _box(im, padX, 0, nowX, h - bottom, _c(255, 255, 255, 26));
+  }
   // опади — стовпчики знизу
   final bw = max(2, ((w - 2 * padX) / hours.length * 0.6).round());
   for (final (i, (_, _, pop)) in hours.indexed) {
@@ -65,9 +72,22 @@ Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 
       antialias: true,
     );
   }
+  if (nowX != null) {
+    for (var yy = 0; yy < h - bottom; yy += 8) {
+      _box(im, nowX - 1, yy, nowX + 2, yy + 4, _c(255, 255, 255));
+    }
+  }
   // підписи
   final font = img.arial24; // крупно: на віджеті картинка стискається
   final step = hours.length > 30 ? 6 : 3; // 2 доби — підпис кожні 6 год
+  int? pill;
+  if (nowX != null) {
+    const pw = 74;
+    pill = (nowX - pw ~/ 2).clamp(0, w - pw);
+    _box(im, pill, h - bottom + 2, pill + pw, h, _c(255, 255, 255));
+    final hm = '${now!.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    img.drawString(im, hm, font: font, x: pill + 6, y: h - bottom + 5, color: _c(15, 23, 42));
+  }
   for (var i = 0; i < hours.length; i += step) {
     final (t, v, _) = hours[i];
     img.fillCircle(im, x: x(i).round(), y: y(v).round(), radius: 5, color: _c(255, 255, 255));
@@ -80,8 +100,10 @@ Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 
       y: max(0, y(v).round() - 32),
       color: _c(255, 255, 255),
     );
+    final hx = (x(i) - 13).round();
+    if (pill != null && hx + 30 > pill - 6 && hx < pill + 80) continue;
     final hs = t.hour.toString().padLeft(2, '0');
-    img.drawString(im, hs, font: font, x: (x(i) - 13).round(), y: h - bottom + 5, color: _c(235, 242, 250));
+    img.drawString(im, hs, font: font, x: hx, y: h - bottom + 5, color: _c(235, 242, 250));
   }
   return img.encodePng(im);
 }

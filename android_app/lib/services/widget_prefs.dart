@@ -13,6 +13,7 @@ class WidgetPrefs {
     this.memRotate = 60,
     this.chartStyle = 'bars',
     this.allergyPm = 'pm2_5',
+    this.pHist = 24,
   });
 
   /// Графік за добу у віджеті «Повітря»: co2 | temperature | humidity | pm2_5 | voc_index | off.
@@ -38,6 +39,11 @@ class WidgetPrefs {
   /// Яка фракція пилу на графіку віджета «Алергія» (тап по плитці у віджеті теж її міняє).
   final String allergyPm;
 
+  /// Скільки годин минулого показувати на графіках температури й тиску у віджеті «Погода» (далі — прогноз на 2 доби).
+  final int pHist;
+
+  static const pHists = {6: '6 год', 12: '12 год', 24: 'Доба'};
+
   static const chartStyles = {'bars': 'Стовпчики', 'line': 'Лінія'};
 
   static const airCharts = {
@@ -59,6 +65,7 @@ class WidgetPrefs {
     int? memRotate,
     String? chartStyle,
     String? allergyPm,
+    int? pHist,
   }) => WidgetPrefs(
     airChart: airChart ?? this.airChart,
     airBars: airBars ?? this.airBars,
@@ -68,6 +75,7 @@ class WidgetPrefs {
     memRotate: memRotate ?? this.memRotate,
     chartStyle: chartStyle ?? this.chartStyle,
     allergyPm: allergyPm ?? this.allergyPm,
+    pHist: pHist ?? this.pHist,
   );
 
   static Future<WidgetPrefs> load() async {
@@ -81,6 +89,7 @@ class WidgetPrefs {
       memRotate: p.getInt('wp_mem_rotate') ?? 60,
       chartStyle: p.getString('wp_chart_style') ?? 'bars',
       allergyPm: p.getString('wp_allergy_pm') ?? 'pm2_5',
+      pHist: p.getInt('wp_p_hist') ?? 24,
     );
   }
 
@@ -94,6 +103,7 @@ class WidgetPrefs {
     await p.setInt('wp_mem_rotate', memRotate);
     await p.setString('wp_chart_style', chartStyle);
     await p.setString('wp_allergy_pm', allergyPm);
+    await p.setInt('wp_p_hist', pHist);
     if (kIsWeb) return;
     // те, що читає сам віджет (Kotlin), — у його сховище
     await HomeWidget.saveWidgetData<String>('m_rot', '$memRotate');

@@ -13,7 +13,7 @@ class AppSettingsCard extends StatefulWidget {
 }
 
 class _AppSettingsCardState extends State<AppSettingsCard> {
-  bool _auto = true, _keep = true;
+  bool _auto = true, _keep = true, _offline = true;
   String _updMsg = '';
   bool _checking = false;
 
@@ -23,6 +23,7 @@ class _AppSettingsCardState extends State<AppSettingsCard> {
     SharedPreferences.getInstance().then((p) => setState(() {
           _auto = p.getBool('auto_connect') ?? true;
           _keep = p.getBool('keep_ble') ?? true;
+          _offline = p.getBool('notify_offline') ?? true;
         }));
   }
 
@@ -93,6 +94,17 @@ class _AppSettingsCardState extends State<AppSettingsCard> {
             },
           ),
         ],
+        SwitchListTile(
+          secondary: const Icon(Icons.power_off_outlined),
+          title: const Text('Сповіщати, якщо станція офлайн'),
+          subtitle: const Text('Коли станція понад 10 хв не на зв\'язку з сервером (перевірка у фоні кожні 15 хв)'),
+          value: _offline,
+          onChanged: (v) async {
+            if (v) await Alerts.requestPermission();
+            setState(() => _offline = v);
+            (await SharedPreferences.getInstance()).setBool('notify_offline', v);
+          },
+        ),
         SwitchListTile(
           secondary: const Icon(Icons.bluetooth_searching),
           title: const Text('Автопідключення'),

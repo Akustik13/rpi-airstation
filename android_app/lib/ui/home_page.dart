@@ -8,6 +8,7 @@ import 'albums_page.dart';
 
 import '../station.dart';
 import 'common.dart';
+import '../services/link_diag.dart';
 import '../services/allergy.dart';
 import 'allergy_page.dart';
 import 'astro_more.dart';
@@ -209,6 +210,7 @@ class _HomePageState extends State<HomePage> {
             body: Column(
               children: [
                 if (st.offline) _OfflineBanner(station: st),
+                if (st.stationOffline) _StationDownBanner(station: st),
                 if (st.error != null && !st.offline)
                   MaterialBanner(
                     backgroundColor: const Color(0xFF3B1D24),
@@ -250,8 +252,10 @@ class _OfflineBanner extends StatelessWidget {
         : (at.day == now.day && at.month == now.month
               ? ' від ${two(at.hour)}:${two(at.minute)}'
               : ' від ${two(at.day)}.${two(at.month)} ${two(at.hour)}:${two(at.minute)}');
-    return Material(
-      color: const Color(0xFF3A2A12),
+    return ValueListenableBuilder<LinkDiag?>(
+      valueListenable: connector.diag,
+      builder: (_, d, _) => Material(
+      color: d?.problem == LinkProblem.stationOffline ? const Color(0xFF3B1D24) : const Color(0xFF3A2A12),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
         child: ValueListenableBuilder<String?>(
@@ -261,13 +265,34 @@ class _OfflineBanner extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.cloud_off, color: kWarn, size: 20),
+                  Icon(
+                    switch (d?.problem) {
+                      LinkProblem.stationOffline => Icons.power_off,
+                      LinkProblem.noInternet => Icons.signal_wifi_off,
+                      _ => Icons.cloud_off,
+                    },
+                    color: d?.problem == LinkProblem.stationOffline ? kBad : kWarn,
+                    size: 20,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text('Немає зв\'язку зі станцією. Показано дані$when.', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    child: Text(
+                      d == null
+                          ? 'Немає зв\'язку зі станцією. Показано дані$when.'
+                          : '${LinkDiag(d.problem, since: d.since ?? station.stateAt, host: d.host).title}.',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ],
               ),
+              if (d != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 30, top: 2),
+                  child: Text(
+                    '${d.detail}${d.problem == LinkProblem.stationOffline ? '' : ' Показано дані$when.'}',
+                    style: const TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                ),
               Row(
                 children: [
                   if (s != null) ...[
@@ -304,6 +329,34 @@ class _OfflineBanner extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    ),
+    );
+  }
+}
+
+/// Телефон на зв'язку із сервером, а станція — ні (LWT або давні дані): червона плашка з часом останніх даних.
+class _StationDownBanner extends StatelessWidget {
+  const _StationDownBanner({required this.station});
+  final Station station;
+  @override
+  Widget build(BuildContext context) {
+    final d = LinkDiag(LinkProblem.stationOffline, since: station.stateAt);
+    return Material(
+      color: const Color(0xFF3B1D24),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.power_off, color: kBad, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${d.title}.', style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Text(d.detail, style: const TextStyle(color: kMuted, fontSize: 12)),
+            ]),
+          ),
+        ]),
       ),
     );
   }
@@ -1429,7 +1482,8 @@ class LinkBadge extends StatelessWidget {
     final st = station;
     final l = st.label;
     final live = !st.offline && st.connected;
-    Color col(bool active) => !active ? kMuted.withValues(alpha: 0.55) : (st.lost ? kWarn : kGood);
+    Color col(bool active) =>
+        !active ? kMuted.withValues(alpha: 0.55) : (st.stationOffline ? kBad : st.lost ? kWarn : kGood);
     final cloud = live && l.startsWith('Хмара');
     final ble = live && l.startsWith('BLE');
     return InkWell(
@@ -1445,7 +1499,9 @@ class LinkBadge extends StatelessWidget {
                 : cloud
                 ? 'Телефон підключений через інтернет${st.lost ? ' (зв\'язок перервався)' : ''}'
                 : l,
-            if (m['cloud'] != null) 'Станція в інтернеті: ${m['cloud'] == 'connected' ? 'так' : m['cloud']}',
+            if (st.stationOffline) LinkDiag(LinkProblem.stationOffline, since: st.stateAt).title
+            else if (m['cloud'] != null) 'Станція в інтернеті: ${m['cloud'] == 'connected' ? 'так' : m['cloud']}',
+            if (st.offline && connector.diag.value != null) connector.diag.value!.title,
             if (connector.cloudError.value != null && !cloud) 'Інтернет: ${connector.cloudError.value}',
           ].join('\n')),
         ));

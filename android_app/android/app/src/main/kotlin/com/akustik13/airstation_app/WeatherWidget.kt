@@ -87,6 +87,7 @@ class WeatherWidget : HomeWidgetProvider() {
             v.setViewVisibility(R.id.x_pchart, if (pchart != null) View.VISIBLE else View.GONE)
             v.setViewVisibility(R.id.x_plbl, if (pchart != null) View.VISIBLE else View.GONE)
             v.setTextViewText(R.id.x_plbl, widgetData.getString("x_plbl", "🧭 Тиск"))
+            v.setTextViewText(R.id.x_tlbl, widgetData.getString("x_tlbl", "🌡 Температура · 2 доби"))
             v.setOnClickPendingIntent(R.id.x_root, HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java))
             appWidgetManager.updateAppWidget(id, v)
         }

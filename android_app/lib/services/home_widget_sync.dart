@@ -13,8 +13,10 @@ import 'package:workmanager/workmanager.dart';
 import '../station.dart';
 import '../transport/cloud_transport.dart';
 import '../ui/common.dart';
+import 'alerts.dart';
 import 'allergy.dart';
 import 'connector.dart';
+import 'link_diag.dart';
 import 'photo_today.dart';
 import 'send_queue.dart';
 import 'weather_widget.dart';
@@ -32,6 +34,9 @@ class HomeWidgetSync {
       v is num ? (((v - lo) / (hi - lo)) * 100).clamp(0, 100).round() : 0;
 
   /// Рядки для віджета з даних станції.
+  /// Станція вважається офлайн для віджета й сповіщення, якщо даних немає довше за це.
+  static const offlineAfter = Duration(minutes: 10);
+
   static Map<String, String> compose(Map<String, dynamic> state, {DateTime? at}) {
     final s = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
     int worst = -1;
@@ -47,7 +52,12 @@ class HomeWidgetSync {
       if ((normLevel(m.key, s[m.key] as num?) ?? 0) > 0) bad.add(m.label);
     }
     String f(String k, int d) => (s[k] as num?)?.toStringAsFixed(d) ?? '—';
-    final t = at ?? DateTime.now();
+    final now = at ?? DateTime.now();
+    // дані станції давні (станція офлайн) — показуємо час даних, а не «зараз», і попереджаємо
+    final ts = state['ts'];
+    final dataAt = ts is num && ts > 0 ? DateTime.fromMillisecondsSinceEpoch((ts * 1000).round()) : null;
+    final stale = dataAt != null && now.difference(dataAt) > offlineAfter;
+    final t = stale ? dataAt : now;
     String two(int v) => v.toString().padLeft(2, '0');
     return {
       'w_status': switch (worst) {
@@ -70,7 +80,9 @@ class HomeWidgetSync {
       'w_co2': f('co2', 0),
       'w_t': f('temperature', 1),
       'w_h': f('humidity', 0),
-      'w_note': bad.isEmpty
+      'w_note': stale
+          ? '⚠ ${LinkDiag(LinkProblem.stationOffline, since: dataAt).title}'
+          : bad.isEmpty
           ? 'Усе в нормі'
           : worst >= 2 && culprit != null
           ? 'Провітріть: ${bad.join(', ')}'
@@ -284,6 +296,28 @@ class HomeWidgetSync {
     }
   }
 
+  /// Сповіщення «станція офлайн» (раз на кожен випадок): LWT offline або даних немає довше [offlineAfter].
+  static Future<void> offlineCheck(num? ts, String? peer, {DateTime? now}) async {
+    final p = await SharedPreferences.getInstance();
+    if (!(p.getBool('notify_offline') ?? true)) return;
+    final at = ts == null || ts <= 0 ? null : DateTime.fromMillisecondsSinceEpoch((ts * 1000).round());
+    final down = peer == 'offline' || (at != null && (now ?? DateTime.now()).difference(at) > offlineAfter);
+    if (!down) {
+      await p.remove('offline_notified');
+      return;
+    }
+    final key = '${ts ?? peer}';
+    if (p.getString('offline_notified') == key) return;
+    await p.setString('offline_notified', key);
+    await Alerts.notify(
+      9101,
+      'AirStation офлайн',
+      'Станція не на зв\'язку${at == null ? '' : ' ${LinkDiag.sinceText(at)}'}. '
+      'Сервер працює — перевірте живлення і Wi-Fi станції.',
+      channel: 'station',
+    );
+  }
+
   /// Фон: підключитися до сервера, взяти останній (retained) стан станції і оновити віджет.
   static Future<bool> refreshFromCloud() async {
     final cfg = await Connector.savedCloud();
@@ -300,6 +334,7 @@ class HomeWidgetSync {
       final state = await got.future.timeout(const Duration(seconds: 15));
       await sub.cancel();
       await push(state);
+      await offlineCheck(state['ts'] as num?, t.peerStatus);
       return true;
     } catch (e) {
       debugPrint('[widget] фон: $e');

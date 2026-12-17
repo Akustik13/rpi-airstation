@@ -178,7 +178,7 @@ class WeatherSync {
       'current': 'temperature_2m,relative_humidity_2m,weather_code',
       'hourly': 'pressure_msl,temperature_2m,precipitation_probability',
       'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset',
-      'past_hours': '6',
+      'past_hours': '24',
       'forecast_hours': '49',
       'forecast_days': '5',
       'timezone': 'auto',
@@ -628,12 +628,21 @@ class WeatherSync {
       if (!dir.existsSync()) dir.createSync(recursive: true);
       // графік: t° на наступну добу
       final now = DateTime.now();
+      // температура: минуле (як і на тиску — wp.pHist год) + прогноз на 2 доби
       final hours =
-          fc?.hours.where((e) => !e.$1.isBefore(now.subtract(const Duration(hours: 1)))).take(48).toList() ?? [];
+          fc?.hours
+              .where(
+                (e) =>
+                    !e.$1.isBefore(now.subtract(Duration(hours: wp.pHist))) &&
+                    !e.$1.isAfter(now.add(const Duration(hours: 48))),
+              )
+              .toList() ??
+          [];
       if (!wp.wxChart) vals['x_chart'] = '';
       if (wp.wxChart && hours.length >= 2) {
         final f = File('${dir.path}/wx_chart.png');
-        await f.writeAsBytes(tempChart(hours));
+        await f.writeAsBytes(tempChart(hours, now: now));
+        vals['x_tlbl'] = '🌡 Температура · ◀ ${wp.pHist} год було │ прогноз 2 доби ▶';
         vals['x_chart'] = f.path;
       }
       // графік тиску: 6 год тому → 2 доби вперед (видно, куди йде), в одиницях станції
@@ -645,7 +654,9 @@ class WeatherSync {
       };
       final pp = [
         for (final e in fc?.pressure ?? const <(DateTime, double)>[])
-          if (!e.$1.isBefore(now.subtract(const Duration(hours: 6)))) (e.$1, e.$2 * pk),
+          if (!e.$1.isBefore(now.subtract(Duration(hours: wp.pHist))) &&
+              !e.$1.isAfter(now.add(const Duration(hours: 48))))
+            (e.$1, e.$2 * pk),
       ];
       vals['x_pchart'] = '';
       if (wp.wxChart && pp.length >= 2) {
@@ -655,7 +666,8 @@ class WeatherSync {
         );
         vals['x_pchart'] = f.path;
         vals['x_plbl'] =
-            '🧭 Тиск, $pu · ${wp.bars ? '◀ минуле │ прогноз ▶, стовпчик 3 год' : '6 год тому → 2 доби'} · ${pressureOutlook(pp, now)}';
+            '🧭 Тиск, $pu · ◀ ${wp.pHist} год було │ прогноз 2 доби ▶ · '
+            '${pressureOutlook(pp, now)}';
       }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);

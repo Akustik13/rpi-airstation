@@ -124,6 +124,12 @@ class _WidgetsPageState extends State<WidgetsPage> {
                 ]),
                 _card('⛅', 'Погода', 'Прогноз за координатами станції, тиск, схід/захід', [
                   _switch('Графік температури на добу', p.wxChart, (v) => _set(p.copyWith(wxChart: v))),
+                  const Text(
+                    'Температура й тиск: скільки минулого показувати (далі — прогноз на 2 доби)',
+                    style: TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                  const SizedBox(height: 6),
+                  _chips(WidgetPrefs.pHists, p.pHist, (v) => _set(p.copyWith(pHist: v))),
                 ]),
                 _card('🧲', 'Астро · магнітні бурі', 'Kp, прогноз бурі, Місяць. Тап — детальна сторінка', [
                   _switch('Ретроградні планети', p.astroRetro, (v) => _set(p.copyWith(astroRetro: v))),
