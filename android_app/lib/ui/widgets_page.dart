@@ -3,10 +3,13 @@ import 'package:home_widget/home_widget.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/allergy.dart';
+import '../services/astro_loc.dart';
 import '../services/home_widget_sync.dart';
+import '../services/weather_widget.dart';
 import '../services/widget_prefs.dart';
 import '../station.dart';
 import 'common.dart';
+import 'location_picker.dart';
 
 /// «Віджети»: як додати на домашній екран і що в кожному показувати.
 class WidgetsPage extends StatefulWidget {
@@ -96,6 +99,42 @@ class _WidgetsPageState extends State<WidgetsPage> {
                     ),
                   ),
                 ),
+                const SectionTitle('Місце'),
+                ValueListenableBuilder<String>(
+                  valueListenable: AstroLoc.mode,
+                  builder: (_, m, _) => Card(
+                    child: ListTile(
+                      leading: Icon(switch (m) {
+                        'phone' => Icons.smartphone,
+                        'manual' => Icons.location_city,
+                        _ => Icons.router_outlined,
+                      }, color: kAccent),
+                      title: FutureBuilder<Place?>(
+                        future: AstroLoc.manual(),
+                        builder: (_, pl) => Text(switch (m) {
+                          'phone' => 'Де зараз телефон',
+                          'manual' => pl.data?.name ?? 'Вибране місто',
+                          _ => 'Місце станції',
+                        }),
+                      ),
+                      subtitle: const Text(
+                        'Погода, пилок, магнітні бурі й схід/захід — для цього місця. Тап — змінити',
+                      ),
+                      trailing: const Icon(Icons.swap_horiz),
+                      onTap: () => showLocationSheet(context, (v) async {
+                        await AstroLoc.setMode(v);
+                        if (widget.station.connected) {
+                          // астро (схід/захід, аврора) — одразу для нового місця
+                          await WeatherSync.fetchAstro(
+                            widget.station,
+                            ask: false,
+                          ).then(WeatherSync.rememberAstro).catchError((_) {});
+                        }
+                        await _set(p);
+                      }),
+                    ),
+                  ),
+                ),
                 const SectionTitle('Графіки у віджетах'),
                 Card(
                   child: Padding(
@@ -122,15 +161,20 @@ class _WidgetsPageState extends State<WidgetsPage> {
                   _chips(WidgetPrefs.airCharts, p.airChart, (v) => _set(p.copyWith(airChart: v))),
                   _switch('Підписи рівня: норма / посередньо / погано', p.airBars, (v) => _set(p.copyWith(airBars: v))),
                 ]),
-                _card('⛅', 'Погода', 'Прогноз за координатами станції, тиск, схід/захід', [
-                  _switch('Графік температури на добу', p.wxChart, (v) => _set(p.copyWith(wxChart: v))),
-                  const Text(
-                    'Температура й тиск: скільки минулого показувати (далі — прогноз на 2 доби)',
-                    style: TextStyle(color: kMuted, fontSize: 12),
-                  ),
-                  const SizedBox(height: 6),
-                  _chips(WidgetPrefs.pHists, p.pHist, (v) => _set(p.copyWith(pHist: v))),
-                ]),
+                _card(
+                  '⛅',
+                  'Погода',
+                  'Прогноз для вибраного місця, тиск, схід/захід. Тап по дню — графіки на той день, тап по графіку — знову 2 доби',
+                  [
+                    _switch('Графік температури на добу', p.wxChart, (v) => _set(p.copyWith(wxChart: v))),
+                    const Text(
+                      'Температура й тиск: скільки минулого показувати (далі — прогноз на 2 доби)',
+                      style: TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                    const SizedBox(height: 6),
+                    _chips(WidgetPrefs.pHists, p.pHist, (v) => _set(p.copyWith(pHist: v))),
+                  ],
+                ),
                 _card('🧲', 'Астро · магнітні бурі', 'Kp, прогноз бурі, Місяць. Тап — детальна сторінка', [
                   _switch('Ретроградні планети', p.astroRetro, (v) => _set(p.copyWith(astroRetro: v))),
                   _switch('Порада дня', p.astroTip, (v) => _set(p.copyWith(astroTip: v))),

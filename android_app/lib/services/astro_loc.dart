@@ -1,11 +1,18 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Для якого місця рахувати астро (схід/захід, аврора, асцендент): станції (типово) чи телефону.
+/// Місто з пошуку (Open-Meteo Geocoding).
+typedef Place = ({String name, String region, double lat, double lon});
+
+/// Для якого місця рахувати астро (схід/захід, аврора, асцендент), погоду й пилок у віджетах:
+/// станції (типово), телефону чи вибраного міста. Один вибір на весь додаток.
 /// Станція 6.83+ приймає в op `astro` args {lat, lon, name, tz}; старіша їх ігнорує — тоді все для місця станції.
 class AstroLoc {
-  static final mode = ValueNotifier<String>('station'); // station | phone
+  static final mode = ValueNotifier<String>('station'); // station | phone | manual
   static const _k = 'astro_loc';
 
   static Future<void> init() async {
@@ -46,23 +53,77 @@ class AstroLoc {
     }
   }
 
-  /// Аргументи для op astro: null — місце станції.
-  static Future<Map<String, dynamic>?> args({bool ask = true}) async {
-    if (mode.value != 'phone') {
-      final p = await SharedPreferences.getInstance();
-      if ((p.getString(_k) ?? 'station') != 'phone') return null; // фон: ValueNotifier ще не прочитано
-    }
-    final c = await phone(ask: ask);
-    if (c == null) return null;
-    return argsFor(c.$1, c.$2, DateTime.now().timeZoneOffset);
+  /// Поточний вибір з налаштувань (і у фоні, де [mode] ще не прочитано).
+  static Future<String> current() async => (await SharedPreferences.getInstance()).getString(_k) ?? 'station';
+
+  /// Вибране вручну місто.
+  static Future<Place?> manual() async {
+    final p = await SharedPreferences.getInstance();
+    final lat = p.getDouble('loc_man_lat'), lon = p.getDouble('loc_man_lon');
+    if (lat == null || lon == null) return null;
+    return (name: p.getString('loc_man_name') ?? '', region: p.getString('loc_man_region') ?? '', lat: lat, lon: lon);
   }
 
-  static Map<String, dynamic> argsFor(double lat, double lon, Duration tz) => {
+  static Future<void> setManual(Place pl) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('loc_man_name', pl.name);
+    await p.setString('loc_man_region', pl.region);
+    await p.setDouble('loc_man_lat', pl.lat);
+    await p.setDouble('loc_man_lon', pl.lon);
+    await setMode('manual');
+  }
+
+  /// Координати й назва місця, якщо вибрано не станцію (null — місце станції або телефон без координат).
+  static Future<({double lat, double lon, String name})?> override({bool ask = false}) async {
+    switch (await current()) {
+      case 'phone':
+        final c = await phone(ask: ask);
+        return c == null ? null : (lat: c.$1, lon: c.$2, name: 'Біля телефону');
+      case 'manual':
+        final m = await manual();
+        return m == null ? null : (lat: m.lat, lon: m.lon, name: m.name);
+    }
+    return null;
+  }
+
+  /// Аргументи для op astro: null — місце станції.
+  static Future<Map<String, dynamic>?> args({bool ask = true}) async {
+    final o = await override(ask: ask);
+    if (o == null) return null;
+    return argsFor(o.lat, o.lon, DateTime.now().timeZoneOffset, name: o.name);
+  }
+
+  static Map<String, dynamic> argsFor(double lat, double lon, Duration tz, {String name = 'Телефон'}) => {
     'lat': double.parse(lat.toStringAsFixed(3)),
     'lon': double.parse(lon.toStringAsFixed(3)),
-    'name': 'Телефон',
+    'name': name,
     'tz': tz.inMinutes / 60,
   };
+
+  /// Пошук міста за назвою (будь-якою мовою).
+  static Future<List<Place>> search(String q) async {
+    if (q.trim().length < 2) return [];
+    final u = Uri.https('geocoding-api.open-meteo.com', '/v1/search', {
+      'name': q.trim(),
+      'count': '8',
+      'language': 'uk',
+      'format': 'json',
+    });
+    final r = await http.get(u).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+    return parsePlaces(jsonDecode(r.body));
+  }
+
+  static List<Place> parsePlaces(Object? j) => [
+    for (final e in (j is Map && j['results'] is List ? j['results'] as List : const []))
+      if (e is Map && e['latitude'] is num && e['longitude'] is num)
+        (
+          name: '${e['name'] ?? ''}',
+          region: [e['admin1'], e['country']].where((x) => x != null && '$x'.isNotEmpty).join(', '),
+          lat: (e['latitude'] as num).toDouble(),
+          lon: (e['longitude'] as num).toDouble(),
+        ),
+  ];
 
   /// Підпис місця з відповіді станції: «📍 Київ · станція» / «📍 50.45, 30.52 · телефон».
   static String label(Map<String, dynamic> a, {bool askedPhone = false}) {
@@ -72,6 +133,7 @@ class AstroLoc {
     }
     final phone = l['source'] == 'args';
     final name = '${l['name'] ?? ''}'.trim();
+    if (phone && mode.value == 'manual' && name.isNotEmpty) return '📍 $name · вибране місто';
     final coords = l['lat'] is num && l['lon'] is num
         ? '${(l['lat'] as num).toStringAsFixed(2)}, ${(l['lon'] as num).toStringAsFixed(2)}'
         : '';

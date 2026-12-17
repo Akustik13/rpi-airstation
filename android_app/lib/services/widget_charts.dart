@@ -72,22 +72,10 @@ Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 
       antialias: true,
     );
   }
-  if (nowX != null) {
-    for (var yy = 0; yy < h - bottom; yy += 8) {
-      _box(im, nowX - 1, yy, nowX + 2, yy + 4, _c(255, 255, 255));
-    }
-  }
+  if (nowX != null) _nowLine(im, nowX, 0, h - bottom);
   // підписи
   final font = img.arial24; // крупно: на віджеті картинка стискається
   final step = hours.length > 30 ? 6 : 3; // 2 доби — підпис кожні 6 год
-  int? pill;
-  if (nowX != null) {
-    const pw = 74;
-    pill = (nowX - pw ~/ 2).clamp(0, w - pw);
-    _box(im, pill, h - bottom + 2, pill + pw, h, _c(255, 255, 255));
-    final hm = '${now!.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    img.drawString(im, hm, font: font, x: pill + 6, y: h - bottom + 5, color: _c(15, 23, 42));
-  }
   for (var i = 0; i < hours.length; i += step) {
     final (t, v, _) = hours[i];
     img.fillCircle(im, x: x(i).round(), y: y(v).round(), radius: 5, color: _c(255, 255, 255));
@@ -101,7 +89,6 @@ Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 
       color: _c(255, 255, 255),
     );
     final hx = (x(i) - 13).round();
-    if (pill != null && hx + 30 > pill - 6 && hx < pill + 80) continue;
     final hs = t.hour.toString().padLeft(2, '0');
     img.drawString(im, hs, font: font, x: hx, y: h - bottom + 5, color: _c(235, 242, 250));
   }
@@ -292,7 +279,8 @@ Uint8List lineChart(
 /// Стовпчики замість кривої (як барограф на станції): точки усереднюються в кошики по [binHours] год,
 /// вирівняні по годиннику. З [zones] стовпчик фарбується в колір своєї зони (норма/увага/погано);
 /// без зон — за зміною від попереднього: росте — бірюзовий, падає — помаранчевий, стоїть — білий.
-/// Кошики після [now] (прогноз) — контуром, «зараз» — пунктир і плашка з часом, минуле — світліше тло.
+/// Кошики після [now] (прогноз) — контуром, «зараз» — пунктир із трикутником, минуле — світліше тло.
+/// Без зон над першим стовпчиком кожного відрізка росту/спаду/затишшя — стрілка ↑ ↓ →.
 Uint8List barChart(
   List<(DateTime, double)> pts, {
   List<Zone> zones = const [],
@@ -313,7 +301,8 @@ Uint8List barChart(
   // [fromZero] — від нуля (для пилу видно «скільки»), інакше від мінімуму (видно зміну, як барограф)
   final pad = max((mx - mn) * 0.15, decimals > 0 ? 0.5 : 2.0);
   final lo = fromZero && mn >= 0 ? 0.0 : mn - pad * 2, hi = mx + pad;
-  const top = 12, bottom = 30, padX = 6, right = 84;
+  final top = zones.isEmpty ? 30 : 12; // без зон над стовпчиками — стрілки тренду
+  const bottom = 30, padX = 6, right = 84;
   final ch = h - top - bottom;
   final t0 = bins.first.$1, n = bins.last.$1.difference(t0).inHours ~/ binHours + 1;
   final slot = (w - padX - right) / n;
@@ -332,6 +321,8 @@ Uint8List barChart(
   if (nowX != null && bins.last.$1.isAfter(now!)) _box(im, padX, top - 6, nowX, h - bottom, _c(255, 255, 255, 26));
   final step = eps ?? (decimals > 0 ? 0.3 : 1.0);
   final gap = max(1, (slot * 0.18).round());
+  final dirs = [for (var i = 1; i < bins.length; i++) _dir(bins[i].$2 - bins[i - 1].$2, step)];
+  dirs.insert(0, dirs.first); // перший стовпчик — як наступний (попереднього немає)
   for (final (i, (t, v)) in bins.indexed) {
     final fut = now != null && t.isAfter(now);
     late img.Color col;
@@ -339,12 +330,11 @@ Uint8List barChart(
       final z = zones.where((e) => v >= e.$1 && v < e.$2).firstOrNull ?? zones.last;
       col = _c(z.$3.r.toInt(), z.$3.g.toInt(), z.$3.b.toInt(), 255);
     } else {
-      final d = i == 0 ? 0.0 : v - bins[i - 1].$2;
-      col = d > step
-          ? _c(45, 212, 191)
-          : d < -step
-          ? _c(251, 146, 60)
-          : _c(255, 255, 255);
+      col = switch (dirs[i]) {
+        1 => _c(45, 212, 191),
+        -1 => _c(251, 146, 60),
+        _ => _c(255, 255, 255),
+      };
     }
     final x1 = xOf(t) + gap ~/ 2;
     final x2 = max(x1 + 2, (x1 + slot - gap).round());
@@ -359,9 +349,18 @@ Uint8List barChart(
       _box(im, x1, yv, x2, h - bottom, col);
     }
   }
-  if (nowX != null) {
-    for (var yy = top - 6; yy < h - bottom; yy += 8) {
-      _box(im, nowX - 1, yy, nowX + 2, yy + 4, _c(255, 255, 255));
+  if (nowX != null) _nowLine(im, nowX, 0, h - bottom);
+  // стрілки тренду: над першим стовпчиком кожного відрізка, де напрям змінився (як позначки на барографі)
+  if (zones.isEmpty) {
+    for (var i = 0; i < bins.length; i++) {
+      if (i > 0 && dirs[i] == dirs[i - 1]) continue;
+      final cx = xOf(bins[i].$1) + (slot / 2).round();
+      final col = switch (dirs[i]) {
+        1 => _c(45, 212, 191),
+        -1 => _c(251, 146, 60),
+        _ => _c(255, 255, 255),
+      };
+      _arrow(im, cx, y(bins[i].$2).round() - 14, dirs[i], col);
     }
   }
   final font = img.arial24;
@@ -377,24 +376,48 @@ Uint8List barChart(
   );
   // години: кожні 6 год (для 3-годинних кошиків — кожні 12)
   final every = binHours >= 3 ? 12 : 6;
-  // «зараз» — біла плашка з часом на осі під пунктиром (підписи годин поруч не малюємо)
-  int? pill;
-  if (nowX != null) {
-    const pw = 74;
-    pill = (nowX - pw ~/ 2).clamp(0, w - pw);
-    _box(im, pill, h - bottom + 1, pill + pw, h, _c(255, 255, 255));
-    final hm = '${now!.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    img.drawString(im, hm, font: font, x: pill + 6, y: h - bottom + 3, color: _c(15, 23, 42));
-  }
   for (var t = t0; t.isBefore(end); t = t.add(const Duration(hours: 1))) {
     if (t.hour % every == 0) {
-      final x = xOf(t) - 13;
-      if (pill != null && x + 30 > pill - 6 && x < pill + 80) continue;
+      final x = max(0, xOf(t) - 13);
       final s = t.hour.toString().padLeft(2, '0');
       img.drawString(im, s, font: font, x: x, y: h - bottom + 3, color: _c(235, 242, 250));
     }
   }
   return img.encodePng(im);
+}
+
+int _dir(double d, double step) => d > step ? 1 : (d < -step ? -1 : 0);
+
+/// Пунктир «зараз» з маленьким трикутником угорі.
+void _nowLine(img.Image im, int x, int y0, int y1) {
+  for (var yy = y0 + 10; yy < y1; yy += 8) {
+    _box(im, x - 1, yy, x + 2, yy + 4, _c(255, 255, 255));
+  }
+  for (var r = 0; r < 9; r++) {
+    _box(im, x - 8 + r, y0 + r, x + 9 - r, y0 + r + 1, _c(255, 255, 255));
+  }
+}
+
+/// Стрілка тренду з центром ([cx], [cy]): 1 — вгору, −1 — вниз, 0 — вправо (рівно). Висота ~18 px.
+void _arrow(img.Image im, int cx, int cy, int dir, img.Color c) {
+  if (dir == 0) {
+    _box(im, cx - 10, cy - 2, cx + 2, cy + 2, c);
+    for (var r = 0; r < 8; r++) {
+      _box(im, cx + 2 + r, cy - 7 + r, cx + 3 + r, cy + 8 - r, c);
+    }
+    return;
+  }
+  // стебло
+  if (dir > 0) {
+    _box(im, cx - 2, cy - 1, cx + 2, cy + 9, c);
+  } else {
+    _box(im, cx - 2, cy - 9, cx + 2, cy + 1, c);
+  }
+  // вістря: трикутник шириною 17 px
+  for (var r = 0; r < 9; r++) {
+    final yy = dir > 0 ? cy - 9 + r : cy + 9 - r;
+    _box(im, cx - r, yy, cx + r + 1, yy + 1, c);
+  }
 }
 
 /// Середні по кошиках [binHours] год, вирівняних по годиннику (00, 03, 06… для 3 год). Порожні кошики пропущено.

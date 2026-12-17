@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/widget_charts.dart' show nowPos;
 import '../station.dart';
+import '../services/astro_loc.dart';
 import 'astro_page.dart';
 import 'common.dart';
+import 'location_picker.dart';
 
 /// Розширення сторінки «Астро» (станція 6.82+): небо зараз (планети в справжніх сузір'ях),
 /// наступні ретрогради, астрологія (якщо ввімкнена), джерела даних і налаштування.
@@ -809,45 +811,15 @@ class AstroLocationBar extends StatelessWidget {
   Widget build(BuildContext context) => Card(
     child: ListTile(
       dense: true,
-      leading: Icon(phone ? Icons.smartphone : Icons.router_outlined, color: kAccent),
+      leading: Icon(switch (AstroLoc.mode.value) {
+        'phone' => Icons.smartphone,
+        'manual' => Icons.location_city,
+        _ => Icons.router_outlined,
+      }, color: kAccent),
       title: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: const Text('Схід/захід, аврора й асцендент — для цього місця'),
+      subtitle: const Text('Схід/захід, аврора, погода й пилок — для цього місця'),
       trailing: const Icon(Icons.swap_horiz),
-      onTap: () => showModalBottomSheet(
-        context: context,
-        showDragHandle: true,
-        builder: (c) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Text('Для якого місця рахувати', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-              ),
-              ListTile(
-                leading: const Icon(Icons.router_outlined),
-                title: const Text('Місце станції'),
-                subtitle: const Text('Координати з налаштувань станції'),
-                trailing: phone ? null : const Icon(Icons.check, color: kGood),
-                onTap: () {
-                  Navigator.pop(c);
-                  onMode('station');
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.smartphone),
-                title: const Text('Де зараз телефон'),
-                subtitle: const Text('Приблизне місце телефону (попросить дозвіл). Для подорожей'),
-                trailing: phone ? const Icon(Icons.check, color: kGood) : null,
-                onTap: () {
-                  Navigator.pop(c);
-                  onMode('phone');
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+      onTap: () => showLocationSheet(context, onMode),
     ),
   );
 }

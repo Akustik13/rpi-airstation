@@ -139,22 +139,23 @@ class AllergySync {
   static Future<OutdoorAir?> outdoor({bool force = false}) async {
     final p = await SharedPreferences.getInstance();
     OutdoorAir? old;
+    final u = url(await WeatherSync.cfg());
     try {
       final raw = p.getString(_key);
       if (raw != null) {
         final j = jsonDecode(raw) as Map<String, dynamic>;
         final at = DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt());
         old = OutdoorAir.parse((j['data'] as Map).cast(), at: DateTime.now());
-        if (!force && DateTime.now().difference(at) < const Duration(minutes: 60)) return old;
+        // інше місце — кеш не годиться
+        if (!force && j['u'] == '$u' && DateTime.now().difference(at) < const Duration(minutes: 60)) return old;
       }
     } catch (_) {}
-    final u = url(await WeatherSync.cfg());
     if (u == null) return old;
     try {
       final r = await http.get(u).timeout(const Duration(seconds: 15));
       if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
       final j = jsonDecode(r.body) as Map<String, dynamic>;
-      await p.setString(_key, jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'data': j}));
+      await p.setString(_key, jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'u': '$u', 'data': j}));
       return OutdoorAir.parse(j);
     } catch (e) {
       debugPrint('[allergy] $e');

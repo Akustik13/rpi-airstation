@@ -43,6 +43,15 @@ class Forecast {
   /// (час, тиск на рівні моря) — щогодини, включно з минулими годинами (для тренду)
   final List<(DateTime, double)> pressure;
 
+  /// Тиск (гПа) у найближчу до [t] годину.
+  double? pressureAt(DateTime t) {
+    (DateTime, double)? best;
+    for (final e in pressure) {
+      if (best == null || e.$1.difference(t).abs() < best.$1.difference(t).abs()) best = e;
+    }
+    return best?.$2;
+  }
+
   /// (код погоди, мін, макс, ймовірність опадів %) — сьогодні, завтра
   final List<(int?, double?, double?, int?)> days;
 
@@ -159,13 +168,25 @@ class WeatherSync {
   /// Координати/налаштування станції, запам'ятані для фонових задач.
   static Future<Map<String, String>> cfg() => _cfg();
 
+  /// Налаштування станції + місце, вибране в додатку (станція / телефон / місто — AstroLoc).
+  /// `loc_src` = station | phone | manual: для чужого місця датчик і тиск станції не показуємо.
   static Future<Map<String, String>> _cfg() async {
     final p = await SharedPreferences.getInstance();
+    Map<String, String> c;
     try {
-      return (jsonDecode(p.getString(_cfgKey) ?? '{}') as Map).map((k, v) => MapEntry('$k', '$v'));
+      c = (jsonDecode(p.getString(_cfgKey) ?? '{}') as Map).map((k, v) => MapEntry('$k', '$v'));
     } catch (_) {
-      return {};
+      c = {};
     }
+    final o = await AstroLoc.override();
+    if (o == null) return {...c, 'loc_src': 'station'};
+    return {
+      ...c,
+      'lat': o.lat.toStringAsFixed(3),
+      'lon': o.lon.toStringAsFixed(3),
+      'loc_name': o.name,
+      'loc_src': await AstroLoc.current(),
+    };
   }
 
   static Uri? url(Map<String, String> cfg) {
@@ -179,7 +200,7 @@ class WeatherSync {
       'hourly': 'pressure_msl,temperature_2m,precipitation_probability',
       'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset',
       'past_hours': '24',
-      'forecast_hours': '49',
+      'forecast_hours': '120', // 5 діб погодинно — для перегляду окремого дня у віджеті
       'forecast_days': '5',
       'timezone': 'auto',
       'models': ?m,
@@ -198,7 +219,11 @@ class WeatherSync {
           (j['data'] as Map).cast(),
           at: DateTime.fromMillisecondsSinceEpoch((j['at'] as num).toInt()),
         );
-        if (!force && DateTime.now().difference(old.at) < const Duration(minutes: 30)) return old;
+        if (!force &&
+            j['u'] == '${url(await _cfg())}' &&
+            DateTime.now().difference(old.at) < const Duration(minutes: 30)) {
+          return old;
+        }
       } catch (_) {}
     }
     final u = url(await _cfg());
@@ -207,7 +232,7 @@ class WeatherSync {
       final r = await http.get(u).timeout(const Duration(seconds: 15));
       if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
       final j = jsonDecode(r.body) as Map<String, dynamic>;
-      await p.setString(_fcKey, jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'data': j}));
+      await p.setString(_fcKey, jsonEncode({'at': DateTime.now().millisecondsSinceEpoch, 'u': '$u', 'data': j}));
       return Forecast.parse(j);
     } catch (e) {
       debugPrint('[wx] прогноз: $e');
@@ -512,12 +537,14 @@ class WeatherSync {
   }) {
     final s = (state['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
     final out = (state['outdoor'] as Map?)?.cast<String, dynamic>();
-    final sensorOk = out != null && out['temperature'] is num && ((out['age'] as num?) ?? 0) < 1800;
+    // місце не станції — її вуличний датчик і барометр не про те місце
+    final atStation = (cfg['loc_src'] ?? 'station') == 'station';
+    final sensorOk = atStation && out != null && out['temperature'] is num && ((out['age'] as num?) ?? 0) < 1800;
     final tOut = sensorOk ? (out['temperature'] as num).toDouble() : fc?.t;
     final hOut = sensorOk && out['humidity'] is num ? (out['humidity'] as num).toDouble() : fc?.h;
-    final p = (s['pressure'] as num?)?.toDouble();
+    final p = atStation ? (s['pressure'] as num?)?.toDouble() : fc?.pressureAt(at ?? DateTime.now());
     final hours = int.tryParse(cfg['ptrend_h'] ?? '') ?? 3;
-    var d = trend(plog, hours);
+    var d = atStation ? trend(plog, hours) : null;
     if (d == null && fc != null && fc.pressure.length >= 2) {
       // мало власних даних — тренд з прогнозу (тиск на рівні моря за останні години)
       final now = at ?? DateTime.now();
@@ -669,6 +696,41 @@ class WeatherSync {
             '🧭 Тиск, $pu · ◀ ${wp.pHist} год було │ прогноз 2 доби ▶ · '
             '${pressureOutlook(pp, now)}';
       }
+      // окремі дні (тап по клітинці дня у віджеті): t° і тиск по годинах на той день
+      for (var i = 0; i < 4; i++) {
+        final day = DateTime(now.year, now.month, now.day + i);
+        bool same(DateTime t) => t.year == day.year && t.month == day.month && t.day == day.day;
+        final dh = fc?.hours.where((e) => same(e.$1)).toList() ?? [];
+        final dp = [
+          for (final e in fc?.pressure ?? const <(DateTime, double)>[])
+            if (same(e.$1)) (e.$1, e.$2 * pk),
+        ];
+        vals['x_chart_d$i'] = '';
+        vals['x_pchart_d$i'] = '';
+        if (!wp.wxChart || dh.length < 6) continue;
+        final dn = i == 0 ? 'сьогодні' : '${_wd[day.weekday - 1]} ${day.day}';
+        final f = File('${dir.path}/wx_chart_d$i.png');
+        await f.writeAsBytes(tempChart(dh, now: i == 0 ? now : null));
+        vals['x_chart_d$i'] = f.path;
+        vals['x_tlbl_d$i'] = '🌡 Температура · $dn по годинах · тап по графіку — знову 2 доби';
+        if (dp.length >= 2) {
+          final pf = File('${dir.path}/wx_pchart_d$i.png');
+          await pf.writeAsBytes(
+            wp.bars
+                ? barChart(dp, binHours: 1, decimals: pd, now: i == 0 ? now : null, eps: 0.3 * pk)
+                : lineChart(dp, decimals: pd),
+          );
+          vals['x_pchart_d$i'] = pf.path;
+          final dlt = dp.last.$2 - dp.first.$2;
+          vals['x_plbl_d$i'] =
+              '🧭 Тиск, $pu · $dn: ${dp.first.$2.toStringAsFixed(pd)} → ${dp.last.$2.toStringAsFixed(pd)} '
+              '(${dlt.abs() < 1.5 * pk
+                  ? 'стабільний →'
+                  : dlt > 0
+                  ? 'росте ↗'
+                  : 'падає ↘'})';
+        }
+      }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
       }
@@ -723,6 +785,8 @@ class WeatherSync {
       final now = DateTime.now();
       if (astroAt == null || now.difference(astroAt!) > const Duration(hours: 3)) {
         astroAt = now;
+        // «де телефон»: оновити координати поки додаток відкритий (фон бере їх з кешу)
+        AstroLoc.current().then((m) => m == 'phone' ? AstroLoc.phone() : null).catchError((_) => null);
         fetchAstro(st, ask: false).then(rememberAstro).catchError((_) {});
       }
       if (st.settings['lat'] == null) return;
