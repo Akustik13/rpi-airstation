@@ -48,6 +48,8 @@ CMD_TIMEOUT = 15
 
 DEV_RE = re.compile(r'^[A-Za-z0-9_.-]{1,60}$')
 NAME_RE = re.compile(r'^[0-9a-f]{12,40}\.jpg$')
+# власні фото станції (v6.88): ім'я файлу як на станції, без шляху і прихованих файлів
+ST_NAME_RE = re.compile(r'^(?!\.)[^/\\\x00-\x1f]{1,200}\.(?i:jpe?g|png|webp|bmp)$')
 STATIC = Path(__file__).with_name('static')
 
 
@@ -313,6 +315,11 @@ async def auth_mw(request, handler):
         m = re.match(r'^/api/([^/]+)/photos(/[^/]+)?$', path)
         if request.method == 'GET' and m and m.group(1) == STATION_ID:
             return await handler(request)
+        # і керувати копією своїх фото (станція → сервер)
+        m = re.match(r'^/api/([^/]+)/station_photos(/[^/]+)?$', path)
+        if m and m.group(1) == STATION_ID and request.method in ('GET', 'PUT', 'DELETE'):
+            request['role'] = 'station'
+            return await handler(request)
         if path.endswith('/provision'):
             raise web.HTTPForbidden(text='app login required')
         role = None
@@ -549,6 +556,86 @@ async def photo_delete(request):
     for t in (DATA / 'thumbs' / dev).glob(f'*_{name}'):
         t.unlink(missing_ok=True)
     await _notify_photos(request, dev)
+    return web.json_response({'ok': True})
+
+
+# ── власні фото станції (копія для веб-галереї, v6.88) ──────────────────────
+def st_photo_dir(dev):
+    d = photo_dir(dev) / 'station'
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _st_name(request):
+    name = request.match_info['name']
+    if not ST_NAME_RE.match(name) or name in ('.', '..'):
+        raise web.HTTPNotFound()
+    return name
+
+
+@routes.get('/api/{dev}/station_photos')
+async def st_photos(request):
+    items = []
+    for p in sorted(st_photo_dir(_dev(request)).iterdir(), key=lambda p: p.stat().st_mtime):
+        if p.is_file() and ST_NAME_RE.match(p.name):
+            st = p.stat()
+            items.append({'name': p.name, 'size': st.st_size, 'ts': int(st.st_mtime)})
+    return web.json_response({'photos': items})
+
+
+@routes.get('/api/{dev}/station_photos/{name}')
+async def st_photo_get(request):
+    dev, name = _dev(request), _st_name(request)
+    p = st_photo_dir(dev) / name
+    if not p.is_file():
+        raise web.HTTPNotFound()
+    w = request.query.get('w')
+    if w:
+        w = max(64, min(int(w), 1280))
+        t = DATA / 'thumbs' / dev / 'station' / f'{w}_{hashlib.sha1(name.encode()).hexdigest()[:16]}.jpg'
+        if not t.exists() or t.stat().st_mtime < p.stat().st_mtime:
+            await asyncio.get_running_loop().run_in_executor(None, _make_thumb, p, t, w)
+        p = t
+    return web.FileResponse(p, headers={'Cache-Control': 'private, max-age=300'})
+
+
+@routes.put('/api/{dev}/station_photos/{name}')
+async def st_photo_put(request):
+    dev, name = _dev(request), _st_name(request)
+    data = await request.read()
+    if not data:
+        raise web.HTTPBadRequest(text='empty')
+    p = st_photo_dir(dev) / name
+    tmp = p.with_name('.' + name + '.part')
+    tmp.write_bytes(data)
+    os.replace(tmp, p)
+    try:
+        mt = int(request.headers.get('X-Mtime', '0'))
+        if 0 < mt < time.time() + 86400:
+            os.utime(p, (mt, mt))      # дата як на станції (для сортування в галереї)
+    except ValueError:
+        pass
+    _drop_st_thumbs(dev, name)
+    return web.json_response({'ok': True, 'name': name, 'size': len(data)})
+
+
+def _drop_st_thumbs(dev, name):
+    h = hashlib.sha1(name.encode()).hexdigest()[:16]
+    for t in (DATA / 'thumbs' / dev / 'station').glob(f'*_{h}.jpg'):
+        t.unlink(missing_ok=True)
+
+
+@routes.delete('/api/{dev}/station_photos/{name}')
+async def st_photo_delete(request):
+    """Станція прибирає копію (фото видалили на ній). Веб/додаток — спершу видаляє на
+    самій станції (вона має бути на зв'язку), потім копію тут."""
+    dev, name = _dev(request), _st_name(request)
+    if request.get('role') != 'station':
+        r = await request.app['bus'].command(dev, 'photo_delete', {'name': name})
+        if not r.get('ok') and 'no_such_photo' not in str(r.get('error', '')):
+            raise web.HTTPBadGateway(text=str(r.get('error') or 'station refused'))
+    (st_photo_dir(dev) / name).unlink(missing_ok=True)
+    _drop_st_thumbs(dev, name)
     return web.json_response({'ok': True})
 
 

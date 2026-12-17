@@ -278,13 +278,14 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <h2>Що показувати</h2>
     <div id="albums" class="albums"><span class="muted">завантажую…</span></div>
     <div class="row" style="margin-top:14px">
-      <h2 id="phcount" style="margin:0">Фото</h2><span class="sp"></span>
+      <h2 id="phcount" style="margin:0">Фото</h2>
+      <span class="seg" id="phsrc"><button data-s="all" class="act">Усі</button><button data-s="hub">Через сервер</button><button data-s="st">Зі станції</button></span><span class="sp"></span>
       <span class="muted" id="selinfo"></span>
       <button id="selall">Вибрати всі</button><button id="selnone">Зняти</button>
       <button id="toalbum" disabled>В альбом…</button><button id="delsel" class="bad" disabled>Видалити</button>
     </div>
     <div id="photos" class="photos" style="margin-top:8px"></div>
-    <p class="muted">Тут фото, надіслані через сервер. Фото, надіслані з телефона по Bluetooth, живуть лише на станції (видно в «Зараз на рамці»).</p>
+    <p class="muted">☁ — надіслані через сервер, 📟 — потрапили на станцію інакше (Bluetooth, телефон, флешка). Станція 6.88+ сама копіює їх сюди кожні пів хвилини; видалення тут прибирає фото й на станції (вона має бути на зв'язку).</p>
   </section>
 
   <!-- НАЛАШТУВАННЯ -->
@@ -580,25 +581,37 @@ function drawAna(){const {k,st,h}=adata,a=st.all,u=un(k);$('#ainfo').textContent
 
 // ── галерея ──
 let photos=[],sel=new Set(),onFrame=null,lbi=-1,albumsData=null;
-async function loadPhotos(){if(!dev)return;const d=await api(`/api/${dev}/photos`);photos=d.photos.slice().reverse();renderPhotos();loadFrame();loadAlbums()}
-function renderPhotos(){$('#phcount').textContent=`Фото на сервері (${photos.length})`;
-  $('#photos').innerHTML=photos.map((p,i)=>`<div class="ph ${sel.has(p.name)?'sel':''} ${onFrame==='cloud/'+p.name?'cur':''}" data-i="${i}"><img loading="lazy" src="/api/${dev}/photos/${p.name}?w=320"><input type="checkbox" class="ck" ${sel.has(p.name)?'checked':''}><div class="cap">${p.ts?tfmt(p.ts,{day:'2-digit',month:'2-digit',year:'numeric'}):''} · ${Math.round(p.size/1024)} КБ</div></div>`).join('');
+let allPhotos=[],phSrc='all';
+async function loadPhotos(){if(!dev)return;
+  const [h,st]=await Promise.all([api(`/api/${dev}/photos`),api(`/api/${dev}/station_photos`).catch(()=>({photos:[]}))]);
+  const hub=h.photos.map(p=>({...p,src:'hub',key:'cloud/'+p.name,url:`/api/${dev}/photos/${p.name}`}));
+  const sp=st.photos.map(p=>({...p,src:'st',key:p.name,url:`/api/${dev}/station_photos/${encodeURIComponent(p.name)}`}));
+  allPhotos=hub.concat(sp).sort((a,b)=>(b.ts||0)-(a.ts||0));renderPhotos();loadFrame();loadAlbums()}
+$$('#phsrc button').forEach(b=>b.onclick=()=>{phSrc=b.dataset.s;$$('#phsrc button').forEach(x=>x.classList.toggle('act',x===b));sel.clear();renderPhotos()});
+const PHSRC_T={all:'Усі',hub:'Через сервер',st:'Зі станції'};
+function renderPhotos(){photos=allPhotos.filter(p=>phSrc==='all'||p.src===phSrc);
+  const nh=allPhotos.filter(p=>p.src==='hub').length,ns=allPhotos.length-nh;
+  $('#phcount').textContent=`Фото (${allPhotos.length})`;
+  $$('#phsrc button').forEach(b=>{const n={all:allPhotos.length,hub:nh,st:ns}[b.dataset.s];b.textContent=`${PHSRC_T[b.dataset.s]} (${n})`});
+  $('#photos').innerHTML=photos.length?photos.map((p,i)=>`<div class="ph ${sel.has(p.key)?'sel':''} ${onFrame===p.key?'cur':''}" data-i="${i}"><img loading="lazy" src="${p.url}?w=320"><input type="checkbox" class="ck" ${sel.has(p.key)?'checked':''}><div class="cap">${p.src==='st'?'📟 ':'☁ '}${p.ts?tfmt(p.ts,{day:'2-digit',month:'2-digit',year:'numeric'}):''} · ${Math.round(p.size/1024)} КБ</div></div>`).join(''):
+    `<p class="muted">${phSrc==='st'?'Фото зі станції з\'являться тут після оновлення станції до 6.88: вона сама копіює їх на сервер.':'Фото ще немає.'}</p>`;
   $$('#photos .ph').forEach(el=>{const p=photos[+el.dataset.i];
-    el.querySelector('.ck').onclick=e=>{e.stopPropagation();sel.has(p.name)?sel.delete(p.name):sel.add(p.name);el.classList.toggle('sel');selInfo()};
+    el.querySelector('.ck').onclick=e=>{e.stopPropagation();sel.has(p.key)?sel.delete(p.key):sel.add(p.key);el.classList.toggle('sel');selInfo()};
     el.onclick=e=>{if(e.shiftKey||e.ctrlKey||e.metaKey||sel.size){el.querySelector('.ck').click();return}openLb(+el.dataset.i)}});selInfo()}
 function selInfo(){$('#selinfo').textContent=sel.size?`вибрано ${sel.size}`:'';$('#delsel').disabled=$('#toalbum').disabled=!sel.size}
-$('#selall').onclick=()=>{photos.forEach(p=>sel.add(p.name));renderPhotos()};$('#selnone').onclick=()=>{sel.clear();renderPhotos()};
+$('#selall').onclick=()=>{photos.forEach(p=>sel.add(p.key));renderPhotos()};$('#selnone').onclick=()=>{sel.clear();renderPhotos()};
 $('#delsel').onclick=()=>busy($('#delsel'),async()=>{if(!confirm(`Видалити ${sel.size} фото зі станції і сервера?`))return;
-  for(const n of [...sel]){await api(`/api/${dev}/photos/${n}`,{method:'DELETE'});sel.delete(n)}toast('Видалено');loadPhotos()});
+  let fail=0;for(const k of [...sel]){const p=allPhotos.find(x=>x.key===k);if(p){try{await api(p.url,{method:'DELETE'})}catch(e){fail++;continue}}sel.delete(k)}
+  toast(fail?`Не видалено ${fail}: станція не на зв'язку?`:'Видалено');loadPhotos()});
 $('#toalbum').onclick=()=>busy($('#toalbum'),async()=>{const al=(albumsData?.albums||[]);
   const names=al.map((a,i)=>`${i+1} — ${a.name}`).join('\n');
   const ans=prompt((al.length?`Номер альбому:\n${names}\n\nабо `:'')+'назва нового альбому:');if(!ans)return;
-  const ph=[...sel].map(n=>'cloud/'+n),idx=+ans;
+  const ph=[...sel],idx=+ans;
   if(idx>=1&&idx<=al.length)await cmd('photo_album',{action:'add',id:al[idx-1].id,photos:ph});else await cmd('photo_album',{action:'create',name:ans.trim(),photos:ph});
   toast('Додано в альбом');sel.clear();renderPhotos();loadAlbums()});
 async function loadFrame(){try{const r=await cmd('photo_now',{limit:1});onFrame=r.current;
   $('#pnow').innerHTML=`${r.frame?'<b style="color:var(--ok)">Фоторамка увімкнена</b>':'Фоторамка вимкнена'} · ${esc(r.source_title||r.title||'')} · ${r.count} фото · зміна кожні ${r.sec} с<br>${esc(r.current||'')}`;
-  $$('#photos .ph').forEach(el=>el.classList.toggle('cur','cloud/'+photos[+el.dataset.i].name===onFrame))}catch(e){$('#pnow').textContent=e.message}}
+  $$('#photos .ph').forEach(el=>el.classList.toggle('cur',photos[+el.dataset.i].key===onFrame))}catch(e){$('#pnow').textContent=e.message}}
 $('#frameon').onclick=()=>busy($('#frameon'),async()=>{await cmd('photo_show',{frame:true});toast('Фоторамку увімкнено');loadFrame()});
 $('#frameoff').onclick=()=>busy($('#frameoff'),async()=>{await cmd('photo_show',{frame:false});toast('Фоторамку вимкнено');loadFrame()});
 async function loadAlbums(){try{const r=await cmd('photo_albums',{photos:false});albumsData=r;const cur=r.source;
@@ -619,13 +632,13 @@ async function upload(files){if(!dev||!files.length)return;const fd=new FormData
 const drop=$('#drop');drop.onclick=()=>$('#files').click();$('#files').onchange=e=>{upload(e.target.files);e.target.value=''};
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('hot')};drop.ondragleave=()=>drop.classList.remove('hot');
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('hot');upload(e.dataTransfer.files)};
-function openLb(i){lbi=(i+photos.length)%photos.length;const p=photos[lbi];$('#lb').classList.remove('hide');$('#lb img').src=`/api/${dev}/photos/${p.name}`;
-  $('#lbcap').textContent=`${lbi+1} / ${photos.length} · ${p.name}${p.ts?' · '+tfmt(p.ts):''}`}
+function openLb(i){lbi=(i+photos.length)%photos.length;const p=photos[lbi];$('#lb').classList.remove('hide');$('#lb img').src=p.url;
+  $('#lbcap').textContent=`${lbi+1} / ${photos.length} · ${p.src==='st'?'зі станції':'через сервер'} · ${p.name}${p.ts?' · '+tfmt(p.ts):''}`}
 $('#lbprev').onclick=()=>openLb(lbi-1);$('#lbnext').onclick=()=>openLb(lbi+1);$('#lbclose').onclick=()=>$('#lb').classList.add('hide');
 $('#lb').onclick=e=>{if(e.target.id==='lb')$('#lb').classList.add('hide')};
-$('#lbshow').onclick=()=>busy($('#lbshow'),async()=>{await cmd('photo_show',{name:'cloud/'+photos[lbi].name,frame:true});toast('Показую на рамці');loadFrame()});
-$('#lbdl').onclick=()=>{const a=document.createElement('a');a.href=`/api/${dev}/photos/${photos[lbi].name}`;a.download=photos[lbi].name;a.click()};
-$('#lbdel').onclick=()=>busy($('#lbdel'),async()=>{if(!confirm('Видалити це фото?'))return;await api(`/api/${dev}/photos/${photos[lbi].name}`,{method:'DELETE'});photos.splice(lbi,1);renderPhotos();photos.length?openLb(lbi):$('#lb').classList.add('hide')});
+$('#lbshow').onclick=()=>busy($('#lbshow'),async()=>{await cmd('photo_show',{name:photos[lbi].key,frame:true});toast('Показую на рамці');loadFrame()});
+$('#lbdl').onclick=()=>{const a=document.createElement('a');a.href=photos[lbi].url;a.download=photos[lbi].name;a.click()};
+$('#lbdel').onclick=()=>busy($('#lbdel'),async()=>{if(!confirm('Видалити це фото?'))return;const dp=photos[lbi];await api(dp.url,{method:'DELETE'});allPhotos=allPhotos.filter(x=>x!==dp);renderPhotos();photos.length?openLb(lbi):$('#lb').classList.add('hide')});
 addEventListener('keydown',e=>{if($('#lb').classList.contains('hide'))return;if(e.key==='ArrowLeft')openLb(lbi-1);if(e.key==='ArrowRight')openLb(lbi+1);if(e.key==='Escape')$('#lb').classList.add('hide')});
 
 // ── налаштування ──
