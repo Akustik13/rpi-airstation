@@ -113,6 +113,15 @@ String moonName(double ph) => const [
   'Старий місяць',
 ][((ph * 8) + 0.5).floor() % 8];
 
+/// «росте ↑» / «спадає ↓» / «повня» / «молодик».
+String moonTrend(double ph) => ph < 0.03 || ph > 0.97
+    ? 'молодик'
+    : (ph > 0.47 && ph < 0.53)
+    ? 'повня'
+    : ph < 0.5
+    ? 'росте ↑'
+    : 'спадає ↓';
+
 String moonIcon(double ph) => const ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘'][((ph * 8) + 0.5).floor() % 8];
 
 /// Віджет «Погода» (WeatherWidget.kt): надворі (BLE-датчик станції або інтернет), тиск з трендом,
@@ -373,7 +382,7 @@ class WeatherSync {
       'k_time': '${two(t.hour)}:${two(t.minute)}',
       'k_moon': () {
         final (ph, il) = moonPhase(t);
-        return '${moonIcon(ph)} ${moonName(ph)} · $il%';
+        return '${moonName(ph)} · $il%\n${moonTrend(ph)}';
       }(),
       'k_retro': retroLine(astro),
       'k_loc': [
@@ -470,7 +479,7 @@ class WeatherSync {
     final st = '${astro['status'] ?? ''}';
     return [
       if (fc?.sunrise != null && fc?.sunset != null) '🌅 ${hm(fc!.sunrise!)}  🌇 ${hm(fc.sunset!)}',
-      '${moonIcon(ph)} $il%',
+      '${moonIcon(ph)} $il% ${ph < 0.5 ? '↑' : '↓'}',
       if (kp != null) '🧲 Kp ${kp.toStringAsFixed(1)}${st.isNotEmpty ? ' $st' : ''}',
     ].join('   ');
   }
@@ -546,7 +555,7 @@ class WeatherSync {
       },
       'x_ptrend': d == null
           ? ''
-          : '${arrow(d)} ${d >= 0 ? '+' : '−'}${(d.abs() * k).toStringAsFixed(unit == 'inhg' ? 2 : 1)} за $hours год',
+          : '${arrow(d)} ${d >= 0 ? '+' : '−'}${(d.abs() * k).toStringAsFixed(unit == 'inhg' ? 2 : 1)}/$hours год',
       'x_h': hOut == null ? '—' : '${hOut.round()} %',
       'x_astro': astroLine(fc, astro, t),
       'x_bg': background(fc, t),
@@ -640,7 +649,7 @@ class WeatherSync {
         final f = File('${dir.path}/wx_pchart.png');
         await f.writeAsBytes(lineChart(pp, decimals: pd));
         vals['x_pchart'] = f.path;
-        vals['x_plbl'] = '🧭 Тиск, $pu · ${pressureOutlook(pp, now)}';
+        vals['x_plbl'] = '🧭 Тиск, $pu · 6 год тому → 2 доби · ${pressureOutlook(pp, now)}';
       }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
@@ -656,6 +665,10 @@ class WeatherSync {
         await f.writeAsBytes(kpChart(hist, days, next: stormNext(astro)));
         storm['k_chart'] = f.path;
       }
+      // Місяць з кратерами (фаза — локальний розрахунок, як і підпис)
+      final mf = File('${dir.path}/moon.png');
+      await mf.writeAsBytes(moonImage(moonPhase(now).$1, size: 160));
+      storm['k_moon_img'] = mf.path;
       for (final e in storm.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
       }

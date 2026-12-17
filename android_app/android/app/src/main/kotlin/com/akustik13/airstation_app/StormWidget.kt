@@ -26,6 +26,7 @@ class StormWidget : HomeWidgetProvider() {
             else -> R.drawable.wbg_calm
         }
         val chart = WidgetImg.load(widgetData.getString("k_chart", ""))
+        val moon = WidgetImg.load(widgetData.getString("k_moon_img", ""), 160)
         for (id in appWidgetIds) {
             val v = RemoteViews(context.packageName, R.layout.storm_widget)
             v.setInt(R.id.k_root, "setBackgroundResource", bg)
@@ -34,6 +35,8 @@ class StormWidget : HomeWidgetProvider() {
             v.setTextViewText(R.id.k_kp, widgetData.getString("k_kp", "—"))
             v.setTextViewText(R.id.k_status, widgetData.getString("k_status", "Відкрийте додаток"))
             v.setTextViewText(R.id.k_moon, widgetData.getString("k_moon", ""))
+            if (moon != null) v.setImageViewBitmap(R.id.k_moon_img, moon)
+            v.setViewVisibility(R.id.k_moon_img, if (moon != null) View.VISIBLE else View.GONE)
             for ((vid, key) in listOf(R.id.k_retro to "k_retro", R.id.k_tip to "k_tip", R.id.k_loc to "k_loc")) {
                 val t = widgetData.getString(key, "") ?: ""
                 v.setTextViewText(vid, t)

@@ -29,7 +29,7 @@ Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 
   final ts = hours.map((e) => e.$2).toList();
   final lo = ts.reduce(min), hi = ts.reduce(max);
   final span = max(hi - lo, 2.0);
-  const top = 30, bottom = 28, padX = 18;
+  const top = 40, bottom = 34, padX = 22;
   final ch = h - top - bottom;
   double x(int i) => padX + i * (w - 2 * padX) / (hours.length - 1);
   double y(double t) => top + (1 - (t - lo) / span) * ch;
@@ -66,22 +66,22 @@ Uint8List tempChart(List<(DateTime, double, int?)> hours, {int w = 720, int h = 
     );
   }
   // підписи
-  final font = img.arial14;
+  final font = img.arial24; // крупно: на віджеті картинка стискається
   final step = hours.length > 30 ? 6 : 3; // 2 доби — підпис кожні 6 год
   for (var i = 0; i < hours.length; i += step) {
     final (t, v, _) = hours[i];
-    img.fillCircle(im, x: x(i).round(), y: y(v).round(), radius: 4, color: _c(255, 255, 255));
+    img.fillCircle(im, x: x(i).round(), y: y(v).round(), radius: 5, color: _c(255, 255, 255));
     final s = '${v.round()}';
     img.drawString(
       im,
       s,
       font: font,
-      x: (x(i) - s.length * 4).round(),
-      y: max(0, y(v).round() - 22),
+      x: (x(i) - s.length * 7).round(),
+      y: max(0, y(v).round() - 32),
       color: _c(255, 255, 255),
     );
     final hs = t.hour.toString().padLeft(2, '0');
-    img.drawString(im, hs, font: font, x: (x(i) - 8).round(), y: h - bottom + 8, color: _c(220, 230, 240, 200));
+    img.drawString(im, hs, font: font, x: (x(i) - 13).round(), y: h - bottom + 5, color: _c(235, 242, 250));
   }
   return img.encodePng(im);
 }
@@ -168,13 +168,11 @@ Uint8List kpChart(
       bar(hist.length + j, k, d, true);
     }
   }
-  // «зараз»: усередині останнього минулого інтервалу (кожен стовпчик = 3 год від його часу)
-  final t = now ?? DateTime.now();
-  double pos = hist.length.toDouble();
-  if (hist.isNotEmpty) {
-    final f = t.difference(hist.last.$1).inMinutes / 180;
-    pos = hist.length - 1 + f.clamp(0.0, 1.0);
-  }
+  // «зараз» — за справжнім часом: стовпчик i покриває [t_i, t_i + 3 год). Виміри NOAA запізнюються на кілька
+  // годин, тож «зараз» часто вже серед прогнозних стовпчиків.
+  final pos =
+      nowPos([...hist.map((e) => e.$1), if (fut) ...next.map((e) => e.$1)], now ?? DateTime.now()) ??
+      hist.length.toDouble();
   final nx = (padX + slot * pos).round();
   for (var y = top - 6; y < h - bottom; y += 2) {
     _box(im, nx - 1, y, nx + 1, y + 1, _c(255, 255, 255, 230));
@@ -218,7 +216,7 @@ Uint8List lineChart(
   final pad = max((hi - lo) * 0.15, decimals > 0 ? 0.5 : 5.0);
   lo -= pad;
   hi += pad;
-  const top = 8, bottom = 22, padX = 6, right = 56;
+  const top = 12, bottom = 30, padX = 6, right = 84;
   final ch = h - top - bottom;
   final t0 = pts.first.$1.millisecondsSinceEpoch, t1 = pts.last.$1.millisecondsSinceEpoch;
   double x(DateTime t) => padX + (t.millisecondsSinceEpoch - t0) / max(1, t1 - t0) * (w - padX - right);
@@ -245,23 +243,29 @@ Uint8List lineChart(
   final last = pts.last;
   img.fillCircle(im, x: x(last.$1).round(), y: y(last.$2).round(), radius: 6, color: _c(255, 255, 255));
   // мін/макс праворуч
-  final font = img.arial14;
+  final font = img.arial24;
   String f(double v) => v.toStringAsFixed(decimals);
   final mx = vs.reduce(max), mn = vs.reduce(min);
-  img.drawString(im, f(mx), font: font, x: w - right + 8, y: y(mx).round() - 8, color: _c(255, 255, 255));
-  img.drawString(im, f(mn), font: font, x: w - right + 8, y: y(mn).round() - 8, color: _c(220, 230, 240, 200));
+  img.drawString(im, f(mx), font: font, x: w - right + 8, y: max(0, y(mx).round() - 12), color: _c(255, 255, 255));
+  img.drawString(
+    im,
+    f(mn),
+    font: font,
+    x: w - right + 8,
+    y: min(h - bottom - 24, y(mn).round() - 12),
+    color: _c(235, 242, 250),
+  );
   // години
   var t = DateTime(pts.first.$1.year, pts.first.$1.month, pts.first.$1.day, pts.first.$1.hour + 1);
   while (t.isBefore(last.$1)) {
     if (t.hour % 6 == 0) {
       final s = t.hour.toString().padLeft(2, '0');
-      img.drawString(im, s, font: font, x: x(t).round() - 8, y: h - bottom + 5, color: _c(220, 230, 240, 200));
+      img.drawString(im, s, font: font, x: x(t).round() - 13, y: h - bottom + 3, color: _c(235, 242, 250));
     }
     t = t.add(const Duration(hours: 1));
   }
   return img.encodePng(im);
 }
-
 
 /// Кільцева шкала 270° для віджета (як на станції): кольорові зони, заповнено до значення, біла мітка.
 /// Числа віджет пише поверх (TextView), тут лише графіка.
@@ -307,8 +311,13 @@ Uint8List ringGauge(String key, double? v, {int size = 300}) {
   if (frac >= 0) {
     final a = (start + frac * sweep) * pi / 180;
     final rm = (rIn + rOut) / 2;
-    img.fillCircle(im, x: (cx + rm * cos(a)).round(), y: (cy + rm * sin(a)).round(), radius: (size * 0.06).round(),
-        color: _c(255, 255, 255));
+    img.fillCircle(
+      im,
+      x: (cx + rm * cos(a)).round(),
+      y: (cy + rm * sin(a)).round(),
+      radius: (size * 0.06).round(),
+      color: _c(255, 255, 255),
+    );
   }
   return img.encodePng(im);
 }
@@ -316,4 +325,134 @@ Uint8List ringGauge(String key, double? v, {int size = 300}) {
 class _Rgb {
   const _Rgb(this.r, this.g, this.b);
   final int r, g, b;
+}
+
+/// Де «зараз» на ряду 3-годинних стовпчиків (у стовпчиках від лівого краю), null — якщо часів нема.
+double? nowPos(List<DateTime> times, DateTime now) {
+  if (times.isEmpty) return null;
+  for (var i = 0; i < times.length; i++) {
+    final end = i + 1 < times.length ? times[i + 1] : times[i].add(const Duration(hours: 3));
+    if (!now.isBefore(times[i]) && now.isBefore(end)) {
+      return i + now.difference(times[i]).inMinutes / max(1, end.difference(times[i]).inMinutes);
+    }
+  }
+  return now.isBefore(times.first) ? 0 : times.length.toDouble();
+}
+
+// ───────────── Місяць з кратерами ─────────────
+
+/// Моря видимого боку: кілька м'яких плям на кожне (x, y у радіусах диска, радіус, темнота).
+const _maria = [
+  (-0.30, -0.40, 0.24, 0.62), (-0.42, -0.30, 0.18, 0.55), // Море Дощів
+  (0.10, -0.38, 0.17, 0.6), // Море Ясності
+  (0.30, -0.12, 0.17, 0.6), (0.20, 0.02, 0.12, 0.5), // Море Спокою
+  (0.68, -0.30, 0.11, 0.65), // Море Криз
+  (0.55, 0.15, 0.12, 0.5), // Море Достатку
+  (0.30, 0.30, 0.09, 0.45), // Море Нектару
+  (-0.18, 0.28, 0.13, 0.45), // Море Хмар
+  (-0.62, -0.10, 0.22, 0.55), (-0.70, 0.18, 0.16, 0.5), (-0.52, -0.42, 0.14, 0.45), // Океан Бур
+  (-0.45, 0.42, 0.11, 0.42), // Море Вологості
+  (-0.05, -0.60, 0.10, 0.4), // Море Холоду
+];
+
+/// Яскраві кратери з променями (x, y, радіус): Тихо, Коперник, Кеплер, Аристарх.
+const _rayed = [(-0.10, 0.72, 0.05), (-0.27, -0.09, 0.045), (-0.55, -0.03, 0.03), (-0.68, -0.33, 0.025)];
+
+double _hash(int x, int y) {
+  var h = (x * 374761393 + y * 668265263) & 0x7fffffff;
+  h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff;
+  return (h & 0xffff) / 65535.0;
+}
+
+double _vnoise(double x, double y) {
+  final ix = x.floor(), iy = y.floor();
+  final fx = x - ix, fy = y - iy;
+  final ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  final a = _hash(ix, iy), b = _hash(ix + 1, iy), c = _hash(ix, iy + 1), d = _hash(ix + 1, iy + 1);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+double _fbm(double x, double y) {
+  var v = 0.0, amp = 0.5, f = 1.0;
+  for (var o = 0; o < 4; o++) {
+    v += amp * _vnoise(x * f, y * f);
+    f *= 2.1;
+    amp *= 0.5;
+  }
+  return v; // ~0..1
+}
+
+/// Дрібні кратери (сталий «випадковий» набір): більше в південних материках.
+final List<(double, double, double)> _small = () {
+  final out = <(double, double, double)>[];
+  final rnd = Random(7);
+  while (out.length < 70) {
+    final x = rnd.nextDouble() * 2 - 1, y = rnd.nextDouble() * 2 - 1;
+    if (x * x + y * y > 0.9) continue;
+    if (y < 0.1 && rnd.nextDouble() < 0.55) continue; // північ — переважно моря
+    out.add((x, y, 0.012 + pow(rnd.nextDouble(), 2.5) * 0.05));
+  }
+  return out;
+}();
+
+/// Місяць з морями й кратерами, освітлений за фазою [phase] (0 — молодик, 0.5 — повня; до 0.5 росте —
+/// освітлений правий бік, як видно з північної півкулі). Темний бік ледь видно (попелясте світло).
+Uint8List moonImage(double phase, {int size = 240}) {
+  final im = img.Image(width: size, height: size, numChannels: 4);
+  img.fill(im, color: _c(0, 0, 0, 0));
+  final r = size / 2 - 2, cx = size / 2, cy = size / 2;
+  final a = 2 * pi * phase;
+  final sx = sin(a), sz = -cos(a); // напрям на Сонце (x праворуч, z до глядача)
+  for (var py = 0; py < size; py++) {
+    for (var px = 0; px < size; px++) {
+      final x = (px + 0.5 - cx) / r, y = (py + 0.5 - cy) / r;
+      final d2 = x * x + y * y;
+      if (d2 > 1.02) continue;
+      final z = sqrt(max(0.0, 1 - d2));
+      // материки світлі з дрібною плямистістю, моря — м'які темні плями з рваними краями
+      var alb = 0.80 + 0.16 * (_fbm(x * 9 + 3, y * 9 + 5) - 0.5);
+      final edgeNoise = (_fbm(x * 6, y * 6) - 0.5) * 0.5;
+      var mare = 0.0;
+      for (final (mx, my, mr, dk) in _maria) {
+        final dd = sqrt((x - mx) * (x - mx) + (y - my) * (y - my)) / mr + edgeNoise;
+        mare = max(mare, dk * exp(-pow(dd, 4) * 0.9));
+      }
+      alb *= 1 - mare * 0.62;
+      // кратери: темніше дно, світлий обідок з боку Сонця, темний — з тіньового
+      var nx = x;
+      for (final (kx, ky, kr) in [..._small, for (final c in _rayed) c]) {
+        final dx = x - kx, dy = y - ky;
+        final dd = sqrt(dx * dx + dy * dy) / kr;
+        if (dd < 1.15) {
+          final bowl = dd < 0.85 ? -0.10 : 0.08;
+          alb += bowl * (1 - mare);
+          // нахил стінки кратера змінює освітлення (видно рельєф біля термінатора)
+          final slope = dd < 0.85 ? -0.6 : 0.6;
+          nx += slope * dx / (kr * 3);
+        }
+      }
+      for (final (kx, ky, kr) in _rayed) {
+        final dx = x - kx, dy = y - ky;
+        final dd = sqrt(dx * dx + dy * dy) / kr;
+        if (dd > 1.1 && dd < 7) {
+          final ang = atan2(dy, dx);
+          final ray = pow(max(0.0, sin(ang * 9 + kx * 10)), 6).toDouble();
+          alb += 0.10 * ray * (1 - dd / 7);
+        }
+        if (dd < 1.1) alb += 0.12;
+      }
+      alb = alb.clamp(0.18, 1.0);
+      // освітлення: Ламберт + м'який термінатор, легке потемніння краю диска; попелясте світло на нічному боці
+      final nz = z;
+      final ndl = nx * sx + nz * sz;
+      final ndlSmooth = x * sx + z * sz;
+      final lit = ((ndlSmooth + 0.05) / 0.10).clamp(0.0, 1.0) * (0.35 + 0.65 * max(0.0, ndl).clamp(0.0, 1.0));
+      final limb = 0.82 + 0.18 * z;
+      final b = alb * limb * (0.06 + 0.94 * lit);
+      final edge = ((1.02 - d2) / 0.04).clamp(0.0, 1.0);
+      final v = (b * 255).round().clamp(0, 255);
+      im.setPixel(px, py, _c(v, (v * 0.97).round(), (v * 0.90).round(), (255 * edge).round()));
+    }
+  }
+  return img.encodePng(im);
 }

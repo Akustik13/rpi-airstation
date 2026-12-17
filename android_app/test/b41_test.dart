@@ -12,6 +12,18 @@ void main() {
     expect(Station.historyOffset({'pts': [], 'cal': -1.2}, 'temperature', {'cal_temperature': '-1.2'}), 0);
     expect(Station.historyOffset({'pts': []}, 'temperature', {'cal_temperature': '-1.2'}), -1.2);
     expect(Station.historyOffset({'pts': []}, 'co2', {}), 0);
+    // стара станція без cal_*: оцінка за «зараз» мінус остання сира точка
+    final now = DateTime(2026, 12, 17, 12);
+    final ts = now.millisecondsSinceEpoch / 1000 - 1800;
+    final pts = {
+      'pts': [
+        [ts, 28.4],
+      ],
+    };
+    expect(Station.historyOffset(pts, 'temperature', {}, current: 22.1, now: now), closeTo(-6.3, 0.01));
+    expect(Station.historyOffset(pts, 'temperature', {}, current: 28.2, now: now), 0); // у межах шуму
+    expect(Station.historyOffset(pts, 'co2', {}, current: 500, now: now), 0); // швидка величина — не чіпаємо
+    expect(Station.historyOffset(pts, 'temperature', {}, current: 22.1, now: now.add(const Duration(hours: 5))), 0);
   });
 
   test('air widget tiles: level text and colour', () {
@@ -52,6 +64,16 @@ void main() {
     expect(next.length, 8);
     final (hist, days) = WeatherSync.stormSeries(astro, at: now);
     final png = kpChart(hist, days, next: next, now: now);
+    // «зараз» за часом: виміри до 07:00, прогноз з 08:00 → 10:00 у другому прогнозному стовпчику
+    final times = [
+      DateTime(2026, 12, 17, 4),
+      DateTime(2026, 12, 17, 7),
+      DateTime(2026, 12, 17, 10),
+      DateTime(2026, 12, 17, 13),
+    ];
+    expect(nowPos(times, DateTime(2026, 12, 17, 12, 30)), closeTo(2.83, 0.01));
+    expect(nowPos(times, DateTime(2026, 12, 17, 2)), 0);
+    expect(nowPos(times, DateTime(2026, 12, 17, 20)), 4);
     expect(img.decodePng(png)!.width, 720);
     final out = Platform.environment['WIDGET_PNG_OUT'];
     if (out != null) {

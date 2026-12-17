@@ -49,7 +49,7 @@ void main() {
     expect(m['x_src'], 'надворі · датчик');
     expect(m['x_h'], '81 %');
     expect(m['x_p'], '1014');
-    expect(m['x_ptrend'], '↑ +1.6 за 3 год');
+    expect(m['x_ptrend'], '↑ +1.6/3 год');
     expect(m['x_icon'], '🌧');
     expect(m['x_fc'], 'Сьогодні 🌧 0°…4° · опади 80%   Завтра ☁️ −2°…2°');
     expect(m['x_time'], '19:05');

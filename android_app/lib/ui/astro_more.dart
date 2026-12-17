@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../services/widget_charts.dart' show nowPos;
 import '../station.dart';
 import 'astro_page.dart';
 import 'common.dart';
@@ -977,6 +978,7 @@ class KpTimeline extends StatelessWidget {
     if (s.isEmpty) return const SizedBox.shrink();
     String hh(DateTime t) => t.hour.toString().padLeft(2, '0');
     final firstFut = s.indexWhere((e) => e.$3);
+    final np = nowPos([for (final e in s) e.$1], DateTime.now());
     return SizedBox(
       height: height,
       child: LayoutBuilder(
@@ -991,17 +993,23 @@ class KpTimeline extends StatelessWidget {
                 bottom: 14 + (height - 14) * 5 / 9,
                 child: Container(height: 1, color: kBad.withValues(alpha: 0.45)),
               ),
-              if (firstFut > 0)
+              if (np != null)
                 Positioned(
-                  left: bw * firstFut - 1,
+                  left: (bw * np - 1).clamp(0, c.maxWidth - 2),
                   top: 0,
                   bottom: 14,
-                  child: Container(width: 2, color: Colors.white54),
+                  child: Container(width: 2, color: Colors.white),
                 ),
-              if (firstFut > 0)
+              if (np != null)
+                Positioned(
+                  left: (bw * np + 4).clamp(0, c.maxWidth - 40),
+                  top: 0,
+                  child: const Text('зараз', style: TextStyle(color: Colors.white, fontSize: 9)),
+                ),
+              if (firstFut > 0 && (np == null || (firstFut - np).abs() > 1.5))
                 Positioned(
                   left: bw * firstFut + 3,
-                  top: 0,
+                  top: 12,
                   child: const Text('прогноз →', style: TextStyle(color: kMuted, fontSize: 9)),
                 ),
               Row(

@@ -233,15 +233,27 @@ class Station extends ChangeNotifier {
   /// Зсув корекції датчика, який станція ще не врахувала в історії. Станція 6.84+ сама додає
   /// корекцію `cal_<key>` до точок history і пише `cal` у відповідь; старіша віддає сирі значення з БД,
   /// тоді як «зараз» (state) уже скориговане, і графік розходиться з числом.
-  static double historyOffset(Map<String, dynamic> resp, String key, Map<String, String> settings) {
+  static double historyOffset(Map<String, dynamic> resp, String key, Map<String, String> settings,
+      {double? current, DateTime? now}) {
     if (resp.containsKey('cal')) return 0;
-    return double.tryParse(settings['cal_$key'] ?? '') ?? 0;
+    final set = double.tryParse(settings['cal_$key'] ?? '');
+    if (set != null) return set;
+    // станція ≤ 6.83 не дає ні cal, ні cal_<key>: оцінюємо зсув як різницю «зараз» (з корекцією) і
+    // останньої точки історії (сирої) — лише для повільних величин і лише коли різниця явно більша за шум
+    const noise = {'temperature': 0.6, 'humidity': 3.0, 'pressure': 1.0};
+    final pts = (resp['pts'] as List?) ?? const [];
+    if (current == null || !noise.containsKey(key) || pts.isEmpty) return 0;
+    final last = pts.last as List;
+    final age = (now ?? DateTime.now()).millisecondsSinceEpoch / 1000 - (last[0] as num);
+    if (age > 2 * 3600) return 0;
+    final d = current - (last[1] as num);
+    return d.abs() > noise[key]! ? double.parse(d.toStringAsFixed(1)) : 0;
   }
 
   /// Історія показника з корекцією датчиків: [[ts, v], …].
   Future<List<List<double>>> history(String key, {num hours = 24, int points = 120}) async {
     final r = await request('history', {'key': key, 'hours': hours, 'points': points});
-    final off = historyOffset(r, key, settings);
+    final off = historyOffset(r, key, settings, current: ((state?['sensors'] as Map?)?[key] as num?)?.toDouble());
     return [
       for (final e in (r['pts'] as List?) ?? [])
         [((e as List)[0] as num).toDouble(), (e[1] as num).toDouble() + off],

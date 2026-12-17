@@ -1,10 +1,11 @@
-import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../station.dart';
 import '../services/astro_loc.dart';
 import '../services/kp_phone.dart';
+import '../services/widget_charts.dart' show moonImage;
 import 'astro_more.dart';
 import 'common.dart';
 
@@ -192,13 +193,28 @@ class _MoonCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final phase = (moon['phase'] as num?)?.toDouble() ?? 0;
+    final waxing = moon['waxing'] is bool ? moon['waxing'] as bool : phase < 0.5;
+    final full = phase > 0.47 && phase < 0.53, nw = phase < 0.03 || phase > 0.97;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(children: [
-          SizedBox(width: 72, height: 72, child: CustomPaint(painter: _MoonPainter(phase))),
-          const SizedBox(height: 10),
+          SizedBox(width: 92, height: 92, child: Image.memory(_moonPng(phase), gaplessPlayback: true)),
+          const SizedBox(height: 8),
           Text('${moon['name'] ?? 'Місяць'}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: (waxing ? kGood : kWarn).withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              full ? 'повня' : nw ? 'молодик' : (waxing ? 'росте ↑' : 'спадає ↓'),
+              style: TextStyle(color: waxing ? kGood : kWarn, fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(height: 4),
           Text('${moon['illum'] ?? '—'}% · ${(moon['age_d'] as num?)?.toStringAsFixed(1) ?? '—'} дн.',
               style: const TextStyle(color: kMuted, fontSize: 12)),
         ]),
@@ -207,31 +223,9 @@ class _MoonCard extends StatelessWidget {
   }
 }
 
-/// Місяць: освітлена частина за фазою 0..1 (0 — молодик, 0.5 — повня).
-class _MoonPainter extends CustomPainter {
-  _MoonPainter(this.phase);
-  final double phase;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = size.width / 2, c = Offset(r, r);
-    canvas.drawCircle(c, r, Paint()..color = const Color(0xFF1F2937));
-    final lit = Paint()..color = const Color(0xFFE5E7EB);
-    final dark = Paint()..color = const Color(0xFF1F2937);
-    final waxing = phase < 0.5;
-    final k = cos(2 * pi * phase); // 1 — молодик, 0 — чверть, -1 — повня
-    final rect = Rect.fromCircle(center: c, radius: r);
-    // освітлена половина: справа, коли зростає; зліва, коли спадає
-    canvas.drawArc(rect, waxing ? -pi / 2 : pi / 2, pi, true, lit);
-    final ell = Rect.fromCenter(center: c, width: 2 * r * k.abs(), height: 2 * r);
-    canvas.drawOval(ell, k > 0 ? dark : lit);
-    canvas.drawCircle(c, r, Paint()
-      ..color = const Color(0x33FFFFFF)
-      ..style = PaintingStyle.stroke);
-  }
-
-  @override
-  bool shouldRepaint(_MoonPainter o) => o.phase != phase;
-}
+/// Картинка Місяця з кратерами (кеш за фазою з кроком 1/200).
+final _moonCache = <int, Uint8List>{};
+Uint8List _moonPng(double phase) => _moonCache.putIfAbsent((phase * 200).round(), () => moonImage(phase, size: 220));
 
 class _SunCard extends StatelessWidget {
   const _SunCard({required this.sun});
