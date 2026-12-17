@@ -655,7 +655,7 @@ class WeatherSync {
         );
         vals['x_pchart'] = f.path;
         vals['x_plbl'] =
-            '🧭 Тиск, $pu · ${wp.bars ? 'по 3 год на 2 доби' : '6 год тому → 2 доби'} · ${pressureOutlook(pp, now)}';
+            '🧭 Тиск, $pu · ${wp.bars ? '◀ минуле │ прогноз ▶, стовпчик 3 год' : '6 год тому → 2 доби'} · ${pressureOutlook(pp, now)}';
       }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);

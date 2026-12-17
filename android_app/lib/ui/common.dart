@@ -88,7 +88,7 @@ const metrics = <Metric>[
   Metric('pressure', 'Тиск', 'гПа', Icons.speed, Group.climate, Color(0xFFA78BFA), digits: 0,
       grad: [Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFFEC4899)]),
   Metric('co2', 'CO₂', 'ppm', Icons.co2, Group.air, Color(0xFF34D399), digits: 0, levels: [800, 1200], scale: [400, 2400], zones: [800, 1200, 2000]),
-  Metric('voc_index', 'Леткі речовини (VOC)', '', Icons.air, Group.air, Color(0xFFF472B6), digits: 0, levels: [150, 250], short: 'VOC', scale: [0, 500], zones: [100, 200, 300]),
+  Metric('voc_index', 'Леткі речовини (VOC)', '', Icons.air, Group.air, Color(0xFFF472B6), digits: 0, levels: [150, 250], short: 'VOC', scale: [0, 500], zones: [150, 250, 400]),
   Metric('nox_index', 'Оксиди азоту (NOx)', '', Icons.factory_outlined, Group.air, Color(0xFFFBBF24), digits: 0, levels: [20, 150], short: 'NOx', scale: [0, 500], zones: [20, 150, 300]),
   Metric('aqi', 'Індекс якості (AQI)', '', Icons.health_and_safety_outlined, Group.air, Color(0xFF2DD4BF), digits: 0, levels: [50, 100], short: 'AQI', scale: [0, 200], zones: [50, 100, 150]),
   Metric('pm1_0', 'PM1.0', 'мкг/м³', Icons.scatter_plot_outlined, Group.dust, Color(0xFF93C5FD), levels: [10, 25]),

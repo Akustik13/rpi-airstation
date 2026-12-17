@@ -270,7 +270,7 @@ Uint8List lineChart(
 /// Стовпчики замість кривої (як барограф на станції): точки усереднюються в кошики по [binHours] год,
 /// вирівняні по годиннику. З [zones] стовпчик фарбується в колір своєї зони (норма/увага/погано);
 /// без зон — за зміною від попереднього: росте — бірюзовий, падає — помаранчевий, стоїть — білий.
-/// Кошики після [now] (прогноз) — контуром, «зараз» — пунктир.
+/// Кошики після [now] (прогноз) — контуром, «зараз» — пунктир і плашка з часом, минуле — світліше тло.
 Uint8List barChart(
   List<(DateTime, double)> pts, {
   List<Zone> zones = const [],
@@ -303,6 +303,11 @@ Uint8List barChart(
     if (y2 <= top || y1 >= h - bottom) continue;
     _box(im, padX, max(top, y1), w - right, min(h - bottom, y2), _c(c.r.toInt(), c.g.toInt(), c.b.toInt(), 40));
   }
+  // «зараз» у межах графіка: минуле ліворуч підсвічене світлішим тлом, прогноз праворуч — ні
+  final end = bins.last.$1.add(Duration(hours: binHours));
+  final nowIn = now != null && now.isAfter(t0) && now.isBefore(end.add(const Duration(minutes: 1)));
+  final nowX = nowIn ? min(xOf(now), w - right) : null;
+  if (nowX != null && bins.last.$1.isAfter(now!)) _box(im, padX, top - 6, nowX, h - bottom, _c(255, 255, 255, 26));
   final step = eps ?? (decimals > 0 ? 0.3 : 1.0);
   final gap = max(1, (slot * 0.18).round());
   for (final (i, (t, v)) in bins.indexed) {
@@ -332,10 +337,9 @@ Uint8List barChart(
       _box(im, x1, yv, x2, h - bottom, col);
     }
   }
-  if (now != null && now.isAfter(t0) && now.isBefore(bins.last.$1.add(Duration(hours: binHours)))) {
-    final x = xOf(now);
+  if (nowX != null) {
     for (var yy = top - 6; yy < h - bottom; yy += 8) {
-      _box(im, x - 1, yy, x + 2, yy + 4, _c(255, 255, 255));
+      _box(im, nowX - 1, yy, nowX + 2, yy + 4, _c(255, 255, 255));
     }
   }
   final font = img.arial24;
@@ -351,10 +355,21 @@ Uint8List barChart(
   );
   // години: кожні 6 год (для 3-годинних кошиків — кожні 12)
   final every = binHours >= 3 ? 12 : 6;
-  for (var t = t0; t.isBefore(t0.add(Duration(hours: n * binHours))); t = t.add(const Duration(hours: 1))) {
+  // «зараз» — біла плашка з часом на осі під пунктиром (підписи годин поруч не малюємо)
+  int? pill;
+  if (nowX != null) {
+    const pw = 74;
+    pill = (nowX - pw ~/ 2).clamp(0, w - pw);
+    _box(im, pill, h - bottom + 1, pill + pw, h, _c(255, 255, 255));
+    final hm = '${now!.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    img.drawString(im, hm, font: font, x: pill + 6, y: h - bottom + 3, color: _c(15, 23, 42));
+  }
+  for (var t = t0; t.isBefore(end); t = t.add(const Duration(hours: 1))) {
     if (t.hour % every == 0) {
+      final x = xOf(t) - 13;
+      if (pill != null && x + 30 > pill - 6 && x < pill + 80) continue;
       final s = t.hour.toString().padLeft(2, '0');
-      img.drawString(im, s, font: font, x: xOf(t) - 13, y: h - bottom + 3, color: _c(235, 242, 250));
+      img.drawString(im, s, font: font, x: x, y: h - bottom + 3, color: _c(235, 242, 250));
     }
   }
   return img.encodePng(im);

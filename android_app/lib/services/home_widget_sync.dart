@@ -227,7 +227,7 @@ class HomeWidgetSync {
         final dec = metricByKey(wp.airChart)?.digits == 0 ? 0 : 1;
         await f.writeAsBytes(
           wp.bars
-              ? barChart(series, zones: zonesFor(wp.airChart), decimals: dec, fromZero: wp.airChart.startsWith('pm'))
+              ? barChart(series, zones: zonesFor(wp.airChart), decimals: dec, fromZero: wp.airChart.startsWith('pm'), now: DateTime.now())
               : lineChart(series, zones: zonesFor(wp.airChart), decimals: dec),
         );
         vals['w_chart'] = f.path;

@@ -82,4 +82,9 @@ void main() {
   test('airstation://allergy відкриває сторінку', () {
     expect(decodeWidgetLaunch(Uri.parse('airstation://allergy'))?.page, 'allergy');
   });
+
+  test('підпис графіка віджета: яка фракція і де «зараз»', () {
+    expect(AllergySync.chartLabel('pm10', 30, true), allOf(contains('PM10'), contains('праворуч — зараз')));
+    expect(AllergySync.chartLabel('pm4_0', 0, true), contains('ще немає'));
+  });
 }

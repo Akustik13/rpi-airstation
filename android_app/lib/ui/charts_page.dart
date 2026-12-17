@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../station.dart';
 import 'chart.dart';
 import 'common.dart';
+import 'metric_help.dart';
 
 /// Графіки з історії станції: один показник або порівняння двох.
 class ChartsView extends StatefulWidget {
@@ -127,6 +128,16 @@ class _ChartsViewState extends State<ChartsView> {
           ]),
         ),
       ),
+      if (metricHelp[_key] != null) ...[
+        const SizedBox(height: 12),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.info_outline, color: kAccent),
+            title: const Text('Що це і яка норма'),
+            subtitle: Text(metricHelp[_key]!),
+          ),
+        ),
+      ],
       if (vals.isNotEmpty) ...[
         const SizedBox(height: 12),
         Row(children: [

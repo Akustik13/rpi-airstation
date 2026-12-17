@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:home_widget/home_widget.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../services/allergy.dart';
 import '../services/home_widget_sync.dart';
 import '../services/widget_prefs.dart';
 import '../station.dart';
@@ -106,7 +107,8 @@ class _WidgetsPageState extends State<WidgetsPage> {
                         const SizedBox(height: 6),
                         const Text(
                           'Стовпчики: пил і повітря — погодинно, у кольорі зони; тиск — по 3 год, '
-                          'бірюзовий росте, помаранчевий падає, блідий — прогноз.',
+                          'бірюзовий росте, помаранчевий падає. Читати зліва направо: пунктир і білий час — «зараз», '
+                          'ліворуч (світліше тло) — минуле, праворуч контуром — прогноз.',
                           style: TextStyle(color: kMuted, fontSize: 12),
                         ),
                       ],
@@ -132,6 +134,13 @@ class _WidgetsPageState extends State<WidgetsPage> {
                   'Пил і алергія',
                   'Пил у кімнаті, якість повітря й пилок надворі, ризик і порада. Тап — деталі',
                   [
+                    const Text(
+                      'Графік пилу (або тапніть плитку PM у самому віджеті)',
+                      style: TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                    const SizedBox(height: 6),
+                    _chips(AllergySync.pmKeys, p.allergyPm, (v) => _set(p.copyWith(allergyPm: v))),
+                    const SizedBox(height: 6),
                     const Text(
                       'Пилок і якість повітря надворі — з Open-Meteo (CAMS, лише Європа) за координатами станції.',
                       style: TextStyle(color: kMuted, fontSize: 12),

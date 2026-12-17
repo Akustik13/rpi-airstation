@@ -256,25 +256,39 @@ class AllergySync {
     return vals;
   }
 
+  /// Фракції пилу у віджеті: ключ станції → підпис.
+  static const pmKeys = {'pm1_0': 'PM1', 'pm2_5': 'PM2.5', 'pm4_0': 'PM4', 'pm10': 'PM10'};
+
+  /// Підпис над графіком віджета: що показано і як читати.
+  static String chartLabel(String key, int points, bool bars) {
+    final n = pmKeys[key] ?? key;
+    if (points < 2) return '📊 $n: історії за добу ще немає';
+    return '📊 $n у кімнаті за добу${bars ? ', стовпчик = 1 год' : ''} · праворуч — зараз · '
+        'тап по плитці PM — інша фракція';
+  }
+
   static Future<void> push(Map<String, dynamic> state, Map<String, List<List<double>>> log) async {
     if (kIsWeb) return;
     try {
       final out = await outdoor();
       final vals = compose(state, out, log);
-      final pts = log['pm2_5'] ?? const [];
-      vals['a_chart'] = '';
-      if (pts.length >= 2) {
-        final dir = Directory('${(await getApplicationSupportDirectory()).path}/widgets');
-        if (!dir.existsSync()) dir.createSync(recursive: true);
-        final f = File('${dir.path}/pm_chart.png');
+      final bars = (await WidgetPrefs.load()).bars;
+      final dir = Directory('${(await getApplicationSupportDirectory()).path}/widgets');
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      // графік для кожної фракції заздалегідь: тап по плитці PM у віджеті перемикає без додатка
+      for (final k in pmKeys.keys) {
+        final pts = log[k] ?? const [];
+        vals['a_chart_$k'] = '';
+        vals['a_lbl_$k'] = chartLabel(k, pts.length, bars);
+        if (pts.length < 2) continue;
+        final f = File('${dir.path}/pm_chart_$k.png');
         final series = [for (final e in pts) (DateTime.fromMillisecondsSinceEpoch((e[0] * 1000).round()), e[1])];
-        final bars = (await WidgetPrefs.load()).bars;
         await f.writeAsBytes(
           bars
-              ? barChart(series, zones: zonesFor('pm2_5'), decimals: 0, fromZero: true)
-              : lineChart(series, zones: zonesFor('pm2_5'), decimals: 0),
+              ? barChart(series, zones: zonesFor(k), decimals: 0, fromZero: true, now: DateTime.now())
+              : lineChart(series, zones: zonesFor(k), decimals: 0),
         );
-        vals['a_chart'] = f.path;
+        vals['a_chart_$k'] = f.path;
       }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
