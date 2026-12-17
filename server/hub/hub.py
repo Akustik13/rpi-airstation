@@ -305,7 +305,7 @@ def role_of(request):
 @web.middleware
 async def auth_mw(request, handler):
     path = request.path
-    if path in ('/healthz', '/mqtt'):
+    if path in ('/healthz', '/mqtt') or path in PUBLIC_FILES:
         return await handler(request)
     role = role_of(request)
     if role == 'station':
@@ -340,6 +340,17 @@ async def healthz(request):
 @routes.get('/')
 async def index(request):
     return web.FileResponse(STATIC / 'index.html', headers={'Cache-Control': 'no-cache'})
+
+
+PUBLIC_FILES = {'/favicon.ico': 'image/x-icon', '/icon-192.png': 'image/png', '/icon-512.png': 'image/png',
+                '/apple-touch-icon.png': 'image/png', '/manifest.webmanifest': 'application/manifest+json'}
+
+
+@routes.get('/{name:(favicon\\.ico|icon-192\\.png|icon-512\\.png|apple-touch-icon\\.png|manifest\\.webmanifest)}')
+async def public_file(request):
+    path = '/' + request.match_info['name']
+    return web.FileResponse(STATIC / path[1:], headers={'Content-Type': PUBLIC_FILES[path],
+                                                        'Cache-Control': 'public, max-age=86400'})
 
 
 @routes.get('/api/{dev}/provision')
