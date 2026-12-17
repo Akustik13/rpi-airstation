@@ -213,6 +213,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div><div class="muted">Вік</div><span class="seg" id="dgage"></span></div>
     <div><div class="muted">Стать</div><span class="seg" id="dgsex"></span></div>
     <div><div class="muted">Що вас стосується?</div><div class="chips" id="dgcond"></div></div>
+    <div><div class="muted">Що оцінювати щоразу (до 4 шкал — саме їх покаже віджет на телефоні). Загальне самопочуття — завжди.</div><div class="chips" id="dgrate"></div></div>
     <div><div class="muted">Що відстежувати (показуватиму першими)</div><div class="chips" id="dgpsym"></div></div>
     <div><div class="muted">Що, на вашу думку, на вас впливає? (перевірю за записами)</div><div class="chips" id="dgbel"></div></div>
     <div><div class="muted">Що система враховує сама (зніміть, щоб не аналізувати)</div><div id="dgtrack" style="display:flex;flex-direction:column;gap:4px;margin-top:4px"></div></div>
@@ -326,8 +327,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
       <div class="card">
         <h3 style="display:flex;align-items:center">Як ви зараз? <span class="sp"></span><button id="dgsetbtn" title="Налаштувати щоденник" style="padding:3px 9px">⚙ Налаштувати</button></h3>
         <div id="dgsetnote" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)">Налаштуйте щоденник за пів хвилини — тоді тут буде лише те, що важливо саме вам. <a href="#" id="dgsetlink">Налаштувати</a></div>
-        <div class="muted">Самопочуття</div><div class="dg-scale" id="dgwell"></div>
-        <div class="muted" style="margin-top:10px">Настрій</div><div class="dg-scale" id="dgmood"></div>
+        <div id="dgscales"></div>
         <div class="muted" style="margin-top:10px">Що турбує (необов'язково)</div><div class="chips" id="dgsym"></div>
         <div id="dgask" class="hide" style="margin-top:10px;padding:10px;border:1px dashed var(--line);border-radius:10px">
           <div id="dgcausebox"><div class="muted">З чим пов'язуєте? <small>(можна пропустити)</small></div><div class="chips" id="dgcause" style="margin-top:4px"></div></div>
@@ -907,15 +907,21 @@ function drawAstro(){const a=astro;if(!a)return;const L=a.location||{};
 const DG_FACE=['','😣','🙁','😐','🙂','😄'],DG_TXT=['','Дуже погано','Погано','Нормально','Добре','Чудово'];
 let dgMeta=null,dgSel={well:null,mood:null,tags:new Set()},dgData=null,dgPerson=null;
 const MOON_IC={new:'●',waxing:'◐',full:'○',waning:'◑'};
-function dgScale(id,k){$(id).innerHTML=[1,2,3,4,5].map(v=>`<button data-v="${v}" title="${DG_TXT[v]}">${DG_FACE[v]}<small>${DG_TXT[v]}</small></button>`).join('');
+function dgScale(id,k,words){words=words||DG_TXT;$(id).innerHTML=[1,2,3,4,5].map(v=>`<button data-v="${v}" class="${dgSel[k]===v?'act':''}" title="${esc(words[v])}">${DG_FACE[v]}<small>${esc(words[v])}</small></button>`).join('');
   $$(id+' button').forEach(b=>b.onclick=()=>{const v=+b.dataset.v;dgSel[k]=dgSel[k]===v?null:v;$$(id+' button').forEach(x=>x.classList.toggle('act',+x.dataset.v===dgSel[k]))})}
+// шкали з профілю: базове самопочуття + те, що людина обрала оцінювати (напр. головний біль, сон)
+function dgRateKeys(){const r=(dgProf.rate||['well','mood']).filter(k=>k==='well'||k==='mood'||(dgMeta?.scores||[]).some(s=>s.key===k));return r.includes('well')?r:['well',...r]}
+function dgBuildScales(){const keys=dgRateKeys(),sc=dgMeta?.scores||[];
+  $('#dgscales').innerHTML=keys.map((k,i)=>{const s=sc.find(x=>x.key===k),nm=k==='well'?'Самопочуття':k==='mood'?'Настрій':s.emoji+' '+s.name;
+    return `<div class="muted"${i?' style="margin-top:10px"':''}>${esc(nm)}</div><div class="dg-scale" id="dgs-${k}"></div>`}).join('');
+  keys.forEach(k=>{const s=sc.find(x=>x.key===k);dgScale('#dgs-'+k,k,s?['',...s.words]:DG_TXT)});
+  $$('#dgscales .dg-scale').forEach(x=>x.addEventListener('click',dgAsk))}
+function dgScores(){const o={};(dgMeta?.scores||[]).forEach(s=>{if(dgSel[s.key])o[s.key]=dgSel[s.key]});return o}
 function dgLocalNow(){const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16)}
 async function loadDiary(force){if(!dev)return;
   if(!dgMeta){try{dgMeta=await api('/api/diary/meta')}catch(e){$('#dgins').textContent=e.message;return}
-    dgScale('#dgwell','well');dgScale('#dgmood','mood');
     const chips=l=>(l||[]).map(s=>`<span class="chip" data-k="${s.key}">${s.emoji} ${esc(s.name)}</span>`).join('');
     $('#dgsym').innerHTML=chips(dgMeta.symptoms);$('#dgcause').innerHTML=chips(dgMeta.causes);$('#dgplace').innerHTML=chips(dgMeta.places);$('#dgextra').innerHTML=chips(dgMeta.extras);
-    $$('#t-diary .dg-scale').forEach(x=>x.addEventListener('click',dgAsk));
     $$('#dgsym .chip,#dgcause .chip,#dgplace .chip,#dgextra .chip').forEach(c=>c.onclick=()=>{const k=c.dataset.k;dgSel.tags.has(k)?dgSel.tags.delete(k):dgSel.tags.add(k);c.classList.toggle('on',dgSel.tags.has(k))});
     $('#dgname').value=localStorage.dgname||'';$('#dgsave').onclick=dgSave;$('#dgre').onclick=()=>loadDiary(true);
     $('#dgperson').onchange=()=>{dgPerson=$('#dgperson').value;loadDiary(true)};
@@ -931,8 +937,9 @@ async function loadDiary(force){if(!dev)return;
     $('#dgcsv').href=`/api/${dev}/diary.csv?${pq.slice(1)}`;dgDraw()}catch(e){$('#dgins').textContent=e.message}}
 // ── профіль (одноразове налаштування): показувати лише важливе ──
 let dgProf={},dgAll=false;
-function dgApplyProf(){const P=dgProf,syms=P.symptoms||[];$('#dgsetnote').classList.toggle('hide',!!P.done);
-  $$('#dgsym .chip').forEach(c=>c.classList.toggle('hide',!dgAll&&syms.length>0&&!syms.includes(c.dataset.k)&&!dgSel.tags.has(c.dataset.k)));
+function dgApplyProf(){const P=dgProf,syms=P.symptoms||[],rated=dgRateKeys();$('#dgsetnote').classList.toggle('hide',!!P.done);dgBuildScales();
+  // те, що оцінюється шкалою, не дублюємо відміткою
+  $$('#dgsym .chip').forEach(c=>c.classList.toggle('hide',rated.includes(c.dataset.k)||(!dgAll&&syms.length>0&&!syms.includes(c.dataset.k)&&!dgSel.tags.has(c.dataset.k))));
   let more=$('#dgsym .more');if(syms.length&&syms.length<(dgMeta?.symptoms||[]).length){if(!more){more=document.createElement('span');more.className='chip more';more.onclick=()=>{dgAll=!dgAll;dgApplyProf()};$('#dgsym').appendChild(more)}more.textContent=dgAll?'менше':'ще…'}else more?.remove();
   $('#dgcausebox').classList.toggle('hide',P.ask_why===false);$('#dgplacebox').classList.toggle('hide',P.ask_place===false);
   const ex=P.extras||[];$$('#dgextra .chip').forEach(c=>c.style.order=ex.includes(c.dataset.k)?-1:0)}
@@ -942,13 +949,17 @@ function dgSetup(){const M=dgMeta,P=dgProf;if(!M)return;
   seg('#dgage',M.ages,P.age);seg('#dgsex',M.sexes,P.sex);
   const chips=(id,list,sel)=>{$(id).innerHTML=list.map(x=>`<span class="chip ${sel.includes(x.key)?'on':''}" data-k="${x.key}">${x.emoji} ${esc(x.name)}</span>`).join('');$$(id+' .chip').forEach(c=>c.onclick=()=>c.classList.toggle('on'))};
   chips('#dgcond',M.conditions,P.conditions||[]);chips('#dgpsym',M.symptoms,P.symptoms||[]);chips('#dgbel',M.beliefs,P.beliefs||[]);
+  const rl=[{key:'well',emoji:'🙂',name:'Загальне самопочуття'},{key:'mood',emoji:'💜',name:'Настрій'},...(M.scores||[])];
+  chips('#dgrate',rl,dgRateKeys());const wc=$('#dgrate .chip[data-k="well"]');wc.onclick=null;wc.style.opacity=.75;
+  $$('#dgrate .chip').forEach(c=>c.addEventListener('click',()=>{if($$('#dgrate .chip.on').length>(M.rate_max||4)){c.classList.remove('on');toast('Не більше '+(M.rate_max||4)+' шкал — щоб віджет лишався простим')}}));
   // вибір стану одразу підказує симптоми й здогадки
   $$('#dgcond .chip').forEach(c=>c.addEventListener('click',()=>{if(!c.classList.contains('on'))return;const k=M.conditions.find(x=>x.key===c.dataset.k);
-    k.symptoms.forEach(s=>$(`#dgpsym .chip[data-k="${s}"]`)?.classList.add('on'));k.beliefs.forEach(b=>$(`#dgbel .chip[data-k="${b}"]`)?.classList.add('on'))}));
+    k.symptoms.forEach(s=>$(`#dgpsym .chip[data-k="${s}"]`)?.classList.add('on'));
+    k.symptoms.slice(0,1).forEach(s=>{if($$('#dgrate .chip.on').length<(M.rate_max||4))$(`#dgrate .chip[data-k="${s}"]`)?.classList.add('on')});k.beliefs.forEach(b=>$(`#dgbel .chip[data-k="${b}"]`)?.classList.add('on'))}));
   $('#dgtrack').innerHTML=(M.track||[]).map(t=>`<label style="display:block;line-height:1.5"><input type="checkbox" style="vertical-align:middle;margin-right:6px" data-k="${t.key}" ${(P.track_off||[]).includes(t.key)?'':'checked'}> ${t.emoji} <b>${esc(t.name)}</b> <span class="muted">— ${esc(t.desc)}</span></label>`).join('');
-  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'week';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
+  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
 async function dgSetSave(){const on=id=>$$(id+' .chip.on').map(c=>c.dataset.k),seg=id=>$(id+' button.act')?.dataset.v||'';
-  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
+  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
     extras:body0Extras()};
   const who=dgPerson??(localStorage.dgname||'');
   await busy($('#dgsetsave'),async()=>{dgProf=await api(`/api/${dev}/diary/profile${who&&!dgData?.me?'?person='+encodeURIComponent(who):''}`,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
@@ -957,13 +968,13 @@ async function dgSetSave(){const on=id=>$$(id+' .chip.on').map(c=>c.dataset.k),s
 function body0Extras(){return seg2('#dgsex')==='f'?['x_cycle']:[]}
 function seg2(id){return $(id+' button.act')?.dataset.v||''}
 // уточнення — лише коли погано (менше 3), щоб не набридати питаннями
-function dgAsk(){const lim=dgMeta?.ask_below||3,low=(dgSel.well&&dgSel.well<lim)||(dgSel.mood&&dgSel.mood<lim);$('#dgask').classList.toggle('hide',!low);
+function dgAsk(){const lim=dgMeta?.ask_below||3,low=(dgSel.well&&dgSel.well<lim)||(dgSel.mood&&dgSel.mood<lim)||Object.values(dgScores()).some(v=>v<lim);$('#dgask').classList.toggle('hide',!low);
   if(!low)$$('#dgcause .chip,#dgplace .chip').forEach(c=>{dgSel.tags.delete(c.dataset.k);c.classList.remove('on')})}
-async function dgSave(){if(!dgSel.well&&!dgSel.mood){toast('Оберіть самопочуття або настрій');return}
+async function dgSave(){const scores=dgScores();if(!dgSel.well&&!dgSel.mood&&!Object.keys(scores).length){toast('Оберіть, як ви почуваєтесь');return}
   const name=$('#dgname').value.trim();localStorage.dgname=name;
   const t=$('#dgts').value?new Date($('#dgts').value).getTime()/1000:Date.now()/1000;
   await busy($('#dgsave'),async()=>{await api(`/api/${dev}/diary`,{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,tags:[...dgSel.tags],note:$('#dgnote').value,person:name,ts:Math.round(t),tz:-new Date().getTimezoneOffset()})});
+    body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,scores,tags:[...dgSel.tags],note:$('#dgnote').value,person:name,ts:Math.round(t),tz:-new Date().getTimezoneOffset()})});
     toast('Записано 💚');dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
     $('#dgnote').value='';$('#dgts').value=dgLocalNow();if(!dgData?.me)dgPerson=name;await loadDiary(true)})}
 async function dgDel(id){if(!confirm('Видалити запис?'))return;try{await api(`/api/${dev}/diary/${id}`,{method:'DELETE'});loadDiary(true)}catch(e){toast(e.message)}}
@@ -977,7 +988,8 @@ function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
   if((ins.beliefs||[]).length)$('#dgins').insertAdjacentHTML('beforeend',`<h3 style="margin-top:12px">Ваші здогадки</h3>`+ins.beliefs.map(b=>`<div style="margin:4px 0">${VI[b.verdict]||''} ${esc(b.text)}</div>`).join(''));
   const es=d.entries||[];
   $('#dglist').innerHTML='<tr><th>Коли</th><th>Сам.</th><th>Настр.</th><th style="text-align:left">Симптоми / нотатка</th><th>Тиск Δдоба</th><th>Kp</th><th>Місяць</th><th></th></tr>'+
-    es.slice().reverse().map(e=>{const f=e.factors||{},sy=[...(dgMeta?.symptoms||[]),...(dgMeta?.causes||[]),...(dgMeta?.places||[]),...(dgMeta?.extras||[])];const tg=e.tags.map(t=>{const s=sy.find(x=>x.key===t);return s?s.emoji+' '+s.name:t}).join(', ');
+    es.slice().reverse().map(e=>{const f=e.factors||{},sy=[...(dgMeta?.symptoms||[]),...(dgMeta?.causes||[]),...(dgMeta?.places||[]),...(dgMeta?.extras||[])];const scs=Object.entries(e.scores||{}).map(([k,v])=>{const s=(dgMeta?.scores||[]).find(x=>x.key===k);return s?`${s.emoji} ${s.name}: ${s.words[v-1]}`:''}).filter(Boolean);
+      const tg=[...scs,...e.tags.filter(t=>!(t in (e.scores||{}))).map(t=>{const s=sy.find(x=>x.key===t);return s?s.emoji+' '+s.name:t})].join(', ');
       return `<tr class="dg-row"><td>${new Date(e.ts*1000).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td class="em" title="${DG_TXT[e.well]||''}">${DG_FACE[e.well]||'—'}</td><td class="em" title="${DG_TXT[e.mood]||''}">${DG_FACE[e.mood]||'—'}</td>
       <td style="text-align:left">${esc(tg)}${e.note?`<div class="muted">${esc(e.note)}</div>`:''}</td><td>${f.dp24!=null?(f.dp24>0?'+':'')+fmt(f.dp24,1):'—'}</td><td>${f.kp!=null?fmt(f.kp,1):'—'}</td><td>${MOON_IC[f.moon_phase]||''} ${f.moon_ill!=null?Math.round(f.moon_ill)+'%':''}</td>
       <td><button onclick="dgDel(${e.id})" title="Видалити" style="padding:2px 8px">✕</button></td></tr>`}).join('');

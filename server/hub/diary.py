@@ -47,6 +47,24 @@ SYMPTOMS = [  # (ключ, назва, емодзі)
     ('irritable', 'Дратівливість', '😤'),
 ]
 SYM_NAME = {k: n for k, n, _ in SYMPTOMS}
+# Оцінки 1–5 (5 — добре): людина сама обирає, що оцінювати щоразу (напр. загальне самопочуття,
+# головний біль, сон) — саме ці шкали показує віджет. Слова для шкал: «наскільки сильно» для
+# болю й подібного, «як було» для сну.
+SCALE_PAIN = ['', 'Дуже сильно', 'Сильно', 'Помірно', 'Ледь', 'Немає']
+SCALE_QUALITY = ['', 'Жахливо', 'Погано', 'Так собі', 'Добре', 'Чудово']
+SCORE_ITEMS = [  # (ключ, назва шкали, емодзі, слова, з якої оцінки вважати симптомом)
+    ('headache', 'Головний біль', '🤕', SCALE_PAIN, 3),
+    ('sleep', 'Сон', '😴', SCALE_QUALITY, 2),
+    ('pressure', 'Тиск, серцебиття', '💓', SCALE_PAIN, 3),
+    ('joints', 'Суглоби', '🦴', SCALE_PAIN, 3),
+    ('fatigue', 'Втома', '🥱', SCALE_PAIN, 2),
+    ('anxiety', 'Тривога', '😟', SCALE_PAIN, 3),
+    ('dizzy', 'Запаморочення', '💫', SCALE_PAIN, 3),
+    ('irritable', 'Дратівливість', '😤', SCALE_PAIN, 2),
+]
+SCORE = {k: (n, e, w, t) for k, n, e, w, t in SCORE_ITEMS}
+RATE_KEYS = ('well', 'mood') + tuple(SCORE)    # що можна обрати для оцінки
+RATE_MAX = 4
 # Уточнення — питаємо лише коли погано (1–2), і все необов'язкове.
 CAUSES = [  # «З чим пов'язуєте?»
     ('c_stress', 'Стрес', '😣'),
@@ -116,6 +134,7 @@ CONDITIONS = [  # (ключ, назва, емодзі, симптоми, здо�
 AGES = [('<25', 'до 25'), ('25-44', '25–44'), ('45-64', '45–64'), ('65+', '65 і більше')]
 SEXES = [('f', 'Жінка'), ('m', 'Чоловік')]
 PROFILE_KEYS = {'symptoms': list, 'extras': list, 'beliefs': list, 'conditions': list, 'track_off': list,
+                'rate': list,
                 'ask_why': bool, 'ask_place': bool}
 
 
@@ -134,6 +153,8 @@ def clean_profile(body):
             out[k] = [str(x) for x in v]
     # нагадування й звіти (виконує додаток): нагадати, якщо записів не було remind_h годин;
     # звіт — щотижня/щомісяця сповіщенням
+    if 'rate' in out:
+        out['rate'] = [k for k in dict.fromkeys(out['rate']) if k in RATE_KEYS][:RATE_MAX]
     if 'remind' in body:
         out['remind'] = bool(body['remind'])
     if body.get('remind_h') is not None:
@@ -154,7 +175,7 @@ def clean_profile(body):
 def focus_of(prof):
     """Що людина відстежує (симптоми з профілю + симптоми її станів) — для порядку висновків."""
     prof = prof or {}
-    f = set(prof.get('symptoms') or ())
+    f = set(prof.get('symptoms') or ()) | {k for k in prof.get('rate') or () if k in SCORE}
     for k, _, _, syms, _ in CONDITIONS:
         if k in (prof.get('conditions') or ()):
             f.update(syms)
@@ -372,6 +393,9 @@ class Diary:
                 wind REAL, precip REAL, cloud REAL, PRIMARY KEY(cell, ts)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
         ''')
+        cols = {r[1] for r in self.c.execute('PRAGMA table_info(diary)')}
+        if 'scores' not in cols:   # v6.93: оцінки обраних шкал {headache: 2, sleep: 4}
+            self.c.execute('ALTER TABLE diary ADD COLUMN scores TEXT')
         self.c.commit()
 
     # kv
@@ -397,14 +421,31 @@ class Diary:
             if not 1 <= v <= 5:
                 raise ValueError(f'{k} must be 1..5')
             out[k] = v
-        if out['well'] is None and out['mood'] is None:
-            raise ValueError('well or mood required')
+        sc = body.get('scores') or {}
+        if not isinstance(sc, dict):
+            raise ValueError('scores must be an object')
+        out['scores'] = {}
+        for k, v in sc.items():
+            if k not in SCORE or v is None or v == '':
+                continue
+            v = int(v)
+            if not 1 <= v <= 5:
+                raise ValueError(f'{k} must be 1..5')
+            out['scores'][k] = v
+        if out['well'] is None and out['mood'] is None and not out['scores']:
+            raise ValueError('well, mood or scores required')
         tags = body.get('tags') or []
         if isinstance(tags, str):
             tags = [t for t in tags.split(',') if t]
         tags = [str(t).strip() for t in tags][:16]
         if any(not TAG_RE.match(t) for t in tags):
             raise ValueError('bad tag')
+        # оцінка «головний біль: сильно» — це ще й відмітка симптому (для аналізу частоти)
+        for k, v in out['scores'].items():
+            if v <= SCORE[k][3]:
+                tags.append(k)
+            elif k in tags:
+                tags.remove(k)
         out['tags'] = sorted(set(tags))
         out['note'] = str(body.get('note') or '')[:500]
         person = str(body.get('person') or '').strip()
@@ -427,20 +468,20 @@ class Diary:
         return out
 
     def add(self, dev, e):
-        cur = self.c.execute('INSERT INTO diary(dev, person, ts, tz, well, mood, tags, note, lat, lon) '
-                             'VALUES(?,?,?,?,?,?,?,?,?,?)',
+        cur = self.c.execute('INSERT INTO diary(dev, person, ts, tz, well, mood, tags, note, lat, lon, scores) '
+                             'VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                              (dev, e['person'], e['ts'], e['tz'], e['well'], e['mood'], ','.join(e['tags']),
-                              e['note'], e['lat'], e['lon']))
+                              e['note'], e['lat'], e['lon'], json.dumps(e.get('scores') or {})))
         self.c.commit()
         return cur.lastrowid
 
     def update(self, dev, rid, e, owner=None):
         """owner — якщо задано, змінити можна лише власний запис."""
-        n = self.c.execute('UPDATE diary SET person=?, ts=?, tz=?, well=?, mood=?, tags=?, note=?, '
+        n = self.c.execute('UPDATE diary SET person=?, ts=?, tz=?, well=?, mood=?, tags=?, note=?, scores=?, '
                            'lat=COALESCE(?, lat), lon=COALESCE(?, lon), fts=NULL WHERE dev=? AND id=? '
                            'AND (? IS NULL OR person=?)',
                            (e['person'], e['ts'], e['tz'], e['well'], e['mood'], ','.join(e['tags']), e['note'],
-                            e['lat'], e['lon'], dev, rid, owner, owner)).rowcount
+                            json.dumps(e.get('scores') or {}), e['lat'], e['lon'], dev, rid, owner, owner)).rowcount
         self.c.commit()
         return n
 
@@ -451,15 +492,17 @@ class Diary:
         return n
 
     def entries(self, dev, t0, t1, person=None):
-        q = ('SELECT id, person, ts, tz, well, mood, tags, note, lat, lon, factors, fts FROM diary '
+        q = ('SELECT id, person, ts, tz, well, mood, tags, note, lat, lon, factors, fts, scores FROM diary '
              'WHERE dev=? AND ts>=? AND ts<=?')
         args = [dev, t0, t1]
         if person is not None:
             q += ' AND person=?'
             args.append(person)
         out = []
-        for rid, person_, ts, tz, well, mood, tags, note, lat, lon, f, fts in self.c.execute(q + ' ORDER BY ts', args):
+        for rid, person_, ts, tz, well, mood, tags, note, lat, lon, f, fts, sc in self.c.execute(q + ' ORDER BY ts',
+                                                                                                args):
             out.append({'id': rid, 'person': person_ or '', 'ts': ts, 'tz': tz or 0, 'well': well, 'mood': mood,
+                        'scores': json.loads(sc) if sc else {},
                         'tags': [t for t in (tags or '').split(',') if t], 'note': note or '',
                         'lat': lat, 'lon': lon, 'factors': json.loads(f) if f else None, 'fts': fts})
         return out
@@ -730,15 +773,16 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
     rows = [e for e in entries if e.get('factors')]
     if off:   # вимкнені людиною групи факторів не аналізуємо
         rows = [dict(e, factors={k: v for k, v in e['factors'].items() if k not in off}) for e in rows]
+    rows, targets = _with_scores(rows)
     n = len(rows)
-    out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows),
+    out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows, targets),
            'causes_text': causes_text(rows)}
     if n < min_entries:
         return out
     tests = []    # (p, finding)
 
     # 1) самопочуття/настрій ↔ числові фактори
-    for tk, tname in TARGETS.items():
+    for tk, tname in targets.items():
         for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
             pairs = [(e['factors'][fk], e[tk]) for e in rows
                      if e.get(tk) is not None and e['factors'].get(fk) is not None]
@@ -771,7 +815,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
                 'text': text}))
 
     # 2) самопочуття/настрій ↔ категорії
-    for tk, tname in TARGETS.items():
+    for tk, tname in targets.items():
         for ck, (cname, labels) in CATS.items():
             for val, vlabel in labels.items():
                 a = [e[tk] for e in rows if e.get(tk) is not None and e['factors'].get(ck) == val]
@@ -854,7 +898,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
         if not tag.startswith(('p_', 'x_')) or cnt < MIN_GROUP:
             continue
         pool = answered_place if tag.startswith('p_') else rows
-        for tk, tname in TARGETS.items():
+        for tk, tname in targets.items():
             a = [e[tk] for e in pool if e.get(tk) is not None and tag in e['tags']]
             b = [e[tk] for e in pool if e.get(tk) is not None and tag not in e['tags']]
             if len(a) < MIN_GROUP or len(b) < MIN_GROUP:
@@ -874,7 +918,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
     # 5) погода «у чистому вигляді»: без днів, коли людина сама назвала іншу причину
     clean = [e for e in rows if not (set(e['tags']) & OTHER_CAUSES)]
     if MIN_ENTRIES <= len(clean) < n:
-        for tk, tname in TARGETS.items():
+        for tk, tname in targets.items():
             for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
                 pairs = [(e['factors'][fk], e[tk]) for e in clean
                          if e.get(tk) is not None and e['factors'].get(fk) is not None]
@@ -919,7 +963,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
     rank = {'strong': 0, 'medium': 1, 'weak': 2}
     focus = set(focus or ())
     for f in found:
-        f['focus'] = f['kind'] in ('sym', 'symcat') and f['target'] in focus
+        f['focus'] = (f['kind'] in ('sym', 'symcat') and f['target'] in focus) or f['target'][2:] in focus
     # спершу те, що людина відстежує (з профілю), далі — за силою
     found.sort(key=lambda f: (rank[f['strength']] - (1 if f['focus'] and f['strength'] != 'weak' else 0), f['p']))
     # не повторювати той самий фактор для того самого показника (напр. Kp і Kp-попередня)
@@ -976,9 +1020,30 @@ def _belief_verdicts(beliefs, found, tested, ready, off=frozenset()):
     return out
 
 
+def _with_scores(rows):
+    """Оцінки шкал → окремі показники s_<ключ> (як самопочуття), якщо їх досить для аналізу."""
+    cnt = {}
+    for e in rows:
+        for k in e.get('scores') or {}:
+            cnt[k] = cnt.get(k, 0) + 1
+    keys = [k for k, _, _, _, _ in SCORE_ITEMS if cnt.get(k, 0) >= 10]
+    targets = dict(TARGETS)
+    if not keys:
+        return rows, targets
+    for k in keys:
+        targets['s_' + k] = f'оцінка «{SCORE[k][0].lower()}» (5 — {SCORE[k][2][5].lower()})'
+    return [dict(e, **{'s_' + k: (e.get('scores') or {}).get(k) for k in keys}) for e in rows], targets
+
+
+def _low_entry(e):
+    """Погано: самопочуття/настрій ≤ 2 або будь-яка оцінка шкали ≤ 2."""
+    vals = [e.get('well'), e.get('mood')] + list((e.get('scores') or {}).values())
+    return any(v is not None and v <= 2 for v in vals)
+
+
 def causes_text(rows):
     """«Коли було погано (12 разів): стрес — 5, без причини — 4, недосип — 2.»"""
-    bad = [e for e in rows if min(e.get('well') or 9, e.get('mood') or 9) <= 2]
+    bad = [e for e in rows if _low_entry(e)]
     cnt = {}
     for e in bad:
         for t in e['tags']:
@@ -992,9 +1057,9 @@ def causes_text(rows):
     return f'Коли було погано ({len(bad)} разів): ' + ', '.join(parts) + rest
 
 
-def _summary(rows):
+def _summary(rows, targets=TARGETS):
     s = {}
-    for tk in TARGETS:
+    for tk in targets:
         v = [e[tk] for e in rows if e.get(tk) is not None]
         s[tk] = round(_mean(v), 2) if v else None
     tags = {}
@@ -1016,6 +1081,8 @@ def meta():
         'conditions': [{'key': k, 'name': n, 'emoji': e, 'symptoms': list(s), 'beliefs': list(b)}
                        for k, n, e, s, b in CONDITIONS],
         'ages': [{'key': k, 'name': n} for k, n in AGES],
+        'scores': [{'key': k, 'name': n, 'emoji': e, 'words': w[1:], 'symptom_at': t} for k, n, e, w, t in SCORE_ITEMS],
+        'rate_max': RATE_MAX,
         'track': [{'key': k, 'name': n, 'emoji': e, 'desc': d} for k, n, e, d, _ in TRACK_GROUPS],
         'sexes': [{'key': k, 'name': n} for k, n in SEXES],
         'ask_below': 3,      # уточнення показувати, коли самопочуття чи настрій нижче 3
