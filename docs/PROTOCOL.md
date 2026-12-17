@@ -360,3 +360,13 @@ mykolai|easter|valentine|halloween`. Категорії: відпустки = п
 * `history` віддає точки **з корекцією** `cal_<key>` (як на головній) і поле `cal` — застосований зсув. Є поле `cal` → додаток нічого не додає.
 * Графіки на самій станції теж тепер з корекцією (раніше — сирі з БД). У БД зберігаються сирі значення.
 * `cal_temperature`, `cal_humidity`, `cal_pressure`, `cal_co2`, `cal_voc_index`, `cal_nox_index` — у `settings_get/set` і SCHEMA (група «Корекція датчиків», тип float).
+
+### v6.85: дисплей мишкою (веб-панель)
+`touch {x, y, kind?=tap|hold|swipe, x2?, y2?}` (*пише) — `x, y` частки кадру `screen_shot` (0..1).
+Станція кладе в чергу pygame подію дотику пальцем (FINGERDOWN/UP), тож працює як справжній дотик:
+`tap` — короткий, `hold` — довгий затиск (LONG_PRESS_SEC + 0,3 с, відкриває вікно налаштувань елемента),
+`swipe` — від (x, y) до (x2, y2) за 0,25 с. `caps` містить `touch`. Після дотику варто через ~0,5 с
+взяти новий `screen_shot`.
+
+Сервер (hub) для веб-панелі: `GET /api/<id>/stats?key&days=30&tz=<хв від UTC>` → `{key, days:[{day, min, max, avg, n}],
+all:{min, max, avg, n, min_ts, max_ts, last}}`; `GET /api/<id>/photos/<name>?w=320` — мініатюра (кеш на сервері).

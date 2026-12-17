@@ -596,8 +596,8 @@ def settings_schema():
 
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
              'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
-             'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums']
+             'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget', 'touch'}
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums', 'touch']
 
 
 class Session:
@@ -673,6 +673,15 @@ def _dispatch(op, a, session, pin):
         if not res:
             raise ValueError('screen_shot_failed')
         return res
+    if op == 'touch':
+        # v6.85: дотик з веб-панелі (x, y — частки кадру 0..1)
+        kind = str(a.get('kind', 'tap'))
+        if kind not in ('tap', 'hold', 'swipe'):
+            raise ValueError('bad_kind')
+        r = _hook('touch', a['x'], a['y'], kind, a.get('x2'), a.get('y2'))
+        if r is None:
+            raise ValueError('touch_unavailable')
+        return r
     if op == 'screen':
         return {'current': _hook('set_screen', str(a['to']))}
     if op == 'display':
