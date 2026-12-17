@@ -81,6 +81,61 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:5px 8px
 #toast.show{opacity:1}
 #tip{position:fixed;pointer-events:none;background:#0b1222ee;border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12.5px;z-index:40;display:none;white-space:nowrap}
 .hide{display:none!important}
+
+/* ── v2 дизайн ── */
+body{background:radial-gradient(1200px 600px at 10% -10%,#13254a55,transparent),radial-gradient(900px 500px at 110% 0%,#2a175055,transparent),var(--bg);min-height:100vh}
+header{background:#090d18cc;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:8px 18px;gap:10px}
+header h1{font-size:17px;letter-spacing:.2px}
+.card{background:linear-gradient(180deg,#151f35,#111829);box-shadow:0 1px 0 #ffffff08 inset,0 8px 24px #0004}
+nav button{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border-radius:9px;color:var(--text2)}
+nav button .ic{font-size:16px;line-height:1;width:18px;text-align:center}
+nav button:hover{background:#ffffff0a;border-color:transparent;color:var(--text)}
+nav button.act{background:linear-gradient(180deg,#1d4ed8,#143769);border-color:#3b82f6;color:#fff}
+h2{display:flex;align-items:center;gap:8px;font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--mute);margin:22px 0 10px}
+h2::after{content:"";flex:1;height:1px;background:var(--line)}
+.grid{gap:12px}
+/* плитки */
+.tile{display:flex;flex-direction:column;padding:12px 14px 10px;transition:transform .12s,border-color .12s}
+.tile:hover{transform:translateY(-2px)}
+.tile .th{display:flex;align-items:center;gap:6px}.tile .th .k{flex:1}
+.tile .zb{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid currentColor;opacity:.9}
+.tile .v{display:flex;align-items:baseline;gap:4px;font-size:30px;font-weight:650;letter-spacing:-.5px;margin-top:4px}
+.tile .u{font-size:13px;font-weight:500;margin-left:0}
+.tile .tr{margin-left:auto;font-size:12.5px;font-weight:500;color:var(--mute)}.tile .tr.up{color:#fca5a5}.tile .tr.dn{color:#93c5fd}
+.tile canvas{position:static;height:40px;width:100%;opacity:1;margin-top:6px;display:block}
+.tile .mm{font-size:11.5px;color:var(--mute);margin-top:4px;display:flex;justify-content:space-between}
+.tile .lvl{display:none}
+.tile::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--zc,transparent)}
+body.tiles-compact .grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+body.tiles-compact .tile canvas,body.tiles-compact .tile .mm{display:none}body.tiles-compact .tile .v{font-size:24px}
+body.tiles-big .grid{grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}
+body.tiles-big .tile .v{font-size:40px}body.tiles-big .tile canvas{height:80px}
+/* широкий екран */
+body.wide main{max-width:none;padding-left:24px;padding-right:24px}
+/* меню збоку */
+@media (min-width:860px){
+  body.nav-side main,body.nav-mini main{margin-left:210px;max-width:none}
+  body.nav-mini main{margin-left:70px}
+  body.nav-side:not(.wide) main>section,body.nav-mini:not(.wide) main>section{max-width:1280px;margin:0 auto}
+  body.nav-side header,body.nav-mini header{backdrop-filter:none;-webkit-backdrop-filter:none;background:#090d18}
+  body.nav-side nav,body.nav-mini nav{position:fixed;left:0;top:51px;bottom:0;width:210px;flex-direction:column;flex-wrap:nowrap;gap:2px;margin:0;padding:12px 10px;border-right:1px solid var(--line);background:#0b1120e6;overflow:auto}
+  body.nav-mini nav{width:70px;align-items:center}
+  body.nav-side nav button{justify-content:flex-start;padding:9px 12px;width:100%}
+  body.nav-mini nav button{padding:10px;justify-content:center}body.nav-mini nav button .tx{display:none}
+}
+body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px 9px}
+/* панель «Вигляд» */
+#look{position:fixed;right:14px;top:56px;z-index:30;width:300px;display:flex;flex-direction:column;gap:10px}
+#look .seg{width:100%}#look .seg button{flex:1;padding:5px 6px;font-size:13px}
+.astro-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.big{font-size:34px;font-weight:650;letter-spacing:-.5px}
+.storm{border-left:4px solid var(--warn);margin-top:10px}.storm.g{border-left-color:var(--bad)}
+.pbar{height:6px;background:var(--card2);border-radius:4px;overflow:hidden;margin:4px 0 2px}.pbar i{display:block;height:100%;background:var(--c3)}
+.retro{padding:8px 0;border-bottom:1px solid var(--line)}.retro:last-child{border:0}
+.help details{background:linear-gradient(180deg,#151f35,#111829);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:8px}
+.help summary{cursor:pointer;font-weight:600}.help details p,.help details li{color:var(--text2);font-size:14px}
+#lookbtn{background:none;border-color:transparent;font-size:17px;padding:4px 8px}
+@media(max-width:700px){nav{flex-wrap:nowrap;overflow-x:auto;width:100%;margin-left:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}nav::-webkit-scrollbar{display:none}nav button{flex:0 0 auto}}
 </style>
 </head>
 <body>
@@ -89,20 +144,30 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:5px 8px
   <img src="/icon-192.png" alt="" style="width:26px;height:26px;border-radius:6px"><h1>AirStation</h1>
   <select id="dev"></select>
   <span id="upd" class="muted"></span>
+  <button id="lookbtn" title="Вигляд панелі">🎨</button>
   <nav>
-    <button data-tab="now" class="act">Огляд</button>
-    <button data-tab="disp">Дисплей</button>
-    <button data-tab="hist">Архів</button>
-    <button data-tab="ana">Аналіз</button>
-    <button data-tab="photo">Галерея</button>
-    <button data-tab="set">Налаштування</button>
-    <button data-tab="sys">Система</button>
+    <button data-tab="now" class="act" title="Огляд"><span class="ic">◉</span><span class="tx">Огляд</span></button>
+    <button data-tab="disp" title="Дисплей"><span class="ic">🖥️</span><span class="tx">Дисплей</span></button>
+    <button data-tab="hist" title="Архів"><span class="ic">📈</span><span class="tx">Архів</span></button>
+    <button data-tab="ana" title="Аналіз"><span class="ic">📊</span><span class="tx">Аналіз</span></button>
+    <button data-tab="astro" title="Астро"><span class="ic">🌙</span><span class="tx">Астро</span></button>
+    <button data-tab="photo" title="Галерея"><span class="ic">🖼️</span><span class="tx">Галерея</span></button>
+    <button data-tab="set" title="Налаштування"><span class="ic">⚙️</span><span class="tx">Налаштування</span></button>
+    <button data-tab="sys" title="Система"><span class="ic">🛠️</span><span class="tx">Система</span></button>
+    <button data-tab="help" title="Довідка"><span class="ic">❓</span><span class="tx">Довідка</span></button>
   </nav>
 </header>
+<div id="look" class="card hide">
+  <h3 style="margin:0;display:flex;justify-content:space-between;align-items:center">Вигляд панелі <button id="lookx" style="padding:2px 9px">✕</button></h3>
+  <div><div class="muted">Меню</div><span class="seg" data-l="nav"><button data-v="top">Зверху</button><button data-v="icons">Іконки</button><button data-v="side">Збоку</button><button data-v="mini">Збоку вузьке</button></span></div>
+  <div><div class="muted">Плитки показників</div><span class="seg" data-l="tiles"><button data-v="card">З графіком</button><button data-v="compact">Компактні</button><button data-v="big">Великі</button></span></div>
+  <div><div class="muted">Групувати показники</div><span class="seg" data-l="group"><button data-v="1">Так</button><button data-v="0">Ні</button></span></div>
+  <div><div class="muted">Ширина</div><span class="seg" data-l="wide"><button data-v="0">Звичайна</button><button data-v="1">На весь екран</button></span></div>
+</div>
 <main>
   <!-- ОГЛЯД -->
   <section id="t-now">
-    <div id="tiles" class="grid"></div>
+    <div id="tiles"></div>
     <h2>Надворі</h2>
     <div id="out" class="grid"></div>
     <div class="two" style="margin-top:14px">
@@ -151,6 +216,9 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:5px 8px
         <a id="csv" href="#">CSV за період</a>
       </div>
       <canvas id="chart" class="chart" style="margin-top:10px"></canvas>
+      <div class="row muted" style="margin-top:6px;font-size:12.5px">Клік по графіку — маркер (прив'язується до найближчої точки) · Shift+клік — горизонтальна лінія · правий клік біля маркера/лінії — прибрати
+        <span class="sp"></span><label class="row"><input type="checkbox" id="hsnap" checked> прив'язка</label><label class="row"><input type="checkbox" id="hhl" checked> гориз. лінія курсора</label><button id="mkclear">Очистити маркери</button></div>
+      <div class="tbl" id="mkbox" style="margin-top:8px;max-height:260px"><table id="mktab"></table></div>
       <div id="hsum" class="stats" style="margin-top:10px"></div>
     </div>
   </section>
@@ -168,6 +236,31 @@ table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:5px 8px
       <div class="card"><h3>Таблиця по днях</h3><div class="tbl"><table id="atable"></table></div></div>
       <div class="card"><h3>Розподіл значень</h3><canvas id="ahist" class="chart" style="height:220px;cursor:default"></canvas><div id="anote" class="muted" style="margin-top:8px"></div></div>
     </div>
+  </section>
+
+  <!-- АСТРО -->
+  <section id="t-astro" class="hide">
+    <div class="row"><span class="muted" id="axinfo"></span><span class="sp"></span>
+      <label class="row muted"><input type="checkbox" id="axastro"> астрологія</label><button id="axre">⟳ Оновити</button></div>
+    <div id="axstorm"></div>
+    <div class="astro-grid" style="margin-top:10px">
+      <div class="card" id="axmoon"></div>
+      <div class="card" id="axsun"></div>
+      <div class="card" id="axkp"></div>
+    </div>
+    <div class="card" style="margin-top:12px"><h3>Kp на 3 дні (по 3 години)</h3><canvas id="axkpc" class="chart" style="height:190px;cursor:default"></canvas><div class="muted" id="axkpn"></div></div>
+    <div class="two" style="margin-top:12px">
+      <div class="card"><h3>Небо зараз</h3><div class="tbl"><table id="axsky"></table></div></div>
+      <div class="card"><h3>Ретрогради</h3><div id="axretro"></div><h3 style="margin-top:14px">Наступні</h3><div id="axnext" class="muted"></div></div>
+    </div>
+    <div id="axastrology" class="hide"><h2>Астрологія</h2><div class="two"><div class="card" id="axsigns"></div><div class="card"><h3>Аспекти</h3><div class="tbl"><table id="axasp"></table></div></div></div></div>
+    <div class="card" style="margin-top:12px"><h3>Порада дня</h3><div id="axtip"></div><p class="muted" id="axdisc"></p></div>
+    <h2>Що це означає</h2><div id="axhelp" class="help"></div>
+  </section>
+
+  <!-- ДОВІДКА -->
+  <section id="t-help" class="hide">
+    <div class="help" id="helpbox"></div>
   </section>
 
   <!-- ГАЛЕРЕЯ -->
@@ -242,7 +335,7 @@ const busy=async(btn,f)=>{btn.disabled=true;try{return await f()}catch(e){toast(
 // ── вкладки ──
 function go(t){tab=t;$$('nav button').forEach(x=>x.classList.toggle('act',x.dataset.tab===t));
   $$('main>section').forEach(s=>s.classList.toggle('hide',s.id!=='t-'+t));location.hash=t;
-  ({now:loadNow,disp:loadDisp,hist:loadHist,ana:loadAna,photo:loadPhotos,set:loadSets,sys:loadSys}[t]||(()=>0))()}
+  ({astro:loadAstro,help:loadHelp,now:loadNow,disp:loadDisp,hist:loadHist,ana:loadAna,photo:loadPhotos,set:loadSets,sys:loadSys}[t]||(()=>0))()}
 $$('nav button').forEach(b=>b.onclick=()=>go(b.dataset.tab));
 addEventListener('hashchange',()=>{const t=location.hash.slice(1);if(t&&t!==tab&&document.getElementById('t-'+t))go(t)});
 $$('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
@@ -268,12 +361,23 @@ function drawSpark(c,pts,col){if(!pts||pts.length<2)return;const W=c.clientWidth
   const v=pts.map(p=>p[1]),lo=Math.min(...v),hi=Math.max(...v)+1e-9,t0=pts[0][0],t1=pts[pts.length-1][0]+1e-9;
   g.beginPath();pts.forEach((p,i)=>{const x=W*(p[0]-t0)/(t1-t0),y=H-2-(H-6)*(p[1]-lo)/(hi-lo);i?g.lineTo(x,y):g.moveTo(x,y)});
   g.strokeStyle=col;g.lineWidth=1.5;g.stroke();g.lineTo(W,H);g.lineTo(0,H);g.fillStyle=col+'22';g.fill()}
-function tile(k,v,key){const z=zone(key,v);return `<div class="card tile" data-key="${key}" title="24 год — клік: архів"><div class="k">${nm(key)}</div><div class="v">${fmt(v)}<span class="u">${un(key)}</span></div>${z?`<span class="lvl" style="background:${z}"></span>`:''}<canvas></canvas></div>`}
+const ZNAME={ok:'добре',warn:'помірно',c2:'погано',bad:'дуже погано'};
+function zoneName(k,v){const z=ZONES[k];if(!z||typeof v!=='number')return'';for(const [lim,c] of z)if(v<lim)return c;return''}
+const GROUPS=[['Клімат',['temperature','humidity','pressure','dew_point','abs_humidity']],['Якість повітря',['co2','eco2','voc_index','nox_index','tvoc','aqi','iaq']],['Пил',['pm1_0','pm2_5','pm4_0','pm10']]];
+function tile(k,v,key){const zc=zoneName(key,v),col=zc?css(zc):'';const sp=spark[key];let tr='',mm='';
+  if(sp&&sp.length>4){const a=sp[sp.length-1][1],b=sp[Math.max(0,sp.length-4)][1],d=a-b,th=Math.max(Math.abs(a)*0.004,0.05);
+    tr=Math.abs(d)<th?'<span class="tr">→</span>':`<span class="tr ${d>0?'up':'dn'}" title="за ~1 год">${d>0?'↗':'↘'} ${d>0?'+':''}${fmt(d)}</span>`;
+    const lo=Math.min(...sp.map(p=>p[2])),hi=Math.max(...sp.map(p=>p[3]));mm=`<div class="mm"><span>мін ${fmt(lo)}</span><span>24 год</span><span>макс ${fmt(hi)}</span></div>`}
+  return `<div class="card tile" data-key="${key}" style="${col?'--zc:'+col:''}" title="клік — архів"><div class="th"><span class="k">${nm(key)}</span>${zc?`<span class="zb" style="color:${col}">${ZNAME[zc]}</span>`:''}</div><div class="v">${fmt(v)}<span class="u">${un(key)}</span>${tr}</div><canvas></canvas>${mm}</div>`}
 function render(){
   if(!state){$('#tiles').innerHTML='<p class="muted">Чекаю даних від станції…</p>';$('#out').innerHTML='';return}
-  const s=state.sensors||{};$('#tiles').innerHTML=Object.keys(s).map(k=>tile(k,s[k],k)).join('');
+  const s=state.sensors||{},ks=Object.keys(s);
+  if(LOOK.group==='1'){const used=new Set();let html='';
+    GROUPS.forEach(([g,list])=>{const items=list.filter(k=>k in s);items.forEach(k=>used.add(k));if(items.length)html+=`<h2>${g}</h2><div class="grid">${items.map(k=>tile(k,s[k],k)).join('')}</div>`});
+    const rest=ks.filter(k=>!used.has(k));if(rest.length)html+=`<h2>Інше</h2><div class="grid">${rest.map(k=>tile(k,s[k],k)).join('')}</div>`;$('#tiles').innerHTML=html}
+  else $('#tiles').innerHTML=`<div class="grid">${ks.map(k=>tile(k,s[k],k)).join('')}</div>`;
   const o=state.outdoor;$('#out').innerHTML=o?['temperature','humidity','pressure','battery'].filter(k=>o[k]!=null).map(k=>tile(k,o[k],'out_'+k)).join(''):'<p class="muted">Немає даних зовнішнього датчика</p>';
-  $$('.tile').forEach(t=>{drawSpark(t.querySelector('canvas'),spark[t.dataset.key],'#60a5fa');t.onclick=()=>{selKeys=[t.dataset.key];go('hist')}});
+  $$('.tile').forEach(t=>{const z=getComputedStyle(t).getPropertyValue('--zc').trim();drawSpark(t.querySelector('canvas'),spark[t.dataset.key],z||'#60a5fa');t.onclick=()=>{selKeys=[t.dataset.key];go('hist')}});
   $('#upd').textContent='оновлено '+new Date(state.ts*1000).toLocaleTimeString('uk-UA',{hour12:false});
   const st=state.status||{};
   $('#sinfo').innerHTML=`<div>Назва</div><div>${esc(state.name)}</div><div>Версія</div><div>${esc(state.ver)}</div><div>Екран</div><div>${esc(state.screen)} · ${state.display_on?'увімкнено':'вимкнено'}${state.brightness!=null?' · '+state.brightness+'%':''}</div><div>Bluetooth</div><div>${esc(st.ble)}</div><div>Хмара</div><div>${esc(st.cloud)}</div>`;
@@ -360,16 +464,64 @@ function drawMulti(c,series){const dpr=devicePixelRatio||1,W=c.clientWidth,H=c.c
     if($('#hband').checked){g.fillStyle=s.col+'2a';g.beginPath();s.pts.forEach((p,j)=>j?g.lineTo(X(p[0]),Y(i,p[3])):g.moveTo(X(p[0]),Y(i,p[3])));
       for(let j=s.pts.length-1;j>=0;j--)g.lineTo(X(s.pts[j][0]),Y(i,s.pts[j][2]));g.fill()}
     g.strokeStyle=s.col;g.lineWidth=2;g.beginPath();s.pts.forEach((p,j)=>j?g.lineTo(X(p[0]),Y(i,p[1])):g.moveTo(X(p[0]),Y(i,p[1])));g.stroke()});
-  c._m={X,Y,t0,t1,L,R,T,B,W,H,series}}
-(function(){const c=$('#chart'),tip=$('#tip');let snap=null;
-  c.onmousemove=e=>{const m=c._m;if(!m)return;const r=c.getBoundingClientRect(),x=e.clientX-r.left;if(x<m.L||x>m.W-m.R){tip.style.display='none';return}
-    const t=m.t0+(m.t1-m.t0)*(x-m.L)/(m.W-m.L-m.R);let html=`<b>${tfmt(t,{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})}</b>`;
+  c._m={X,Y,t0,t1,L,R,T,B,W,H,series,sc};c._base=g.getImageData(0,0,c.width,c.height);drawOverlay(null);renderMarks()}
+// маркери: {t,k,v} (вертикальні з точкою) і hl: {k,v} (горизонтальні рівні)
+let marks=JSON.parse(localStorage.hmarks||'[]'),hls=JSON.parse(localStorage.hhls||'[]'),hover=null;
+const saveMarks=()=>{localStorage.hmarks=JSON.stringify(marks);localStorage.hhls=JSON.stringify(hls)};
+const MKC=['#f472b6','#facc15','#22d3ee','#fb923c','#a3e635','#e879f9'];
+function nearest(m,x,y){ // найближча точка серед показаних рядів (за відстанню на екрані)
+  const t=m.t0+(m.t1-m.t0)*(x-m.L)/(m.W-m.L-m.R);let best=null;
+  m.series.forEach((s,i)=>{let lo=0,hi=s.pts.length-1;if(hi<0)return;while(hi-lo>1){const mid=(lo+hi)>>1;s.pts[mid][0]<t?lo=mid:hi=mid}
+    for(const p of [s.pts[lo],s.pts[hi]]){const px=m.X(p[0]),py=m.Y(i,p[1]),d=Math.hypot(px-x,(py-y)*0.6);if(!best||d<best.d)best={d,i,k:s.k,t:p[0],v:p[1],lo:p[2],hi:p[3],px,py}}});
+  return best}
+function fmtDt(s){s=Math.abs(s);if(s<3600)return Math.round(s/60)+' хв';if(s<86400*2)return (s/3600).toFixed(1).replace('.0','')+' год';return (s/86400).toFixed(1).replace('.0','')+' дн'}
+function drawOverlay(h){const c=$('#chart'),m=c._m;if(!m||!c._base)return;const g=c.getContext('2d');g.putImageData(c._base,0,0);
+  const d=devicePixelRatio||1;g.save();g.setTransform(d,0,0,d,0,0);g.font='11.5px system-ui';
+  const idx=k=>m.series.findIndex(s=>s.k===k);
+  hls.forEach((l,j)=>{const i=idx(l.k);if(i<0)return;const y=m.Y(i,l.v);if(y<m.T||y>m.H-m.B)return;
+    g.strokeStyle=m.series[i].col;g.setLineDash([6,4]);g.lineWidth=1.2;g.beginPath();g.moveTo(m.L,y);g.lineTo(m.W-m.R,y);g.stroke();g.setLineDash([]);
+    const txt=`${fmt(l.v)} ${un(l.k)}`,w=g.measureText(txt).width+8;g.fillStyle='#0b1222dd';g.fillRect(m.W-m.R-w-2,y-16,w,14);g.fillStyle=m.series[i].col;g.fillText(txt,m.W-m.R-w+2,y-5)});
+  marks.forEach((mk,j)=>{const i=idx(mk.k);if(i<0||mk.t<m.t0||mk.t>m.t1)return;const x=m.X(mk.t),y=m.Y(i,mk.v),col=MKC[j%MKC.length];
+    g.strokeStyle=col;g.lineWidth=1.2;g.beginPath();g.moveTo(x,m.T);g.lineTo(x,m.H-m.B);g.stroke();
+    g.setLineDash([2,3]);g.beginPath();g.moveTo(m.L,y);g.lineTo(m.W-m.R,y);g.stroke();g.setLineDash([]);
+    g.fillStyle=col;g.beginPath();g.arc(x,y,4.5,0,7);g.fill();g.strokeStyle='#090d18';g.lineWidth=1.5;g.stroke();
+    const txt=`M${j+1} ${fmt(mk.v)}`,w=g.measureText(txt).width+8,lx=Math.min(x+6,m.W-m.R-w),ly=m.T+2+(j%3)*16;
+    g.fillStyle=col;g.fillRect(lx,ly,w,14);g.fillStyle='#090d18';g.fillText(txt,lx+4,ly+11)});
+  if(h){g.strokeStyle='#c4d0e6';g.lineWidth=1;g.setLineDash([3,3]);g.beginPath();g.moveTo(h.x,m.T);g.lineTo(h.x,m.H-m.B);g.stroke();
+    if($('#hhl').checked){g.beginPath();g.moveTo(m.L,h.y);g.lineTo(m.W-m.R,h.y);g.stroke()}g.setLineDash([]);
+    if(h.n){g.fillStyle=m.series[h.n.i].col;g.beginPath();g.arc(h.n.px,h.n.py,5,0,7);g.fill();g.strokeStyle='#fff';g.lineWidth=1.5;g.stroke()}
+    if($('#hhl').checked&&m.series.length){const i=h.n?h.n.i:0,v=m.sc[i].hi-(m.sc[i].hi-m.sc[i].lo)*(h.y-m.T)/(m.H-m.T-m.B),txt=fmt(v);
+      const w=g.measureText(txt).width+8;g.fillStyle='#c4d0e6';g.fillRect(m.L,h.y-7,w,14);g.fillStyle='#090d18';g.fillText(txt,m.L+4,h.y+4)}}
+  g.restore()}
+function renderMarks(){const rows=[];let prev=null;
+  marks.forEach((mk,j)=>{const col=MKC[j%MKC.length];
+    const dl=prev&&prev.k===mk.k?`Δ ${mk.v-prev.v>=0?'+':''}${fmt(mk.v-prev.v)} ${un(mk.k)} за ${fmtDt(mk.t-prev.t)}${Math.abs(mk.t-prev.t)>60?` (${fmt((mk.v-prev.v)/((mk.t-prev.t)/3600),2)}/год)`:''}`:prev?`Δt ${fmtDt(mk.t-prev.t)}`:'';
+    rows.push(`<tr><td><span style="color:${col}">●</span> M${j+1}</td><td style="text-align:left">${nm(mk.k)}</td><td>${tfmt(mk.t,{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td><b>${fmt(mk.v)}</b> ${un(mk.k)}</td><td style="text-align:left">${dl}</td><td><a href="#" data-rm="m${j}">✕</a></td></tr>`);prev=mk});
+  hls.forEach((l,j)=>rows.push(`<tr><td>― L${j+1}</td><td style="text-align:left">${nm(l.k)}</td><td>рівень</td><td><b>${fmt(l.v)}</b> ${un(l.k)}</td><td></td><td><a href="#" data-rm="l${j}">✕</a></td></tr>`));
+  $('#mktab').innerHTML=rows.length?'<tr><th>Маркер</th><th style="text-align:left">Показник</th><th>Час</th><th>Значення</th><th style="text-align:left">Різниця з попереднім</th><th></th></tr>'+rows.join(''):'';
+  $('#mkbox').classList.toggle('hide',!rows.length);
+  $$('#mktab [data-rm]').forEach(a=>a.onclick=e=>{e.preventDefault();const id=a.dataset.rm,n=+id.slice(1);(id[0]==='m'?marks:hls).splice(n,1);saveMarks();drawOverlay(null);renderMarks()})}
+$('#mkclear').onclick=()=>{marks=[];hls=[];saveMarks();drawOverlay(null);renderMarks()};
+$('#hhl').onchange=()=>drawOverlay(null);
+(function(){const c=$('#chart'),tip=$('#tip');
+  const pos=e=>{const r=c.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+  c.onmousemove=e=>{const m=c._m;if(!m)return;const {x,y}=pos(e);if(x<m.L||x>m.W-m.R||y<m.T||y>m.H-m.B){tip.style.display='none';drawOverlay(null);return}
+    const n=nearest(m,x,y),snapOn=$('#hsnap').checked;const hx=snapOn&&n?n.px:x,hy=snapOn&&n?n.py:y;
+    const t=snapOn&&n?n.t:m.t0+(m.t1-m.t0)*(x-m.L)/(m.W-m.L-m.R);let html=`<b>${tfmt(t,{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})}</b>`;
     m.series.forEach(s=>{let best=null;s.pts.forEach(p=>{if(!best||Math.abs(p[0]-t)<Math.abs(best[0]-t))best=p});if(best)html+=`<br><span style="color:${s.col}">●</span> ${nm(s.k)}: <b>${fmt(best[1])}</b> ${un(s.k)} <span class="muted">(${fmt(best[2])}…${fmt(best[3])})</span>`});
+    if(marks.length){const last=marks[marks.length-1];if(n&&last.k===n.k)html+=`<br><span class="muted">від M${marks.length}: ${n.v-last.v>=0?'+':''}${fmt(n.v-last.v)} ${un(n.k)}, ${fmtDt(n.t-last.t)}</span>`}
     tip.innerHTML=html;tip.style.display='block';tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px';
-    if(!snap)snap=c.getContext('2d').getImageData(0,0,c.width,c.height);const g=c.getContext('2d');g.putImageData(snap,0,0);
-    const d=devicePixelRatio||1;g.save();g.setTransform(d,0,0,d,0,0);g.strokeStyle='#c4d0e6';g.setLineDash([3,3]);g.beginPath();g.moveTo(x,m.T);g.lineTo(x,m.H-m.B);g.stroke();g.restore()};
-  c.onmouseleave=()=>{tip.style.display='none';if(snap){c.getContext('2d').putImageData(snap,0,0)}snap=null};
-  new ResizeObserver(()=>{snap=null}).observe(c)})();
+    drawOverlay({x:hx,y:hy,n:snapOn?n:null})};
+  c.onmouseleave=()=>{tip.style.display='none';drawOverlay(null)};
+  c.onclick=e=>{const m=c._m;if(!m)return;const {x,y}=pos(e);if(x<m.L||x>m.W-m.R)return;const n=nearest(m,x,y);if(!n)return;
+    if(e.shiftKey){const v=$('#hsnap').checked?n.v:m.sc[n.i].hi-(m.sc[n.i].hi-m.sc[n.i].lo)*(y-m.T)/(m.H-m.T-m.B);hls.push({k:n.k,v:+v.toFixed(2)})}
+    else if($('#hsnap').checked)marks.push({t:n.t,k:n.k,v:n.v});
+    else{const t=m.t0+(m.t1-m.t0)*(x-m.L)/(m.W-m.L-m.R);marks.push({t,k:n.k,v:+(m.sc[n.i].hi-(m.sc[n.i].hi-m.sc[n.i].lo)*(y-m.T)/(m.H-m.T-m.B)).toFixed(2)})}
+    saveMarks();renderMarks();drawOverlay(null)};
+  c.oncontextmenu=e=>{const m=c._m;if(!m)return;e.preventDefault();const {x,y}=pos(e);let best=null;
+    marks.forEach((mk,j)=>{const i=m.series.findIndex(s=>s.k===mk.k);if(i<0)return;const d=Math.abs(m.X(mk.t)-x);if(d<12&&(!best||d<best.d))best={d,a:marks,j}});
+    hls.forEach((l,j)=>{const i=m.series.findIndex(s=>s.k===l.k);if(i<0)return;const d=Math.abs(m.Y(i,l.v)-y);if(d<8&&(!best||d<best.d))best={d,a:hls,j}});
+    if(best){best.a.splice(best.j,1);saveMarks();renderMarks();drawOverlay(null)}}})();
 addEventListener('resize',()=>{if(tab==='hist')drawMulti($('#chart'),hdata);if(tab==='ana'&&adata)drawAna()});
 
 // ── аналіз ──
@@ -507,6 +659,69 @@ $('#otaapp').onclick=()=>busy($('#otaapp'),async()=>{if(!confirm('Оновити
   const t=setInterval(()=>{if(state?.ver&&state.ver!==v0){clearInterval(t);$('#otamsg').textContent='Готово: версія '+state.ver;toast('Станцію оновлено до '+state.ver)}},3000);setTimeout(()=>clearInterval(t),300000)});
 $('#reboot').onclick=()=>busy($('#reboot'),async()=>{if(!confirm('Перезавантажити Raspberry Pi?'))return;await cmd('action',{name:'reboot'});toast('Перезавантажую…')});
 $('#diag').onclick=()=>busy($('#diag'),async()=>{const r=await cmd('diag');$('#diagout').textContent=JSON.stringify(r,null,1)});
+
+// ── вигляд панелі ──
+const LOOK=Object.assign({nav:'top',tiles:'card',group:'1',wide:'0'},JSON.parse(localStorage.look||'{}'));
+function applyLook(){const b=document.body;b.className=b.className.replace(/\b(nav|tiles)-\w+|\bwide\b/g,'').trim();
+  b.classList.add('nav-'+LOOK.nav,'tiles-'+LOOK.tiles);if(LOOK.wide==='1')b.classList.add('wide');
+  $$('#look .seg').forEach(sg=>sg.querySelectorAll('button').forEach(x=>x.classList.toggle('act',x.dataset.v===LOOK[sg.dataset.l])));
+  localStorage.look=JSON.stringify(LOOK);if(state)render();if(tab==='hist'&&hdata.length)setTimeout(()=>drawMulti($('#chart'),hdata),50)}
+$$('#look .seg button').forEach(x=>x.onclick=()=>{LOOK[x.parentNode.dataset.l]=x.dataset.v;applyLook()});
+$('#lookbtn').onclick=e=>{e.stopPropagation();const L=$('#look'),r=$('#lookbtn').getBoundingClientRect();L.style.top=(r.bottom+8)+'px';L.style.left=Math.max(8,Math.min(innerWidth-310,r.left))+'px';L.style.right='auto';L.classList.toggle('hide')};
+$('#lookx').onclick=()=>$('#look').classList.add('hide');
+document.addEventListener('click',e=>{if(!$('#look').contains(e.target)&&e.target.id!=='lookbtn')$('#look').classList.add('hide')});
+applyLook();
+
+// ── астро ──
+let astro=null;
+async function loadAstro(force){if(!dev)return;if(astro&&!force){drawAstro();return}$('#axinfo').textContent='завантажую зі станції…';
+  try{astro=await cmd('astro');drawAstro()}catch(e){$('#axinfo').textContent=e.message}}
+$('#axre').onclick=()=>loadAstro(true);
+$('#axastro').onchange=async e=>{try{await cmd('settings_set',{values:{astro_astrology:e.target.checked?'1':'0'}});if(schema){const it=schema.find(x=>x.key==='astro_astrology');if(it)it.value=e.target.checked?'1':'0'}loadAstro(true)}catch(er){toast(er.message)}};
+function moonSvg(ph){// ph 0..1 (0 — молодик, .5 — повня)
+  const r=42,a=Math.cos(ph*2*Math.PI)*r,lit=ph<.5;const sweep=ph<.5?1:0;
+  return `<svg width="96" height="96" viewBox="-48 -48 96 96"><circle r="${r}" fill="#1f2937"/><path d="M0,${-r} A${r},${r} 0 0 ${sweep} 0,${r} A${Math.abs(a)},${r} 0 0 ${(ph<.25||ph>.75)?sweep:1-sweep} 0,${-r}Z" fill="#f5f1d6"/><circle r="${r}" fill="none" stroke="#ffffff22"/></svg>`}
+function drawAstro(){const a=astro;if(!a)return;const L=a.location||{};
+  $('#axinfo').textContent=`${L.name||'місце станції'} · ${fmt(L.lat,2)}, ${fmt(L.lon,2)} · оновлено ${tfmt(a.ts)}`;
+  $('#axastro').checked=!!a.sky?.astrology;
+  const st=a.storm;$('#axstorm').innerHTML=st?`<div class="card storm ${/G/.test(st.level)?'g':''}"><b>${esc(st.label)}</b><p style="margin:6px 0">${esc(st.expect)}</p><p class="muted" style="margin:0">${esc(st.advice)}</p></div>`:'';
+  const m=a.moon||{};$('#axmoon').innerHTML=`<h3>Місяць</h3><div class="row">${moonSvg(m.phase||0)}<div><div class="big">${m.illum??'—'}%</div><div>${esc(m.name)}</div><div class="muted">${m.waxing?'росте':'спадає'} · ${fmt(m.age_d)} доби</div>${a.sky?.astrology&&a.moon_sign?`<div class="muted">у знаку ${esc(a.moon_sign.glyph||'')} ${esc(a.moon_sign.sign)}</div>`:''}</div></div>`;
+  const sn=a.sun||{};let dl='';if(sn.rise&&sn.set){const [h1,m1]=sn.rise.split(':').map(Number),[h2,m2]=sn.set.split(':').map(Number),mins=h2*60+m2-h1*60-m1;dl=`${Math.floor(mins/60)} год ${mins%60} хв`}
+  $('#axsun').innerHTML=`<h3>Сонце</h3><div class="row" style="gap:22px"><div><div class="muted">Схід</div><div class="big">${esc(sn.rise||'—')}</div></div><div><div class="muted">Захід</div><div class="big">${esc(sn.set||'—')}</div></div></div><div class="muted">Тривалість дня ${dl}</div><div class="muted" style="margin-top:6px">${esc(a.aurora?.text||'')}</div>`;
+  const k=a.kp||{},kc=k.now==null?'var(--mute)':k.now>=5?'var(--bad)':k.now>=4?'var(--warn)':'var(--ok)';
+  $('#axkp').innerHTML=`<h3>Магнітна обстановка (Kp)</h3><div class="big" style="color:${kc}">${k.now??'—'}</div><div>${esc(k.status||'')}</div><div class="muted">${k.updated?'дані '+tfmt(k.updated):'немає даних (сервіс недоступний)'} · ${esc(a.sources?.kp?.used||'')}</div>`+
+    (k.days||[]).map(d=>`<div class="row" style="margin-top:4px"><span class="muted" style="width:90px">${esc(new Date(d.date+'T12:00:00').toLocaleDateString('uk-UA',{weekday:'short',day:'2-digit',month:'2-digit'}))}</span><b>макс ${d.max}</b>${d.storm?` <span class="zb" style="color:var(--warn)">${esc(d.storm.level)}</span>`:''}</div>`).join('');
+  // kp chart
+  const c=$('#axkpc'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);g.font='11.5px system-ui';
+  const slots=[];(k.hist||[]).forEach(p=>slots.push({ts:p[0],kp:p[1],past:1}));(k.days||[]).forEach(d=>(d.slots||[]).forEach(x=>{if(!slots.some(s=>Math.abs(s.ts-x.ts)<3600))slots.push(x)}));slots.sort((a,b)=>a.ts-b.ts);
+  if(!slots.length){g.fillStyle='#7d8bab';g.fillText('Немає даних Kp',W/2-40,H/2)}else{
+    const L0=26,B0=22,bw=(W-L0-6)/slots.length,Y=v=>H-B0-(H-B0-8)*v/9;g.strokeStyle='#243150';g.fillStyle='#7d8bab';
+    [0,3,5,7,9].forEach(v=>{g.beginPath();g.moveTo(L0,Y(v));g.lineTo(W-6,Y(v));g.stroke();g.fillText(v,6,Y(v)+4)});
+    const now=Date.now()/1000;slots.forEach((x,i)=>{const col=x.kp>=5?'#f87171':x.kp>=4?'#fbbf24':'#34d399';g.fillStyle=col+(x.ts>now?'99':'');g.fillRect(L0+i*bw+1,Y(x.kp),Math.max(1,bw-2),Y(0)-Y(x.kp))});
+    g.fillStyle='#7d8bab';let lastD='';slots.forEach((x,i)=>{const d=tfmt(x.ts,{day:'2-digit',month:'2-digit'});if(d!==lastD){lastD=d;g.fillText(d,L0+i*bw,H-6)}})}
+  $('#axkpn').textContent='Kp 0–3 спокійно · 4 неспокійно · 5+ буря (G1…G5). Прозорі стовпчики — прогноз.';
+  const b=a.sky?.bodies||[];$('#axsky').innerHTML='<tr><th>Тіло</th><th style="text-align:left">Сузір\'я</th><th>Довгота</th><th>°/добу</th><th></th></tr>'+b.map(x=>`<tr><td>${esc(x.glyph)} ${esc(x.name)}</td><td style="text-align:left">${esc(x.constellation)}</td><td>${fmt(x.lon,1)}°</td><td>${fmt(x.speed,3)}</td><td>${x.retro?'<span style="color:var(--c3)">℞ ретро</span>':''}</td></tr>`).join('');
+  $('#axretro').innerHTML=(a.retro||[]).length?a.retro.map(r=>`<div class="retro"><b>${esc(r.glyph)} ${esc(r.planet)}</b> <span class="muted">${esc(r.from)} → ${esc(r.to)} · ще ${r.days_left} дн · ${esc(r.phase)}</span><div class="pbar"><i style="width:${Math.round((r.progress||0)*100)}%"></i></div>${r.area?`<div class="muted">${esc(r.area)}</div>`:''}${r.advice?`<div>${esc(r.advice)}</div>`:''}</div>`).join(''):'<span class="muted">Зараз ретроградних планет немає</span>';
+  $('#axnext').innerHTML=(a.sky?.next_retro||[]).map(r=>`${esc(r.glyph)} ${esc(r.planet)} — ${esc(r.start_date.split('-').reverse().join('.'))} (через ${r.in_days} дн)`).join('<br>')||'—';
+  const on=!!a.sky?.astrology;$('#axastrology').classList.toggle('hide',!on);
+  if(on){$('#axsigns').innerHTML=`<h3>Знаки</h3><div class="kv"><div>Сонце</div><div>${esc(a.sun_sign?.glyph||'')} ${esc(a.sun_sign?.sign||a.sun_sign||'')}</div><div>Місяць</div><div>${esc(a.moon_sign?.glyph||'')} ${esc(a.moon_sign?.sign||'')} ${a.moon_sign?.deg!=null?fmt(a.moon_sign.deg,0)+'°':''}</div>${a.asc?`<div>Асцендент</div><div>${esc(a.asc.sign||a.asc)}</div>`:''}${a.lunar_day?`<div>Місячний день</div><div>${esc(a.lunar_day.day||a.lunar_day)}</div>`:''}</div>${a.moon_sign?.text?`<p class="muted">${esc(a.moon_sign.text)}</p>`:''}`+
+      ((a.planets||[]).length?'<table style="margin-top:8px">'+a.planets.map(p=>`<tr><td>${esc(p.glyph||'')} ${esc(p.name||p.key)}</td><td>${esc(p.sign||'')}</td><td>${p.deg!=null?fmt(p.deg,0)+'°':''}</td><td>${esc(p.element||'')}</td></tr>`).join('')+'</table>':'');
+    $('#axasp').innerHTML=(a.aspects||[]).map(x=>`<tr><td>${esc(x.a_name)} ${esc(x.glyph||'')} ${esc(x.b_name)}</td><td style="text-align:left;color:${x.kind==='soft'?'var(--ok)':x.kind==='hard'?'var(--bad)':'var(--text2)'}">${esc(x.name)}</td><td>${fmt(x.orb,1)}°</td></tr>${x.text?`<tr><td colspan="3" class="muted" style="text-align:left">${esc(x.text)}</td></tr>`:''}`).join('')||'<tr><td class="muted">немає точних аспектів</td></tr>'}
+  $('#axtip').innerHTML=`<p style="margin:0">${esc(a.tip||'')}</p>${a.forecast?`<p class="muted">${esc(a.forecast)}</p>`:''}`;$('#axdisc').textContent=a.disclaimer||'';
+  $('#axhelp').innerHTML=(a.help||[]).map(h=>`<details><summary>${esc(h.title)}</summary><p>${esc(h.text)}</p></details>`).join('')}
+
+// ── довідка ──
+const HELP=[
+ ['Огляд','<p>Плитки — поточні показники. Кольорова смужка й мітка — оцінка (добре / помірно / погано). Стрілка — зміна за останню годину, графік — остання доба з мінімумом і максимумом. Клік по плитці відкриває її в «Архіві».</p><p>Кнопка 🎨 угорі — вигляд: меню зверху, іконками чи збоку, плитки з графіком / компактні / великі, групування, ширина на весь екран (для ПК).</p>'],
+ ['Дисплей — керування мишкою','<ul><li>Клік по кадру — дотик пальцем.</li><li>Затиснути мишку довше 0,7 с або режим «Довгий затиск» — відкриває налаштування елемента, як довге натискання на станції.</li><li>Потягнути — свайп (перелистування екранів).</li><li>Кадр оновлюється кожні 3 с; вимкніть «оновлювати», щоб не навантажувати.</li><li>Праворуч — усі екрани з мініатюрами: клік показує екран. Нижче — налаштування вигляду, зміни видно одразу.</li></ul><p class="muted">Керування мишкою потребує станції 6.85+ (оновлення у «Системі»).</p>'],
+ ['Архів і маркери','<ul><li>Виберіть до 4 показників — кожен має свою шкалу (ліва — перший, права — другий).</li><li>Період: кнопки або дати «з… по…». «мін–макс» — смуга розкиду в кожній точці.</li><li><b>Клік</b> — поставити маркер; він прив\'язується до найближчої точки графіка (вимикається «прив\'язка»).</li><li><b>Shift + клік</b> — горизонтальна лінія-рівень.</li><li><b>Правий клік</b> біля маркера чи лінії — прибрати; «Очистити маркери» — прибрати всі.</li><li>Таблиця під графіком показує час, значення й різницю між маркерами (і швидкість зміни за годину). Маркери зберігаються в браузері.</li><li>«CSV за період» — завантажити всі виміри для Excel.</li></ul>'],
+ ['Аналіз','<p>Середнє, мінімум і максимум з часом, найбільший перепад за день, тенденція (друга половина періоду проти першої), діапазон по днях, таблиця й розподіл значень. Для CO₂, VOC, PM і вологості — частка часу в кожній зоні якості.</p>'],
+ ['Астро','<p>Дані рахує станція: фаза Місяця, схід і захід Сонця, магнітні бурі (Kp, з прогнозом на 3 дні й порадами), ретроградні планети, положення планет у справжніх сузір\'ях. Перемикач «астрологія» вмикає знаки, аспекти й пораду за гороскопом (для настрою, не наука).</p>'],
+ ['Галерея','<ul><li>Перетягніть фото в рамку зверху — станція забере їх сама.</li><li>Клік — перегляд (стрілки ← → на клавіатурі), «Показати на рамці».</li><li>Галочки або Ctrl/Shift+клік — вибрати кілька, далі «В альбом…» чи «Видалити».</li><li>«Що показувати» — вибір альбому, категорії чи спогадів для фоторамки.</li></ul>'],
+ ['Налаштування','<p>Усі налаштування станції з пошуком. Зміна зберігається одразу. «розширені» — показати й технічні. Позначка ↻ — застосується після перезапуску програми станції.</p>'],
+ ['Система й оновлення','<p>«Перевірити оновлення» порівнює версію з GitHub. «Оновити і перезапустити» — станція завантажить нову версію й перезапуститься (~1 хв); нова версія з\'явиться тут сама. Тут же — стан зв\'язку, Wi-Fi, діагностика Bluetooth.</p>'],
+ ['Доступ і пароль','<p>Панель відкривається з будь-якої мережі за адресою https://akustik.synology.me:567. Логін можна залишити порожнім — потрібен лише пароль. У Chrome: ⋮ → «Встановити AirStation», щоб мати іконку на робочому столі.</p>']];
+function loadHelp(){$('#helpbox').innerHTML=HELP.map(([t,h],i)=>`<details ${i<3?'open':''}><summary>${t}</summary>${h}</details>`).join('')+(astro?.help||[]).map(h=>`<details><summary>Астро: ${esc(h.title)}</summary><p>${esc(h.text)}</p></details>`).join('')}
 
 loadDevices().catch(e=>toast(e.message));
 </script>
