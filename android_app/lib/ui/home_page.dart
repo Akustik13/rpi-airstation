@@ -31,6 +31,7 @@ import 'chart.dart';
 import 'send_photos_page.dart';
 import 'cloud_link_page.dart';
 import 'updates_page.dart';
+import 'well_card.dart';
 import 'wifi_page.dart';
 import 'charts_page.dart';
 import 'photos_page.dart';
@@ -45,7 +46,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  int _tab = int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0;
+  int _tab = (int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0).clamp(0, 3);
   String _chartKey = 'co2';
   int _chartGen = 0;
 
@@ -134,11 +135,31 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _openChart(String k) => setState(() {
+  /// Графіки — окремою сторінкою (з плиток Головної або кнопкою вгорі).
+  void _openChart(String k) {
     _chartKey = k;
     _chartGen++;
-    _tab = 1;
-  });
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Графіки')),
+          body: ChartsView(key: ValueKey('$_chartKey/$_chartGen'), station: widget.station, initial: _chartKey),
+        ),
+      ),
+    );
+  }
+
+  void _openControl() => Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const Text('Керування')),
+        body: ListenableBuilder(
+          listenable: widget.station,
+          builder: (_, _) => ControlTab(station: widget.station),
+        ),
+      ),
+    ),
+  );
 
   void _openSensors() => Navigator.of(context).push(
     MaterialPageRoute(
@@ -148,10 +169,7 @@ class _HomePageState extends State<HomePage> {
           listenable: widget.station,
           builder: (_, _) => DashboardTab(
             station: widget.station,
-            onOpenChart: (k) {
-              Navigator.of(context).pop();
-              _openChart(k);
-            },
+            onOpenChart: _openChart,
             full: true,
           ),
         ),
@@ -166,11 +184,15 @@ class _HomePageState extends State<HomePage> {
       listenable: st,
       builder: (context, _) {
         final pages = [
-          DashboardTab(station: st, onOpenChart: _openChart, onAll: _openSensors),
-          ChartsView(key: ValueKey('$_chartKey/$_chartGen'), station: st, initial: _chartKey),
+          DashboardTab(
+            station: st,
+            onOpenChart: _openChart,
+            onAll: _openSensors,
+            onWell: () => setState(() => _tab = 3),
+          ),
           PhotosPage(station: st, embedded: true),
           AstroTab(station: st),
-          ControlTab(station: st),
+          const DiaryPage(),
         ];
         return PopScope(
           canPop: false,
@@ -184,7 +206,10 @@ class _HomePageState extends State<HomePage> {
             }
           },
           child: Scaffold(
-            appBar: AppBar(
+            // «Самопочуття» має свою шапку
+            appBar: _tab == 3
+                ? null
+                : AppBar(
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -203,7 +228,8 @@ class _HomePageState extends State<HomePage> {
                     onPressed: () => connector.run(manual: true),
                     icon: const Icon(Icons.link_off, color: kBad),
                   ),
-                IconButton(tooltip: 'Оновити', onPressed: () => st.refreshAll().catchError((_) {}), icon: const Icon(Icons.refresh)),
+                IconButton(tooltip: 'Графіки', onPressed: () => _openChart(_chartKey), icon: const Icon(Icons.show_chart)),
+                IconButton(tooltip: 'Керування станцією', onPressed: _openControl, icon: const Icon(Icons.tune)),
                 IconButton(
                   tooltip: 'Налаштування',
                   icon: const Icon(Icons.settings_outlined),
@@ -239,10 +265,9 @@ class _HomePageState extends State<HomePage> {
               onDestinationSelected: (i) => setState(() => _tab = i),
               destinations: const [
                 NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Головна'),
-                NavigationDestination(icon: Icon(Icons.show_chart), label: 'Графіки'),
                 NavigationDestination(icon: Icon(Icons.photo_library_outlined), label: 'Фото'),
                 NavigationDestination(icon: Icon(Icons.nightlight_outlined), label: 'Астро'),
-                NavigationDestination(icon: Icon(Icons.tune), label: 'Керування'),
+                NavigationDestination(icon: Icon(Icons.favorite_outline), label: 'Самопочуття'),
               ],
             ),
           ),
@@ -378,7 +403,17 @@ class _StationDownBanner extends StatelessWidget {
 
 // ─────────────────────────────── Огляд ───────────────────────────────
 class DashboardTab extends StatelessWidget {
-  const DashboardTab({super.key, required this.station, required this.onOpenChart, this.full = false, this.onAll});
+  const DashboardTab({
+    super.key,
+    required this.station,
+    required this.onOpenChart,
+    this.full = false,
+    this.onAll,
+    this.onWell,
+  });
+
+  /// Тап по блоку «Самопочуття» на Головній.
+  final VoidCallback? onWell;
   final Station station;
   final ValueChanged<String> onOpenChart;
 
@@ -433,6 +468,7 @@ class DashboardTab extends StatelessWidget {
       CloudLinkBanner(station: station),
       _SummaryCard(sensors: s),
       const SizedBox(height: 10),
+      if (onWell != null) ...[WellCard(onTap: onWell!), const SizedBox(height: 10)],
       _NormStrip(sensors: s, onTap: onOpenChart),
       const SizedBox(height: 12),
       _DayBarsCard(station: station, onTap: onOpenChart),
@@ -1247,16 +1283,6 @@ class _ControlTabState extends State<ControlTab> {
             for (final s in st.allScreenIds)
               ChoiceChip(label: Text(screenName(s)), selected: s == cur, onSelected: (_) => st.command('screen', {'to': s})),
           ],
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.favorite_outline, color: kGood),
-            title: const Text('Самопочуття'),
-            subtitle: const Text('Щоденник і що на вас впливає: тиск, бурі, Місяць', style: TextStyle(color: kMuted)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DiaryPage())),
-          ),
         ),
         const SizedBox(height: 10),
         Card(
