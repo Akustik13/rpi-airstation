@@ -212,6 +212,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div class="muted">Усе необов'язково й видно лише вам. Від цього залежить, що показувати й про що питати.</div>
     <div><div class="muted">Вік</div><span class="seg" id="dgage"></span></div>
     <div><div class="muted">Стать</div><span class="seg" id="dgsex"></span></div>
+    <div><div class="muted">Спосіб життя</div><div id="dglife" style="display:flex;flex-direction:column;gap:6px;margin-top:4px"></div></div>
     <div><div class="muted">Що вас стосується?</div><div class="chips" id="dgcond"></div></div>
     <div><div class="muted">Що оцінювати щоразу (до 4 шкал — саме їх покаже віджет на телефоні). Загальне самопочуття — завжди.</div><div class="chips" id="dgrate"></div></div>
     <div><div class="muted">Що відстежувати (показуватиму першими)</div><div class="chips" id="dgpsym"></div></div>
@@ -947,6 +948,8 @@ function dgSetup(){const M=dgMeta,P=dgProf;if(!M)return;
   const seg=(id,list,cur)=>{$(id).innerHTML=list.map(x=>`<button data-v="${x.key}" class="${x.key===cur?'act':''}">${esc(x.name)}</button>`).join('')+`<button data-v="" class="${!cur?'act':''}">не вказувати</button>`;
     $$(id+' button').forEach(b=>b.onclick=()=>$$(id+' button').forEach(x=>x.classList.toggle('act',x===b)))};
   seg('#dgage',M.ages,P.age);seg('#dgsex',M.sexes,P.sex);
+  $('#dglife').innerHTML=(M.lifestyle||[]).map(q=>`<div><span class="muted" style="font-size:12px">${esc(q.name)}</span><br><span class="seg" id="dgl-${q.key}"></span></div>`).join('');
+  (M.lifestyle||[]).forEach(q=>seg('#dgl-'+q.key,q.options,P[q.key]));
   const chips=(id,list,sel)=>{$(id).innerHTML=list.map(x=>`<span class="chip ${sel.includes(x.key)?'on':''}" data-k="${x.key}">${x.emoji} ${esc(x.name)}</span>`).join('');$$(id+' .chip').forEach(c=>c.onclick=()=>c.classList.toggle('on'))};
   chips('#dgcond',M.conditions,P.conditions||[]);chips('#dgpsym',M.symptoms,P.symptoms||[]);chips('#dgbel',M.beliefs,P.beliefs||[]);
   const rl=[{key:'well',emoji:'🙂',name:'Загальне самопочуття'},{key:'mood',emoji:'💜',name:'Настрій'},...(M.scores||[])];
@@ -961,6 +964,7 @@ function dgSetup(){const M=dgMeta,P=dgProf;if(!M)return;
 async function dgSetSave(){const on=id=>$$(id+' .chip.on').map(c=>c.dataset.k),seg=id=>$(id+' button.act')?.dataset.v||'';
   const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
     extras:body0Extras()};
+  (dgMeta.lifestyle||[]).forEach(q=>{const v=seg('#dgl-'+q.key);body[q.key]=v;if(q.extra&&v&&v!==q.options[0].key)body.extras.push(q.extra)});
   const who=dgPerson??(localStorage.dgname||'');
   await busy($('#dgsetsave'),async()=>{dgProf=await api(`/api/${dev}/diary/profile${who&&!dgData?.me?'?person='+encodeURIComponent(who):''}`,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     $('#dgsetup').classList.add('hide');toast('Збережено');loadDiary(true)})}

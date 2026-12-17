@@ -133,6 +133,19 @@ CONDITIONS = [  # (ключ, назва, емодзі, симптоми, здо�
 ]
 AGES = [('<25', 'до 25'), ('25-44', '25–44'), ('45-64', '45–64'), ('65+', '65 і більше')]
 SEXES = [('f', 'Жінка'), ('m', 'Чоловік')]
+# Спосіб життя (анкета при налаштуванні): (ключ, питання, варіанти, деталь «Детальніше», яку показати першою
+# для варіантів, крім першого). Відповіді лише в профілі людини.
+LIFESTYLE = [
+    ('life_smoke', 'Палите?', [('no', 'Ні'), ('some', 'Іноді'), ('daily', 'Щодня')], None),
+    ('life_alcohol', 'Алкоголь', [('no', 'Не п\'ю'), ('rare', 'Рідко'), ('week', 'Щотижня'), ('often', 'Часто')],
+     'x_alcohol'),
+    ('life_move', 'Скільки рухаєтесь за день', [('low', 'Мало, сидяча робота'), ('mid', 'Помірно'),
+                                                ('high', 'Багато, на ногах')], None),
+    ('life_sport', 'Спорт, спортзал', [('no', 'Ні'), ('1-2', '1–2 рази на тиждень'), ('3+', '3 і більше')],
+     'x_sport'),
+    ('life_coffee', 'Кава', [('no', 'Не п\'ю'), ('1-2', '1–2 чашки'), ('3+', '3 і більше')], 'x_coffee'),
+]
+LIFE = {k: {v for v, _ in opts} for k, _, opts, _ in LIFESTYLE}
 PROFILE_KEYS = {'symptoms': list, 'extras': list, 'beliefs': list, 'conditions': list, 'track_off': list,
                 'rate': list,
                 'ask_why': bool, 'ask_place': bool}
@@ -168,6 +181,9 @@ def clean_profile(body):
         out['age'] = body['age']
     if body.get('sex') in {k for k, _ in SEXES} | {''}:
         out['sex'] = body['sex']
+    for k, opts in LIFE.items():
+        if body.get(k) in opts | {''}:
+            out[k] = body[k]
     out['done'] = int(time.time())
     return out
 
@@ -1085,6 +1101,8 @@ def meta():
         'rate_max': RATE_MAX,
         'track': [{'key': k, 'name': n, 'emoji': e, 'desc': d} for k, n, e, d, _ in TRACK_GROUPS],
         'sexes': [{'key': k, 'name': n} for k, n in SEXES],
+        'lifestyle': [{'key': k, 'name': n, 'options': [{'key': a, 'name': b} for a, b in o], 'extra': x}
+                      for k, n, o, x in LIFESTYLE],
         'ask_below': 3,      # уточнення показувати, коли самопочуття чи настрій нижче 3
         'factors': {k: {'name': v[0], 'unit': v[1], 'nd': v[2]} for k, v in FACTORS.items()},
         'cats': {k: {'name': v[0], 'values': {str(a): b for a, b in v[1].items()}} for k, v in CATS.items()},
