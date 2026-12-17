@@ -1,0 +1,242 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../services/alerts.dart';
+import '../services/diary.dart';
+import 'common.dart';
+
+/// Одноразове налаштування щоденника: що людину турбує, що оцінювати щоразу (саме ці шкали
+/// показує віджет), у що вона вірить, що система враховує сама, нагадування й звіти.
+/// Усе необов'язкове й приватне: профіль бачить лише сама людина. Повертає збережений профіль.
+class DiarySetupPage extends StatefulWidget {
+  const DiarySetupPage({super.key, this.initial});
+  final DiaryProfile? initial;
+  @override
+  State<DiarySetupPage> createState() => _DiarySetupPageState();
+}
+
+class _DiarySetupPageState extends State<DiarySetupPage> {
+  late final DiaryProfile _p0;
+  String _age = '', _sex = '';
+  final _cond = <String>{}, _sym = <String>{}, _bel = <String>{}, _off = <String>{};
+  final _rate = <String>['well'];
+  bool _askWhy = true, _askPlace = true, _remind = false, _busy = false, _loading = true;
+  int _remindH = 24;
+  String _report = 'off';
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    final p = widget.initial ?? await Diary.profile();
+    _p0 = p;
+    _age = p.age;
+    _sex = p.sex;
+    _cond.addAll(p.conditions);
+    _sym.addAll(p.symptoms);
+    _bel.addAll(p.beliefs);
+    _off.addAll(p.trackOff);
+    _rate
+      ..clear()
+      ..addAll(p.rate);
+    _askWhy = p.askWhy;
+    _askPlace = p.askPlace;
+    _remind = p.remind;
+    _remindH = const [12, 24, 48, 72].contains(p.remindH) ? p.remindH : 24;
+    _report = p.report;
+    if (mounted) setState(() => _loading = false);
+  }
+
+  /// Вибір стану одразу підказує симптоми, здогадки й шкалу для оцінки.
+  void _toggleCond(String k, bool on) => setState(() {
+        if (!on) {
+          _cond.remove(k);
+          return;
+        }
+        _cond.add(k);
+        final c = diaryConditions.firstWhere((x) => x.$1 == k);
+        _sym.addAll(c.$4);
+        _bel.addAll(c.$5);
+        final first = c.$4.first;
+        if (!_rate.contains(first) && _rate.length < diaryRateMax) _rate.add(first);
+      });
+
+  void _toggleRate(String k, bool on) {
+    if (k == 'well') return; // загальне самопочуття — завжди
+    if (on && _rate.length >= diaryRateMax) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не більше $diaryRateMax шкал — щоб віджет лишався простим')));
+      return;
+    }
+    setState(() => on ? _rate.add(k) : _rate.remove(k));
+  }
+
+  Future<void> _save() async {
+    setState(() => _busy = true);
+    final p = DiaryProfile({
+      ..._p0.j,
+      'age': _age,
+      'sex': _sex,
+      'conditions': _cond.toList(),
+      'rate': _rate,
+      'symptoms': _sym.where((s) => !_rate.contains(s)).toList(),
+      'beliefs': _bel.toList(),
+      'track_off': _off.toList(),
+      'extras': _sex == 'f' ? ['x_cycle'] : <String>[],
+      'ask_why': _askWhy,
+      'ask_place': _askPlace,
+      'remind': _remind,
+      'remind_h': _remindH,
+      'report': _report,
+    });
+    try {
+      final saved = await Diary.saveProfile(p);
+      await DiaryWidgetSync.push();
+      if (mounted) Navigator.pop(context, saved);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _busy = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Налаштування щоденника'), actions: [
+        TextButton(onPressed: _busy || _loading ? null : _save, child: const Text('Зберегти')),
+      ]),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+              const Text('Усе необов\'язково й видно лише вам. Від цього залежить, що показувати, про що питати '
+                  'і що перевіряти першим.', style: TextStyle(color: kMuted, fontSize: 13)),
+              _section('Про вас', null, [
+                _label('Вік'),
+                _choices([...diaryAges, ('', 'не вказувати')], _age, (v) => setState(() => _age = v)),
+                const SizedBox(height: 8),
+                _label('Стать'),
+                _choices([...diarySexes, ('', 'не вказувати')], _sex, (v) => setState(() => _sex = v)),
+              ]),
+              _section('Що вас стосується?', 'Підкажу, що відстежувати', [
+                _wrap([
+                  for (final c in diaryConditions)
+                    FilterChip(
+                        label: Text('${c.$3} ${c.$2}'),
+                        selected: _cond.contains(c.$1),
+                        onSelected: (on) => _toggleCond(c.$1, on)),
+                ]),
+              ]),
+              _section('Що оцінювати щоразу', 'Від «дуже погано» до «чудово». Саме ці шкали буде на віджеті «Як ви?» (до $diaryRateMax).', [
+                _wrap([
+                  for (final k in ['well', 'mood', for (final s in diaryScores) s.$1])
+                    FilterChip(
+                      label: Text('${diaryScale(k).$2} ${k == 'well' ? 'Загальне самопочуття' : diaryScale(k).$1}'),
+                      selected: _rate.contains(k),
+                      onSelected: k == 'well' ? null : (on) => _toggleRate(k, on),
+                    ),
+                ]),
+              ]),
+              _section('Що ще можна відмітити', 'Ці симптоми покажу першими, решта — під «ще…»', [
+                _wrap([
+                  for (final s in diarySymptoms.where((s) => !_rate.contains(s.$1)))
+                    FilterChip(
+                        label: Text('${s.$3} ${s.$2}'),
+                        selected: _sym.contains(s.$1),
+                        onSelected: (on) => setState(() => on ? _sym.add(s.$1) : _sym.remove(s.$1))),
+                ]),
+              ]),
+              _section('Що, на вашу думку, на вас впливає?', 'Перевірю за вашими записами й чесно скажу, видно це чи ні', [
+                _wrap([
+                  for (final b in diaryBeliefs)
+                    FilterChip(
+                        label: Text('${b.$3} ${b.$2}'),
+                        selected: _bel.contains(b.$1),
+                        onSelected: (on) => setState(() => on ? _bel.add(b.$1) : _bel.remove(b.$1))),
+                ]),
+              ]),
+              _section('Що система враховує сама', 'Додається до кожного запису автоматично. Вимкніть, що вам не цікаво.', [
+                for (final t in diaryTrack)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: !_off.contains(t.$1),
+                    onChanged: (on) => setState(() => on ? _off.remove(t.$1) : _off.add(t.$1)),
+                    title: Text('${t.$3} ${t.$2}'),
+                    subtitle: Text(t.$4, style: const TextStyle(color: kMuted, fontSize: 12)),
+                  ),
+              ]),
+              _section('Коли погано', 'Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу', [
+                SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _askWhy,
+                    onChanged: (v) => setState(() => _askWhy = v),
+                    title: const Text('Питати, з чим пов\'язуєте')),
+                SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _askPlace,
+                    onChanged: (v) => setState(() => _askPlace = v),
+                    title: const Text('Питати, де були')),
+              ]),
+              _section('Нагадування й звіти', 'Сповіщення на цьому телефоні, лише вдень (9:00–21:00)', [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: _remind,
+                  onChanged: (v) async {
+                    setState(() => _remind = v);
+                    if (v) await Alerts.requestPermission();
+                  },
+                  title: const Text('Нагадати відмітитись'),
+                  subtitle: const Text('Якщо записів давно не було', style: TextStyle(color: kMuted, fontSize: 12)),
+                ),
+                if (_remind) ...[
+                  _label('Якщо записів не було'),
+                  _choices(const [('12', '12 год'), ('24', 'доба'), ('48', '2 доби'), ('72', '3 доби')], '$_remindH',
+                      (v) => setState(() => _remindH = int.parse(v))),
+                ],
+                const SizedBox(height: 8),
+                _label('Звіт про самопочуття'),
+                _choices(const [('off', 'не надсилати'), ('week', 'щотижня'), ('month', 'щомісяця')], _report, (v) async {
+                  setState(() => _report = v);
+                  if (v != 'off') await Alerts.requestPermission();
+                }),
+              ]),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: _busy ? null : _save, child: const Text('Зберегти')),
+            ]),
+    );
+  }
+
+  Widget _section(String title, String? hint, List<Widget> children) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              if (hint != null) ...[
+                const SizedBox(height: 2),
+                Text(hint, style: const TextStyle(color: kMuted, fontSize: 12)),
+              ],
+              const SizedBox(height: 8),
+              ...children,
+            ]),
+          ),
+        ),
+      );
+
+  Widget _label(String t) => Padding(
+      padding: const EdgeInsets.only(bottom: 4), child: Text(t, style: const TextStyle(color: kMuted, fontSize: 13)));
+
+  Widget _wrap(List<Widget> c) => Wrap(spacing: 6, runSpacing: 6, children: c);
+
+  Widget _choices(List<(String, String)> items, String cur, ValueChanged<String> set) => _wrap([
+        for (final i in items) ChoiceChip(label: Text(i.$2), selected: cur == i.$1, onSelected: (_) => set(i.$1)),
+      ]);
+}

@@ -18,18 +18,37 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.TimeZone
 
-/** Віджет «Як ви?» — щоденник самопочуття одним дотиком (сервер v6.91, /api/<id>/diary).
- *  Тап по смайлу самопочуття чи настрою — запис іде одразу на сервер (адресу й логін пише Dart:
- *  d_url, d_auth, d_person). Другий смайл протягом 15 хв доповнює той самий запис (PUT).
- *  Без мережі — рядок JSON у d_queue, додаток дошле пізніше (Diary.flush).
- *  Тап по заголовку/підказці — сторінка «Самопочуття» (airstation://diary). */
+/** Віджет «Як ви?» — щоденник самопочуття одним дотиком (сервер v6.93, /api/<id>/diary).
+ *  Рядки — шкали, які людина обрала в налаштуваннях щоденника (Dart пише d_rows = "well,headache,sleep"
+ *  і підписи d_l0..d_l3): well/mood — поля запису, решта — scores {key: 1..5}.
+ *  Тап по смайлу — запис іде одразу на сервер (d_url, d_auth, d_person). Наступні тапи протягом 15 хв
+ *  по інших шкалах доповнюють той самий запис (PUT). Без мережі — рядок JSON у d_queue,
+ *  додаток дошле пізніше (Diary.flush). Тап по заголовку/підказці — сторінка «Самопочуття». */
 class DiaryWidget : HomeWidgetProvider() {
     companion object {
         const val SET = "com.akustik13.airstation_app.DIARY_SET"
         const val MERGE_MS = 15 * 60 * 1000L
+        const val ROWS = 4
         val FACES = arrayOf("", "😣", "🙁", "😐", "🙂", "😄")
-        val WELL = intArrayOf(0, R.id.d_w1, R.id.d_w2, R.id.d_w3, R.id.d_w4, R.id.d_w5)
-        val MOOD = intArrayOf(0, R.id.d_m1, R.id.d_m2, R.id.d_m3, R.id.d_m4, R.id.d_m5)
+        val ROW = intArrayOf(R.id.d_row0, R.id.d_row1, R.id.d_row2, R.id.d_row3)
+        val LBL = intArrayOf(R.id.d_l0, R.id.d_l1, R.id.d_l2, R.id.d_l3)
+        val CELL = arrayOf(
+            intArrayOf(0, R.id.d_r0_1, R.id.d_r0_2, R.id.d_r0_3, R.id.d_r0_4, R.id.d_r0_5),
+            intArrayOf(0, R.id.d_r1_1, R.id.d_r1_2, R.id.d_r1_3, R.id.d_r1_4, R.id.d_r1_5),
+            intArrayOf(0, R.id.d_r2_1, R.id.d_r2_2, R.id.d_r2_3, R.id.d_r2_4, R.id.d_r2_5),
+            intArrayOf(0, R.id.d_r3_1, R.id.d_r3_2, R.id.d_r3_3, R.id.d_r3_4, R.id.d_r3_5),
+        )
+
+        fun rows(d: SharedPreferences): List<String> {
+            val r = (d.getString("d_rows", "") ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            return (if (r.isEmpty()) listOf("well", "mood") else r).take(ROWS)
+        }
+
+        /** Вибір у поточному записі (15 хв): {"well":4,"headache":2}. */
+        fun selection(d: SharedPreferences): JSONObject {
+            if (System.currentTimeMillis() - d.getLong("d_last_ms", 0L) >= MERGE_MS) return JSONObject()
+            return try { JSONObject(d.getString("d_sel", "") ?: "") } catch (e: Exception) { JSONObject() }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -37,42 +56,28 @@ class DiaryWidget : HomeWidgetProvider() {
             super.onReceive(context, intent)
             return
         }
-        val kind = intent.getStringExtra("kind") ?: "well"
+        val key = intent.getStringExtra("key") ?: "well"
         val v = intent.getIntExtra("v", 0)
         if (v !in 1..5) return
         val d = HomeWidgetPlugin.getData(context)
         val now = System.currentTimeMillis()
         val lastTs = d.getLong("d_last_ms", 0L)
-        val recent = now - lastTs < MERGE_MS
-        var well = if (recent) d.getInt("d_sel_w", 0) else 0
-        var mood = if (recent) d.getInt("d_sel_m", 0) else 0
-        // доповнюємо той самий запис, якщо цього показника в ньому ще не було
-        val merge = recent && (if (kind == "well") well == 0 else mood == 0)
-        if (!merge) {
-            well = 0
-            mood = 0
-        }
-        if (kind == "well") well = v else mood = v
+        var sel = selection(d)
+        // доповнюємо той самий запис, якщо цієї шкали в ньому ще не було
+        val merge = sel.length() > 0 && !sel.has(key)
+        if (!merge) sel = JSONObject()
+        sel.put(key, v)
         val tsMs = if (merge) lastTs else now
         val hhmm = android.text.format.DateFormat.format("HH:mm", tsMs).toString()
-        val face = FACES[if (well > 0) well else mood]
+        val face = FACES[if (sel.has("well")) sel.getInt("well") else v]
         d.edit()
             .putLong("d_last_ms", tsMs)
-            .putInt("d_sel_w", well)
-            .putInt("d_sel_m", mood)
+            .putString("d_sel", sel.toString())
             .putString("d_last", "$face $hhmm · надсилаю…")
             .apply()
         refresh(context, d)
 
-        val body = JSONObject()
-            .put("well", if (well > 0) well else JSONObject.NULL)
-            .put("mood", if (mood > 0) mood else JSONObject.NULL)
-            .put("tags", JSONArray())
-            .put("note", "")
-            .put("person", d.getString("d_person", "") ?: "")
-            .put("ts", tsMs / 1000)
-            .put("tz", TimeZone.getDefault().getOffset(tsMs) / 60000)
-            .put("src", "widget")
+        val body = body(sel, d, tsMs)
         val url = d.getString("d_url", "") ?: ""
         val auth = d.getString("d_auth", "") ?: ""
         val lastId = if (merge) d.getLong("d_last_id", 0L) else 0L
@@ -85,8 +90,8 @@ class DiaryWidget : HomeWidgetProvider() {
                 if (lastId == 0L) d.edit().putLong("d_last_id", id).apply()
                 status = "✓"
             } catch (e: Exception) {
-                // у чергу (як новий запис); якщо доповнювали запис — лише цей показник
-                val q = if (lastId > 0) JSONObject(body.toString()).put(if (kind == "well") "mood" else "well", JSONObject.NULL) else body
+                // у чергу як новий запис; якщо доповнювали запис — лише цю шкалу
+                val q = if (lastId > 0) body(JSONObject().put(key, v), d, tsMs) else body
                 val old = d.getString("d_queue", "") ?: ""
                 d.edit().putString("d_queue", (if (old.isEmpty()) "" else old + "\n") + q.toString())
                     .putLong("d_last_id", 0L).apply()
@@ -98,6 +103,21 @@ class DiaryWidget : HomeWidgetProvider() {
             refresh(context, d)
             pending.finish()
         }.start()
+    }
+
+    private fun body(sel: JSONObject, d: SharedPreferences, tsMs: Long): JSONObject {
+        val scores = JSONObject()
+        for (k in sel.keys()) if (k != "well" && k != "mood") scores.put(k, sel.getInt(k))
+        return JSONObject()
+            .put("well", if (sel.has("well")) sel.getInt("well") else JSONObject.NULL)
+            .put("mood", if (sel.has("mood")) sel.getInt("mood") else JSONObject.NULL)
+            .put("scores", scores)
+            .put("tags", JSONArray())
+            .put("note", "")
+            .put("person", d.getString("d_person", "") ?: "")
+            .put("ts", tsMs / 1000)
+            .put("tz", TimeZone.getDefault().getOffset(tsMs) / 60000)
+            .put("src", "widget")
     }
 
     /** HTTP-запит; повертає id запису (для POST) або 0. */
@@ -125,11 +145,11 @@ class DiaryWidget : HomeWidgetProvider() {
         onUpdate(context, mgr, mgr.getAppWidgetIds(ComponentName(context, DiaryWidget::class.java)), d)
     }
 
-    private fun tap(context: Context, kind: String, v: Int): PendingIntent =
+    private fun tap(context: Context, row: Int, key: String, v: Int): PendingIntent =
         PendingIntent.getBroadcast(
             context,
-            (if (kind == "well") 7600 else 7610) + v,
-            Intent(context, DiaryWidget::class.java).setAction(SET).putExtra("kind", kind).putExtra("v", v),
+            7600 + row * 10 + v,
+            Intent(context, DiaryWidget::class.java).setAction(SET).putExtra("key", key).putExtra("v", v),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -139,18 +159,26 @@ class DiaryWidget : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences,
     ) {
-        val recent = System.currentTimeMillis() - widgetData.getLong("d_last_ms", 0L) < MERGE_MS
-        val selW = if (recent) widgetData.getInt("d_sel_w", 0) else 0
-        val selM = if (recent) widgetData.getInt("d_sel_m", 0) else 0
+        val rows = rows(widgetData)
+        val sel = selection(widgetData)
         val tip = widgetData.getString("d_tip", "") ?: ""
         for (id in appWidgetIds) {
             val v = RemoteViews(context.packageName, R.layout.diary_widget)
             v.setTextViewText(R.id.d_last, widgetData.getString("d_last", ""))
-            for (i in 1..5) {
-                v.setInt(WELL[i], "setBackgroundResource", if (i == selW) R.drawable.wchip_sel else R.drawable.wchip)
-                v.setInt(MOOD[i], "setBackgroundResource", if (i == selM) R.drawable.wchip_sel else R.drawable.wchip)
-                v.setOnClickPendingIntent(WELL[i], tap(context, "well", i))
-                v.setOnClickPendingIntent(MOOD[i], tap(context, "mood", i))
+            for (r in 0 until ROWS) {
+                if (r >= rows.size) {
+                    v.setViewVisibility(ROW[r], View.GONE)
+                    continue
+                }
+                val key = rows[r]
+                val chosen = if (sel.has(key)) sel.getInt(key) else 0
+                v.setViewVisibility(ROW[r], View.VISIBLE)
+                val def = when (key) { "well" -> "Самопочуття"; "mood" -> "Настрій"; else -> key }
+                v.setTextViewText(LBL[r], widgetData.getString("d_l$r", def) ?: def)
+                for (i in 1..5) {
+                    v.setInt(CELL[r][i], "setBackgroundResource", if (i == chosen) R.drawable.wchip_sel else R.drawable.wchip)
+                    v.setOnClickPendingIntent(CELL[r][i], tap(context, r, key, i))
+                }
             }
             v.setTextViewText(R.id.d_tip, tip)
             v.setViewVisibility(R.id.d_tip, if (tip.isEmpty()) View.GONE else View.VISIBLE)

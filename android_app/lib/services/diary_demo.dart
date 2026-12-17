@@ -7,6 +7,10 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
     _demo.add(e);
     return e;
   }
+  if (path.endsWith('/profile')) {
+    if (method == 'PUT') _prof = {...?body, 'done': 1};
+    return _prof;
+  }
   if (method == 'DELETE' || method == 'PUT') return {'ok': true};
   if (path.endsWith('/insights')) {
     return {
@@ -15,6 +19,10 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
       'ready': true,
       'tested': 51,
       'summary': {'well': 3.4, 'mood': 3.6},
+      'beliefs': [
+        {'key': 'pressure', 'verdict': 'yes', 'text': 'Перепади тиску: так, у ваших записах це помітно.'},
+        {'key': 'moon', 'verdict': 'no', 'text': 'Місяць, повня: поки не видно — у такі дні ви почуваєтесь так само, як в інші'},
+      ],
       'causes_text': 'Коли було погано (9 разів): стрес — 3, не знаю, без причини — 2; без відповіді — 4',
       'findings': [
         {
@@ -40,6 +48,16 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
   }
   return {'entries': _demo, 'persons': [''], 'me': null, 'person': null};
 }
+
+/// Демо-профіль: `?demo=1&page=diary&setup=1` — ще не налаштовано (показує картку налаштування).
+Map<String, dynamic> _prof = Uri.base.queryParameters['setup'] == '1'
+    ? {}
+    : {
+        'done': 1,
+        'rate': ['well', 'headache', 'sleep'],
+        'symptoms': ['pressure', 'fatigue'],
+        'beliefs': ['pressure', 'moon'],
+      };
 
 Map<String, dynamic> _f(int i, double dp) => {
       'dp24': dp,

@@ -86,6 +86,10 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     ShareIn.init(nav, station);
     // «Що за день»: свято / особлива дата / у цей день — раз на день після підключення
     PhotoToday.onOpen = _openDay;
+    // сповіщення щоденника (нагадування, звіт) → сторінка «Самопочуття»
+    Alerts.onPayload = (p) {
+      if (p == 'diary') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage()));
+    };
     station.addListener(_photoToday);
     WidgetsBinding.instance.addObserver(this);
     Updater.check(force: true).catchError((_) => null); // холодний старт — завжди

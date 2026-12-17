@@ -21,6 +21,14 @@ class Alerts {
   static final Map<String, DateTime> _lastSent = {};
   static const cooldown = Duration(minutes: 30);
 
+  /// Тап по сповіщенню з власним payload (напр. 'diary' — відкрити «Самопочуття»).
+  static void Function(String payload)? onPayload;
+  static void _onTap(NotificationResponse r) {
+    if (PhotoToday.handle(r)) return;
+    final p = r.payload;
+    if (p != null && p.isNotEmpty) onPayload?.call(p);
+  }
+
   static Future<void> init() async {
     final p = await SharedPreferences.getInstance();
     enabled = p.getBool('alerts_on') ?? true;
@@ -31,14 +39,14 @@ class Alerts {
     try {
       await _plugin.initialize(
         settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
-        onDidReceiveNotificationResponse: PhotoToday.handle,
+        onDidReceiveNotificationResponse: _onTap,
       );
       _ready = true;
       // додаток запустили тапом по сповіщенню «Що за день»
       final launch = await _plugin.getNotificationAppLaunchDetails();
       final r = launch?.notificationResponse;
       if ((launch?.didNotificationLaunchApp ?? false) && r != null) {
-        Future.delayed(const Duration(seconds: 2), () => PhotoToday.handle(r));
+        Future.delayed(const Duration(seconds: 2), () => _onTap(r));
       }
     } catch (e) {
       debugPrint('alerts init: $e');
@@ -109,7 +117,7 @@ class Alerts {
     try {
       await _plugin.initialize(
         settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
-        onDidReceiveNotificationResponse: PhotoToday.handle,
+        onDidReceiveNotificationResponse: _onTap,
       );
       _ready = true;
     } catch (e) {
@@ -123,6 +131,7 @@ class Alerts {
     'photo_today': ('Спогади й особливі дні', 'Ранковий альбом дня і особливі дати'),
     'station': ('Стан станції', 'Коли станція довго не на зв\'язку'),
     'people': ('Люди', 'Хтось просить доступ до вашої станції'),
+    'diary': ('Самопочуття', 'Нагадування відмітитись і звіти щоденника (вмикаються в його налаштуваннях)'),
   };
 
   /// Звичайне сповіщення (результат відправки фото, ранковий альбом…).

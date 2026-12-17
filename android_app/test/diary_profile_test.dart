@@ -1,0 +1,112 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:airstation_app/services/diary.dart';
+import 'package:airstation_app/services/diary_demo.dart';
+import 'package:airstation_app/ui/diary_page.dart';
+import 'package:airstation_app/ui/diary_setup_page.dart';
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    Diary.fake = demoDiary;
+  });
+
+  test('rate always starts with well, max 4, unknown dropped', () {
+    expect(DiaryProfile().rate, ['well', 'mood']);
+    expect(DiaryProfile({'rate': ['headache', 'sleep']}).rate, ['well', 'headache', 'sleep']);
+    expect(DiaryProfile({'rate': ['mood', 'bogus', 'headache', 'sleep', 'joints', 'well']}).rate,
+        ['well', 'mood', 'headache', 'sleep']);
+    expect(DiaryProfile().report, 'off');
+    expect(DiaryProfile().remind, isFalse);
+  });
+
+  test('profile save caches and setupDone', () async {
+    expect(await Diary.setupDone(), isFalse);
+    final p = await Diary.saveProfile(DiaryProfile({'rate': ['headache'], 'remind': true}));
+    expect(p.done, isTrue);
+    expect((await Diary.cachedProfile()).rate, ['well', 'headache']);
+    expect(await Diary.setupDone(), isTrue);
+  });
+
+  test('scores in body and entries', () {
+    final b = Diary.body(well: 4, scores: {'headache': 2});
+    expect(b['scores'], {'headache': 2});
+    final e = DiaryEntry({'well': 4, 'scores': {'headache': 2}, 'tags': ['headache']});
+    expect(e.scores, {'headache': 2});
+    expect(e.needsAsk, isTrue); // головний біль «сильно» — погано
+    expect(diaryScale('headache').$3[5], 'Немає');
+  });
+
+  test('reminder only in daytime and not more often than set', () {
+    final h = 3600 * 1000;
+    final noon = DateTime(2026, 12, 17, 12);
+    final n = noon.millisecondsSinceEpoch;
+    expect(DiaryNudges.remindDue(now: noon, lastEntryMs: n - 25 * h, lastRemindMs: 0, hours: 24), isTrue);
+    expect(DiaryNudges.remindDue(now: noon, lastEntryMs: n - 5 * h, lastRemindMs: 0, hours: 24), isFalse);
+    expect(DiaryNudges.remindDue(now: noon, lastEntryMs: n - 30 * h, lastRemindMs: n - 2 * h, hours: 24), isFalse);
+    final night = DateTime(2026, 12, 17, 23);
+    expect(
+        DiaryNudges.remindDue(
+            now: night, lastEntryMs: night.millisecondsSinceEpoch - 30 * h, lastRemindMs: 0, hours: 24),
+        isFalse);
+    expect(DiaryNudges.reportDue(now: noon, mode: 'week', lastReportMs: n - 7 * 24 * h), isTrue);
+    expect(DiaryNudges.reportDue(now: noon, mode: 'week', lastReportMs: n - 3 * 24 * h), isFalse);
+    expect(DiaryNudges.reportDue(now: noon, mode: 'off', lastReportMs: 0), isFalse);
+  });
+
+  test('report text', () {
+    final now = DateTime(2026, 12, 17, 12);
+    DiaryEntry e(int daysAgo, int w, Map<String, int> sc) => DiaryEntry({
+          'ts': now.subtract(Duration(days: daysAgo)).millisecondsSinceEpoch ~/ 1000,
+          'well': w,
+          'scores': sc,
+          'tags': [if ((sc['headache'] ?? 5) <= 3) 'headache'],
+        });
+    final es = [e(10, 2, {'headache': 2}), e(9, 2, {}), e(3, 4, {'headache': 3}), e(1, 4, {'headache': 5})];
+    final (t, b) = DiaryNudges.reportText(es, DiaryInsights({'findings': []}),
+        days: 7, now: now, rate: ['well', 'headache']);
+    expect(t, 'Самопочуття за тиждень');
+    expect(b, contains('Записів: 2.'));
+    expect(b, contains('Самопочуття: 4,0 з 5 ↑ (було 2,0)'));
+    expect(b, contains('Головний біль: 4,0 з 5'));
+    expect(b, contains('головний біль — 1 раз'));
+  });
+
+  for (final w in [320.0, 360.0]) {
+    testWidgets('diary page fits ${w.toInt()} dp', (t) async {
+      t.view.physicalSize = Size(w * 3, 2400);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(const MaterialApp(home: DiaryPage()));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.text('Зберегти'), findsOneWidget);
+    });
+  }
+
+  testWidgets('setup page: condition suggests a scale, save returns profile', (t) async {
+    t.view.physicalSize = const Size(360 * 3, 2400);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    DiaryProfile? got;
+    await t.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (c) => TextButton(
+                onPressed: () async => got = await Navigator.push<DiaryProfile>(
+                    c, MaterialPageRoute(builder: (_) => DiarySetupPage(initial: DiaryProfile()))),
+                child: const Text('go')))));
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    await t.ensureVisible(find.text('🤕 Мігрені, головний біль'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('🤕 Мігрені, головний біль'));
+    await t.pump();
+    await t.tap(find.widgetWithText(TextButton, 'Зберегти'));
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 300)));
+    await t.pumpAndSettle();
+    expect(got?.rate, ['well', 'mood', 'headache']);
+    expect(got?.beliefs, containsAll(['pressure', 'weather', 'air']));
+  });
+}
