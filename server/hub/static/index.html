@@ -277,6 +277,11 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
         <div class="muted">Самопочуття</div><div class="dg-scale" id="dgwell"></div>
         <div class="muted" style="margin-top:10px">Настрій</div><div class="dg-scale" id="dgmood"></div>
         <div class="muted" style="margin-top:10px">Що турбує (необов'язково)</div><div class="chips" id="dgsym"></div>
+        <div id="dgask" class="hide" style="margin-top:10px;padding:10px;border:1px dashed var(--line);border-radius:10px">
+          <div class="muted">З чим пов'язуєте? <small>(можна пропустити)</small></div><div class="chips" id="dgcause" style="margin-top:4px"></div>
+          <div class="muted" style="margin-top:8px">Де були останні години?</div><div class="chips" id="dgplace" style="margin-top:4px"></div>
+        </div>
+        <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Детальніше (за бажанням)</summary><div class="chips" id="dgextra" style="margin-top:6px"></div></details>
         <div class="row" style="margin-top:10px"><input id="dgnote" placeholder="Нотатка (необов'язково)" maxlength="500" style="flex:1;min-width:200px"></div>
         <div class="row" style="margin-top:10px">
           <label class="row muted" id="dgwho">Хто <input id="dgname" placeholder="ім'я" maxlength="30" style="width:110px"></label>
@@ -811,8 +816,10 @@ function dgLocalNow(){const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezo
 async function loadDiary(force){if(!dev)return;
   if(!dgMeta){try{dgMeta=await api('/api/diary/meta')}catch(e){$('#dgins').textContent=e.message;return}
     dgScale('#dgwell','well');dgScale('#dgmood','mood');
-    $('#dgsym').innerHTML=dgMeta.symptoms.map(s=>`<span class="chip" data-k="${s.key}">${s.emoji} ${esc(s.name)}</span>`).join('');
-    $$('#dgsym .chip').forEach(c=>c.onclick=()=>{const k=c.dataset.k;dgSel.tags.has(k)?dgSel.tags.delete(k):dgSel.tags.add(k);c.classList.toggle('on',dgSel.tags.has(k))});
+    const chips=l=>(l||[]).map(s=>`<span class="chip" data-k="${s.key}">${s.emoji} ${esc(s.name)}</span>`).join('');
+    $('#dgsym').innerHTML=chips(dgMeta.symptoms);$('#dgcause').innerHTML=chips(dgMeta.causes);$('#dgplace').innerHTML=chips(dgMeta.places);$('#dgextra').innerHTML=chips(dgMeta.extras);
+    $$('#t-diary .dg-scale').forEach(x=>x.addEventListener('click',dgAsk));
+    $$('#dgsym .chip,#dgcause .chip,#dgplace .chip,#dgextra .chip').forEach(c=>c.onclick=()=>{const k=c.dataset.k;dgSel.tags.has(k)?dgSel.tags.delete(k):dgSel.tags.add(k);c.classList.toggle('on',dgSel.tags.has(k))});
     $('#dgname').value=localStorage.dgname||'';$('#dgsave').onclick=dgSave;$('#dgre').onclick=()=>loadDiary(true);
     $('#dgperson').onchange=()=>{dgPerson=$('#dgperson').value;loadDiary(true)}}
   if(!$('#dgts').value)$('#dgts').value=dgLocalNow();
@@ -824,12 +831,15 @@ async function loadDiary(force){if(!dev)return;
     $('#dgperson').innerHTML=ps.map(p=>`<option value="${esc(p)}">${p===l.me?'Мій щоденник':esc(p||'(без імені)')}</option>`).join('');
     $('#dgperson').value=l.person??who;
     $('#dgcsv').href=`/api/${dev}/diary.csv?${pq.slice(1)}`;dgDraw()}catch(e){$('#dgins').textContent=e.message}}
+// уточнення — лише коли погано (менше 3), щоб не набридати питаннями
+function dgAsk(){const lim=dgMeta?.ask_below||3,low=(dgSel.well&&dgSel.well<lim)||(dgSel.mood&&dgSel.mood<lim);$('#dgask').classList.toggle('hide',!low);
+  if(!low)$$('#dgcause .chip,#dgplace .chip').forEach(c=>{dgSel.tags.delete(c.dataset.k);c.classList.remove('on')})}
 async function dgSave(){if(!dgSel.well&&!dgSel.mood){toast('Оберіть самопочуття або настрій');return}
   const name=$('#dgname').value.trim();localStorage.dgname=name;
   const t=$('#dgts').value?new Date($('#dgts').value).getTime()/1000:Date.now()/1000;
   await busy($('#dgsave'),async()=>{await api(`/api/${dev}/diary`,{method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,tags:[...dgSel.tags],note:$('#dgnote').value,person:name,ts:Math.round(t),tz:-new Date().getTimezoneOffset()})});
-    toast('Записано 💚');dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#dgsym .chip').forEach(x=>x.classList.remove('act','on'));
+    toast('Записано 💚');dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
     $('#dgnote').value='';$('#dgts').value=dgLocalNow();if(!dgData?.me)dgPerson=name;await loadDiary(true)})}
 async function dgDel(id){if(!confirm('Видалити запис?'))return;try{await api(`/api/${dev}/diary/${id}`,{method:'DELETE'});loadDiary(true)}catch(e){toast(e.message)}}
 function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
@@ -837,9 +847,10 @@ function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
   else if(!(ins.findings||[]).length)$('#dgins').innerHTML=`<p>Записів: <b>${ins.n}</b>. Поки нічого помітного: ваше самопочуття не залежить від погоди, бур чи Місяця більше, ніж це буває випадково. Це теж результат 🙂</p>`;
   else $('#dgins').innerHTML=`<p class="muted" style="margin-top:0">Записів: ${ins.n}. Перевірено зв'язків: ${ins.tested}. Середнє самопочуття ${fmt(ins.summary?.well,1)}, настрій ${fmt(ins.summary?.mood,1)}.</p>`+
     ins.findings.map(f=>`<div class="fnd ${f.strength}">${esc(f.text)}<div class="st">${esc(f.strength_text)} · ${f.n} записів</div></div>`).join('');
+  if(ins.causes_text)$('#dgins').insertAdjacentHTML('beforeend',`<p class="muted">${esc(ins.causes_text)}</p>`);
   const es=d.entries||[];
   $('#dglist').innerHTML='<tr><th>Коли</th><th>Сам.</th><th>Настр.</th><th style="text-align:left">Симптоми / нотатка</th><th>Тиск Δдоба</th><th>Kp</th><th>Місяць</th><th></th></tr>'+
-    es.slice().reverse().map(e=>{const f=e.factors||{},sy=(dgMeta?.symptoms||[]);const tg=e.tags.map(t=>{const s=sy.find(x=>x.key===t);return s?s.emoji+' '+s.name:t}).join(', ');
+    es.slice().reverse().map(e=>{const f=e.factors||{},sy=[...(dgMeta?.symptoms||[]),...(dgMeta?.causes||[]),...(dgMeta?.places||[]),...(dgMeta?.extras||[])];const tg=e.tags.map(t=>{const s=sy.find(x=>x.key===t);return s?s.emoji+' '+s.name:t}).join(', ');
       return `<tr class="dg-row"><td>${new Date(e.ts*1000).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td class="em" title="${DG_TXT[e.well]||''}">${DG_FACE[e.well]||'—'}</td><td class="em" title="${DG_TXT[e.mood]||''}">${DG_FACE[e.mood]||'—'}</td>
       <td style="text-align:left">${esc(tg)}${e.note?`<div class="muted">${esc(e.note)}</div>`:''}</td><td>${f.dp24!=null?(f.dp24>0?'+':'')+fmt(f.dp24,1):'—'}</td><td>${f.kp!=null?fmt(f.kp,1):'—'}</td><td>${MOON_IC[f.moon_phase]||''} ${f.moon_ill!=null?Math.round(f.moon_ill)+'%':''}</td>
       <td><button onclick="dgDel(${e.id})" title="Видалити" style="padding:2px 8px">✕</button></td></tr>`}).join('');

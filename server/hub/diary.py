@@ -47,6 +47,36 @@ SYMPTOMS = [  # (ключ, назва, емодзі)
     ('irritable', 'Дратівливість', '😤'),
 ]
 SYM_NAME = {k: n for k, n, _ in SYMPTOMS}
+# Уточнення — питаємо лише коли погано (1–2), і все необов'язкове.
+CAUSES = [  # «З чим пов'язуєте?»
+    ('c_stress', 'Стрес', '😣'),
+    ('c_sleep', 'Недосип', '🛌'),
+    ('c_ill', 'Хвороба, застуда', '🤒'),
+    ('c_tired', 'Перевтома', '🏋️'),
+    ('c_food', 'Їжа чи алкоголь', '🍷'),
+    ('c_weather', 'Мабуть, погода', '🌦️'),
+    ('c_none', 'Не знаю, без причини', '🤷'),
+]
+PLACES = [  # «Де були останні години?»
+    ('p_home', 'Вдома', '🏠'),
+    ('p_out', 'Надворі', '🌳'),
+    ('p_work', 'На роботі', '🏢'),
+    ('p_road', 'У дорозі', '🚗'),
+]
+EXTRAS = [  # «Детальніше» — лише якщо людина сама хоче
+    ('x_coffee', 'Багато кави', '☕'),
+    ('x_alcohol', 'Алкоголь', '🍺'),
+    ('x_sport', 'Спорт, рух', '🏃'),
+    ('x_nosport', 'Мало руху', '🛋️'),
+    ('x_meds', 'Ліки', '💊'),
+    ('x_screen', 'Довго за екраном', '💻'),
+    ('x_cycle', 'Менструальний цикл', '🩸'),
+]
+for _k, _n, _e in CAUSES + PLACES + EXTRAS:
+    SYM_NAME[_k] = _n
+# причини «не від погоди»: без цих днів перевіряємо погоду ще раз
+OTHER_CAUSES = {'c_stress', 'c_sleep', 'c_ill', 'c_tired', 'c_food'}
+CTX_PREFIX = ('c_', 'p_', 'x_')
 TAG_RE = re.compile(r'^[\w-]{1,24}$', re.U)
 PERSON_RE = re.compile(r'^[\w .-]{0,30}$', re.U)
 
@@ -600,7 +630,8 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
     """Повертає {'n', 'ready', 'need', 'summary', 'findings':[...]} для списку записів із factors."""
     rows = [e for e in entries if e.get('factors')]
     n = len(rows)
-    out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows)}
+    out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows),
+           'causes_text': causes_text(rows)}
     if n < min_entries:
         return out
     tests = []    # (p, finding)
@@ -667,7 +698,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
         for t in e['tags']:
             tag_counts[t] = tag_counts.get(t, 0) + 1
     for tag, cnt in tag_counts.items():
-        if cnt < MIN_GROUP or n - cnt < MIN_GROUP:
+        if cnt < MIN_GROUP or n - cnt < MIN_GROUP or tag.startswith(CTX_PREFIX):
             continue
         sname = SYM_NAME.get(tag, tag)
         for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
@@ -713,6 +744,63 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
                     'rate_in': round(p1, 3), 'n_in': len(inn), 'rate_out': round(p2, 3), 'n_out': len(out_),
                     'text': text}))
 
+    # 4) причини, місце, деталі ↔ самопочуття/настрій («коли стрес — самопочуття 2,1 проти 3,8»)
+    # Причини (c_) питаємо лише коли погано, тож порівнювати їх з усіма днями нечесно —
+    # для них є підсумок «з чим були пов'язані погані дні» (causes_text). Місце (p_) —
+    # лише серед записів, де його вказали; деталі (x_) — з усіма.
+    answered_place = [e for e in rows if any(t.startswith('p_') for t in e['tags'])]
+    for tag, cnt in tag_counts.items():
+        if not tag.startswith(('p_', 'x_')) or cnt < MIN_GROUP:
+            continue
+        pool = answered_place if tag.startswith('p_') else rows
+        for tk, tname in TARGETS.items():
+            a = [e[tk] for e in pool if e.get(tk) is not None and tag in e['tags']]
+            b = [e[tk] for e in pool if e.get(tk) is not None and tag not in e['tags']]
+            if len(a) < MIN_GROUP or len(b) < MIN_GROUP:
+                continue
+            diff, p = mann_whitney(a, b)
+            if diff is None:
+                continue
+            nm = SYM_NAME.get(tag, tag)
+            text = (f'{"Коли" if not tag.startswith("p_") else "Коли були"} «{nm.lower()}» — {tname} '
+                    f'в середньому {_fmt(_mean(a), 1)} проти {_fmt(_mean(b), 1)} ({len(a)} записів проти {len(b)})')
+            tests.append((p, {
+                'kind': 'ctx', 'target': tk, 'factor': tag, 'label': nm,
+                'p': round(p, 4), 'n': len(a) + len(b), 'effect': round(diff, 2),
+                'mean_in': round(_mean(a), 2), 'n_in': len(a), 'mean_out': round(_mean(b), 2), 'n_out': len(b),
+                'text': text}))
+
+    # 5) погода «у чистому вигляді»: без днів, коли людина сама назвала іншу причину
+    clean = [e for e in rows if not (set(e['tags']) & OTHER_CAUSES)]
+    if MIN_ENTRIES <= len(clean) < n:
+        for tk, tname in TARGETS.items():
+            for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
+                pairs = [(e['factors'][fk], e[tk]) for e in clean
+                         if e.get(tk) is not None and e['factors'].get(fk) is not None]
+                if len(pairs) < 10:
+                    continue
+                xs = [a for a, _ in pairs]
+                if max(xs) - min(xs) < 1e-9:
+                    continue
+                rho, p = spearman(xs, [b for _, b in pairs])
+                sx = sorted(xs)
+                q1, q3 = _quantile(sx, 1 / 3), _quantile(sx, 2 / 3)
+                lo = [b for a, b in pairs if a <= q1]
+                hi = [b for a, b in pairs if a >= q3]
+                if len(lo) < 3 or len(hi) < 3 or q1 == q3:
+                    continue
+                m_lo, m_hi = _mean(lo), _mean(hi)
+                worse_hi = m_hi < m_lo
+                bad, good = (m_hi, m_lo) if worse_hi else (m_lo, m_hi)
+                text = (f'Навіть без днів зі стресом, недосипом чи хворобою: коли {hi_w if worse_hi else lo_w}, '
+                        f'{tname} в середньому {_fmt(bad, 1)} проти {_fmt(good, 1)}')
+                tests.append((p, {
+                    'kind': 'clean', 'target': tk, 'factor': fk, 'label': fname, 'unit': unit,
+                    'rho': round(rho, 2), 'p': round(p, 4), 'n': len(pairs), 'effect': round(good - bad, 2),
+                    'lo': {'thr': round(q1, 2), 'mean': round(m_lo, 2), 'n': len(lo)},
+                    'hi': {'thr': round(q3, 2), 'mean': round(m_hi, 2), 'n': len(hi)},
+                    'text': text}))
+
     if not tests:
         return out
     qs = bh_adjust([p for p, _ in tests])
@@ -729,6 +817,18 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
     rank = {'strong': 0, 'medium': 1, 'weak': 2}
     found.sort(key=lambda f: (rank[f['strength']], f['p']))
     # не повторювати той самий фактор для того самого показника (напр. Kp і Kp-попередня)
+    # «і без днів зі стресом теж» — дописуємо до основного висновку замість дубля
+    base = {(f['target'], f['factor']): f for f in found if f['kind'] == 'num'}
+    kept = []
+    for f in found:
+        if f['kind'] == 'clean' and (f['target'], f['factor']) in base:
+            b = base[(f['target'], f['factor'])]
+            if not b.get('holds_clean'):
+                b['holds_clean'] = True
+                b['text'] += ' — і так само без днів зі стресом, недосипом чи хворобою'
+            continue
+        kept.append(f)
+    found = kept
     seen, uniq = set(), []
     for f in found:
         k = (f['kind'], f['target'], f['factor'])
@@ -739,6 +839,22 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
     out['findings'] = uniq[:25]
     out['tested'] = len(tests)
     return out
+
+
+def causes_text(rows):
+    """«Коли було погано (12 разів): стрес — 5, без причини — 4, недосип — 2.»"""
+    bad = [e for e in rows if min(e.get('well') or 9, e.get('mood') or 9) <= 2]
+    cnt = {}
+    for e in bad:
+        for t in e['tags']:
+            if t.startswith('c_'):
+                cnt[t] = cnt.get(t, 0) + 1
+    if len(bad) < 3 or not cnt:
+        return ''
+    parts = [f'{SYM_NAME.get(k, k).lower()} — {v}' for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])]
+    told = sum(1 for e in bad if any(t.startswith('c_') for t in e['tags']))
+    rest = f'; без відповіді — {len(bad) - told}' if len(bad) > told else ''
+    return f'Коли було погано ({len(bad)} разів): ' + ', '.join(parts) + rest
 
 
 def _summary(rows):
@@ -758,6 +874,10 @@ def meta():
     """Довідник для клієнтів: симптоми, фактори, категорії."""
     return {
         'symptoms': [{'key': k, 'name': n, 'emoji': e} for k, n, e in SYMPTOMS],
+        'causes': [{'key': k, 'name': n, 'emoji': e} for k, n, e in CAUSES],
+        'places': [{'key': k, 'name': n, 'emoji': e} for k, n, e in PLACES],
+        'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
+        'ask_below': 3,      # уточнення показувати, коли самопочуття чи настрій нижче 3
         'factors': {k: {'name': v[0], 'unit': v[1], 'nd': v[2]} for k, v in FACTORS.items()},
         'cats': {k: {'name': v[0], 'values': {str(a): b for a, b in v[1].items()}} for k, v in CATS.items()},
         'targets': TARGETS,
