@@ -34,6 +34,10 @@ OM_FORECAST = ('https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude=
 OM_ARCHIVE = ('https://archive-api.open-meteo.com/v1/archive?latitude={lat}&longitude={lon}'
               '&hourly=temperature_2m,relative_humidity_2m,pressure_msl,wind_speed_10m,precipitation,cloud_cover'
               '&start_date={a}&end_date={b}&timezone=UTC&timeformat=unixtime')
+# Пилок і пил надворі (CAMS, Європа; пилок — у сезон цвітіння)
+OM_AQ = ('https://air-quality-api.open-meteo.com/v1/air-quality?latitude={lat}&longitude={lon}'
+         '&hourly=pm2_5,pm10,alder_pollen,birch_pollen,olive_pollen,grass_pollen,mugwort_pollen,ragweed_pollen'
+         '&past_days={past}&forecast_days=1&timezone=UTC&timeformat=unixtime')
 UA = {'User-Agent': 'AirStation-hub/1.0'}
 
 SYMPTOMS = [  # (ключ, назва, емодзі)
@@ -45,8 +49,32 @@ SYMPTOMS = [  # (ключ, назва, емодзі)
     ('anxiety', 'Тривога', '😟'),
     ('dizzy', 'Запаморочення', '💫'),
     ('irritable', 'Дратівливість', '😤'),
+    ('runny', 'Нежить, чхання', '🤧'),
+    ('eyes', 'Сверблять, сльозяться очі', '👁️'),
+    ('breath', 'Важко дихати, кашель', '😮‍💨'),
 ]
 SYM_NAME = {k: n for k, n, _ in SYMPTOMS}
+# Оцінки 1–5 (5 — добре): людина сама обирає, що оцінювати щоразу (напр. загальне самопочуття,
+# головний біль, сон) — саме ці шкали показує віджет. Слова для шкал: «наскільки сильно» для
+# болю й подібного, «як було» для сну.
+SCALE_PAIN = ['', 'Дуже сильно', 'Сильно', 'Помірно', 'Ледь', 'Немає']
+SCALE_QUALITY = ['', 'Жахливо', 'Погано', 'Так собі', 'Добре', 'Чудово']
+SCORE_ITEMS = [  # (ключ, назва шкали, емодзі, слова, з якої оцінки вважати симптомом)
+    ('headache', 'Головний біль', '🤕', SCALE_PAIN, 3),
+    ('sleep', 'Сон', '😴', SCALE_QUALITY, 2),
+    ('pressure', 'Тиск, серцебиття', '💓', SCALE_PAIN, 3),
+    ('joints', 'Суглоби', '🦴', SCALE_PAIN, 3),
+    ('fatigue', 'Втома', '🥱', SCALE_PAIN, 2),
+    ('anxiety', 'Тривога', '😟', SCALE_PAIN, 3),
+    ('dizzy', 'Запаморочення', '💫', SCALE_PAIN, 3),
+    ('irritable', 'Дратівливість', '😤', SCALE_PAIN, 2),
+    ('runny', 'Нежить, чхання', '🤧', SCALE_PAIN, 3),
+    ('eyes', 'Очі (свербіж, сльози)', '👁️', SCALE_PAIN, 3),
+    ('breath', 'Дихання, кашель', '😮‍💨', SCALE_PAIN, 3),
+]
+SCORE = {k: (n, e, w, t) for k, n, e, w, t in SCORE_ITEMS}
+RATE_KEYS = ('well', 'mood') + tuple(SCORE)    # що можна обрати для оцінки
+RATE_MAX = 4
 # Уточнення — питаємо лише коли погано (1–2), і все необов'язкове.
 CAUSES = [  # «З чим пов'язуєте?»
     ('c_stress', 'Стрес', '😣'),
@@ -74,6 +102,133 @@ EXTRAS = [  # «Детальніше» — лише якщо людина сам
 ]
 for _k, _n, _e in CAUSES + PLACES + EXTRAS:
     SYM_NAME[_k] = _n
+# Одноразове налаштування (профіль): «що, на вашу думку, на вас впливає?» — потім
+# аналіз чесно каже, підтверджують це записи чи ні.
+BELIEFS = [
+    ('pressure', 'Перепади тиску', '🌡️', ('p', 'dp3', 'dp24', 'p_fall')),
+    ('weather', 'Зміна погоди (похолодання, дощ, вітер)', '🌦️', ('t_out', 'dt24', 'precip', 'cloud', 'wind')),
+    ('storm', 'Магнітні бурі', '🧲', ('kp', 'kp_prev', 'storm')),
+    ('moon', 'Місяць, повня', '🌕', ('moon_ill', 'moon_phase')),
+    ('retro', 'Ретроградні планети', '🪐', ('retro_n', 'merc_retro')),
+    ('air', 'Задуха в кімнаті', '🪟', ('co2', 'voc')),
+    ('humid', 'Вологість', '💧', ('h_out', 'h_in')),
+    ('pollen', 'Цвітіння, пилок', '🌼', ('pollen_tree', 'pollen_grass', 'pollen_weed')),
+    ('dust', 'Пил у повітрі', '🌫️', ('pm25_out', 'pm10_out', 'pm1_in', 'pm25_in', 'pm10_in')),
+]
+BELIEF_FACTORS = {k: f for k, _, _, f in BELIEFS}
+# Що система враховує сама (групи для налаштувань «що відстежувати»; можна вимкнути)
+TRACK_GROUPS = [  # (ключ, назва, емодзі, опис, фактори)
+    ('pressure', 'Атмосферний тиск', '🌡️', 'тиск і як він змінився за 3 год і добу (датчик станції)',
+     ('p', 'dp3', 'dp24', 'p_fall')),
+    ('weather', 'Погода надворі', '🌦️', 'температура, її зміна за добу, вологість, вітер, опади, хмарність',
+     ('t_out', 'dt24', 'h_out', 'wind', 'precip', 'cloud')),
+    ('storm', 'Магнітні бурі', '🧲', 'індекс Kp за добу і за попередню добу (GFZ, NOAA)', ('kp', 'kp_prev', 'storm')),
+    ('moon', 'Фаза Місяця', '🌕', 'освітленість, молодик, повня', ('moon_ill', 'moon_phase')),
+    ('air', 'Повітря в кімнаті', '🪟', 'CO₂ і леткі речовини VOC за 3 год, температура й вологість у кімнаті',
+     ('co2', 'voc', 't_in', 'h_in')),
+    ('planets', 'Ретроградні планети', '🪐', 'скільки планет ретроградні, ретроградний Меркурій',
+     ('retro_n', 'merc_retro')),
+    ('time', 'День тижня й пора доби', '🗓️', 'вихідні чи будні, ранок, день, вечір', ('weekend', 'part')),
+    ('allergy', 'Пилок і пил (алергія)', '🌼',
+     'пилок дерев, трав, бур\'янів і пил надворі (з інтернету, Європа); пил PM1, PM2.5, PM10 у кімнаті (датчик станції). '
+     'Вмикається для алергії', ('pollen_tree', 'pollen_grass', 'pollen_weed', 'pm25_out', 'pm10_out', 'pm1_in', 'pm25_in', 'pm10_in')),
+]
+# Групи, які аналізуються лише коли людині це потрібно (інакше зайві перевірки дають випадкові «збіги»)
+OPT_IN_GROUPS = {'allergy': ({'allergy', 'asthma'}, {'pollen', 'dust'})}
+GROUP_FACTORS = {k: f for k, _, _, _, f in TRACK_GROUPS}
+# «Що вас стосується?» — з відповіді клієнт одразу підставляє симптоми й здогадки (suggest),
+# а аналіз ставить на перше місце те, що людина відстежує.
+CONDITIONS = [  # (ключ, назва, емодзі, симптоми, здогадки)
+    ('meteo', 'Метеозалежність', '🌦️', ('headache', 'fatigue'), ('pressure', 'weather', 'storm')),
+    ('hyper', 'Підвищений тиск', '🔺', ('pressure', 'headache', 'dizzy'), ('pressure', 'storm')),
+    ('hypo', 'Знижений тиск', '🔻', ('pressure', 'dizzy', 'fatigue'), ('pressure', 'weather')),
+    ('migraine', 'Мігрені, головний біль', '🤕', ('headache',), ('pressure', 'weather', 'air')),
+    ('joints', 'Суглоби, ревматизм', '🦴', ('joints',), ('weather', 'humid', 'pressure')),
+    ('heart', 'Серце', '💓', ('pressure', 'dizzy', 'anxiety'), ('storm', 'pressure')),
+    ('sleep', 'Проблеми зі сном', '😴', ('sleep', 'fatigue'), ('moon', 'air')),
+    ('anxiety', 'Тривожність, стрес', '😟', ('anxiety', 'irritable', 'sleep'), ('moon', 'storm')),
+    ('allergy', 'Алергія (пилок, пил)', '🤧', ('runny', 'eyes', 'breath'), ('pollen', 'dust')),
+    ('asthma', 'Астма, чутливі легені', '🫁', ('breath', 'runny'), ('dust', 'pollen', 'air')),
+]
+AGES = [('<25', 'до 25'), ('25-44', '25–44'), ('45-64', '45–64'), ('65+', '65 і більше')]
+SEXES = [('f', 'Жінка'), ('m', 'Чоловік')]
+# Спосіб життя (анкета при налаштуванні): (ключ, питання, варіанти, деталь «Детальніше», яку показати першою
+# для варіантів, крім першого). Відповіді лише в профілі людини.
+LIFESTYLE = [
+    ('life_smoke', 'Палите?', [('no', 'Ні'), ('some', 'Іноді'), ('daily', 'Щодня')], None),
+    ('life_alcohol', 'Алкоголь', [('no', 'Не п\'ю'), ('rare', 'Рідко'), ('week', 'Щотижня'), ('often', 'Часто')],
+     'x_alcohol'),
+    ('life_move', 'Скільки рухаєтесь за день', [('low', 'Мало, сидяча робота'), ('mid', 'Помірно'),
+                                                ('high', 'Багато, на ногах')], None),
+    ('life_sport', 'Спорт, спортзал', [('no', 'Ні'), ('1-2', '1–2 рази на тиждень'), ('3+', '3 і більше')],
+     'x_sport'),
+    ('life_coffee', 'Кава', [('no', 'Не п\'ю'), ('1-2', '1–2 чашки'), ('3+', '3 і більше')], 'x_coffee'),
+]
+LIFE = {k: {v for v, _ in opts} for k, _, opts, _ in LIFESTYLE}
+PROFILE_KEYS = {'symptoms': list, 'extras': list, 'beliefs': list, 'conditions': list, 'track_off': list,
+                'rate': list, 'track_on': list,
+                'ask_why': bool, 'ask_place': bool}
+
+
+def clean_profile(body):
+    """Перевіряє профіль: {symptoms[], extras[], beliefs[], ask_why, ask_place}."""
+    out = {}
+    for k, t in PROFILE_KEYS.items():
+        v = body.get(k)
+        if v is None:
+            continue
+        if t is bool:
+            out[k] = bool(v)
+        else:
+            if not isinstance(v, list) or len(v) > 30 or any(not TAG_RE.match(str(x)) for x in v):
+                raise ValueError(f'{k}: list of keys')
+            out[k] = [str(x) for x in v]
+    # нагадування й звіти (виконує додаток): нагадати, якщо записів не було remind_h годин;
+    # звіт — щотижня/щомісяця сповіщенням
+    if 'rate' in out:
+        out['rate'] = [k for k in dict.fromkeys(out['rate']) if k in RATE_KEYS][:RATE_MAX]
+    if 'remind' in body:
+        out['remind'] = bool(body['remind'])
+    if body.get('remind_h') is not None:
+        try:
+            out['remind_h'] = max(6, min(int(body['remind_h']), 168))
+        except (TypeError, ValueError):
+            raise ValueError('remind_h: hours')
+    if body.get('report') in ('off', 'week', 'month'):
+        out['report'] = body['report']
+    if body.get('age') in {k for k, _ in AGES} | {''}:
+        out['age'] = body['age']
+    if body.get('sex') in {k for k, _ in SEXES} | {''}:
+        out['sex'] = body['sex']
+    for k, opts in LIFE.items():
+        if body.get(k) in opts | {''}:
+            out[k] = body[k]
+    out['done'] = int(time.time())
+    return out
+
+
+def effective_off(prof):
+    """Вимкнені групи факторів: те, що людина зняла, плюс групи «за потреби», якщо вони їй не потрібні."""
+    prof = prof or {}
+    off = set(prof.get('track_off') or ())
+    for g, (conds, bels) in OPT_IN_GROUPS.items():
+        if g in (prof.get('track_on') or ()):
+            continue
+        if not (set(prof.get('conditions') or ()) & conds or set(prof.get('beliefs') or ()) & bels):
+            off.add(g)
+    return sorted(off)
+
+
+def focus_of(prof):
+    """Що людина відстежує (симптоми з профілю + симптоми її станів) — для порядку висновків."""
+    prof = prof or {}
+    f = set(prof.get('symptoms') or ()) | {k for k in prof.get('rate') or () if k in SCORE}
+    for k, _, _, syms, _ in CONDITIONS:
+        if k in (prof.get('conditions') or ()):
+            f.update(syms)
+    return f
+
+
 # причини «не від погоди»: без цих днів перевіряємо погоду ще раз
 OTHER_CAUSES = {'c_stress', 'c_sleep', 'c_ill', 'c_tired', 'c_food'}
 CTX_PREFIX = ('c_', 'p_', 'x_')
@@ -101,6 +256,20 @@ FACTORS = {
     'kp_prev': ('Kp попередньої доби', '', 1, 'напередодні були магнітні бурі', 'напередодні було спокійно'),
     'moon_ill': ('Освітленість Місяця', '%', 0, 'Місяць ближче до повні', 'Місяць ближче до молодика'),
     'retro_n': ('Ретроградні планети', 'шт.', 0, 'більше ретроградних планет', 'менше ретроградних планет'),
+    # алергія: пилок — макс. за 12 год (зерен/м³), пил — середнє за 3 год (мкг/м³)
+    'pollen_tree': ('Пилок дерев (вільха, береза, олива) за 12 год', 'зерен/м³', 0, 'багато пилку дерев',
+                    'мало пилку дерев'),
+    'pollen_grass': ('Пилок трав за 12 год', 'зерен/м³', 0, 'багато пилку трав', 'мало пилку трав'),
+    'pollen_weed': ('Пилок бур\'янів (полин, амброзія) за 12 год', 'зерен/м³', 0, 'багато пилку бур\'янів',
+                    'мало пилку бур\'янів'),
+    'pm25_out': ('Пил PM2.5 надворі за 3 год', 'мкг/м³', 0, 'надворі запилено (PM2.5)', 'надворі чисте повітря'),
+    'pm10_out': ('Пил PM10 надворі за 3 год', 'мкг/м³', 0, 'надворі багато крупного пилу (PM10)',
+                 'надворі мало крупного пилу'),
+    'pm1_in': ('Найдрібніший пил PM1 у кімнаті за 3 год', 'мкг/м³', 0, 'у кімнаті більше найдрібнішого пилу (PM1)',
+               'у кімнаті мало найдрібнішого пилу'),
+    'pm25_in': ('Дрібний пил PM2.5 у кімнаті за 3 год', 'мкг/м³', 0, 'у кімнаті більше дрібного пилу (PM2.5)',
+                'у кімнаті мало дрібного пилу'),
+    'pm10_in': ('Пил PM10 у кімнаті за 3 год', 'мкг/м³', 0, 'у кімнаті більше пилу (PM10)', 'у кімнаті мало пилу'),
 }
 SIGNED = {'dp3', 'dp24', 'dt24'}
 # Категорії: ключ → (назва, {значення: підпис})
@@ -284,7 +453,12 @@ class Diary:
             CREATE TABLE IF NOT EXISTS wx(cell TEXT, ts INTEGER, temp REAL, hum REAL, pres REAL,
                 wind REAL, precip REAL, cloud REAL, PRIMARY KEY(cell, ts)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS aq(cell TEXT, ts INTEGER, pm25 REAL, pm10 REAL, tree REAL, grass REAL,
+                weed REAL, PRIMARY KEY(cell, ts)) WITHOUT ROWID;
         ''')
+        cols = {r[1] for r in self.c.execute('PRAGMA table_info(diary)')}
+        if 'scores' not in cols:   # v6.93: оцінки обраних шкал {headache: 2, sleep: 4}
+            self.c.execute('ALTER TABLE diary ADD COLUMN scores TEXT')
         self.c.commit()
 
     # kv
@@ -310,14 +484,31 @@ class Diary:
             if not 1 <= v <= 5:
                 raise ValueError(f'{k} must be 1..5')
             out[k] = v
-        if out['well'] is None and out['mood'] is None:
-            raise ValueError('well or mood required')
+        sc = body.get('scores') or {}
+        if not isinstance(sc, dict):
+            raise ValueError('scores must be an object')
+        out['scores'] = {}
+        for k, v in sc.items():
+            if k not in SCORE or v is None or v == '':
+                continue
+            v = int(v)
+            if not 1 <= v <= 5:
+                raise ValueError(f'{k} must be 1..5')
+            out['scores'][k] = v
+        if out['well'] is None and out['mood'] is None and not out['scores']:
+            raise ValueError('well, mood or scores required')
         tags = body.get('tags') or []
         if isinstance(tags, str):
             tags = [t for t in tags.split(',') if t]
         tags = [str(t).strip() for t in tags][:16]
         if any(not TAG_RE.match(t) for t in tags):
             raise ValueError('bad tag')
+        # оцінка «головний біль: сильно» — це ще й відмітка симптому (для аналізу частоти)
+        for k, v in out['scores'].items():
+            if v <= SCORE[k][3]:
+                tags.append(k)
+            elif k in tags:
+                tags.remove(k)
         out['tags'] = sorted(set(tags))
         out['note'] = str(body.get('note') or '')[:500]
         person = str(body.get('person') or '').strip()
@@ -340,20 +531,20 @@ class Diary:
         return out
 
     def add(self, dev, e):
-        cur = self.c.execute('INSERT INTO diary(dev, person, ts, tz, well, mood, tags, note, lat, lon) '
-                             'VALUES(?,?,?,?,?,?,?,?,?,?)',
+        cur = self.c.execute('INSERT INTO diary(dev, person, ts, tz, well, mood, tags, note, lat, lon, scores) '
+                             'VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                              (dev, e['person'], e['ts'], e['tz'], e['well'], e['mood'], ','.join(e['tags']),
-                              e['note'], e['lat'], e['lon']))
+                              e['note'], e['lat'], e['lon'], json.dumps(e.get('scores') or {})))
         self.c.commit()
         return cur.lastrowid
 
     def update(self, dev, rid, e, owner=None):
         """owner — якщо задано, змінити можна лише власний запис."""
-        n = self.c.execute('UPDATE diary SET person=?, ts=?, tz=?, well=?, mood=?, tags=?, note=?, '
+        n = self.c.execute('UPDATE diary SET person=?, ts=?, tz=?, well=?, mood=?, tags=?, note=?, scores=?, '
                            'lat=COALESCE(?, lat), lon=COALESCE(?, lon), fts=NULL WHERE dev=? AND id=? '
                            'AND (? IS NULL OR person=?)',
                            (e['person'], e['ts'], e['tz'], e['well'], e['mood'], ','.join(e['tags']), e['note'],
-                            e['lat'], e['lon'], dev, rid, owner, owner)).rowcount
+                            json.dumps(e.get('scores') or {}), e['lat'], e['lon'], dev, rid, owner, owner)).rowcount
         self.c.commit()
         return n
 
@@ -364,15 +555,17 @@ class Diary:
         return n
 
     def entries(self, dev, t0, t1, person=None):
-        q = ('SELECT id, person, ts, tz, well, mood, tags, note, lat, lon, factors, fts FROM diary '
+        q = ('SELECT id, person, ts, tz, well, mood, tags, note, lat, lon, factors, fts, scores FROM diary '
              'WHERE dev=? AND ts>=? AND ts<=?')
         args = [dev, t0, t1]
         if person is not None:
             q += ' AND person=?'
             args.append(person)
         out = []
-        for rid, person_, ts, tz, well, mood, tags, note, lat, lon, f, fts in self.c.execute(q + ' ORDER BY ts', args):
+        for rid, person_, ts, tz, well, mood, tags, note, lat, lon, f, fts, sc in self.c.execute(q + ' ORDER BY ts',
+                                                                                                args):
             out.append({'id': rid, 'person': person_ or '', 'ts': ts, 'tz': tz or 0, 'well': well, 'mood': mood,
+                        'scores': json.loads(sc) if sc else {},
                         'tags': [t for t in (tags or '').split(',') if t], 'note': note or '',
                         'lat': lat, 'lon': lon, 'factors': json.loads(f) if f else None, 'fts': fts})
         return out
@@ -380,6 +573,14 @@ class Diary:
     def persons(self, dev):
         return [r[0] for r in self.c.execute(
             'SELECT person, COUNT(*) n FROM diary WHERE dev=? GROUP BY person ORDER BY n DESC', (dev,))]
+
+    # профіль (одноразове налаштування) — окремо для кожної людини
+    def profile(self, dev, person):
+        return self.kv_get(f'dprof:{dev}:{person or ""}')
+
+    def set_profile(self, dev, person, prof):
+        self.kv_set(f'dprof:{dev}:{person or ""}', prof)
+        return prof
 
     def save_factors(self, rid, f):
         self.c.execute('UPDATE diary SET factors=?, fts=? WHERE id=?', (json.dumps(f), time.time(), rid))
@@ -400,6 +601,18 @@ class Diary:
         r = self.c.execute('SELECT SUM(precip), COUNT(*) FROM wx WHERE cell=? AND ts>? AND ts<=?',
                            (cell, int(t - 86400), int(t))).fetchone()
         return r[0] if r and r[1] >= 12 else None
+
+    def _aq(self, cell, t):
+        r = self.c.execute('SELECT MAX(tree), MAX(grass), MAX(weed), COUNT(*) FROM aq WHERE cell=? AND ts>? AND ts<=?',
+                           (cell, int(t - 12 * 3600), int(t))).fetchone()
+        out = {}
+        if r and r[3] >= 4:
+            out.update({k: v for k, v in zip(('pollen_tree', 'pollen_grass', 'pollen_weed'), r[:3]) if v is not None})
+        r = self.c.execute('SELECT AVG(pm25), AVG(pm10), COUNT(*) FROM aq WHERE cell=? AND ts>? AND ts<=?',
+                           (cell, int(t - 3 * 3600), int(t))).fetchone()
+        if r and r[2]:
+            out.update({k: v for k, v in zip(('pm25_out', 'pm10_out'), r[:2]) if v is not None})
+        return out
 
     def _kp_max(self, t0, t1):
         r = self.c.execute('SELECT MAX(kp), COUNT(*) FROM kp WHERE ts>? AND ts<=?', (int(t0), int(t1))).fetchone()
@@ -453,6 +666,15 @@ class Diary:
         put('h_in', self._sample(dev, 'humidity', ts), 0)
         put('co2', self._sample(dev, 'co2', ts, before=3 * 3600, after=0), 0)
         put('voc', self._sample(dev, 'voc_index', ts, before=3 * 3600, after=0), 0)
+        # пил у кімнаті за розміром частинок (SEN5x: pm1_0, pm2_5, pm10)
+        for k, sk in (('pm1_in', 'pm1_0'), ('pm25_in', 'pm2_5'), ('pm10_in', 'pm10')):
+            put(k, self._sample(dev, sk, ts, before=3 * 3600, after=0), 1)
+        # пилок і пил надворі (Open-Meteo air quality)
+        if cell:
+            a = self._aq(cell, ts)
+            if a:
+                for k, v in a.items():
+                    put(k, v, 1)
         # космос
         kp = self._kp_max(ts - 86400, ts)
         kp_prev = self._kp_max(ts - 2 * 86400, ts - 86400)
@@ -534,6 +756,30 @@ class Diary:
         have['at'] = time.time()
         self.kv_set(key, have)
 
+    async def ensure_aq(self, http, loc, t0, t1):
+        """Пилок і пил надворі (Open-Meteo air quality, до 92 днів назад) для клітинки 0.1°."""
+        if not loc:
+            return
+        cell = _cell(loc)
+        key = 'aq_cov_' + cell
+        have = self.kv_get(key, {'a': None, 'b': None, 'at': 0})
+        need_a = max(t0 - 86400, time.time() - 90 * 86400)
+        covered = have['a'] is not None and have['a'] <= need_a and have['b'] >= min(t1, time.time() - 2 * 3600)
+        if covered or time.time() - have.get('at', 0) < 3600:
+            return
+        rows = []
+        try:
+            past = min(92, int((time.time() - need_a) / 86400) + 2)
+            rows = _aq_rows(cell, await _get_json(http, OM_AQ.format(lat=loc[0], lon=loc[1], past=past)))
+        except Exception as ex:
+            log.warning('open-meteo aq: %s', ex)
+        if rows:
+            self.c.executemany('INSERT OR REPLACE INTO aq VALUES(?,?,?,?,?,?,?)', rows)
+            self.c.commit()
+            have = {'a': need_a if have['a'] is None else min(need_a, have['a']), 'b': max(r[1] for r in rows)}
+        have['at'] = time.time()
+        self.kv_set(key, have)
+
     async def refresh(self, http, dev, entries, loc):
         """Дораховує фактори записам без них або порахованим, коли даних ще не було."""
         stale = [e for e in entries if e['fts'] is None or e['fts'] < e['ts'] + 6 * 3600]
@@ -544,6 +790,7 @@ class Diary:
         if http is not None:
             await self.ensure_kp(http, t0, t1)
             await self.ensure_wx(http, loc, t0, t1)
+            await self.ensure_aq(http, loc, t0, t1)
         for e in stale:
             eloc = (e['lat'], e['lon']) if e['lat'] is not None else loc
             e['factors'] = self.compute_factors(dev, e, eloc)
@@ -590,6 +837,29 @@ def _om_rows(cell, js):
     return out
 
 
+def _aq_rows(cell, js):
+    """(cell, ts, pm25, pm10, дерева, трави, бур'яни); пилок — сума видів у групі."""
+    h = js.get('hourly') or {}
+
+    def col(k, i):
+        c = h.get(k) or []
+        return c[i] if i < len(c) else None
+
+    def total(keys, i):
+        v = [col(k, i) for k in keys]
+        v = [x for x in v if x is not None]
+        return sum(v) if v else None
+
+    out = []
+    for i, t in enumerate(h.get('time') or []):
+        row = (col('pm2_5', i), col('pm10', i), total(('alder_pollen', 'birch_pollen', 'olive_pollen'), i),
+               col('grass_pollen', i), total(('mugwort_pollen', 'ragweed_pollen'), i))
+        if t is None or all(v is None for v in row):
+            continue
+        out.append((cell, int(t), *row))
+    return out
+
+
 async def _get_json(http, url):
     async with http.get(url, headers=UA, timeout=20) as r:
         r.raise_for_status()
@@ -626,18 +896,25 @@ def _strength(p, q, n, small):
 STRENGTH_UK = {'strong': 'впевнено', 'medium': 'помітно', 'weak': 'можливо — треба більше записів'}
 
 
-def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
-    """Повертає {'n', 'ready', 'need', 'summary', 'findings':[...]} для списку записів із factors."""
+def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=None, track_off=None):
+    """Повертає {'n', 'ready', 'need', 'summary', 'findings':[...], 'beliefs':[...]} для записів із factors.
+    beliefs — ключі BELIEFS, у які вірить людина: для кожного — чи підтверджують записи."""
+    off = set()
+    for g in track_off or ():
+        off.update(GROUP_FACTORS.get(g, ()))
     rows = [e for e in entries if e.get('factors')]
+    if off:   # вимкнені людиною групи факторів не аналізуємо
+        rows = [dict(e, factors={k: v for k, v in e['factors'].items() if k not in off}) for e in rows]
+    rows, targets = _with_scores(rows)
     n = len(rows)
-    out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows),
+    out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows, targets),
            'causes_text': causes_text(rows)}
     if n < min_entries:
         return out
     tests = []    # (p, finding)
 
     # 1) самопочуття/настрій ↔ числові фактори
-    for tk, tname in TARGETS.items():
+    for tk, tname in targets.items():
         for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
             pairs = [(e['factors'][fk], e[tk]) for e in rows
                      if e.get(tk) is not None and e['factors'].get(fk) is not None]
@@ -670,7 +947,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
                 'text': text}))
 
     # 2) самопочуття/настрій ↔ категорії
-    for tk, tname in TARGETS.items():
+    for tk, tname in targets.items():
         for ck, (cname, labels) in CATS.items():
             for val, vlabel in labels.items():
                 a = [e[tk] for e in rows if e.get(tk) is not None and e['factors'].get(ck) == val]
@@ -753,7 +1030,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
         if not tag.startswith(('p_', 'x_')) or cnt < MIN_GROUP:
             continue
         pool = answered_place if tag.startswith('p_') else rows
-        for tk, tname in TARGETS.items():
+        for tk, tname in targets.items():
             a = [e[tk] for e in pool if e.get(tk) is not None and tag in e['tags']]
             b = [e[tk] for e in pool if e.get(tk) is not None and tag not in e['tags']]
             if len(a) < MIN_GROUP or len(b) < MIN_GROUP:
@@ -773,7 +1050,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
     # 5) погода «у чистому вигляді»: без днів, коли людина сама назвала іншу причину
     clean = [e for e in rows if not (set(e['tags']) & OTHER_CAUSES)]
     if MIN_ENTRIES <= len(clean) < n:
-        for tk, tname in TARGETS.items():
+        for tk, tname in targets.items():
             for fk, (fname, unit, nd, hi_w, lo_w) in FACTORS.items():
                 pairs = [(e['factors'][fk], e[tk]) for e in clean
                          if e.get(tk) is not None and e['factors'].get(fk) is not None]
@@ -802,6 +1079,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
                     'text': text}))
 
     if not tests:
+        out['beliefs'] = _belief_verdicts(beliefs, [], set(), out['ready'], off)
         return out
     qs = bh_adjust([p for p, _ in tests])
     found = []
@@ -815,7 +1093,11 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
         fnd['strength_text'] = STRENGTH_UK[fnd['strength']]
         found.append(fnd)
     rank = {'strong': 0, 'medium': 1, 'weak': 2}
-    found.sort(key=lambda f: (rank[f['strength']], f['p']))
+    focus = set(focus or ())
+    for f in found:
+        f['focus'] = (f['kind'] in ('sym', 'symcat') and f['target'] in focus) or f['target'][2:] in focus
+    # спершу те, що людина відстежує (з профілю), далі — за силою
+    found.sort(key=lambda f: (rank[f['strength']] - (1 if f['focus'] and f['strength'] != 'weak' else 0), f['p']))
     # не повторювати той самий фактор для того самого показника (напр. Kp і Kp-попередня)
     # «і без днів зі стресом теж» — дописуємо до основного висновку замість дубля
     base = {(f['target'], f['factor']): f for f in found if f['kind'] == 'num'}
@@ -838,12 +1120,62 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1):
         uniq.append(f)
     out['findings'] = uniq[:25]
     out['tested'] = len(tests)
+    out['beliefs'] = _belief_verdicts(beliefs, uniq, {t['factor'] for _, t in tests}, out['ready'], off)
     return out
+
+
+def _belief_verdicts(beliefs, found, tested, ready, off=frozenset()):
+    """«Ви вважали, що впливають магнітні бурі» → чи видно це в записах."""
+    out = []
+    names = {k: n for k, n, _, _ in BELIEFS}
+    for b in beliefs or ():
+        if b not in BELIEF_FACTORS:
+            continue
+        fs = set(BELIEF_FACTORS[b])
+        # «впливає» = стає гірше; категорія з кращим самопочуттям — не підтвердження
+        hits = [f for f in found if f['factor'] in fs and not (f['kind'] == 'cat' and f['effect'] > 0)]
+        strong = [f for f in hits if f['strength'] in ('strong', 'medium')]
+        nm = names[b]
+        if fs <= set(off):
+            v, text = 'off', f'{nm}: не аналізую — вимкнено в налаштуваннях'
+        elif not ready:
+            v, text = 'wait', f'{nm}: перевірю, щойно буде досить записів'
+        elif strong:
+            v, text = 'yes', f'{nm}: так, у ваших записах це помітно. {strong[0]["text"]}'
+        elif hits:
+            v, text = 'maybe', f'{nm}: є натяк, але поки слабкий. {hits[0]["text"]}'
+        elif not fs & tested:
+            v, text = 'no_data', f'{nm}: бракує даних (немає вимірів для цього в дні записів)'
+        else:
+            v, text = 'no', f'{nm}: поки не видно — у такі дні ви почуваєтесь так само, як в інші'
+        out.append({'key': b, 'name': nm, 'verdict': v, 'text': text})
+    return out
+
+
+def _with_scores(rows):
+    """Оцінки шкал → окремі показники s_<ключ> (як самопочуття), якщо їх досить для аналізу."""
+    cnt = {}
+    for e in rows:
+        for k in e.get('scores') or {}:
+            cnt[k] = cnt.get(k, 0) + 1
+    keys = [k for k, _, _, _, _ in SCORE_ITEMS if cnt.get(k, 0) >= 10]
+    targets = dict(TARGETS)
+    if not keys:
+        return rows, targets
+    for k in keys:
+        targets['s_' + k] = f'оцінка «{SCORE[k][0].lower()}» (5 — {SCORE[k][2][5].lower()})'
+    return [dict(e, **{'s_' + k: (e.get('scores') or {}).get(k) for k in keys}) for e in rows], targets
+
+
+def _low_entry(e):
+    """Погано: самопочуття/настрій ≤ 2 або будь-яка оцінка шкали ≤ 2."""
+    vals = [e.get('well'), e.get('mood')] + list((e.get('scores') or {}).values())
+    return any(v is not None and v <= 2 for v in vals)
 
 
 def causes_text(rows):
     """«Коли було погано (12 разів): стрес — 5, без причини — 4, недосип — 2.»"""
-    bad = [e for e in rows if min(e.get('well') or 9, e.get('mood') or 9) <= 2]
+    bad = [e for e in rows if _low_entry(e)]
     cnt = {}
     for e in bad:
         for t in e['tags']:
@@ -857,9 +1189,9 @@ def causes_text(rows):
     return f'Коли було погано ({len(bad)} разів): ' + ', '.join(parts) + rest
 
 
-def _summary(rows):
+def _summary(rows, targets=TARGETS):
     s = {}
-    for tk in TARGETS:
+    for tk in targets:
         v = [e[tk] for e in rows if e.get(tk) is not None]
         s[tk] = round(_mean(v), 2) if v else None
     tags = {}
@@ -877,6 +1209,17 @@ def meta():
         'causes': [{'key': k, 'name': n, 'emoji': e} for k, n, e in CAUSES],
         'places': [{'key': k, 'name': n, 'emoji': e} for k, n, e in PLACES],
         'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
+        'beliefs': [{'key': k, 'name': n, 'emoji': e} for k, n, e, _ in BELIEFS],
+        'conditions': [{'key': k, 'name': n, 'emoji': e, 'symptoms': list(s), 'beliefs': list(b)}
+                       for k, n, e, s, b in CONDITIONS],
+        'ages': [{'key': k, 'name': n} for k, n in AGES],
+        'scores': [{'key': k, 'name': n, 'emoji': e, 'words': w[1:], 'symptom_at': t} for k, n, e, w, t in SCORE_ITEMS],
+        'rate_max': RATE_MAX,
+        'track': [{'key': k, 'name': n, 'emoji': e, 'desc': d, 'opt_in': k in OPT_IN_GROUPS}
+                  for k, n, e, d, _ in TRACK_GROUPS],
+        'sexes': [{'key': k, 'name': n} for k, n in SEXES],
+        'lifestyle': [{'key': k, 'name': n, 'options': [{'key': a, 'name': b} for a, b in o], 'extra': x}
+                      for k, n, o, x in LIFESTYLE],
         'ask_below': 3,      # уточнення показувати, коли самопочуття чи настрій нижче 3
         'factors': {k: {'name': v[0], 'unit': v[1], 'nd': v[2]} for k, v in FACTORS.items()},
         'cats': {k: {'name': v[0], 'values': {str(a): b for a, b in v[1].items()}} for k, v in CATS.items()},
