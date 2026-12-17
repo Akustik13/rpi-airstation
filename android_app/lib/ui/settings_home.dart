@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../station.dart';
 import '../services/update_check.dart';
 import 'about_page.dart';
+import 'account_page.dart';
 import 'all_settings_page.dart';
 import 'app_settings.dart';
 import 'chart.dart';
@@ -164,6 +165,13 @@ class SettingsHome extends StatelessWidget {
             'Віджети',
             'Як додати на екран, що показувати, графіки',
             () => go(() => WidgetsPage(station: station)),
+            false,
+          ),
+          (
+            Icons.people_outline,
+            'Люди і акаунт',
+            'Ваш email, хто ще має доступ, запросити людину',
+            () => go(() => AccountPage(station: station)),
             false,
           ),
           (

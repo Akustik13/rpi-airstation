@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../services/account.dart';
 import '../services/connector.dart';
 import '../services/pairing.dart';
 import '../services/provision.dart';
 import '../station.dart';
+import 'account_page.dart';
 import 'cloud_link_page.dart';
 import 'common.dart';
 
@@ -53,8 +55,33 @@ class _PairScanPageState extends State<PairScanPage> {
       _busy = true;
       _status = 'Зберігаю дані станції…';
     });
-    await i.save();
+    // сервер з особистими акаунтами: телефон заходить своїм email, а не паролем станції
+    final accounts = i.hasCloud && await Account.serverSupports(hostOverride: i.host);
+    await i.save(accounts: accounts);
     final st = widget.station;
+    if (accounts) {
+      var active = false;
+      if (await Account.token() != null) {
+        setState(() => _status = 'Перевіряю доступ…');
+        try {
+          active = await Account.join(invite: i.invite, proof: i.proof) == 'active';
+          await Connector.refreshPhoneCloud();
+        } catch (_) {}
+      }
+      if (!active) {
+        if (!mounted) return;
+        // вхід/реєстрація однією формою, далі запит доступу (або одразу — із запрошенням)
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => AccountPage(station: st, invite: i.invite, proof: i.proof, afterScan: true),
+        ));
+        final ok = await Account.stationStatus() == 'active';
+        if (!mounted) return;
+        if (!ok && !i.hasBle) {
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          return;
+        }
+      }
+    }
     if (st.connected) await st.disconnect();
     setState(() => _status = 'Підключаюсь…');
     final sub = connector.status;

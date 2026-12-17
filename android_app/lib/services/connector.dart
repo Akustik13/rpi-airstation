@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
+import 'account.dart';
+import 'alerts.dart';
 import 'link_diag.dart';
 import 'pairing.dart';
 import 'presence.dart';
@@ -48,12 +50,15 @@ class Connector {
     final host = p.getString('cloud_host') ?? '';
     final id = p.getString('cloud_device_id') ?? '';
     if (host.isEmpty || id.isEmpty) return null;
+    // особистий акаунт із дозволеним доступом: логін 'token' + токен входу (і для MQTT, і для REST)
+    final tok = p.getString('acc_token') ?? '';
+    final useTok = tok.isNotEmpty && p.getString('acc_st_status') == 'active';
     return CloudConfig(
       host: host,
       port: int.tryParse(p.getString('cloud_port') ?? '') ?? 8883,
       tls: p.getBool('cloud_tls') ?? true,
-      user: p.getString('cloud_user') ?? '',
-      pass: p.getString('cloud_pass') ?? '',
+      user: useTok ? 'token' : (p.getString('cloud_user') ?? ''),
+      pass: useTok ? tok : (p.getString('cloud_pass') ?? ''),
       deviceId: id,
     );
   }
@@ -71,6 +76,7 @@ class Connector {
   /// Налаштування для завантаження фото через сервер: окремий логін додатку (hub_user), якщо є.
   static Future<CloudConfig> hubAuth(CloudConfig c) async {
     final p = await SharedPreferences.getInstance();
+    if (c.user == 'token') return c; // особистий акаунт — той самий токен
     final u = p.getString('hub_user') ?? '';
     if (u.isEmpty) return c;
     return CloudConfig(
@@ -177,10 +183,33 @@ class Connector {
 
   bool _ok() {
     _fails = 0;
+    _checkAccount();
     if (!(st.label.startsWith('BLE') && diag.value?.problem == LinkProblem.stationOffline)) diag.value = null;
     _retry?.cancel();
     status.value = null;
     return true;
+  }
+
+  /// Після підключення: оновити статус акаунта і сповістити власника про нові запити доступу.
+  static DateTime? _accChecked;
+  static Future<void> _checkAccount() async {
+    if (_accChecked != null && DateTime.now().difference(_accChecked!) < const Duration(minutes: 10)) return;
+    _accChecked = DateTime.now();
+    try {
+      final me = await Account.refresh();
+      if (me == null) return;
+      for (final m in await Account.newPending(me)) {
+        await Alerts.notify(
+          4100 + (m['id'].hashCode & 0xff),
+          'Запит на доступ до станції',
+          '${m['name'] ?? m['email']} просить доступ. Відкрийте «Люди і акаунт», щоб дозволити.',
+          channel: 'people',
+          payload: 'airstation://people',
+        );
+      }
+    } catch (e) {
+      debugPrint('[acc] перевірка: $e');
+    }
   }
 
   void _schedule() {

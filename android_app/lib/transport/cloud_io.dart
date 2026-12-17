@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:mqtt_client/mqtt_client.dart';
 import 'package:mqtt_client/mqtt_server_client.dart';
 
+import '../services/account.dart';
 import '../services/presence.dart';
 import 'transport.dart';
 
@@ -77,7 +78,9 @@ class CloudTransport implements Transport {
 
   @override
   Future<void> open() async {
-    final cid = 'as-app-${Random().nextInt(1 << 30)}';
+    // '<ID телефона>~<випадкове>': сервер показує власнику, з якого телефона зайшли,
+    // а різні з'єднання (додаток, віджет у фоні) не витісняють одне одного
+    final cid = '${await Account.clientId()}~${Random().nextInt(1 << 30).toRadixString(36)}';
     final ws = wsUrl(cfg.host);
     final c = (ws != null
         ? (MqttServerClient.withPort(ws, cid, wsPort(cfg.host))

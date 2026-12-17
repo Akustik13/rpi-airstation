@@ -19,13 +19,20 @@ class PairInfo {
   String get pin => _s('pin');
   String get id => _s('id');
   String get host => _s('host');
+
+  /// Код запрошення від власника (QR `airstation://join?…&invite=…`) — доступ одразу.
+  String get invite => _s('invite');
+
+  /// Пароль станції з її QR — доказ, що людина біля станції (перший власник).
+  String get proof => q['pass'] ?? '';
   bool get hasCloud => host.isNotEmpty && id.isNotEmpty;
   bool get hasBle => name.isNotEmpty || mac.isNotEmpty;
 
   static PairInfo? parse(String raw) {
     final u = Uri.tryParse(raw.trim());
     if (u == null || u.scheme.toLowerCase() != 'airstation') return null;
-    if (u.host.toLowerCase() != 'pair' && u.path.replaceAll('/', '').toLowerCase() != 'pair') return null;
+    final kind = u.host.isNotEmpty ? u.host.toLowerCase() : u.path.replaceAll('/', '').toLowerCase();
+    if (kind != 'pair' && kind != 'join') return null;
     final info = PairInfo(u.queryParameters);
     if (!info.hasBle && !info.hasCloud) return null;
     return info;
@@ -36,10 +43,13 @@ class PairInfo {
     if (hasBle) 'Bluetooth: ${name.isNotEmpty ? name : mac}',
     if (q.containsKey('pin')) pin.isEmpty ? 'PIN не потрібен' : 'PIN: збережено',
     if (hasCloud) 'Інтернет: ${Uri.tryParse(host)?.host ?? host} · $id',
+    if (invite.isNotEmpty) 'Запрошення: $invite',
   ];
 
   /// Зберегти все в налаштування телефона (далі Connector підключиться сам).
-  Future<void> save() async {
+  /// [accounts] — сервер уміє особисті акаунти: пароль станції з QR не стає логіном телефона
+  /// (телефон заходить своїм акаунтом, а пароль станції лише доводить, що ви біля неї).
+  Future<void> save({bool accounts = false}) async {
     final p = await SharedPreferences.getInstance();
     if (q.containsKey('pin')) {
       if (pin.isEmpty) {
@@ -55,8 +65,10 @@ class PairInfo {
       await p.setString('cloud_device_id', id);
       if (_s('port').isNotEmpty) await p.setString('cloud_port', _s('port'));
       if (_s('tls').isNotEmpty) await p.setBool('cloud_tls', _s('tls') != '0');
-      await p.setString('cloud_user', _s('user'));
-      await p.setString('cloud_pass', q['pass'] ?? '');
+      if (!accounts) {
+        await p.setString('cloud_user', _s('user'));
+        await p.setString('cloud_pass', q['pass'] ?? '');
+      }
     }
     if (_s('appuser').isNotEmpty) {
       await p.setString('hub_user', _s('appuser'));

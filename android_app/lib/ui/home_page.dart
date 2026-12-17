@@ -23,6 +23,7 @@ import '../services/keep_alive.dart';
 import 'gauge.dart';
 import 'link_map.dart';
 import 'about_page.dart';
+import 'account_page.dart';
 import 'day_album_page.dart';
 import 'frame_overlay_page.dart';
 import 'now_playing_page.dart';
@@ -106,6 +107,9 @@ class _HomePageState extends State<HomePage> {
                       _ => WidgetsPage(station: widget.station),
                     }));
           }));
+    } else if (pg == 'people') {
+      WidgetsBinding.instance.addPostFrameCallback(
+          (_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AccountPage(station: widget.station))));
     } else if (pg == 'about') {
       WidgetsBinding.instance.addPostFrameCallback(
           (_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())));
@@ -1252,6 +1256,16 @@ class _ControlTabState extends State<ControlTab> {
             subtitle: const Text('Щоденник і що на вас впливає: тиск, бурі, Місяць', style: TextStyle(color: kMuted)),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DiaryPage())),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.people_outline, color: kAccent),
+            title: const Text('Люди і акаунт'),
+            subtitle: const Text('Хто має доступ до станції, запросити людину', style: TextStyle(color: kMuted)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AccountPage(station: st))),
           ),
         ),
         const SizedBox(height: 10),
