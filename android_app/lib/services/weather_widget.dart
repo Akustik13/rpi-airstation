@@ -156,6 +156,9 @@ class WeatherSync {
     }
   }
 
+  /// Координати/налаштування станції, запам'ятані для фонових задач.
+  static Future<Map<String, String>> cfg() => _cfg();
+
   static Future<Map<String, String>> _cfg() async {
     final p = await SharedPreferences.getInstance();
     try {

@@ -8,6 +8,8 @@ import 'albums_page.dart';
 
 import '../station.dart';
 import 'common.dart';
+import '../services/allergy.dart';
+import 'allergy_page.dart';
 import 'astro_more.dart';
 import 'astro_page.dart';
 import 'widgets_page.dart';
@@ -75,6 +77,13 @@ class _HomePageState extends State<HomePage> {
             if (!mounted) return;
             Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => pg == 'now' ? NowPlayingPage(station: widget.station) : DayAlbumPage(station: widget.station)));
+          }));
+    } else if (pg == 'allergy') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) {
+              Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => AllergyPage(station: widget.station, outdoor: OutdoorAir.parse(demoAirQuality))));
+            }
           }));
     } else if (pg == 'astro' || pg == 'widgets' || pg == 'astroset') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {

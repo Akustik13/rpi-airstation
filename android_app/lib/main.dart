@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'services/astro_loc.dart';
 import 'services/widget_prefs.dart';
+import 'ui/allergy_page.dart';
 import 'ui/astro_more.dart';
 import 'services/alerts.dart';
 import 'services/connector.dart';
@@ -67,7 +68,12 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       SendQueue.init(station); // недосланих з минулого разу — дошле
       // тап по віджету «Спогад дня» → альбом дня
       _widgetSub = HomeWidget.launches<WidgetLaunch>(decodeWidgetLaunch).listen(
-          (l) => l.page == 'astro' ? _openAstro() : _openDay(index: l.index),
+          (l) => switch (l.page) {
+                'astro' => _openAstro(),
+                'allergy' => nav.currentState
+                    ?.push(MaterialPageRoute(builder: (_) => AllergyPage(station: station))),
+                _ => _openDay(index: l.index),
+              },
           onError: (_) {});
       // Спершу показуємо архів (якщо є), паралельно шукаємо станцію: сервер → Bluetooth.
       station.loadCache().then((_) => connector.run());

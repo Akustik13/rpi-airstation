@@ -109,6 +109,17 @@ class _WidgetsPageState extends State<WidgetsPage> {
                   _switch('Ретроградні планети', p.astroRetro, (v) => _set(p.copyWith(astroRetro: v))),
                   _switch('Порада дня', p.astroTip, (v) => _set(p.copyWith(astroTip: v))),
                 ]),
+                _card(
+                  '🤧',
+                  'Пил і алергія',
+                  'Пил у кімнаті, якість повітря й пилок надворі, ризик і порада. Тап — деталі',
+                  [
+                    const Text(
+                      'Пилок і якість повітря надворі — з Open-Meteo (CAMS, лише Європа) за координатами станції.',
+                      style: TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                  ],
+                ),
                 _card('✨', 'Спогад дня', 'Фото з альбому дня. Стрілки ‹ › гортають, тап відкриває альбом', [
                   const Text('Гортати саме', style: TextStyle(color: kMuted, fontSize: 12)),
                   const SizedBox(height: 6),

@@ -13,6 +13,7 @@ import 'package:workmanager/workmanager.dart';
 import '../station.dart';
 import '../transport/cloud_transport.dart';
 import '../ui/common.dart';
+import 'allergy.dart';
 import 'connector.dart';
 import 'photo_today.dart';
 import 'send_queue.dart';
@@ -79,7 +80,7 @@ class HomeWidgetSync {
     };
   }
 
-  static const logKeys = ['co2', 'temperature', 'humidity', 'pm2_5', 'voc_index'];
+  static const logKeys = ['co2', 'temperature', 'humidity', 'pm2_5', 'voc_index', 'pm1_0', 'pm4_0', 'pm10'];
 
   /// Історія за добу для графіка віджета: погодинні точки станції (`st.day`, коли додаток на зв'язку)
   /// + власні записи з кожного оновлення (і у фоні — тоді станція історію не дає).
@@ -110,6 +111,20 @@ class HomeWidgetSync {
       if (pts.isNotEmpty) out[k] = pts;
     }
     return out;
+  }
+
+  static Future<Map<String, List<List<double>>>> _readLog() async {
+    final p = await SharedPreferences.getInstance();
+    try {
+      final j = jsonDecode(p.getString('air_log') ?? '{}') as Map;
+      return j.map(
+        (k, v) => MapEntry('$k', [
+          for (final e in v as List) [((e as List)[0] as num).toDouble(), (e[1] as num).toDouble()],
+        ]),
+      );
+    } catch (_) {
+      return {};
+    }
   }
 
   static Future<Map<String, List<List<double>>>> _log(
@@ -226,6 +241,11 @@ class HomeWidgetSync {
       debugPrint('[widget] $e');
     }
     await WeatherSync.push(state);
+    try {
+      await AllergySync.push(state, await _readLog());
+    } catch (e) {
+      debugPrint('[allergy] $e');
+    }
   }
 
   /// Із додатку: щойно приходять нові дані — оновити віджет (не частіше ніж раз на хвилину).
