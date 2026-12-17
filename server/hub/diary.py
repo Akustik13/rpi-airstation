@@ -132,6 +132,17 @@ def clean_profile(body):
             if not isinstance(v, list) or len(v) > 30 or any(not TAG_RE.match(str(x)) for x in v):
                 raise ValueError(f'{k}: list of keys')
             out[k] = [str(x) for x in v]
+    # нагадування й звіти (виконує додаток): нагадати, якщо записів не було remind_h годин;
+    # звіт — щотижня/щомісяця сповіщенням
+    if 'remind' in body:
+        out['remind'] = bool(body['remind'])
+    if body.get('remind_h') is not None:
+        try:
+            out['remind_h'] = max(6, min(int(body['remind_h']), 168))
+        except (TypeError, ValueError):
+            raise ValueError('remind_h: hours')
+    if body.get('report') in ('off', 'week', 'month'):
+        out['report'] = body['report']
     if body.get('age') in {k for k, _ in AGES} | {''}:
         out['age'] = body['age']
     if body.get('sex') in {k for k, _ in SEXES} | {''}:
