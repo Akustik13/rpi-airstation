@@ -1044,7 +1044,21 @@ def _tick_fmt(v, step):
 
 
 def scan_gauge(surf, cx, cy, R, value, lo, hi, zones=None, unit='', text=None,
-               ranges=None, base_col=None, label_size=None, num_size=None, step=None):
+               ranges=None, base_col=None, label_size=None, num_size=None, step=None, sweep=270):
+    """sweep=180 (v6.87) — півкруг з горизонтальною базою через центр (ширша шкала)."""
+    global SCAN_A0, SCAN_SW
+    keep = (SCAN_A0, SCAN_SW)
+    SCAN_SW = float(sweep)
+    SCAN_A0 = 90.0 + SCAN_SW / 2
+    try:
+        return _scan_gauge(surf, cx, cy, R, value, lo, hi, zones, unit, text, ranges, base_col,
+                           label_size, num_size, step)
+    finally:
+        SCAN_A0, SCAN_SW = keep
+
+
+def _scan_gauge(surf, cx, cy, R, value, lo, hi, zones=None, unit='', text=None,
+                ranges=None, base_col=None, label_size=None, num_size=None, step=None):
     """Шкала як у RadiaCode Scan.
     zones  — [(поріг, колір), …, (None, колір)]: колір поділок до порогу;
              None → нейтральні поділки (base_col).
@@ -1154,12 +1168,16 @@ def scan_gauge(surf, cx, cy, R, value, lo, hi, zones=None, unit='', text=None,
     nf = font(nsz, True)
     if nf.size(txt)[0] > R * 0.8:
         nf = fit_font(txt, int(R * 0.8), nsz, True, minsize=16)
-    ny_ = cy - int(R * 0.27)
+    semi = SCAN_SW <= 200
+    ny_ = cy - int(R * (0.36 if semi else 0.27))
     draw_text(surf, txt, nf, (4, 7, 14), cx + 2, ny_ + 2, 'mc')
     draw_text(surf, txt, nf, C.WHITE, cx, ny_, 'mc')
     if unit:
         uf = font(max(12, min(22, int(R * 0.105))), True)
-        draw_text(surf, unit, uf, C.TEXT2, cx, cy + int(R * 0.26), 'mc')
+        if semi:      # у півкрузі під віссю місця немає — одиниця між числом і віссю
+            draw_text(surf, unit, uf, C.TEXT2, cx, cy - int(R * 0.14), 'mc')
+        else:
+            draw_text(surf, unit, uf, C.TEXT2, cx, cy + int(R * 0.26), 'mc')
     return ro
 
 

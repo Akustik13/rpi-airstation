@@ -48,7 +48,7 @@ CMD_TIMEOUT = 15
 
 DEV_RE = re.compile(r'^[A-Za-z0-9_.-]{1,60}$')
 NAME_RE = re.compile(r'^[0-9a-f]{12,40}\.jpg$')
-# власні фото станції (v6.87): ім'я файлу як на станції, без шляху і прихованих файлів
+# власні фото станції (v6.88): ім'я файлу як на станції, без шляху і прихованих файлів
 ST_NAME_RE = re.compile(r'^(?!\.)[^/\\\x00-\x1f]{1,200}\.(?i:jpe?g|png|webp|bmp)$')
 STATIC = Path(__file__).with_name('static')
 
@@ -559,7 +559,7 @@ async def photo_delete(request):
     return web.json_response({'ok': True})
 
 
-# ── власні фото станції (копія для веб-галереї, v6.87) ──────────────────────
+# ── власні фото станції (копія для веб-галереї, v6.88) ──────────────────────
 def st_photo_dir(dev):
     d = photo_dir(dev) / 'station'
     d.mkdir(parents=True, exist_ok=True)

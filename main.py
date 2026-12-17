@@ -11819,5 +11819,66 @@ def _hook_touch(x, y, kind='tap', x2=None, y2=None):
 HOOKS['touch'] = _hook_touch
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v6.87 — великий графік «стрілка» півкругом (180°): ширша шкала в широкій картці.
+#          gauge_shape: auto (півкруг, коли картка широка) | semi | full (270°).
+# ══════════════════════════════════════════════════════════════════════════════
+def _gauge_shape(w, h):
+    sh = db.get_setting('gauge_shape', 'auto')
+    if sh == 'auto':
+        return 'semi' if w > h * 1.5 else 'full'
+    return sh if sh in ('semi', 'full') else 'full'
+
+
+_v12_gauge_v87 = _v12_gauge
+
+
+def _v12_gauge(rect, key='co2'):
+    x, y, w, h = rect
+    if _gauge_shape(w, h) != 'semi':
+        return _v12_gauge_v87(rect, key)
+    _lp_reg('graph', rect)
+    _v12_card(rect, _graph_title(key), _GRAPH_META.get(key, (0, 0, C.BORDER))[2])
+    val = _disp_value(key)
+    ranges = _scan_ranges(key)
+    lo, hi, step = _scan_scale(key, val, ranges)
+    dig = _disp_dig(key)
+    top = y + 44
+    bottom = y + h - 18
+    nr = len(ranges)
+    out_k = 1.06 + 0.09 * nr                      # подвійна шкала назовні
+    legend_w = 230
+    R = int(max(50, min((bottom - top) / out_k, (w - legend_w - 40) / 2 / out_k)))
+    cx = x + max(20 + int(R * out_k), (w - legend_w) // 2 + 10)
+    cy = bottom
+    GUI.scan_gauge(screen, cx, cy, R, val, lo, hi, zones=_scale_zones(key), unit=_disp_unit(key),
+                   base_col=(56, 189, 248) if key == 'pressure' else (C.CYAN if key == 'temperature' else None),
+                   text=_v12_fmt(val, dig), ranges=[(a, b, c) for a, b, c, _h in ranges], step=step, sweep=180)
+    lx = cx + int(R * out_k) + 24
+    lw = x + w - 16 - lx
+    ly = y + 52
+    if lw > 120:
+        fsm = GUI.font(15, True)
+        for a, b, col, hh in ranges:
+            pygame.draw.rect(screen, col, (lx, ly + 4, 14, 14), border_radius=3)
+            text_at(screen, _span_lbl(hh), FNT_TINY, C.MUTED, lx + 22, ly, 'tl')
+            rd = dig + 1 if (b - a) < 10 * (10 ** -dig) else dig
+            s_ = f'{_v12_fmt(a, rd)} – {_v12_fmt(b, rd)}'
+            f = fsm if fsm.size(s_)[0] <= lw - 22 else GUI.fit_font(s_, lw - 22, 15, True, minsize=11)
+            text_at(screen, s_, f, C.WHITE, lx + 22, ly + 22, 'tl')
+            ly += 56
+        if ranges:
+            pygame.draw.circle(screen, (236, 72, 200), (lx + 7, ly + 11), 6)
+            text_at(screen, 'зараз' if _uk() else 'now', FNT_TINY, C.MUTED, lx + 22, ly, 'tl')
+            ly += 34
+        tr, tc = _trend_short(key, dig if dig else 0) if key in HISTORY_KEYS_V46 else ('', C.MUTED)
+        if tr and ly + 40 < y + h:
+            text_at(screen, ('тренд 3 год' if _uk() else 'trend 3 h'), FNT_TINY, C.MUTED, lx, ly + 6, 'tl')
+            text_at(screen, tr if tr != '→' else T('stable'), GUI.font(18, True), tc, lx, ly + 28, 'tl')
+    st, sc = _metric_status(key, val)
+    if st and st != '—':
+        text_at(screen, st, FNT_SMALL, sc, x + w - 18, y + 10, 'tr')
+
+
 if __name__ == '__main__':
     main()

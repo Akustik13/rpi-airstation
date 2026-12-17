@@ -285,7 +285,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
       <button id="toalbum" disabled>В альбом…</button><button id="delsel" class="bad" disabled>Видалити</button>
     </div>
     <div id="photos" class="photos" style="margin-top:8px"></div>
-    <p class="muted">☁ — надіслані через сервер, 📟 — потрапили на станцію інакше (Bluetooth, телефон, флешка). Станція 6.87+ сама копіює їх сюди кожні пів хвилини; видалення тут прибирає фото й на станції (вона має бути на зв'язку).</p>
+    <p class="muted">☁ — надіслані через сервер, 📟 — потрапили на станцію інакше (Bluetooth, телефон, флешка). Станція 6.88+ сама копіює їх сюди кожні пів хвилини; видалення тут прибирає фото й на станції (вона має бути на зв'язку).</p>
   </section>
 
   <!-- НАЛАШТУВАННЯ -->
@@ -594,7 +594,7 @@ function renderPhotos(){photos=allPhotos.filter(p=>phSrc==='all'||p.src===phSrc)
   $('#phcount').textContent=`Фото (${allPhotos.length})`;
   $$('#phsrc button').forEach(b=>{const n={all:allPhotos.length,hub:nh,st:ns}[b.dataset.s];b.textContent=`${PHSRC_T[b.dataset.s]} (${n})`});
   $('#photos').innerHTML=photos.length?photos.map((p,i)=>`<div class="ph ${sel.has(p.key)?'sel':''} ${onFrame===p.key?'cur':''}" data-i="${i}"><img loading="lazy" src="${p.url}?w=320"><input type="checkbox" class="ck" ${sel.has(p.key)?'checked':''}><div class="cap">${p.src==='st'?'📟 ':'☁ '}${p.ts?tfmt(p.ts,{day:'2-digit',month:'2-digit',year:'numeric'}):''} · ${Math.round(p.size/1024)} КБ</div></div>`).join(''):
-    `<p class="muted">${phSrc==='st'?'Фото зі станції з\'являться тут після оновлення станції до 6.87: вона сама копіює їх на сервер.':'Фото ще немає.'}</p>`;
+    `<p class="muted">${phSrc==='st'?'Фото зі станції з\'являться тут після оновлення станції до 6.88: вона сама копіює їх на сервер.':'Фото ще немає.'}</p>`;
   $$('#photos .ph').forEach(el=>{const p=photos[+el.dataset.i];
     el.querySelector('.ck').onclick=e=>{e.stopPropagation();sel.has(p.key)?sel.delete(p.key):sel.add(p.key);el.classList.toggle('sel');selInfo()};
     el.onclick=e=>{if(e.shiftKey||e.ctrlKey||e.metaKey||sel.size){el.querySelector('.ck').click();return}openLb(+el.dataset.i)}});selInfo()}
