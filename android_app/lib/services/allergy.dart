@@ -12,6 +12,7 @@ import '../ui/common.dart';
 import 'home_widget_sync.dart';
 import 'weather_widget.dart';
 import 'widget_charts.dart';
+import 'widget_prefs.dart';
 
 /// Пилок одного виду: назва, значок, поточна концентрація (зерен/м³) і рівень 0..4.
 class Pollen {
@@ -266,12 +267,12 @@ class AllergySync {
         final dir = Directory('${(await getApplicationSupportDirectory()).path}/widgets');
         if (!dir.existsSync()) dir.createSync(recursive: true);
         final f = File('${dir.path}/pm_chart.png');
+        final series = [for (final e in pts) (DateTime.fromMillisecondsSinceEpoch((e[0] * 1000).round()), e[1])];
+        final bars = (await WidgetPrefs.load()).bars;
         await f.writeAsBytes(
-          lineChart(
-            [for (final e in pts) (DateTime.fromMillisecondsSinceEpoch((e[0] * 1000).round()), e[1])],
-            zones: zonesFor('pm2_5'),
-            decimals: 0,
-          ),
+          bars
+              ? barChart(series, zones: zonesFor('pm2_5'), decimals: 0, fromZero: true)
+              : lineChart(series, zones: zonesFor('pm2_5'), decimals: 0),
         );
         vals['a_chart'] = f.path;
       }

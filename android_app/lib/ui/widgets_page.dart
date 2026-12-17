@@ -95,6 +95,24 @@ class _WidgetsPageState extends State<WidgetsPage> {
                     ),
                   ),
                 ),
+                const SectionTitle('Графіки у віджетах'),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _chips(WidgetPrefs.chartStyles, p.chartStyle, (v) => _set(p.copyWith(chartStyle: v))),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Стовпчики: пил і повітря — погодинно, у кольорі зони; тиск — по 3 год, '
+                          'бірюзовий росте, помаранчевий падає, блідий — прогноз.',
+                          style: TextStyle(color: kMuted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 const SectionTitle('Що показувати'),
                 _card('🌿', 'Повітря', 'Кільце CO₂, t°, вологість, PM2.5, VOC зі стрілками тренду', [
                   const Text('Графік за добу (з кольоровими зонами)', style: TextStyle(color: kMuted, fontSize: 12)),

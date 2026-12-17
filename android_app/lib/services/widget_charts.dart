@@ -267,6 +267,111 @@ Uint8List lineChart(
   return img.encodePng(im);
 }
 
+/// Стовпчики замість кривої (як барограф на станції): точки усереднюються в кошики по [binHours] год,
+/// вирівняні по годиннику. З [zones] стовпчик фарбується в колір своєї зони (норма/увага/погано);
+/// без зон — за зміною від попереднього: росте — бірюзовий, падає — помаранчевий, стоїть — білий.
+/// Кошики після [now] (прогноз) — контуром, «зараз» — пунктир.
+Uint8List barChart(
+  List<(DateTime, double)> pts, {
+  List<Zone> zones = const [],
+  int binHours = 1,
+  int w = 720,
+  int h = 150,
+  int decimals = 0,
+  DateTime? now,
+  double? eps,
+  bool fromZero = false,
+}) {
+  final im = img.Image(width: w, height: h, numChannels: 4);
+  img.fill(im, color: _c(0, 0, 0, 0));
+  final bins = binSeries(pts, binHours);
+  if (bins.length < 2) return img.encodePng(im);
+  final vs = bins.map((e) => e.$2).toList();
+  final mx = vs.reduce(max), mn = vs.reduce(min);
+  // [fromZero] — від нуля (для пилу видно «скільки»), інакше від мінімуму (видно зміну, як барограф)
+  final pad = max((mx - mn) * 0.15, decimals > 0 ? 0.5 : 2.0);
+  final lo = fromZero && mn >= 0 ? 0.0 : mn - pad * 2, hi = mx + pad;
+  const top = 12, bottom = 30, padX = 6, right = 84;
+  final ch = h - top - bottom;
+  final t0 = bins.first.$1, n = bins.last.$1.difference(t0).inHours ~/ binHours + 1;
+  final slot = (w - padX - right) / n;
+  double y(double v) => top + (1 - (v - lo) / (hi - lo)) * ch;
+  int xOf(DateTime t) => (padX + t.difference(t0).inMinutes / 60 / binHours * slot).round();
+  // зони тонкими смугами на тлі
+  for (final (a, b, c) in zones) {
+    final y1 = y(min(b, hi)).round(), y2 = y(max(a, lo)).round();
+    if (y2 <= top || y1 >= h - bottom) continue;
+    _box(im, padX, max(top, y1), w - right, min(h - bottom, y2), _c(c.r.toInt(), c.g.toInt(), c.b.toInt(), 40));
+  }
+  final step = eps ?? (decimals > 0 ? 0.3 : 1.0);
+  final gap = max(1, (slot * 0.18).round());
+  for (final (i, (t, v)) in bins.indexed) {
+    final fut = now != null && t.isAfter(now);
+    late img.Color col;
+    if (zones.isNotEmpty) {
+      final z = zones.where((e) => v >= e.$1 && v < e.$2).firstOrNull ?? zones.last;
+      col = _c(z.$3.r.toInt(), z.$3.g.toInt(), z.$3.b.toInt(), 255);
+    } else {
+      final d = i == 0 ? 0.0 : v - bins[i - 1].$2;
+      col = d > step
+          ? _c(45, 212, 191)
+          : d < -step
+          ? _c(251, 146, 60)
+          : _c(255, 255, 255);
+    }
+    final x1 = xOf(t) + gap ~/ 2;
+    final x2 = max(x1 + 2, (x1 + slot - gap).round());
+    final yv = y(v).round();
+    if (fut) {
+      // прогноз — контур зі слабкою заливкою
+      _box(im, x1, yv, x2, h - bottom, _c(col.r.toInt(), col.g.toInt(), col.b.toInt(), 60));
+      _box(im, x1, yv, x2, yv + 3, col);
+      _box(im, x1, yv, x1 + 3, h - bottom, col);
+      _box(im, x2 - 3, yv, x2, h - bottom, col);
+    } else {
+      _box(im, x1, yv, x2, h - bottom, col);
+    }
+  }
+  if (now != null && now.isAfter(t0) && now.isBefore(bins.last.$1.add(Duration(hours: binHours)))) {
+    final x = xOf(now);
+    for (var yy = top - 6; yy < h - bottom; yy += 8) {
+      _box(im, x - 1, yy, x + 2, yy + 4, _c(255, 255, 255));
+    }
+  }
+  final font = img.arial24;
+  String f(double v) => v.toStringAsFixed(decimals);
+  img.drawString(im, f(mx), font: font, x: w - right + 8, y: max(0, y(mx).round() - 12), color: _c(255, 255, 255));
+  img.drawString(
+    im,
+    f(mn),
+    font: font,
+    x: w - right + 8,
+    y: min(h - bottom - 24, y(mn).round() - 12),
+    color: _c(235, 242, 250),
+  );
+  // години: кожні 6 год (для 3-годинних кошиків — кожні 12)
+  final every = binHours >= 3 ? 12 : 6;
+  for (var t = t0; t.isBefore(t0.add(Duration(hours: n * binHours))); t = t.add(const Duration(hours: 1))) {
+    if (t.hour % every == 0) {
+      final s = t.hour.toString().padLeft(2, '0');
+      img.drawString(im, s, font: font, x: xOf(t) - 13, y: h - bottom + 3, color: _c(235, 242, 250));
+    }
+  }
+  return img.encodePng(im);
+}
+
+/// Середні по кошиках [binHours] год, вирівняних по годиннику (00, 03, 06… для 3 год). Порожні кошики пропущено.
+List<(DateTime, double)> binSeries(List<(DateTime, double)> pts, int binHours) {
+  final acc = <DateTime, (double, int)>{};
+  for (final (t, v) in pts) {
+    final k = DateTime(t.year, t.month, t.day, t.hour - t.hour % binHours);
+    final (s, c) = acc[k] ?? (0.0, 0);
+    acc[k] = (s + v, c + 1);
+  }
+  final keys = acc.keys.toList()..sort();
+  return [for (final k in keys) (k, acc[k]!.$1 / acc[k]!.$2)];
+}
+
 /// Кільцева шкала 270° для віджета (як на станції): кольорові зони, заповнено до значення, біла мітка.
 /// Числа віджет пише поверх (TextView), тут лише графіка.
 Uint8List ringGauge(String key, double? v, {int size = 300}) {

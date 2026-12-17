@@ -223,12 +223,12 @@ class HomeWidgetSync {
         final dir = Directory('${(await getApplicationSupportDirectory()).path}/widgets');
         if (!dir.existsSync()) dir.createSync(recursive: true);
         final f = File('${dir.path}/air_chart.png');
+        final series = [for (final e in pts) (DateTime.fromMillisecondsSinceEpoch((e[0] * 1000).round()), e[1])];
+        final dec = metricByKey(wp.airChart)?.digits == 0 ? 0 : 1;
         await f.writeAsBytes(
-          lineChart(
-            [for (final e in pts) (DateTime.fromMillisecondsSinceEpoch((e[0] * 1000).round()), e[1])],
-            zones: zonesFor(wp.airChart),
-            decimals: metricByKey(wp.airChart)?.digits == 0 ? 0 : 1,
-          ),
+          wp.bars
+              ? barChart(series, zones: zonesFor(wp.airChart), decimals: dec, fromZero: wp.airChart.startsWith('pm'))
+              : lineChart(series, zones: zonesFor(wp.airChart), decimals: dec),
         );
         vals['w_chart'] = f.path;
         vals['w_chart_lbl'] = chartLabel(wp.airChart, pts);

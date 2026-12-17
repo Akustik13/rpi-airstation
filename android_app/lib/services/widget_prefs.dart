@@ -11,6 +11,7 @@ class WidgetPrefs {
     this.astroRetro = true,
     this.astroTip = true,
     this.memRotate = 60,
+    this.chartStyle = 'bars',
   });
 
   /// Графік за добу у віджеті «Повітря»: co2 | temperature | humidity | pm2_5 | voc_index | off.
@@ -27,6 +28,13 @@ class WidgetPrefs {
 
   /// «Спогад дня»: як часто саме гортати фото, хв (0 — лише стрілками).
   final int memRotate;
+
+  /// Вигляд графіків у віджетах: bars — стовпчики (як барограф станції), line — крива.
+  final String chartStyle;
+
+  bool get bars => chartStyle != 'line';
+
+  static const chartStyles = {'bars': 'Стовпчики', 'line': 'Лінія'};
 
   static const airCharts = {
     'co2': 'CO₂',
@@ -45,6 +53,7 @@ class WidgetPrefs {
     bool? astroRetro,
     bool? astroTip,
     int? memRotate,
+    String? chartStyle,
   }) => WidgetPrefs(
     airChart: airChart ?? this.airChart,
     airBars: airBars ?? this.airBars,
@@ -52,6 +61,7 @@ class WidgetPrefs {
     astroRetro: astroRetro ?? this.astroRetro,
     astroTip: astroTip ?? this.astroTip,
     memRotate: memRotate ?? this.memRotate,
+    chartStyle: chartStyle ?? this.chartStyle,
   );
 
   static Future<WidgetPrefs> load() async {
@@ -63,6 +73,7 @@ class WidgetPrefs {
       astroRetro: p.getBool('wp_astro_retro') ?? true,
       astroTip: p.getBool('wp_astro_tip') ?? true,
       memRotate: p.getInt('wp_mem_rotate') ?? 60,
+      chartStyle: p.getString('wp_chart_style') ?? 'bars',
     );
   }
 
@@ -74,6 +85,7 @@ class WidgetPrefs {
     await p.setBool('wp_astro_retro', astroRetro);
     await p.setBool('wp_astro_tip', astroTip);
     await p.setInt('wp_mem_rotate', memRotate);
+    await p.setString('wp_chart_style', chartStyle);
     if (kIsWeb) return;
     // те, що читає сам віджет (Kotlin), — у його сховище
     await HomeWidget.saveWidgetData<String>('m_rot', '$memRotate');

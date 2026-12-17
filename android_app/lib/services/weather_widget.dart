@@ -650,9 +650,12 @@ class WeatherSync {
       vals['x_pchart'] = '';
       if (wp.wxChart && pp.length >= 2) {
         final f = File('${dir.path}/wx_pchart.png');
-        await f.writeAsBytes(lineChart(pp, decimals: pd));
+        await f.writeAsBytes(
+          wp.bars ? barChart(pp, binHours: 3, decimals: pd, now: now, eps: 0.5 * pk) : lineChart(pp, decimals: pd),
+        );
         vals['x_pchart'] = f.path;
-        vals['x_plbl'] = '🧭 Тиск, $pu · 6 год тому → 2 доби · ${pressureOutlook(pp, now)}';
+        vals['x_plbl'] =
+            '🧭 Тиск, $pu · ${wp.bars ? 'по 3 год на 2 доби' : '6 год тому → 2 доби'} · ${pressureOutlook(pp, now)}';
       }
       for (final e in vals.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
