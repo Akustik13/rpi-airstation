@@ -15,11 +15,13 @@ import es.antonborri.home_widget.HomeWidgetProvider
 
 /** Віджет «Погода»: ліворуч зараз (датчик або інтернет, тиск з трендом, вологість), праворуч 4 дні прогнозу
  *  (x_d0…x_d3: день, іконка, макс/мін, опади). Розтягнули по висоті (≥ 250 dp) — графіки t° і тиску.
- *  Тап по дню — графіки t° і тиску саме на той день (x_chart_dN/x_pchart_dN), тап по графіках — знову 2 доби.
+ *  Тап по дню — графіки t° і тиску саме на той день (x_chart_dN/x_pchart_dN, N = −7…3), тап по графіках —
+ *  знову 2 доби. «◀ раніше / пізніше ▶» гортають дні (історія за тиждень). x_sel = 99 — звичайний вигляд.
  *  Дані пише Dart (WeatherSync). */
 class WeatherWidget : HomeWidgetProvider() {
     companion object {
         const val DAY = "com.akustik13.airstation_app.WEATHER_DAY"
+        const val NONE = 99
     }
 
     private val cells = intArrayOf(R.id.x_d0, R.id.x_d1, R.id.x_d2, R.id.x_d3)
@@ -30,7 +32,7 @@ class WeatherWidget : HomeWidgetProvider() {
             return
         }
         val d = HomeWidgetPlugin.getData(context)
-        d.edit().putString("x_sel", "${intent.getIntExtra("day", -1)}").apply()
+        d.edit().putString("x_sel", "${intent.getIntExtra("day", NONE)}").apply()
         val mgr = AppWidgetManager.getInstance(context)
         onUpdate(context, mgr, mgr.getAppWidgetIds(ComponentName(context, WeatherWidget::class.java)), d)
     }
@@ -38,7 +40,7 @@ class WeatherWidget : HomeWidgetProvider() {
     private fun pick(context: Context, day: Int): PendingIntent =
         PendingIntent.getBroadcast(
             context,
-            7600 + day + 1,
+            7600 + day + 20,
             Intent(context, WeatherWidget::class.java).setAction(DAY).putExtra("day", day),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -75,9 +77,13 @@ class WeatherWidget : HomeWidgetProvider() {
             else -> R.drawable.wbg_day
         }
         // вибраний день (−1 — звичайний вигляд «минуле + 2 доби»); якщо для дня картинок нема — звичайний
-        var sel = widgetData.getString("x_sel", "-1")?.toIntOrNull() ?: -1
-        if (sel >= 0 && widgetData.getString("x_chart_d$sel", "").isNullOrEmpty()) sel = -1
-        val sfx = if (sel >= 0) "_d$sel" else ""
+        var sel = widgetData.getString("x_sel", "$NONE")?.toIntOrNull() ?: NONE
+        if (sel != NONE && widgetData.getString("x_chart_d$sel", "").isNullOrEmpty()) sel = NONE
+        val sfx = if (sel != NONE) "_d$sel" else ""
+        fun has(i: Int) = !widgetData.getString("x_chart_d$i", "").isNullOrEmpty()
+        // гортання: з загального вигляду «раніше» — вчора, «пізніше» — сьогодні
+        val prev = if (sel == NONE) -1 else sel - 1
+        val next = if (sel == NONE) 0 else sel + 1
         val chart = WidgetImg.load(widgetData.getString("x_chart$sfx", ""))
         val pchart = WidgetImg.load(widgetData.getString("x_pchart$sfx", ""))
         val haveDays = !widgetData.getString("x_d0_name", "").isNullOrEmpty()
@@ -122,9 +128,14 @@ class WeatherWidget : HomeWidgetProvider() {
             v.setTextViewText(R.id.x_tlbl, widgetData.getString("x_tlbl$sfx", "🌡 Температура · 2 доби"))
             for ((i, cell) in cells.withIndex()) {
                 v.setInt(cell, "setBackgroundResource", if (i == sel) R.drawable.wchip_sel else R.drawable.wchip)
-                v.setOnClickPendingIntent(cell, pick(context, if (i == sel) -1 else i))
+                v.setOnClickPendingIntent(cell, pick(context, if (i == sel) NONE else i))
             }
-            v.setOnClickPendingIntent(R.id.x_charts, pick(context, -1))
+            v.setOnClickPendingIntent(R.id.x_charts, pick(context, NONE))
+            v.setViewVisibility(R.id.x_prev, if (has(prev)) View.VISIBLE else View.INVISIBLE)
+            v.setViewVisibility(R.id.x_next, if (has(next)) View.VISIBLE else View.INVISIBLE)
+            v.setOnClickPendingIntent(R.id.x_prev, pick(context, prev))
+            v.setOnClickPendingIntent(R.id.x_next, pick(context, next))
+            v.setTextViewText(R.id.x_day, widgetData.getString(if (sel == NONE) "x_day" else "x_day_d$sel", "") ?: "")
             v.setOnClickPendingIntent(R.id.x_root, HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java))
             appWidgetManager.updateAppWidget(id, v)
         }

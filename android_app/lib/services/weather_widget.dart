@@ -199,7 +199,7 @@ class WeatherSync {
       'current': 'temperature_2m,relative_humidity_2m,weather_code',
       'hourly': 'pressure_msl,temperature_2m,precipitation_probability',
       'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset',
-      'past_hours': '24',
+      'past_hours': '168', // тиждень історії — гортати дні у віджеті
       'forecast_hours': '120', // 5 діб погодинно — для перегляду окремого дня у віджеті
       'forecast_days': '5',
       'timezone': 'auto',
@@ -697,7 +697,8 @@ class WeatherSync {
             '${pressureOutlook(pp, now)}';
       }
       // окремі дні (тап по клітинці дня у віджеті): t° і тиск по годинах на той день
-      for (var i = 0; i < 4; i++) {
+      vals['x_day'] = '${wp.pHist} год було · 2 доби прогнозу';
+      for (var i = -7; i < 4; i++) {
         final day = DateTime(now.year, now.month, now.day + i);
         bool same(DateTime t) => t.year == day.year && t.month == day.month && t.day == day.day;
         final dh = fc?.hours.where((e) => same(e.$1)).toList() ?? [];
@@ -708,7 +709,18 @@ class WeatherSync {
         vals['x_chart_d$i'] = '';
         vals['x_pchart_d$i'] = '';
         if (!wp.wxChart || dh.length < 6) continue;
-        final dn = i == 0 ? 'сьогодні' : '${_wd[day.weekday - 1]} ${day.day}';
+        final dn = switch (i) {
+          0 => 'сьогодні',
+          -1 => 'вчора',
+          1 => 'завтра',
+          _ => '${_wd[day.weekday - 1]} ${day.day}.${day.month.toString().padLeft(2, '0')}',
+        };
+        vals['x_day_d$i'] =
+            '${i < 0
+                ? 'історія'
+                : i == 0
+                ? 'сьогодні'
+                : 'прогноз'} · $dn';
         final f = File('${dir.path}/wx_chart_d$i.png');
         await f.writeAsBytes(tempChart(dh, now: i == 0 ? now : null));
         vals['x_chart_d$i'] = f.path;
