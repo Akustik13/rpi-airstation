@@ -182,6 +182,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
   <section id="t-disp" class="hide">
     <div class="two">
       <div>
+        <div id="touchwarn" class="card hide" style="border-color:var(--warn);margin-bottom:8px"><b style="color:var(--warn)">Керування мишкою не працює: на станції версія <span id="twv">?</span>.</b> Потрібна 6.85 або новіша. <button id="twupd" style="margin-left:6px">Оновити станцію</button></div>
         <div class="screen" id="shot"><img alt="екран станції"><span class="busy hide">…</span></div>
         <div class="row" style="margin-top:8px">
           <span class="seg" id="tmode"><button data-m="tap" class="act">Дотик</button><button data-m="hold">Довгий затиск</button></span>
@@ -398,7 +399,13 @@ async function shot(){if(shotBusy||!dev)return;shotBusy=true;$('#shot .busy').cl
 function liveLoop(){clearTimeout(shotTimer);if(tab==='disp'&&$('#live').checked&&!document.hidden)shotTimer=setTimeout(async()=>{await shot();liveLoop()},3000)}
 $('#live').onchange=liveLoop;$('#shotnow').onclick=shot;
 $$('#tmode button').forEach(b=>b.onclick=()=>{tmode=b.dataset.m;$$('#tmode button').forEach(x=>x.classList.toggle('act',x===b))});
-async function touch(a){try{await cmd('touch',a);setTimeout(shot,a.kind==='hold'?700:450)}catch(e){toast(e.message)}}
+function verLt(a,b){const x=String(a||'0').split('.').map(Number),y=String(b).split('.').map(Number);for(let i=0;i<Math.max(x.length,y.length);i++){const d=(x[i]||0)-(y[i]||0);if(d)return d<0}return false}
+function touchCheck(){const v=state?.ver;const old=!!v&&verLt(v,'6.85');$('#touchwarn').classList.toggle('hide',!old);$('#twv').textContent=v||'?';return !old}
+$('#twupd').onclick=()=>{go('sys');setTimeout(()=>$('#otachk')?.click(),300)};
+const TNAME={tap:'дотик',hold:'довгий затиск',swipe:'свайп'};
+async function touch(a){if(!touchCheck()){toast('Спочатку оновіть станцію до 6.85+');return}
+  try{await cmd('touch',a);toast(TNAME[a.kind]+' надіслано');setTimeout(shot,a.kind==='hold'?2200:450);if(a.kind==='hold')setTimeout(shot,3500)}
+  catch(e){if(/unknown_op/.test(e.message)){$('#touchwarn').classList.remove('hide');toast('Станція не знає команди touch — оновіть її')}else toast(e.message)}}
 (function(){const box=$('#shot'),img=box.querySelector('img');let down=null;
   const rel=e=>{const r=img.getBoundingClientRect();return{x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))}};
   function ring(p){const r=img.getBoundingClientRect(),d=document.createElement('div');d.className='ring';d.style.left=p.x*r.width+'px';d.style.top=p.y*r.height+'px';box.appendChild(d);setTimeout(()=>d.remove(),700)}
@@ -420,7 +427,7 @@ async function loadScreens(){try{const r=await cmd('screens');scrs=r.all?.length
     if(thumbs[s.id]){el.src=thumbs[s.id];continue}
     try{const t=await cmd('screen_shot',{id:s.id,w:240});thumbs[s.id]=el.src=`data:${t.mime};base64,${t.b64}`}catch(e){}}}catch(e){$('#scrs').textContent=e.message}}
 const DISP_GROUPS=/Екран|Вигляд|Головний|Дисплей|Фоторамка/i;
-async function loadDisp(){if(!dev)return;shot().then(liveLoop);loadScreens();
+async function loadDisp(){touchCheck();if(!dev)return;shot().then(liveLoop);loadScreens();
   await ensureSchema();renderSetList($('#dsets'),schema.filter(it=>DISP_GROUPS.test(it.group)&&(adv()||it.level!=='advanced')),true)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tab==='disp')liveLoop()});
 
