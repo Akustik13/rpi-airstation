@@ -122,6 +122,7 @@ WidgetLaunch? decodeWidgetLaunch(Uri u) {
     'morning' => (page: 'morning', index: int.tryParse(u.queryParameters['i'] ?? '') ?? 0),
     'astro' => (page: 'astro', index: 0),
     'allergy' => (page: 'allergy', index: 0),
+    'diary' => (page: 'diary', index: 0),
     _ => null,
   };
 }

@@ -15,6 +15,7 @@ import '../transport/cloud_transport.dart';
 import '../ui/common.dart';
 import 'alerts.dart';
 import 'allergy.dart';
+import 'diary.dart';
 import 'connector.dart';
 import 'link_diag.dart';
 import 'photo_today.dart';
@@ -353,6 +354,7 @@ void widgetBackground() {
       PhotoToday.task => PhotoToday.runBackground(),
       _ => WeatherSync.refreshAstroBackground().then((_) => HomeWidgetSync.refreshFromCloud()).then((ok) async {
         await PhotoToday.ensureBackground(); // «Спогад дня» не порожній одразу після додавання
+        await DiaryWidgetSync.background(); // щоденник: дослати записи віджета, свіжа порада
         // «Спогад дня» гортається сам: віджет перераховує поточне фото за часом при кожному оновленні
         await HomeWidget.updateWidget(qualifiedAndroidName: 'com.akustik13.airstation_app.MemoryWidget');
         return ok;

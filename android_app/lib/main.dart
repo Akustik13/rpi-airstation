@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'services/astro_loc.dart';
 import 'services/widget_prefs.dart';
 import 'ui/allergy_page.dart';
+import 'ui/diary_page.dart';
+import 'services/diary.dart';
 import 'ui/astro_more.dart';
 import 'services/alerts.dart';
 import 'services/connector.dart';
@@ -66,12 +68,14 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       HomeWidgetSync.attach(station);
       HomeWidgetSync.schedule().then((_) => PhotoToday.schedule());
       SendQueue.init(station); // недосланих з минулого разу — дошле
+      Diary.flush().then((_) => DiaryWidgetSync.push()).catchError((_) {}); // записи віджета без мережі
       // тап по віджету «Спогад дня» → альбом дня
       _widgetSub = HomeWidget.launches<WidgetLaunch>(decodeWidgetLaunch).listen(
           (l) => switch (l.page) {
                 'astro' => _openAstro(),
                 'allergy' => nav.currentState
                     ?.push(MaterialPageRoute(builder: (_) => AllergyPage(station: station))),
+                'diary' => nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage())),
                 _ => _openDay(index: l.index),
               },
           onError: (_) {});

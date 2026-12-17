@@ -11,6 +11,9 @@ import 'common.dart';
 import '../services/link_diag.dart';
 import '../services/allergy.dart';
 import 'allergy_page.dart';
+import '../services/diary.dart';
+import '../services/diary_demo.dart';
+import 'diary_page.dart';
 import 'astro_more.dart';
 import 'astro_page.dart';
 import 'widgets_page.dart';
@@ -79,6 +82,11 @@ class _HomePageState extends State<HomePage> {
             if (!mounted) return;
             Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => pg == 'now' ? NowPlayingPage(station: widget.station) : DayAlbumPage(station: widget.station)));
+          }));
+    } else if (pg == 'diary') {
+      Diary.fake = demoDiary;
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 1), () {
+            if (mounted) Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DiaryPage()));
           }));
     } else if (pg == 'allergy') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
@@ -1234,6 +1242,16 @@ class _ControlTabState extends State<ControlTab> {
             for (final s in st.allScreenIds)
               ChoiceChip(label: Text(screenName(s)), selected: s == cur, onSelected: (_) => st.command('screen', {'to': s})),
           ],
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.favorite_outline, color: kGood),
+            title: const Text('Самопочуття'),
+            subtitle: const Text('Щоденник і що на вас впливає: тиск, бурі, Місяць', style: TextStyle(color: kMuted)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DiaryPage())),
+          ),
         ),
         const SizedBox(height: 10),
         Card(
