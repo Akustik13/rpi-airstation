@@ -165,6 +165,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
   <div><div class="muted">Ширина</div><span class="seg" data-l="wide"><button data-v="0">Звичайна</button><button data-v="1">На весь екран</button></span></div>
 </div>
 <main>
+  <div id="offbar" class="hide" style="margin:0 0 14px;padding:10px 14px;border-radius:12px;border:1px solid var(--bad);background:#f8717122;color:#fecaca;display:flex;gap:10px;align-items:center"><b style="color:var(--bad)">● Станція офлайн</b><span id="offtxt"></span></div>
   <!-- ОГЛЯД -->
   <section id="t-now">
     <div id="tiles"></div>
@@ -350,9 +351,17 @@ $('#dev').onchange=e=>{dev=localStorage.dev=e.target.value;schema=null;connect()
 function connect(){if(ws)ws.close();state=null;render();
   ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/${dev}/events`);
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.ev==='state'){state=m.data;render()} if(m.ev==='status'){$('#dot').className='dot '+(m.data==='online'?'on':'off');$('#dot').title='станція: '+m.data}};
+    if(m.ev==='state'){state=m.data;render()} if(m.ev==='status'){stStatus=m.data;$('#dot').className='dot '+(m.data==='online'?'on':'off');$('#dot').title='станція: '+m.data}offCheck()};
   ws.onclose=ev=>{if(ev.target===ws)setTimeout(()=>{if(ev.target===ws)connect()},5000)};
   api(`/api/${dev}/keys`).then(k=>{keys=k.keys;fillKeys()});go(location.hash.slice(1)||tab)}
+let stStatus=null;
+function offCheck(){const ts=state?.ts,age=ts?Date.now()/1000-ts:null;
+  const off=stStatus==='offline'||(age!=null&&age>180);const bar=$('#offbar');bar.classList.toggle('hide',!off||!dev);
+  if(off){const d=ts?new Date(ts*1000):null;const same=d&&d.toDateString()===new Date().toDateString();
+    const when=d?(same?d.toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'}):d.toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})):'';
+    $('#offtxt').textContent=(when?`з ${when} — `:'')+'дані нижче останні відомі; команди не дійдуть, поки станція не з\'явиться в мережі.';
+    $('#dot').className='dot off'}else if(stStatus)$('#dot').className='dot '+(stStatus==='online'?'on':'off')}
+setInterval(offCheck,15000);
 function zone(k,v){const z=ZONES[k];if(!z||typeof v!=='number')return'';for(const [lim,c] of z)if(v<lim)return css(c);return''}
 let spark={},sparkT=0;
 async function loadSpark(){if(!dev||!state||Date.now()-sparkT<120000)return;
