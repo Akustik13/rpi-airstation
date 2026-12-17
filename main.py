@@ -1289,7 +1289,11 @@ def _v11_status_text(value, key=None):
         if v <= 800: return 'Добре', C.GREEN
         if v <= 1200: return 'Провітрити', C.YELLOW
         return 'Погано', C.RED
-    if key in ('voc_index','nox_index'):
+    if key == 'voc_index':                      # v6.86: index 100 = звичайний рівень (Sensirion)
+        if v <= 150: return 'Добре', C.GREEN
+        if v <= 250: return 'Помірно', C.YELLOW
+        return 'Погано', C.RED
+    if key == 'nox_index':
         if v <= 100: return 'Добре', C.GREEN
         if v <= 200: return 'Помірно', C.YELLOW
         return 'Погано', C.RED
@@ -1544,7 +1548,7 @@ MAIN_RECTS = {}
 #   value >  підвищено  → червоний
 _ZONE_THRESHOLDS = {
     'co2':       (800, 1200),
-    'voc_index': (100, 200),
+    'voc_index': (150, 250),       # v6.86: 100 = звичайний рівень, до 150 — норма
     'nox_index': (100, 200),
     'pm1_0':     (10, 20),
     'pm2_5':     (15, 25),
@@ -1584,8 +1588,9 @@ def _v12_status(value, key=None):
         if v <= 1200: return T('status_vent'), C.YELLOW
         return T('status_bad'), C.RED
     if key in ('voc_index','nox_index'):
-        if v <= 100: return T('status_good'), C.GREEN
-        if v <= 200: return T('status_mod'), C.YELLOW
+        good, warn = _ZONE_THRESHOLDS[key]
+        if v <= good: return T('status_good'), C.GREEN
+        if v <= warn: return T('status_mod'), C.YELLOW
         return T('status_bad'), C.RED
     if key in ('pm1_0','pm2_5','pm4_0','pm10'):
         good, warn = _ZONE_THRESHOLDS[key]

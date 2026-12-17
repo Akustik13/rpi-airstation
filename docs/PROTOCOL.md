@@ -370,3 +370,7 @@ mykolai|easter|valentine|halloween`. Категорії: відпустки = п
 
 Сервер (hub) для веб-панелі: `GET /api/<id>/stats?key&days=30&tz=<хв від UTC>` → `{key, days:[{day, min, max, avg, n}],
 all:{min, max, avg, n, min_ts, max_ts, last}}`; `GET /api/<id>/photos/<name>?w=320` — мініатюра (кеш на сервері).
+
+### v6.86: зони VOC як у додатку
+VOC Index: до 150 — норма, 150–250 — посередньо, понад 250 — погано (100 = звичайний рівень за Sensirion).
+Діє на статуси, кольори, шкали (зони 150/250/350) і попередження «провітріть» у фоторамці.

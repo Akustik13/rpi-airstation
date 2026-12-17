@@ -228,7 +228,7 @@ def wx_icon(surf, cx, cy, s, code):
 # ── Метадані показників ───────────────────────────────────────────────────────
 META = {
     'co2':         ('CO₂', 'ppm', C.GREEN, (800, 1200)),
-    'voc_index':   ('VOC Index', 'idx', C.PURPLE, (100, 200)),
+    'voc_index':   ('VOC Index', 'idx', C.PURPLE, (150, 250)),
     'nox_index':   ('NOx Index', 'idx', C.ORANGE, (100, 200)),
     'eco2':        ('eCO₂*', 'ppm', C.CYAN, (800, 1200)),
     'aqi':         ('AQI', '', C.BLUE, (50, 100)),
@@ -413,7 +413,7 @@ GAUGE_ZONES = {
     # ключ: (межі зон у одиницях, кольори зон) — для величин зі шкодою
     'co2':       ((800, 1200, 2000), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
     'eco2':      ((800, 1200, 2000), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
-    'voc_index': ((100, 200, 300), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
+    'voc_index': ((150, 250, 350), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
     'nox_index': ((20, 150, 300), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
     'pm2_5':     ((12, 35, 55), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
     'pm10':      ((45, 75, 150), (C.GREEN, C.YELLOW, C.ORANGE, C.RED)),
