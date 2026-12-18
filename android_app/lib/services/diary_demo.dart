@@ -7,6 +7,24 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
     _demo.add(e);
     return e;
   }
+  if (path.endsWith('/nudge')) {
+    return _prof['smart'] == true
+        ? {
+            'ask': true,
+            'id': 'trg:storm:demo',
+            'kind': 'explore',
+            'title': 'Зараз магнітна буря (Kp 6,3). Як ви?',
+            'body': 'Щоб з\'ясувати, чи ви до цього чутливі, відмітьте самопочуття: записів під час магнітних бур поки 2 з 8 потрібних.',
+            'keys': ['well', 'headache'],
+          }
+        : {'ask': false};
+  }
+  if (path.endsWith('/reset')) {
+    _prof = {};
+    final n = body?['entries'] == true ? _demo.length : 0;
+    if (body?['entries'] == true) _demo.clear();
+    return {'ok': true, 'deleted': n};
+  }
   if (path.endsWith('/profile')) {
     if (method == 'PUT') _prof = {...?body, 'done': 1}..remove('off_eff');
     return _prof;
@@ -57,6 +75,7 @@ Map<String, dynamic> _prof = Uri.base.queryParameters['setup'] == '1'
         'rate': ['well', 'headache', 'sleep'],
         'symptoms': ['pressure', 'fatigue'],
         'beliefs': ['pressure', 'moon'],
+        'smart': true,
       };
 
 Map<String, dynamic> _f(int i, double dp) => {

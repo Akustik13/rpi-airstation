@@ -19,6 +19,8 @@ import java.net.URL
 import java.util.TimeZone
 
 /** Віджет «Як ви?» — щоденник самопочуття одним дотиком (сервер v6.93, /api/<id>/diary).
+ *  Згорнутий вигляд — смужки сьогоднішніх оцінок (d_today: {"well":4,"headache":5,"t":ms}); тап по них
+ *  розгортає рядки смайлів (EXPAND), після оцінки всіх шкал або через 3 хв — знову смужки.
  *  Рядки — шкали, які людина обрала в налаштуваннях щоденника (Dart пише d_rows = "well,headache,sleep"
  *  і підписи d_l0..d_l3): well/mood — поля запису, решта — scores {key: 1..5}.
  *  Тап по смайлу — запис іде одразу на сервер (d_url, d_auth, d_person). Наступні тапи протягом 15 хв
@@ -27,6 +29,30 @@ import java.util.TimeZone
 class DiaryWidget : HomeWidgetProvider() {
     companion object {
         const val SET = "com.akustik13.airstation_app.DIARY_SET"
+        const val EXPAND = "com.akustik13.airstation_app.DIARY_EXPAND"
+        const val COLLAPSE = "com.akustik13.airstation_app.DIARY_COLLAPSE"
+        const val EXPAND_MS = 3 * 60 * 1000L
+        const val TODAY_MS = 18 * 3600 * 1000L
+        val PAIN = arrayOf("", "Дуже сильно", "Сильно", "Помірно", "Ледь", "Немає")
+        val QUALITY = arrayOf("", "Жахливо", "Погано", "Так собі", "Добре", "Чудово")
+        val WORDS = arrayOf("", "Дуже погано", "Погано", "Нормально", "Добре", "Чудово")
+        val BAR = intArrayOf(R.id.d_s0, R.id.d_s1, R.id.d_s2, R.id.d_s3)
+        val BAR_L = intArrayOf(R.id.d_sl0, R.id.d_sl1, R.id.d_sl2, R.id.d_sl3)
+        val BAR_P = intArrayOf(R.id.d_sp0, R.id.d_sp1, R.id.d_sp2, R.id.d_sp3)
+        val BAR_V = intArrayOf(R.id.d_sv0, R.id.d_sv1, R.id.d_sv2, R.id.d_sv3)
+
+        fun word(key: String, v: Int): String = when {
+            v !in 1..5 -> "—"
+            key == "well" || key == "mood" -> WORDS[v]
+            key == "sleep" -> QUALITY[v]
+            else -> PAIN[v]
+        }
+
+        /** Останні оцінки за сьогодні (з додатку й із віджета). */
+        fun today(d: SharedPreferences): JSONObject {
+            val j = try { JSONObject(d.getString("d_today", "") ?: "") } catch (e: Exception) { JSONObject() }
+            return if (System.currentTimeMillis() - j.optLong("t", 0L) < TODAY_MS) j else JSONObject()
+        }
         const val MERGE_MS = 15 * 60 * 1000L
         const val ROWS = 4
         val FACES = arrayOf("", "😣", "🙁", "😐", "🙂", "😄")
@@ -52,6 +78,12 @@ class DiaryWidget : HomeWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == EXPAND || intent.action == COLLAPSE) {
+            val d = HomeWidgetPlugin.getData(context)
+            d.edit().putLong("d_exp_t", if (intent.action == EXPAND) System.currentTimeMillis() else 0L).apply()
+            refresh(context, d)
+            return
+        }
         if (intent.action != SET) {
             super.onReceive(context, intent)
             return
@@ -70,8 +102,15 @@ class DiaryWidget : HomeWidgetProvider() {
         val tsMs = if (merge) lastTs else now
         val hhmm = android.text.format.DateFormat.format("HH:mm", tsMs).toString()
         val face = FACES[if (sel.has("well")) sel.getInt("well") else v]
+        val td = today(d)
+        for (k in sel.keys()) td.put(k, sel.getInt(k))
+        td.put("t", now)
+        // оцінили всі шкали — згорнути до смужок
+        val all = rows(d).all { sel.has(it) }
         d.edit()
             .putLong("d_last_ms", tsMs)
+            .putString("d_today", td.toString())
+            .putLong("d_exp_t", if (all) 0L else now)
             .putString("d_sel", sel.toString())
             .putString("d_last", "$face $hhmm · надсилаю…")
             .apply()
@@ -145,6 +184,14 @@ class DiaryWidget : HomeWidgetProvider() {
         onUpdate(context, mgr, mgr.getAppWidgetIds(ComponentName(context, DiaryWidget::class.java)), d)
     }
 
+    private fun action(context: Context, act: String, code: Int): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            code,
+            Intent(context, DiaryWidget::class.java).setAction(act),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
     private fun tap(context: Context, row: Int, key: String, v: Int): PendingIntent =
         PendingIntent.getBroadcast(
             context,
@@ -162,9 +209,32 @@ class DiaryWidget : HomeWidgetProvider() {
         val rows = rows(widgetData)
         val sel = selection(widgetData)
         val tip = widgetData.getString("d_tip", "") ?: ""
+        val expanded = System.currentTimeMillis() - widgetData.getLong("d_exp_t", 0L) < EXPAND_MS
+        val td = today(widgetData)
         for (id in appWidgetIds) {
             val v = RemoteViews(context.packageName, R.layout.diary_widget)
             v.setTextViewText(R.id.d_last, widgetData.getString("d_last", ""))
+            v.setViewVisibility(R.id.d_compact, if (expanded) View.GONE else View.VISIBLE)
+            v.setViewVisibility(R.id.d_full, if (expanded) View.VISIBLE else View.GONE)
+            v.setTextViewText(R.id.d_title, if (expanded) "💚 Як ви?  ▲" else "💚 Як ви?")
+            // смужки: сьогоднішні оцінки обраних шкал
+            for (r in 0 until ROWS) {
+                if (r >= rows.size) {
+                    v.setViewVisibility(BAR[r], View.GONE)
+                    continue
+                }
+                val key = rows[r]
+                val value = td.optInt(key, 0)
+                v.setViewVisibility(BAR[r], View.VISIBLE)
+                val def = when (key) { "well" -> "Самопочуття"; "mood" -> "Настрій"; else -> key }
+                v.setTextViewText(BAR_L[r], widgetData.getString("d_l$r", def) ?: def)
+                v.setProgressBar(BAR_P[r], 5, value.coerceIn(0, 5), false)
+                v.setTextViewText(BAR_V[r], word(key, value))
+            }
+            v.setTextViewText(R.id.d_hint, if (td.length() == 0) "Сьогодні ще не відмічено — торкніться" else "Торкніться, щоб оцінити")
+            v.setOnClickPendingIntent(R.id.d_compact, action(context, EXPAND, 7690))
+            v.setOnClickPendingIntent(R.id.d_head, if (expanded) action(context, COLLAPSE, 7691)
+                else HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java, Uri.parse("airstation://diary")))
             for (r in 0 until ROWS) {
                 if (r >= rows.size) {
                     v.setViewVisibility(ROW[r], View.GONE)
@@ -183,7 +253,7 @@ class DiaryWidget : HomeWidgetProvider() {
             v.setTextViewText(R.id.d_tip, tip)
             v.setViewVisibility(R.id.d_tip, if (tip.isEmpty()) View.GONE else View.VISIBLE)
             v.setOnClickPendingIntent(
-                R.id.d_root,
+                R.id.d_tip,
                 HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java, Uri.parse("airstation://diary")),
             )
             appWidgetManager.updateAppWidget(id, v)

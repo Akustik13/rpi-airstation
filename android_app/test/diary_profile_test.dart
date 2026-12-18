@@ -126,4 +126,43 @@ void main() {
     expect(got?.toJson()['extras'], ['x_sport']);
     expect(got?.done, isTrue);
   });
+
+  test('reset clears profile cache', () async {
+    await Diary.saveProfile(DiaryProfile({'rate': ['sleep']}));
+    expect(await Diary.setupDone(), isTrue);
+    expect(await Diary.reset(), 0);
+    expect(await Diary.setupDone(), isFalse);
+  });
+
+  testWidgets('tap own entry fills the form for editing', (t) async {
+    t.view.physicalSize = const Size(360 * 3, 2400);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const MaterialApp(home: DiaryPage()));
+    for (var i = 0; i < 10 && find.text('Записи').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 300)));
+      await t.pump(const Duration(milliseconds: 300));
+    }
+    final tiles = find.byWidgetPredicate((w) => w is ListTile && w.onLongPress != null);
+    for (var i = 0; i < 20 && tiles.hitTestable().evaluate().isEmpty; i++) {
+      await t.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await t.pump(const Duration(milliseconds: 300));
+    }
+    await t.tap(tiles.hitTestable().first);
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.textContaining('Змінити запис', skipOffstage: false), findsOneWidget);
+    expect(find.text('Зберегти зміни', skipOffstage: false), findsOneWidget);
+  });
+
+  test('widget bars: latest value of each scale today', () {
+    final now = DateTime(2026, 12, 18, 15);
+    DiaryEntry e(DateTime t, Map<String, dynamic> j) => DiaryEntry({'ts': t.millisecondsSinceEpoch ~/ 1000, ...j});
+    final v = DiaryWidgetSync.todayValues([
+      e(DateTime(2026, 12, 17, 22), {'well': 1}),
+      e(DateTime(2026, 12, 18, 8), {'well': 3, 'scores': {'headache': 2}}),
+      e(DateTime(2026, 12, 18, 12), {'well': 4, 'scores': {'sleep': 5}}),
+    ], now: now);
+    expect(v, {'well': 4, 'headache': 2, 'sleep': 5});
+  });
 }

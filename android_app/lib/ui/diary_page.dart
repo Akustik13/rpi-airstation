@@ -37,6 +37,9 @@ class _DiaryPageState extends State<DiaryPage> {
   int _queued = 0;
   DiaryEntry? _ask; // недавній поганий запис без причини — спитати один раз
   final _askTags = <String>{};
+  DiaryEntry? _edit; // редагуємо свій запис (тап по ньому в списку)
+  DiaryNudge? _nudge; // «зараз буря — як ви?» (розумні питання)
+  final _scroll = ScrollController();
 
   @override
   void initState() {
@@ -55,6 +58,7 @@ class _DiaryPageState extends State<DiaryPage> {
   void dispose() {
     _note.dispose();
     _name.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -75,6 +79,10 @@ class _DiaryPageState extends State<DiaryPage> {
       _list = r[0] as DiaryList;
       _ins = r[1] as DiaryInsights;
       _prof = r[2] as DiaryProfile;
+      _nudge = null;
+      if (_prof.smart && (_list!.me == null || _person == _list!.me)) {
+        _nudge = await Diary.nudge().catchError((_) => null);
+      }
       if (_list!.me != null) _person ??= _list!.me;
       await _findAsk();
       DiaryWidgetSync.push(tip: DiaryWidgetSync.tipText(_ins!));
@@ -140,24 +148,65 @@ class _DiaryPageState extends State<DiaryPage> {
     }
     setState(() => _busy = true);
     final name = _name.text.trim();
-    await (await SharedPreferences.getInstance()).setString(Diary.nameKey, name);
+    final ed = _edit;
+    if (ed == null) await (await SharedPreferences.getInstance()).setString(Diary.nameKey, name);
     try {
-      final (_, queued) = await Diary.add(Diary.body(
-          well: _well, mood: _mood, scores: _scores, tags: _tags.toList(), note: _note.text.trim(), at: _at, person: name));
+      var queued = false;
+      if (ed != null) {
+        // шкали, яких зараз немає в анкеті, лишаються як були
+        final keep = {for (final s in ed.scores.entries) if (!_prof.rate.contains(s.key)) s.key: s.value};
+        await Diary.update(ed,
+            well: _well,
+            mood: _mood,
+            clearWell: _well == null,
+            clearMood: _mood == null,
+            scores: {...keep, ..._scores},
+            tags: _tags.toList(),
+            note: _note.text.trim(),
+            at: _at);
+      } else {
+        (_, queued) = await Diary.add(Diary.body(
+            well: _well, mood: _mood, scores: _scores, tags: _tags.toList(), note: _note.text.trim(), at: _at, person: name));
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(queued ? 'Збережено в телефоні — відправлю, щойно буде зв\'язок із сервером' : 'Записано 💚')));
-      setState(() {
-        _vals.clear();
-        _tags.clear();
-        _note.clear();
-        _at = null;
-      });
+          content: Text(ed != null
+              ? 'Змінено'
+              : queued
+                  ? 'Збережено в телефоні — відправлю, щойно буде зв\'язок із сервером'
+                  : 'Записано 💚')));
+      _clearForm();
+      _nudge = null;
       await _load();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
     }
     if (mounted) setState(() => _busy = false);
+  }
+
+  void _clearForm() => setState(() {
+        _edit = null;
+        _vals.clear();
+        _tags.clear();
+        _note.clear();
+        _at = null;
+      });
+
+  /// Тап по своєму запису — форма вгорі заповнюється ним, «Зберегти» змінює запис.
+  void _startEdit(DiaryEntry e) {
+    setState(() {
+      _edit = e;
+      _vals
+        ..clear()
+        ..addAll({if (e.well != null) 'well': e.well!, if (e.mood != null) 'mood': e.mood!, ...e.scores});
+      _tags
+        ..clear()
+        ..addAll(e.tags.where((t) => !e.scores.containsKey(t)));
+      _note.text = e.note;
+      _at = e.time;
+      _allSym = true;
+    });
+    if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
   }
 
   Future<void> _pickTime() async {
@@ -219,9 +268,11 @@ class _DiaryPageState extends State<DiaryPage> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
+          controller: _scroll,
           padding: const EdgeInsets.all(16),
           children: [
             if (mine && !_prof.done && !_loading) _setupCard(),
+            if (mine && _nudge != null && _edit == null) _nudgeCard(_nudge!),
             if (_ask != null) _askCard(_ask!),
             if (mine) _entryCard(l),
             if (_queued > 0)
@@ -298,7 +349,13 @@ class _DiaryPageState extends State<DiaryPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Як ви зараз?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+              Row(children: [
+                Expanded(
+                  child: Text(_edit == null ? 'Як ви зараз?' : 'Змінити запис ${_fmtTime(_edit!.time)}',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                ),
+                if (_edit != null) TextButton(onPressed: _clearForm, child: const Text('Скасувати')),
+              ]),
               const SizedBox(height: 10),
               for (final k in _prof.rate) ...[
                 _scale(k == 'well' ? 'Самопочуття' : '${diaryScale(k).$2} ${diaryScale(k).$1}', _vals[k],
@@ -335,7 +392,7 @@ class _DiaryPageState extends State<DiaryPage> {
               const SizedBox(height: 8),
               // вузькі екрани (320 dp): ім'я й час — в одному рядку, кнопка — окремо на всю ширину
               Row(children: [
-                if (l?.me == null)
+                if (l?.me == null && _edit == null)
                   Expanded(
                     child: TextField(
                       controller: _name,
@@ -354,7 +411,8 @@ class _DiaryPageState extends State<DiaryPage> {
               const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,
-                child: FilledButton(onPressed: _busy ? null : _save, child: const Text('Зберегти')),
+                child: FilledButton(
+                    onPressed: _busy ? null : _save, child: Text(_edit == null ? 'Зберегти' : 'Зберегти зміни')),
               ),
             ],
           ),
@@ -373,6 +431,26 @@ class _DiaryPageState extends State<DiaryPage> {
             label: Text(_allSym ? 'менше' : 'ще…'), onPressed: () => setState(() => _allSym = !_allSym)),
     ];
   }
+
+  Widget _nudgeCard(DiaryNudge n) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Card(
+          color: kAccent.withValues(alpha: 0.10),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(n.title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text(n.body, style: const TextStyle(color: kMuted, fontSize: 13)),
+              if (n.keys.any((k) => !_prof.rate.contains(k))) ...[
+                const SizedBox(height: 10),
+                for (final k in n.keys.where((k) => !_prof.rate.contains(k)))
+                  _scale('${diaryScale(k).$2} ${diaryScale(k).$1}', _vals[k], (v) => _setScale(k, v), diaryScale(k).$3),
+              ],
+            ]),
+          ),
+        ),
+      );
 
   Widget _setupCard() => Padding(
         padding: const EdgeInsets.only(bottom: 12),
@@ -549,6 +627,7 @@ class _DiaryPageState extends State<DiaryPage> {
         leading: Text('${diaryFaces[e.well ?? 0]}${diaryFaces[e.mood ?? 0]}', style: const TextStyle(fontSize: 22)),
         title: Text(_fmtTime(e.time)),
         subtitle: sub.isEmpty ? null : Text(sub, style: const TextStyle(color: kMuted)),
+        onTap: mine && !e.pending ? () => _startEdit(e) : null,
         onLongPress: mine ? () => _delete(e) : null,
       ),
     );

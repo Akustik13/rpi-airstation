@@ -15,12 +15,12 @@ class DiarySetupPage extends StatefulWidget {
 }
 
 class _DiarySetupPageState extends State<DiarySetupPage> {
-  late final DiaryProfile _p0;
+  late DiaryProfile _p0;
   String _age = '', _sex = '';
   final _life = <String, String>{};
   final _cond = <String>{}, _sym = <String>{}, _bel = <String>{}, _off = <String>{};
   final _rate = <String>['well'];
-  bool _askWhy = true, _askPlace = true, _remind = false, _busy = false, _loading = true;
+  bool _askWhy = true, _askPlace = true, _remind = false, _smart = false, _busy = false, _loading = true;
   int _remindH = 24;
   String _report = 'off';
 
@@ -48,6 +48,7 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
     _askWhy = p.askWhy;
     _askPlace = p.askPlace;
     _remind = p.remind;
+    _smart = p.smart;
     _remindH = const [12, 24, 48, 72].contains(p.remindH) ? p.remindH : 24;
     _report = p.report;
     if (mounted) setState(() => _loading = false);
@@ -100,6 +101,7 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
       'ask_why': _askWhy,
       'ask_place': _askPlace,
       'remind': _remind,
+      'smart': _smart,
       'remind_h': _remindH,
       'report': _report,
     });
@@ -113,6 +115,52 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
       }
     }
+  }
+
+  /// Скинути анкету (і, за бажанням, усі свої записи), потім заповнити наново тут же.
+  Future<void> _reset(bool all) async {
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: Text(all ? 'Видалити всі ваші записи?' : 'Скинути анкету?'),
+              content: Text(all
+                  ? 'Усі ваші записи самопочуття й відповіді анкети буде видалено з сервера. Цього не повернути. '
+                      'Записи інших людей не зміняться.'
+                  : 'Відповіді анкети буде скинуто, записи залишаться. Далі заповните анкету заново.'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Ні')),
+                FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(all ? 'Видалити' : 'Скинути')),
+              ],
+            ));
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final n = await Diary.reset(entries: all);
+      _p0 = DiaryProfile();
+      _age = _sex = '';
+      _life.clear();
+      _cond.clear();
+      _sym.clear();
+      _bel.clear();
+      _off
+        ..clear()
+        ..addAll(_p0.offEff);
+      _rate
+        ..clear()
+        ..addAll(_p0.rate);
+      _askWhy = _askPlace = true;
+      _remind = false;
+      _smart = false;
+      _remindH = 24;
+      _report = 'off';
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(all ? 'Видалено записів: $n. Заповніть анкету заново' : 'Анкету скинуто — заповніть заново')));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
@@ -206,6 +254,20 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
+                  value: _smart,
+                  onChanged: (v) async {
+                    setState(() => _smart = v);
+                    if (v) await Alerts.requestPermission();
+                  },
+                  title: const Text('Розумні питання'),
+                  subtitle: const Text(
+                      'Спитаю, коли зараз магнітна буря, падає тиск, повня чи багато пилку, і коли ваші записи натякають, '
+                      'що щось на вас впливає, — щоб перевірити. Не частіше, ніж раз на 3 години.',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
                   value: _remind,
                   onChanged: (v) async {
                     setState(() => _remind = v);
@@ -228,6 +290,21 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
               ]),
               const SizedBox(height: 16),
               FilledButton(onPressed: _busy ? null : _save, child: const Text('Зберегти')),
+              const SizedBox(height: 8),
+              _section('Почати заново', 'Стосується лише вашого щоденника', [
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _reset(false),
+                  icon: const Icon(Icons.restart_alt),
+                  label: const Text('Скинути анкету й пройти заново'),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(foregroundColor: kBad),
+                  onPressed: _busy ? null : () => _reset(true),
+                  icon: const Icon(Icons.delete_forever_outlined),
+                  label: const Text('Видалити всі мої записи й анкету'),
+                ),
+              ]),
             ]),
     );
   }

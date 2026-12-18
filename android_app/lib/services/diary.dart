@@ -159,6 +159,9 @@ class DiaryProfile {
   bool get remind => j['remind'] == true;
   int get remindH => (j['remind_h'] as num?)?.toInt() ?? 24;
 
+  /// Розумні питання: питати під час бурі, падіння тиску, повні… або коли записи натякають на зв'язок.
+  bool get smart => j['smart'] == true;
+
   /// Звіт сповіщенням: off | week | month.
   String get report => '${j['report'] ?? 'off'}';
 
@@ -179,9 +182,25 @@ class DiaryProfile {
         'ask_why': askWhy,
         'ask_place': askPlace,
         'remind': remind,
+        'smart': smart,
         'remind_h': remindH,
         'report': report,
       };
+}
+
+/// «Зараз магнітна буря. Як ви?» / «Перевіримо здогадку» — від сервера (/diary/nudge).
+class DiaryNudge {
+  DiaryNudge(this.j);
+  final Map<String, dynamic> j;
+  String get id => '${j['id'] ?? ''}';
+  String get title => '${j['title'] ?? ''}';
+  String get body => '${j['body'] ?? ''}';
+
+  /// suspect — перевірка підозри з записів; explore — з'ясувати чутливість.
+  String get kind => '${j['kind'] ?? ''}';
+
+  /// Які шкали запропонувати (обрані + напр. сон, якщо підозра про сон).
+  List<String> get keys => ((j['keys'] as List?) ?? const []).map((e) => '$e').toList();
 }
 
 class DiaryBelief {
@@ -376,6 +395,14 @@ class Diary {
     return out;
   }
 
+  /// Розумне питання від сервера (null — зараз не треба питати).
+  static Future<DiaryNudge?> nudge() async {
+    final n = await myName();
+    final r = await _req('GET', '/api/{dev}/diary/nudge', q: {'person': ?(n.isEmpty ? null : n)});
+    final j = ((r as Map?) ?? const {}).cast<String, dynamic>();
+    return j['ask'] == true ? DiaryNudge(j) : null;
+  }
+
   /// Чи людина вже налаштувала щоденник (для банера на Головній / у щоденнику).
   static Future<bool> setupDone() async => (await cachedProfile()).done;
 
@@ -388,6 +415,7 @@ class Diary {
     final me = (j['me'] as String?) ?? (person ?? await myName());
     final mine = es.where((e) => e.person == me).toList();
     if (mine.isNotEmpty) await DiaryNudges.sawEntry(mine.last.time);
+    await DiaryWidgetSync.saveToday(mine);
     return DiaryList(es, ((j['persons'] as List?) ?? const []).map((e) => '$e').toList(), j['me'] as String?,
         j['person'] as String?);
   }
@@ -438,16 +466,41 @@ class Diary {
   static Future<void> delete(int id) async => _req('DELETE', '/api/{dev}/diary/$id');
 
   /// Доповнити запис (уточнення причини): сервер приймає повний запис.
-  static Future<void> update(DiaryEntry e, {List<String>? tags}) async => _req('PUT', '/api/{dev}/diary/${e.id}', body: {
-        'well': e.well,
-        'mood': e.mood,
-        'scores': e.scores,
+  /// Змінити свій запис (уточнення причини або редагування). Не задане — лишається як було.
+  static Future<void> update(DiaryEntry e,
+          {List<String>? tags,
+          int? well,
+          int? mood,
+          bool clearWell = false,
+          bool clearMood = false,
+          Map<String, int>? scores,
+          String? note,
+          DateTime? at}) async =>
+      _req('PUT', '/api/{dev}/diary/${e.id}', body: {
+        'well': clearWell ? null : (well ?? e.well),
+        'mood': clearMood ? null : (mood ?? e.mood),
+        'scores': scores ?? e.scores,
         'tags': tags ?? e.tags,
-        'note': e.note,
+        'note': note ?? e.note,
         'person': e.person,
-        'ts': e.time.millisecondsSinceEpoch ~/ 1000,
+        'ts': (at ?? e.time).millisecondsSinceEpoch ~/ 1000,
         'tz': (e.j['tz'] as num?)?.toInt() ?? e.time.timeZoneOffset.inMinutes,
       });
+
+  /// «Почати заново»: скинути анкету і, якщо [entries], видалити всі свої записи (на сервері — лише власні).
+  static Future<int> reset({bool entries = false}) async {
+    final r = await _req('POST', '/api/{dev}/diary/reset', body: {'person': await myName(), 'profile': true, 'entries': entries});
+    final p = await SharedPreferences.getInstance();
+    await p.remove(profileKey);
+    if (entries) {
+      await p.remove(askedKey);
+      await p.remove(DiaryNudges.lastEntryKey);
+      await p.remove(_queueKey);
+      await DiaryWidgetSync.saveToday(const []);
+    }
+    await DiaryWidgetSync.push();
+    return ((r as Map?)?['deleted'] as num?)?.toInt() ?? 0;
+  }
 
   /// Записи, про які вже питали (щоб не питати двічі).
   static const askedKey = 'diary_asked';
@@ -525,6 +578,28 @@ class Diary {
 class DiaryWidgetSync {
   static const android = 'com.akustik13.airstation_app.DiaryWidget';
 
+  /// Смужки віджета: останні оцінки кожної шкали за сьогодні → d_today {"well":4,"headache":5,"t":ms}.
+  static Map<String, int> todayValues(List<DiaryEntry> mine, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final day = DateTime(n.year, n.month, n.day);
+    final out = <String, int>{};
+    for (final e in mine.where((e) => !e.time.isBefore(day))) {
+      if (e.well != null) out['well'] = e.well!;
+      if (e.mood != null) out['mood'] = e.mood!;
+      out.addAll(e.scores);
+    }
+    return out;
+  }
+
+  static Future<void> saveToday(List<DiaryEntry> mine) async {
+    if (kIsWeb) return;
+    final v = todayValues(mine);
+    try {
+      await HomeWidget.saveWidgetData<String>(
+          'd_today', v.isEmpty ? '' : jsonEncode({...v, 't': DateTime.now().millisecondsSinceEpoch}));
+    } catch (_) {}
+  }
+
   static Future<void> push({String? tip}) async {
     if (kIsWeb) return;
     try {
@@ -582,6 +657,10 @@ class DiaryNudges {
   static const lastEntryKey = 'diary_last_entry_ms';
   static const lastRemindKey = 'diary_remind_at';
   static const lastReportKey = 'diary_report_at';
+  static const smartAtKey = 'diary_smart_at', smartIdsKey = 'diary_smart_ids';
+
+  /// Розумні питання не частіше, ніж раз на 3 год, і кожне — один раз.
+  static const smartGap = Duration(hours: 3);
   static const dayFrom = 9, dayTo = 21;
 
   static Future<void> sawEntry(DateTime t) async {
@@ -631,6 +710,7 @@ class DiaryNudges {
             channel: 'diary', payload: 'diary');
       }
     }
+    if (prof.smart) await _smart(p, t);
     if (prof.report == 'off') return;
     final lastRep = p.getInt(lastReportKey);
     if (lastRep == null) {
@@ -645,6 +725,24 @@ class DiaryNudges {
     final (title, body) = reportText(l.entries, ins, days: days, now: t, rate: prof.rate);
     await p.setInt(lastReportKey, t.millisecondsSinceEpoch);
     await Alerts.notify(7701, title, body, channel: 'diary', payload: 'diary');
+  }
+
+  static Future<void> _smart(SharedPreferences p, DateTime t) async {
+    if (t.hour < dayFrom || t.hour >= dayTo) return;
+    if (t.millisecondsSinceEpoch - (p.getInt(smartAtKey) ?? 0) < smartGap.inMilliseconds) return;
+    if (!await Diary.configured()) return;
+    DiaryNudge? n;
+    try {
+      n = await Diary.nudge();
+    } catch (e) {
+      debugPrint('[diary] nudge: $e');
+    }
+    if (n == null) return;
+    final seen = p.getStringList(smartIdsKey) ?? const <String>[];
+    if (seen.contains(n.id)) return;
+    await p.setStringList(smartIdsKey, [...seen.length > 40 ? seen.sublist(seen.length - 40) : seen, n.id]);
+    await p.setInt(smartAtKey, t.millisecondsSinceEpoch);
+    await Alerts.notify(7702, n.title, n.body, channel: 'diary', payload: 'diary');
   }
 
   /// Текст звіту: скільки записів, середнє за період проти попереднього, частий симптом, головна закономірність.
