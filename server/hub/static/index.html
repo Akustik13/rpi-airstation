@@ -507,7 +507,8 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
   if(c){kv.push(['Вимір',`кожні ${c.meas_period_s} с`],['Пакет',`кожні ${(c.adv_interval_ms/1000).toFixed(c.adv_interval_ms%1000?2:0)} с`],
     ['Потужність',(TXDBM[c.tx_power]!=null?(TXDBM[c.tx_power]>0?'+':'')+TXDBM[c.tx_power]:'код '+c.tx_power)+' дБм'],
     ["З'єднання",c.conn_mode==1?'завжди':'лише після ввімкнення / магніту'],
-    ['Світлодіод',['вимкнено','блимає при передачі','лише при ввімкненні'][c.led_mode]||c.led_mode],
+    ['Світлодіод',`<select data-extcfg="${esc(t.mac)}" data-k="led_mode">${[[1,'спалах при кожному вимірі'],[2,'лише при ввімкненні й магніті'],[3,'лише попередження (батарея, датчик)',1],[4,'пульс кожні 5 с',1],[0,'вимкнено']]
+      .filter(o=>!o[2]||t.fw>='1.6').map(([v,n])=>`<option value="${v}"${v==c.led_mode?' selected':''}>${n}</option>`).join('')}</select>`,1],
     ['Батарея',`${(c.batt_min_mv/1000).toFixed(1)}–${(c.batt_max_mv/1000).toFixed(1)} В · розряд ≤ ${c.batt_low_pct??10}%`]);
     if(['BME680','BME688','BME690'].includes(t.sensor))kv.push(['Газ',c.gas_enable?`увімк., нагрівач ${c.heater_temp_c} °C`:'вимкнено']);
     if(c.vlow_mv!=null){const R=a=>Array.from({length:a[2]},(_,i)=>a[0]+i*a[1]);
@@ -529,7 +530,8 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
     <div style="margin:6px 0 10px">${live&&vals?vals:'<span class="muted">немає свіжих даних</span>'}</div>
     <div class="kv">${kv.map(([a,b,raw])=>`<div>${a}</div><div>${raw?b:esc(b)}</div>`).join('')}</div>
     <div class="row" style="margin-top:10px"><button data-extread="${esc(t.mac)}">Прочитати налаштування</button>
-      <button data-extlog="${esc(t.mac)}" title="Забрати журнал з мітки на станцію і завантажити CSV">Журнал (CSV)</button></div></div>`}
+      <button data-extlog="${esc(t.mac)}" title="Забрати журнал з мітки на станцію і завантажити CSV">Журнал (CSV)</button>
+      ${t.fw>='1.6'?`<button data-extfind="${esc(t.mac)}" title="Світлодіод мітки блимає 10 с">Знайти мітку</button>`:''}</div></div>`}
 // кілька міток: що станція показує в картці «Надворі» (tag_show, tag_rotate_s)
 let tagShow=null;
 function tagShowCard(L){const cur=tagShow?.tag_show||'outdoor',per=tagShow?.tag_rotate_s||'8';
@@ -560,6 +562,12 @@ function renderExt(){const L=state?.ext||[];$('#exth').classList.toggle('hide',!
   $('#exth').textContent=`Мітки (прив'язано: ${L.length})`;$('#ext').innerHTML=(L.length>1?tagShowCard(L):'')+L.map(extCard).join('');
   if(L.length>1)tagShowInit();
   $$('[data-extlog]').forEach(b=>b.onclick=()=>extLogCsv(b.dataset.extlog,b));
+  $$('[data-extfind]').forEach(b=>b.onclick=async()=>{try{const j=(await cmd('ext_cmd',{mac:b.dataset.extfind,cmd:'identify'})).job;
+    b.disabled=true;b.textContent='Шукаю…';
+    for(let i=0;i<75;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});
+      if(r.state==='done'){toast('Мітка блимає 10 с');break}
+      if(r.state==='error'){toast('Станція: '+(r.err==='not_found'?'не бачить мітку':r.err));break}}}
+    catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='Знайти мітку'}});
   $$('[data-extcfg]').forEach(s=>s.onchange=()=>extWrite(s,s.dataset.extcfg,{[s.dataset.k]:+s.value}));
   $$('[data-extbit]').forEach(s=>s.onchange=()=>{const m=+s.dataset.m,b=+s.dataset.b;extWrite(s,s.dataset.extbit,{low_mode:s.checked?m|b:m&~b})});
   $$('[data-extlogper]').forEach(s=>s.onchange=()=>extWrite(s,s.dataset.extlogper,{log_period_min:+s.value}));

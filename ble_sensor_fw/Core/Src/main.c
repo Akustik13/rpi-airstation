@@ -57,6 +57,8 @@ static uint32_t   s_next_rotate;
 static uint32_t   s_last_log_s;
 static uint8_t    s_logged_once;
 static uint8_t    s_sens_fail;
+static uint32_t   s_next_beat;
+static uint8_t    s_was_connected;
 
 /* economy at low supply: a LOW_* action is on (critical: all of them) */
 static uint8_t _eco(uint8_t bit)
@@ -168,7 +170,11 @@ static void _measure_and_publish(void)
         }
     }
     _publish();
-    if (g_cfg.led_mode == 1U && !_eco(LOW_LED_OFF)) LED_Pulse(30U);
+    /* LED: every measurement, or a double flash while something is wrong (also in economy) */
+    if (g_cfg.led_mode == LED_MODE_MEAS && !_eco(LOW_LED_OFF)) LED_Pulse(30U);
+    else if (g_cfg.led_mode == LED_MODE_WARN && Health_PowerState() != PWR_CRIT &&
+             (Health_PowerState() == PWR_LOW || s_sens_fail >= 3U || !g_dbg.ble_ok || g_sens_type == SENS_NONE))
+        LED_Pattern(2U, 40U, 160U);
 
     g_dbg.meas_count++;
     g_dbg.meas_ok   = s_last.valid;
@@ -307,7 +313,7 @@ int main(void)
             HAL_Delay(50U);
             if (HAL_GPIO_ReadPin(REED_PORT, REED_PIN) == GPIO_PIN_RESET) {
                 _open_conn_window();
-                if (g_cfg.led_mode != 0U) LED_Pulse(300U);
+                if (g_cfg.led_mode != LED_MODE_OFF) LED_Pulse(300U);
             }
             now = HAL_GetTick();
         }
@@ -343,6 +349,9 @@ int main(void)
                 s_info_dirty = 1U;
                 _publish();
                 break;
+            case BLE_CMD_IDENTIFY:              /* "find me": 10 s of flashing */
+                LED_Pattern(25U, 200U, 200U);
+                break;
             case BLE_CMD_TEST_WDG:
                 BLE_Disconnect(); HAL_Delay(200U);
                 for (;;) { }                    /* no refresh: IWDG resets, next boot logs "watchdog" */
@@ -371,6 +380,19 @@ int main(void)
             s_next_rotate = now + 2000U;
         }
 
+        /* station / app connected: short double flash (modes that flash in operation) */
+        if (BLE_IsConnected() && !s_was_connected &&
+            (g_cfg.led_mode == LED_MODE_MEAS || g_cfg.led_mode == LED_MODE_BEAT) && !_eco(LOW_LED_OFF))
+            LED_Pattern(2U, 30U, 90U);
+        s_was_connected = BLE_IsConnected();
+
+        /* heartbeat: a short flash every 5 s */
+        if (g_cfg.led_mode == LED_MODE_BEAT && !_eco(LOW_LED_OFF)) {
+            if ((int32_t)(now - s_next_beat) >= 0) {
+                if (LED_MsToNextEvent() == 0xFFFFFFFFUL) LED_Pulse(15U);
+                s_next_beat = now + 5000U;
+            }
+        }
         LED_Tick();
         g_dbg.uptime_s    = now / 1000U;
         g_dbg.connectable = BLE_IsConnectable();
@@ -395,6 +417,11 @@ int main(void)
         }
         uint32_t lm = LED_MsToNextEvent();
         if (lm < sleep_ms) sleep_ms = lm;
+        if (g_cfg.led_mode == LED_MODE_BEAT && !_eco(LOW_LED_OFF)) {
+            int32_t b = (int32_t)(s_next_beat - now);
+            uint32_t bm = b > 0 ? (uint32_t)b : 0U;
+            if (bm < sleep_ms) sleep_ms = bm;
+        }
 
         if (Power_WorkPending() || sleep_ms == 0U) continue;
         if (BLE_IsConnected()) __WFI();          /* short config sessions: plain Sleep */

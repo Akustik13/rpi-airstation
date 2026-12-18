@@ -136,7 +136,8 @@ CFG_FIELDS = ('version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_pow
               'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv')
 V2_FMT = '<BBHHBBBBHHHH12sBB'
 V1_FMT = '<BBHHBBBBHHH'
-CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6}
+CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6,
+        'identify': 7}
 
 # ── журнал (логер) мітки, прошивка ≥ 1.3, PROTOCOL.md §7 ─────────────────────
 LOG_HDR = '<IIIBBBBII'          # first, next, start, n, rec_size, period_min, flags, uptime_s, unix_now

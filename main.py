@@ -12467,15 +12467,137 @@ def _tag_show_next(lst):
     _wake_main()
 
 
-_draw_menu_ext_v98 = _draw_menu_ext
+# ── меню «Датчик»: натискання на мітку розгортає її керування — світлодіод, «Знайти», живлення ──
+_LED_MODES = [('вимк.', 'off'), ('кожен вимір', 'each reading'), ('лише старт', 'start only'),
+              ('попередження', 'warnings'), ('пульс 5 с', 'beat 5 s')]
+_PWR_UK = {'ok': 'норма', 'low': 'низька — економія', 'crit': 'критично'}
+
+
+def _ext_pending(m, mac, kind):
+    """Значення, яке зараз записується в мітку (поки завдання станції не завершилось), або None."""
+    p = _ext_ui.setdefault('pend', {}).get((mac, kind))
+    if not p:
+        return None
+    j = m.job(p[1]) if m else {'state': 'error'}
+    if j.get('state') in ('done', 'error', 'unknown'):
+        _ext_ui['pend'].pop((mac, kind), None)
+        uk = _uk()
+        if kind == 'find':
+            _menu_msg[0] = ('Мітка блимає 10 с' if uk else 'Tag is flashing for 10 s') if j.get('state') == 'done' \
+                else ('Мітка не відповіла' if uk else 'Tag did not answer')
+        else:
+            _menu_msg[0] = T('saved') if j.get('state') == 'done' else ('Мітка не відповіла' if uk else 'Tag did not answer')
+        return None
+    return p[0]
+
+
+def _ext_led_label(m, d, uk):
+    p = _ext_pending(m, d['mac'], 'led')
+    v = (d.get('cfg') or {}).get('led_mode') if p is None else p
+    name = _LED_MODES[v][0 if uk else 1] if isinstance(v, int) and 0 <= v < len(_LED_MODES) else '?'
+    return (f'Світлодіод: {name}' if uk else f'LED: {name}') + ('…' if p is not None else '')
 
 
 def _draw_menu_ext():
-    _draw_menu_ext_v98()
+    uk = _uk()
+    x, y, full = 150, 154, 1100
     m = _ext_mod()
     lst = m.summary() if m else []
+    rh, ex = 60, 50                                   # рядок мітки; розгорнута — ще ex
+    sel = _ext_ui.get('sel')
+    if sel not in {d['mac'] for d in lst}:
+        sel = _ext_ui['sel'] = None
+    # ── прив'язані датчики
+    hb = 52 + max(1, len(lst)) * (rh + 6) + (ex if sel else 0) + 4
+    title = (f"Прив'язані датчики: {len(lst)}" if uk else f'Bound sensors: {len(lst)}')
+    _v12_card((x, y, full, hb), title, C.GREEN if lst else C.BORDER)
     if len(lst) >= 2:       # кілька міток: що показувати в картці «Надворі» на головному
-        _v14_button('ext:show', (150 + 1100 - 330, 154 + 6, 310, 38), C.CYAN, _tag_show_label(m, lst, _uk()))
+        _v14_button('ext:show', (x + full - 330, y + 6, 310, 38), C.CYAN, _tag_show_label(m, lst, uk))
+    yy = y + 48
+    if not lst:
+        text_at(screen, 'Немає. Натисніть «Шукати» і виберіть датчик.' if uk else
+                'None. Press Search and pick a sensor.', FNT_SMALL, C.MUTED, x + 22, yy + 14, 'tl')
+    elif not sel:
+        text_at(screen, 'Торкніться мітки — світлодіод, «Знайти», живлення' if uk else
+                'Tap a tag for LED, Find, power', FNT_TINY, C.MUTED, x + 330, y + 26, 'ml')
+    for d in lst:
+        opened = d['mac'] == sel
+        rect = pygame.Rect(x + 16, yy, full - 32, rh)
+        v = d.get('vals') or {}
+        t1 = ' · '.join(t for t in (d.get('name') or ('датчик' if uk else 'sensor'), d.get('sensor') or '', d['mac']) if t)
+        age = d.get('age')
+        live = age is not None and age < 600
+        sub = _ext_vals_line(v) if live else ('немає даних' if uk else 'no data')
+        c = d.get('cfg') or {}
+        if c:
+            sub += (f"   · вимір кожні {c.get('meas_period_s')} с" if uk else f"   · every {c.get('meas_period_s')} s")
+        has_log = bool(d.get('log')) or str(d.get('fw') or '0') >= '1.3'
+        if opened:          # розгорнута: рамка на весь блок
+            stroke_rect(screen, C.CYAN, (rect.x - 4, rect.y - 4, rect.w + 8, rh + ex + 4), 2, radius=12)
+        _ext_row(rect, t1, sub, C.ACCENT_D if d.get('outdoor') else C.PANEL2,
+                 C.GREEN if d.get('outdoor') else C.BORDER, 2 if d.get('outdoor') else 1,
+                 reserve=620 if has_log else 420, rssi=d.get('rssi'), stale=not live)
+        if has_log:      # журнал (логер) мітки: натискання — наступний період, запис у мітку
+            _v14_button('ext:log:' + d['mac'], (rect.right - 584, rect.y + 8, 190, rh - 16), C.PURPLE
+                        if hasattr(C, 'PURPLE') else C.CYAN, _ext_log_label(m, d, uk))
+        if d.get('outdoor'):
+            text_at(screen, 'Надворі' if uk else 'Outdoor', FNT_SMALL, C.GREEN, rect.right - 300, rect.centery, 'mc')
+        else:
+            _v14_button('ext:main:' + d['mac'], (rect.right - 380, rect.y + 8, 160, rh - 16), C.CYAN,
+                        '→ Надворі' if uk else '→ Outdoor')
+        _v14_button('ext:unbind:' + d['mac'], (rect.right - 196, rect.y + 8, 180, rh - 16), C.ORANGE,
+                    'Відв\'язати' if uk else 'Unbind')
+        if opened:
+            by = rect.bottom + 4
+            if c:
+                _v14_button('ext:led:' + d['mac'], (rect.x, by, 300, ex - 8), C.YELLOW, _ext_led_label(m, d, uk))
+            finding = _ext_pending(m, d['mac'], 'find') is not None
+            _v14_button('ext:find:' + d['mac'], (rect.x + 312, by, 200, ex - 8), C.GREEN,
+                        ('Шукаю…' if uk else 'Finding…') if finding else ('Знайти мітку' if uk else 'Find tag'))
+            info = []
+            if d.get('pwr'):
+                info.append(('живлення: ' + _PWR_UK.get(d['pwr'], d['pwr'])) if uk else 'power: ' + d['pwr'])
+            if v.get('voltage') is not None:
+                info.append(f"{v['voltage']:.2f} В" if uk else f"{v['voltage']:.2f} V")
+            if d.get('rst'):
+                info.append((f"сторож: {d['rst'][1]}" if uk else f"watchdog: {d['rst'][1]}"))
+            if not c:
+                info.append('налаштування ще не прочитані' if uk else 'settings not read yet')
+            text_at(screen, '  ·  '.join(info), FNT_SMALL, C.RED if d.get('pwr') in ('low', 'crit') else C.TEXT2,
+                    rect.x + 528, by + (ex - 8) // 2, 'ml')
+        # увесь рядок — розгорнути / згорнути (після кнопок, щоб вони мали першість)
+        _menu_buttons_v14.append(('ext:sel:' + d['mac'], pygame.Rect(rect.x, rect.y, rect.w, rh + (ex if opened else 0))))
+        yy += rh + 6 + (ex if opened else 0)
+    # ── пошук
+    y += hb + 14
+    scanning = time.time() < _ext_ui['until']
+    _v12_card((x, y, full, C.H - y - 40), 'Знайдені поруч' if uk else 'Found nearby', C.CYAN)
+    _v14_button('ext:scan', (x + full - 190, y + 8, 170, 40), C.CYAN,
+                ('Шукаю…' if uk else 'Searching…') if scanning else ('Шукати' if uk else 'Search'))
+    if not m:
+        text_at(screen, _ext_ui['err'] or 'ext_sensor', FNT_SMALL, C.RED, x + 22, y + 56, 'tl')
+        return
+    now = time.time()
+    have = {d['mac'] for d in lst}
+    rows = [(k, e) for k, e in list(m.SEEN.items()) if now - e.get('ts', 0) < 300 and k not in have]
+    rows.sort(key=lambda r: (not r[1].get('airsensor'), -(r[1].get('rssi') or -200)))
+    if not rows:
+        msg = ('Шукаю датчики…' if scanning else 'Нових датчиків поруч не видно. Натисніть «Шукати».') if uk else \
+            ('Searching…' if scanning else 'No new sensors nearby. Press Search.')
+        text_at(screen, msg, FNT_SMALL, C.MUTED, x + 22, y + 60, 'tl')
+    yy = y + 54
+    for k, e in rows[:max(0, (C.H - 40 - yy) // (rh + 6))]:
+        rect = pygame.Rect(x + 16, yy, full - 32, rh)
+        v = e.get('vals') or {}
+        t1 = ' · '.join(t for t in (e.get('name') or ('датчик' if uk else 'sensor'), v.get('sensor') or '', k) if t)
+        _ext_row(rect, t1, _ext_vals_line(v), C.PANEL2, C.BORDER, rssi=e.get('rssi'))
+        _v14_button('ext:bind:' + k, (rect.right - 196, rect.y + 8, 180, rh - 16), C.GREEN,
+                    'Прив\'язати' if uk else 'Bind')
+        yy += rh + 6
+
+
+def _ext_job_watch(jid):
+    threading.Thread(target=_ext_wake_until, args=(jid,), daemon=True).start()
 
 
 _menu_hit_v98 = menu_hit
@@ -12484,10 +12606,41 @@ _menu_hit_v98 = menu_hit
 def menu_hit(pos, buttons):
     if _dropdown[0] is None and not _kbd['active'] and _menu_tab[0] == 'ext':
         for label, rect in list(_menu_buttons_v14):
-            if label == 'ext:show' and pygame.Rect(rect).collidepoint(pos):
-                m = _ext_mod()
+            if not pygame.Rect(rect).collidepoint(pos):
+                continue
+            m = _ext_mod()
+            if label == 'ext:show':
                 _tag_show_next(m.summary() if m else [])
                 return
+            if label.startswith('ext:sel:'):
+                mac = label[8:]
+                _ext_ui['sel'] = None if _ext_ui.get('sel') == mac else mac
+                _wake_main()
+                return
+            if m and label.startswith('ext:led:'):
+                mac = label[8:]
+                d = next((x for x in m.summary() if x['mac'] == mac), None)
+                cur = _ext_pending(m, mac, 'led')
+                if cur is None:
+                    cur = ((d or {}).get('cfg') or {}).get('led_mode', 1)
+                nxt = (int(cur) + 1) % len(_LED_MODES)
+                try:
+                    jid = m.request('write', mac, cfg={'led_mode': nxt})
+                    _ext_ui.setdefault('pend', {})[(mac, 'led')] = (nxt, jid)
+                    _ext_job_watch(jid)
+                except Exception as e:
+                    _menu_msg[0] = str(e)
+                return
+            if m and label.startswith('ext:find:'):
+                mac = label[9:]
+                try:
+                    jid = m.request('cmd', mac, cmd='identify')
+                    _ext_ui.setdefault('pend', {})[(mac, 'find')] = (1, jid)
+                    _ext_job_watch(jid)
+                except Exception as e:
+                    _menu_msg[0] = str(e)
+                return
+            break
     return _menu_hit_v98(pos, buttons)
 
 if __name__ == '__main__':

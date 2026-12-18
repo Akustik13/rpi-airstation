@@ -2,6 +2,7 @@
  * Flash writes while CPU2 runs follow AN5289 §4.7: own HSEM 2, announce erase
  * activity to CPU2, and only touch flash while CPU2 does not hold HSEM 7. */
 #include "cfg.h"
+#include "led.h"
 #include "main.h"
 #include "shci.h"
 #include "stm32wbxx_ll_hsem.h"
@@ -63,7 +64,7 @@ void Cfg_Defaults(AppCfg_t *c)
 void Cfg_Clamp(AppCfg_t *c)
 {
     c->version = CFG_VERSION;
-    if (c->led_mode > 2U) c->led_mode = 1U;
+    if (c->led_mode > LED_MODE_MAX) c->led_mode = LED_MODE_MEAS;
     CLAMP(c->adv_interval_ms, 100U, 10000U);
     CLAMP(c->meas_period_s, 5U, 3600U);
     if (c->tx_power > 0x1FU) c->tx_power = 0x1FU;

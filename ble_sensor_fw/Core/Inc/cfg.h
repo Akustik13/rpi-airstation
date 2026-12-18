@@ -8,7 +8,7 @@
  * (16- and 32-byte writes of the v1 / v2 layouts are still accepted and keep the newer fields). */
 typedef struct __attribute__((packed)) {
     uint8_t  version;          /* CFG_VERSION */
-    uint8_t  led_mode;         /* 0 = off, 1 = boot + blink on every new packet, 2 = boot only */
+    uint8_t  led_mode;         /* led.h LED_MODE_*: 0 off, 1 every measurement, 2 boot only, 3 warnings, 4 heartbeat */
     uint16_t adv_interval_ms;  /* 100..10000 */
     uint16_t meas_period_s;    /* 5..3600 */
     uint8_t  tx_power;         /* aci_hal_set_tx_power_level PA code 0x00..0x1F (0x19 = 0 dBm, 0x1F = +6 dBm) */
