@@ -178,9 +178,9 @@ class AirSensorScanner {
   }
 }
 
-/// Налаштування (32 байти, cfg.h прошивки ≥ 1.2; 16 байт — 1.0/1.1).
+/// Налаштування (40 байт, cfg.h прошивки ≥ 1.5; 32 — 1.2–1.4; 16 — 1.0/1.1).
 class SensorCfg {
-  SensorCfg.fromBytes(List<int> b) : v2 = b.length >= 32 {
+  SensorCfg.fromBytes(List<int> b) : v2 = b.length >= 32, v3 = b.length >= 40 {
     final d = ByteData.sublistView(Uint8List.fromList(b));
     version = b[0];
     ledMode = b[1];
@@ -201,9 +201,17 @@ class SensorCfg {
       battLowPct = b[30];
       logPeriodMin = b[31];
     }
+    if (v3) {
+      vlowMv = d.getUint16(32, Endian.little);
+      vcritMv = d.getUint16(34, Endian.little);
+      lowMode = b[36];
+      vhyst10mv = b[37];
+    }
   }
 
-  SensorCfg.fromJson(Map<String, dynamic> j) : v2 = j.containsKey('send_mask') {
+  SensorCfg.fromJson(Map<String, dynamic> j)
+      : v2 = j.containsKey('send_mask'),
+        v3 = j.containsKey('vlow_mv') {
     version = _i(j['version']);
     ledMode = _i(j['led_mode']);
     advIntervalMs = _i(j['adv_interval_ms']);
@@ -219,16 +227,22 @@ class SensorCfg {
     name = '${j['name'] ?? ''}';
     battLowPct = _i(j['batt_low_pct'], 10);
     logPeriodMin = _i(j['log_period_min']);
+    vlowMv = _i(j['vlow_mv'], 2300);
+    vcritMv = _i(j['vcrit_mv'], 2050);
+    lowMode = _i(j['low_mode'], 7);
+    vhyst10mv = _i(j['vhyst_10mv'], 10);
   }
 
   static int _i(Object? v, [int d = 0]) => v is num ? v.toInt() : int.tryParse('$v') ?? d;
 
-  final bool v2;
+  final bool v2, v3;
   int version = 0, ledMode = 1, advIntervalMs = 1000, measPeriodS = 30, txPower = 0x1F, connMode = 1;
   int gasEnable = 1, connWindowS = 120, battMinMv = 2000, battMaxMv = 3000, heaterTempC = 300;
   int sendMask = 0xFFFF, battLowPct = 10;
   /// Журнал у flash мітки: запис кожні N хв, 0 = вимкнено (прошивка ≥ 1.3; на старшій — резерв).
   int logPeriodMin = 0;
+  /// Контроль напруги (прошивка ≥ 1.5): нижче vlowMv — економія (lowMode), нижче vcritMv — критично; 0 = вимкнено.
+  int vlowMv = 2300, vcritMv = 2050, lowMode = 7, vhyst10mv = 10;
   String name = '';
 
   Map<String, dynamic> toJson() => {
@@ -236,10 +250,11 @@ class SensorCfg {
         'tx_power': txPower, 'conn_mode': connMode, 'gas_enable': gasEnable, 'conn_window_s': connWindowS,
         'batt_min_mv': battMinMv, 'batt_max_mv': battMaxMv, 'heater_temp_c': heaterTempC,
         if (v2) ...{'send_mask': sendMask, 'name': name, 'batt_low_pct': battLowPct, 'log_period_min': logPeriodMin},
+        if (v3) ...{'vlow_mv': vlowMv, 'vcrit_mv': vcritMv, 'low_mode': lowMode, 'vhyst_10mv': vhyst10mv},
       };
 
   Uint8List toBytes() {
-    final b = Uint8List(v2 ? 32 : 16);
+    final b = Uint8List(v3 ? 40 : v2 ? 32 : 16);
     final d = ByteData.sublistView(b);
     b[0] = version;
     b[1] = ledMode;
@@ -259,6 +274,12 @@ class SensorCfg {
       b[30] = battLowPct;
       b[31] = logPeriodMin;
     }
+    if (v3) {
+      d.setUint16(32, vlowMv, Endian.little);
+      d.setUint16(34, vcritMv, Endian.little);
+      b[36] = lowMode;
+      b[37] = vhyst10mv;
+    }
     return b;
   }
 }
@@ -274,7 +295,32 @@ class SensorState {
 
   /// Стан журналу з info: {per, n, cap, clk} або null (прошивка < 1.3).
   Map<String, dynamic>? get log => info?['log'] is Map ? Map<String, dynamic>.from(info!['log'] as Map) : null;
+
+  /// Живлення: ok / low / crit (прошивка ≥ 1.5).
+  String? get pwr => info?['pwr'] as String?;
+
+  /// Перезапуски: [остання причина, сторож, збої, просідання] (прошивка ≥ 1.5).
+  List? get rst => info?['rst'] as List?;
 }
+
+/// Причини перезапуску мітки (info "rst", подія журналу 1).
+const resetNames = {
+  'power': 'увімкнення або просідання живлення', 'wdg': 'сторож (мітка зависла)', 'wwdg': 'сторож',
+  'lowpwr': 'збій живлення', 'cmd': 'команда або перепрошивка', 'fault': 'збій програми', 'pin': 'кнопка reset',
+  'ble': 'Bluetooth не запустився', 'sensor': 'датчик', 'ob': 'налаштування чипа',
+};
+const _resetIds = [null, 'power', 'wdg', 'wwdg', 'lowpwr', 'cmd', 'fault', 'pin', 'ble', 'sensor', 'ob'];
+
+/// Подія з журналу мітки [код, деталь, додатково] → текст.
+String tagEventText(int code, int detail, int extra) => switch (code) {
+      1 => 'Перезапуск: ${resetNames[detail < _resetIds.length ? _resetIds[detail] : null] ?? detail}',
+      2 => 'Низька напруга ${(detail / 1000).toStringAsFixed(2)} В — економія',
+      3 => 'Критична напруга ${(detail / 1000).toStringAsFixed(2)} В — мітка майже не працює',
+      4 => 'Напруга в нормі ${(detail / 1000).toStringAsFixed(2)} В',
+      5 => 'Датчик не відповідає — перезапуск шини I2C',
+      6 => 'Датчик знову працює (після $extra невдач)',
+      _ => 'Подія $code',
+    };
 
 Map<String, dynamic> _liveFromBytes(List<int> b) {
   if (b.length < 16) return {};
@@ -300,7 +346,7 @@ abstract class AirSensorLink {
   Future<void> close();
 }
 
-const _cmdCodes = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5};
+const _cmdCodes = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6};
 
 /// Напряму: телефон підключається до датчика по Bluetooth.
 class AirSensorBle implements AirSensorLink {

@@ -12,6 +12,14 @@ class ExtSensorPage extends StatefulWidget {
   const ExtSensorPage({super.key, required this.station});
   final Station station;
 
+  /// Сторінка однієї прив'язаної мітки (дані, сигнал, налаштування, журнал) — через станцію.
+  /// Для карток міток на Головній: `ExtSensorPage.openTag(context, station, mac)`.
+  static Future<void> openTag(BuildContext context, Station station, String mac) {
+    final m = mac.toUpperCase();
+    return Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => _SensorDetail(seen: SensorSeen(m)..airsensor = true, link: AirSensorViaStation(station, m))));
+  }
+
   @override
   State<ExtSensorPage> createState() => _ExtSensorPageState();
 }
@@ -346,6 +354,28 @@ class _SensorDetailState extends State<_SensorDetail> {
     if (mounted) setState(() => _busy = null);
   }
 
+  /// Останні події мітки зі станції (state.ext[].events): перезапуски, напруга, датчик.
+  List<String> _events() {
+    final l = widget.link;
+    if (l is! AirSensorViaStation) return const [];
+    final ext = l.station.state?['ext'];
+    if (ext is! List) return const [];
+    final t = ext.whereType<Map>().where((e) => '${e['mac']}'.toUpperCase() == l.mac.toUpperCase()).firstOrNull;
+    final ev = t?['events'];
+    if (ev is! List) return const [];
+    return [
+      for (final e in ev.take(5))
+        if (e is List && e.length >= 4)
+          '${_hm(e[0] as num)} — ${tagEventText((e[1] as num).toInt(), (e[2] as num).toInt(), (e[3] as num).toInt())}',
+    ];
+  }
+
+  static String _hm(num ts) {
+    final d = DateTime.fromMillisecondsSinceEpoch((ts * 1000).round());
+    String p(int v) => v.toString().padLeft(2, '0');
+    return '${p(d.day)}.${p(d.month)} ${p(d.hour)}:${p(d.minute)}';
+  }
+
   Widget _drop<T>(String title, T value, List<(String, T)> opts, void Function(T) on) {
     final has = opts.any((o) => o.$2 == value);
     return ListTile(
@@ -485,6 +515,70 @@ class _SensorDetailState extends State<_SensorDetail> {
                 ]),
               ),
             ),
+            if (c.v3) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 16, 4, 6),
+                child: Text('Живлення і сторож', style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (s.pwr != null)
+                      Text(
+                        switch (s.pwr) {
+                          'ok' => 'Живлення: норма',
+                          'low' => 'Живлення: низька напруга — економія',
+                          'crit' => 'Живлення: критично — мітка майже не працює',
+                          _ => 'Живлення: ${s.pwr}',
+                        },
+                        style: TextStyle(color: s.pwr == 'ok' ? kGood : kWarn, fontWeight: FontWeight.w600),
+                      ),
+                    if (s.rst != null && s.rst!.length >= 4)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Останній перезапуск: ${resetNames[s.rst![0]] ?? s.rst![0]}. '
+                          'Сторож: ${s.rst![1]}, збої: ${s.rst![2]}, просідання: ${s.rst![3]} (з останньої заміни батареї).',
+                          style: const TextStyle(color: kMuted, fontSize: 12),
+                        ),
+                      ),
+                    for (final e in _events())
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(e, style: const TextStyle(fontSize: 12)),
+                      ),
+                    _drop('Економія, коли напруга нижче', c.vlowMv, [
+                      ('вимкнено', 0),
+                      for (var v = 2000; v <= 3300; v += 100) ('${(v / 1000).toStringAsFixed(1)} В', v),
+                    ], (v) => c.vlowMv = v),
+                    _drop('Критично, коли нижче', c.vcritMv, [
+                      ('вимкнено', 0),
+                      for (var v = 1800; v <= 2600; v += 50) ('${(v / 1000).toStringAsFixed(2)} В', v),
+                    ], (v) => c.vcritMv = v),
+                    for (final b in const [
+                      (1, 'Економія: газ вимкнути'),
+                      (2, 'Економія: вимірювати вчетверо рідше'),
+                      (4, 'Економія: світлодіод вимкнути'),
+                      (8, 'Економія: потужність до 0 дБм'),
+                    ])
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(b.$2),
+                        value: c.lowMode & b.$1 != 0,
+                        onChanged: (v) => setState(() => c.lowMode = v == true ? c.lowMode | b.$1 : c.lowMode & ~b.$1),
+                      ),
+                    const Text(
+                      'Критично: усе з економії, вимір раз на 10 хв і жодного запису в пам\'ять мітки, щоб не зіпсувати її '
+                      'при слабкій батареї. Сторож перезапускає мітку, якщо вона зависла, а датчик — якщо перестав '
+                      'відповідати; кожен такий випадок записується в журнал.',
+                      style: TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
             if (s.log != null) ...[
               const Padding(
                 padding: EdgeInsets.fromLTRB(4, 16, 4, 6),
@@ -545,6 +639,14 @@ class _SensorDetailState extends State<_SensorDetail> {
                     : () => _run('Перезапускаю…', () => widget.link.command('reboot'), done: 'Датчик перезапускається'),
                 child: const Text('Перезапустити'),
               ),
+              if (c.v3)
+                OutlinedButton(
+                  onPressed: _busy != null
+                      ? null
+                      : () => _run('Перевіряю сторож…', () => widget.link.command('test_wdg'),
+                          done: 'Мітка навмисно зависла: сторож перезапустить її за 30 с'),
+                  child: const Text('Перевірити сторож'),
+                ),
             ]),
           ],
         ],

@@ -167,7 +167,7 @@ class TagSync {
 class TagRecord {
   TagRecord(this.seq, this.t, this.flags, this.values);
   final int seq, t, flags;
-  final Map<String, num> values;
+  final Map<String, Object> values; // числа; подія — '_ev': [код, деталь, додатково]
   int? ts; // unix-час після перерахунку
   bool approx = false;
 }
@@ -178,7 +178,7 @@ class TagLog {
   final int first, next, periodMin;
   final List<TagRecord> records;
 
-  static const fUnix = 1, fTp = 2, fHum = 4, fGas = 8, fBoot = 0x80;
+  static const fUnix = 1, fTp = 2, fHum = 4, fGas = 8, fEvt = 0x40, fBoot = 0x80;
 
   /// Прочитати записи від [since] і заодно виставити мітці годинник.
   static Future<TagLog> read(BluetoothCharacteristic ch, int since, {int limit = 4000}) async {
@@ -200,14 +200,18 @@ class TagLog {
         if (o + 16 > b.length) break;
         final f = b[o + 11];
         if (f == 0xFF) continue;
-        final v = <String, num>{'battery': b[o + 14]};
+        final v = <String, Object>{'battery': b[o + 14]};
         if (b[o + 15] != 0) v['voltage'] = (1500 + b[o + 15] * 10) / 1000;
-        if (f & fTp != 0) {
+        if (f & fEvt != 0) {
+          // подія (прошивка ≥ 1.5): перезапуск, напруга, датчик — сервер зберігає окремо від даних
+          v['_ev'] = [d.getInt16(o + 4, Endian.little), d.getUint16(o + 6, Endian.little),
+            b[o + 8] | b[o + 9] << 8 | b[o + 10] << 16];
+        } else if (f & fTp != 0) {
           v['temperature'] = d.getInt16(o + 4, Endian.little) / 100;
           v['pressure'] = (b[o + 8] | b[o + 9] << 8 | b[o + 10] << 16) / 100;
         }
-        if (f & fHum != 0) v['humidity'] = d.getUint16(o + 6, Endian.little) / 100;
-        if (f & fGas != 0) v['gas_resistance'] = d.getUint16(o + 12, Endian.little) * 100;
+        if (f & fEvt == 0 && f & fHum != 0) v['humidity'] = d.getUint16(o + 6, Endian.little) / 100;
+        if (f & fEvt == 0 && f & fGas != 0) v['gas_resistance'] = d.getUint16(o + 12, Endian.little) * 100;
         recs.add(TagRecord(start + i, d.getUint32(o, Endian.little), f, v));
       }
       seq = start + n;
