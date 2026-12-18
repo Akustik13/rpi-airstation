@@ -13,6 +13,7 @@ import 'chart.dart';
 import 'cloud_link_page.dart';
 import 'common.dart';
 import 'diag_page.dart';
+import 'ext_sensor_page.dart';
 import 'frame_overlay_page.dart';
 import 'gauge.dart';
 import 'home_page.dart' show ScheduleTab;
@@ -117,6 +118,15 @@ class SettingsHome extends StatelessWidget {
             }}',
             () => _group(context, 'Барометр', ['Барометр']),
             true,
+          ),
+          (
+            Icons.sensors,
+            'Зовнішній датчик',
+            (station.state?['outdoor'] is Map && (station.state!['outdoor'] as Map)['sensor'] != null)
+                ? '${(station.state!['outdoor'] as Map)['name'] ?? ''} ${(station.state!['outdoor'] as Map)['sensor']} · дані, назва, потужність, що передавати'.trim()
+                : 'Знайти мітку, дані, назва, потужність, що передавати',
+            () => go(() => ExtSensorPage(station: station)),
+            false,
           ),
           (
             Icons.system_update_alt,

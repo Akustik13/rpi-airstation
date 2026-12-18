@@ -1,0 +1,415 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+
+import '../station.dart';
+
+/// Зовнішній BLE-датчик AirSensor (STM32WB + Bosch), docs/PROTOCOL.md §7.
+/// Дані — рекламні пакети BTHome v2; налаштування — GATT-сервіс 6e5a0000-….
+/// Доступ двома шляхами: напряму з телефона ([AirSensorBle]) або через станцію ([AirSensorViaStation]).
+
+const _bthome128 = '0000fcd2-0000-1000-8000-00805f9b34fb';
+final Guid asService = Guid('6e5a0000-7b1c-4f3a-9a52-415253454e53');
+final Guid asCfg = Guid('6e5a0001-7b1c-4f3a-9a52-415253454e53');
+final Guid asLive = Guid('6e5a0002-7b1c-4f3a-9a52-415253454e53');
+final Guid asCmd = Guid('6e5a0003-7b1c-4f3a-9a52-415253454e53');
+final Guid asInfo = Guid('6e5a0004-7b1c-4f3a-9a52-415253454e53');
+
+const sensorModels = {0: 'немає', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280'};
+
+/// Біти параметрів (як CAP_* у прошивці): ключ, назва, одиниця.
+const capParams = <(int, String, String, String)>[
+  (0, 'battery', 'Батарея', '%'),
+  (1, 'temperature', 'Температура', '°C'),
+  (2, 'humidity', 'Вологість', '%'),
+  (3, 'pressure', 'Тиск', 'гПа'),
+  (4, 'voltage', 'Напруга', 'В'),
+  (5, 'gas_resistance', 'Газ (опір)', 'Ом'),
+  (6, 'tvoc', 'TVOC', 'мкг/м³'),
+  (7, 'co2', 'CO₂', 'ppm'),
+  (8, 'illuminance', 'Освітленість', 'лк'),
+  (9, 'pm2_5', 'PM2.5', 'мкг/м³'),
+  (10, 'pm10', 'PM10', 'мкг/м³'),
+  (11, 'dewpoint', 'Точка роси', '°C'),
+  (12, 'battery_low', 'Батарея розряджена', ''),
+];
+
+/// Потужність передавача: (дБм, код PA для aci_hal_set_tx_power_level).
+const txPowers = <(String, int)>[
+  ('−40 дБм', 0x00),
+  ('−20 дБм', 0x01),
+  ('−15 дБм', 0x06),
+  ('−10 дБм', 0x0A),
+  ('−5 дБм', 0x0F),
+  ('0 дБм', 0x19),
+  ('+2 дБм', 0x1B),
+  ('+4 дБм', 0x1D),
+  ('+6 дБм (макс.)', 0x1F),
+];
+
+/// BTHome v2: id -> (назва, байти, знаковий, множник). 0 байт = змінна довжина.
+const _objects = <int, (String, int, bool, double)>{
+  0x00: ('packet', 1, false, 1), 0x01: ('battery', 1, false, 1), 0x02: ('temperature', 2, true, 0.01),
+  0x03: ('humidity', 2, false, 0.01), 0x04: ('pressure', 3, false, 0.01), 0x05: ('illuminance', 3, false, 0.01),
+  0x08: ('dewpoint', 2, true, 0.01), 0x09: ('count', 1, false, 1), 0x0C: ('voltage', 2, false, 0.001),
+  0x0D: ('pm2_5', 2, false, 1), 0x0E: ('pm10', 2, false, 1), 0x0F: ('generic_boolean', 1, false, 1),
+  0x10: ('power_on', 1, false, 1), 0x11: ('opening', 1, false, 1), 0x12: ('co2', 2, false, 1),
+  0x13: ('tvoc', 2, false, 1), 0x14: ('moisture', 2, false, 0.01), 0x15: ('battery_low', 1, false, 1),
+  0x16: ('battery_charging', 1, false, 1), 0x1A: ('door', 1, false, 1), 0x20: ('moisture_wet', 1, false, 1),
+  0x21: ('motion', 1, false, 1), 0x2D: ('window', 1, false, 1), 0x2E: ('humidity', 1, false, 1),
+  0x2F: ('moisture', 1, false, 1), 0x3A: ('button', 1, false, 1), 0x3F: ('rotation', 2, true, 0.1),
+  0x40: ('distance_mm', 2, false, 1), 0x43: ('current', 2, false, 0.001), 0x44: ('speed', 2, false, 0.01),
+  0x45: ('temperature', 2, true, 0.1), 0x46: ('uv_index', 1, false, 0.1), 0x4A: ('voltage', 2, false, 0.1),
+  0x53: ('text', 0, false, 1), 0x54: ('raw', 0, false, 1), 0x57: ('temperature', 1, true, 1),
+  0x5E: ('direction', 2, false, 0.01), 0x5F: ('precipitation', 2, false, 0.1),
+};
+
+Map<String, dynamic> parseBthome(List<int> d) {
+  final out = <String, dynamic>{};
+  if (d.isEmpty || d[0] & 1 == 1) return out; // зашифровано — не підтримуємо
+  var i = 1;
+  while (i < d.length) {
+    final o = _objects[d[i++]];
+    if (o == null) break; // невідомий id — далі не розбираємо (так у специфікації)
+    var (name, size, signed, mul) = o;
+    dynamic v;
+    if (size == 0) {
+      if (i >= d.length) break;
+      size = d[i++];
+      if (i + size > d.length) break;
+      final raw = d.sublist(i, i + size);
+      v = name == 'text' ? utf8.decode(raw, allowMalformed: true) : raw;
+    } else {
+      if (i + size > d.length) break;
+      var x = 0;
+      for (var b = 0; b < size; b++) {
+        x |= d[i + b] << (8 * b);
+      }
+      if (signed && x >= 1 << (8 * size - 1)) x -= 1 << (8 * size);
+      v = mul == 1 ? x : double.parse((x * mul).toStringAsFixed(4));
+    }
+    i += size;
+    var key = name, n = 2;
+    while (out.containsKey(key)) {
+      key = '${name}_${n++}';
+    }
+    out[key] = v;
+  }
+  return out;
+}
+
+/// Самоопис AirSensor у manufacturer data 0xFFFF: "AS" ver fw sensor parts period caps gas.
+Map<String, dynamic> parseDescriptor(List<int> m) {
+  if (m.length < 14 || m[0] != 0x41 || m[1] != 0x53 || m[2] != 1) return {};
+  final bd = ByteData.sublistView(Uint8List.fromList(m));
+  final caps = bd.getUint16(10, Endian.little);
+  final gas = bd.getUint32(12, Endian.little);
+  return {
+    'fw': '${m[3] >> 4}.${m[3] & 15}',
+    'sensor': sensorModels[m[4]] ?? 'id${m[4]}',
+    'parts': m[5],
+    'period': bd.getUint16(6, Endian.little),
+    'params': [for (final p in capParams) if (caps >> p.$1 & 1 == 1) p.$2],
+    if (caps >> 5 & 1 == 1 && gas > 0) 'gas_resistance': gas,
+  };
+}
+
+/// Датчик, знайдений у ефірі.
+class SensorSeen {
+  SensorSeen(this.mac, {this.device});
+  final String mac;
+  final BluetoothDevice? device; // null — знайшла станція
+  String name = '';
+  int? rssi;
+  DateTime seen = DateTime.now();
+  bool airsensor = false;
+  final Map<String, dynamic> vals = {};
+
+  String get title => name.isNotEmpty ? name : mac;
+}
+
+/// Пошук датчиків телефоном.
+class AirSensorScanner {
+  final Map<String, SensorSeen> found = {};
+  StreamSubscription? _sub;
+
+  Future<void> start(void Function() onChange) async {
+    if (FlutterBluePlus.adapterStateNow != BluetoothAdapterState.on) {
+      try {
+        await FlutterBluePlus.turnOn();
+      } catch (_) {}
+    }
+    _sub ??= FlutterBluePlus.onScanResults.listen((results) {
+      var changed = false;
+      for (final r in results) {
+        final ad = r.advertisementData;
+        List<int>? sd;
+        for (final e in ad.serviceData.entries) {
+          if (e.key.str128.toLowerCase() == _bthome128) sd = e.value;
+        }
+        final md = ad.manufacturerData[0xFFFF];
+        final isAs = md != null && md.length >= 2 && md[0] == 0x41 && md[1] == 0x53;
+        if (sd == null && !isAs) continue;
+        final mac = r.device.remoteId.str.toUpperCase();
+        final s = found.putIfAbsent(mac, () => SensorSeen(mac, device: r.device));
+        if (ad.advName.isNotEmpty) s.name = ad.advName;
+        s.rssi = r.rssi;
+        s.seen = DateTime.now();
+        s.airsensor |= isAs;
+        if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
+        if (isAs) s.vals.addAll(parseDescriptor(md));
+        changed = true;
+      }
+      if (changed) onChange();
+    });
+    await FlutterBluePlus.startScan(timeout: const Duration(seconds: 60), continuousUpdates: true);
+  }
+
+  Future<void> stop() async {
+    await _sub?.cancel();
+    _sub = null;
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
+  }
+}
+
+/// Налаштування (32 байти, cfg.h прошивки ≥ 1.2; 16 байт — 1.0/1.1).
+class SensorCfg {
+  SensorCfg.fromBytes(List<int> b) : v2 = b.length >= 32 {
+    final d = ByteData.sublistView(Uint8List.fromList(b));
+    version = b[0];
+    ledMode = b[1];
+    advIntervalMs = d.getUint16(2, Endian.little);
+    measPeriodS = d.getUint16(4, Endian.little);
+    txPower = b[6];
+    connMode = b[7];
+    gasEnable = b[8];
+    connWindowS = b[9];
+    battMinMv = d.getUint16(10, Endian.little);
+    battMaxMv = d.getUint16(12, Endian.little);
+    heaterTempC = d.getUint16(14, Endian.little);
+    if (v2) {
+      sendMask = d.getUint16(16, Endian.little);
+      final n = b.sublist(18, 30);
+      final z = n.indexOf(0);
+      name = ascii.decode(z < 0 ? n : n.sublist(0, z), allowInvalid: true);
+      battLowPct = b[30];
+    }
+  }
+
+  SensorCfg.fromJson(Map<String, dynamic> j) : v2 = j.containsKey('send_mask') {
+    version = _i(j['version']);
+    ledMode = _i(j['led_mode']);
+    advIntervalMs = _i(j['adv_interval_ms']);
+    measPeriodS = _i(j['meas_period_s']);
+    txPower = _i(j['tx_power']);
+    connMode = _i(j['conn_mode']);
+    gasEnable = _i(j['gas_enable']);
+    connWindowS = _i(j['conn_window_s']);
+    battMinMv = _i(j['batt_min_mv']);
+    battMaxMv = _i(j['batt_max_mv']);
+    heaterTempC = _i(j['heater_temp_c']);
+    sendMask = _i(j['send_mask'], 0xFFFF);
+    name = '${j['name'] ?? ''}';
+    battLowPct = _i(j['batt_low_pct'], 10);
+  }
+
+  static int _i(Object? v, [int d = 0]) => v is num ? v.toInt() : int.tryParse('$v') ?? d;
+
+  final bool v2;
+  int version = 0, ledMode = 1, advIntervalMs = 1000, measPeriodS = 30, txPower = 0x1F, connMode = 1;
+  int gasEnable = 1, connWindowS = 120, battMinMv = 2000, battMaxMv = 3000, heaterTempC = 300;
+  int sendMask = 0xFFFF, battLowPct = 10;
+  String name = '';
+
+  Map<String, dynamic> toJson() => {
+        'led_mode': ledMode, 'adv_interval_ms': advIntervalMs, 'meas_period_s': measPeriodS,
+        'tx_power': txPower, 'conn_mode': connMode, 'gas_enable': gasEnable, 'conn_window_s': connWindowS,
+        'batt_min_mv': battMinMv, 'batt_max_mv': battMaxMv, 'heater_temp_c': heaterTempC,
+        if (v2) ...{'send_mask': sendMask, 'name': name, 'batt_low_pct': battLowPct},
+      };
+
+  Uint8List toBytes() {
+    final b = Uint8List(v2 ? 32 : 16);
+    final d = ByteData.sublistView(b);
+    b[0] = version;
+    b[1] = ledMode;
+    d.setUint16(2, advIntervalMs, Endian.little);
+    d.setUint16(4, measPeriodS, Endian.little);
+    b[6] = txPower;
+    b[7] = connMode;
+    b[8] = gasEnable;
+    b[9] = connWindowS;
+    d.setUint16(10, battMinMv, Endian.little);
+    d.setUint16(12, battMaxMv, Endian.little);
+    d.setUint16(14, heaterTempC, Endian.little);
+    if (v2) {
+      d.setUint16(16, sendMask, Endian.little);
+      final n = ascii.encode(name.replaceAll(RegExp(r'[^\x20-\x7E]'), '_'));
+      b.setRange(18, 18 + (n.length > 11 ? 11 : n.length), n);
+      b[30] = battLowPct;
+    }
+    return b;
+  }
+}
+
+/// Що повертає читання датчика.
+class SensorState {
+  SensorState(this.cfg, this.info, this.live);
+  final SensorCfg cfg;
+  final Map<String, dynamic>? info; // JSON з характеристики info (fw ≥ 1.1)
+  final Map<String, dynamic> live;
+
+  int get availMask => (info?['avail'] as num?)?.toInt() ?? 0x1F;
+}
+
+Map<String, dynamic> _liveFromBytes(List<int> b) {
+  if (b.length < 16) return {};
+  final d = ByteData.sublistView(Uint8List.fromList(b));
+  final fl = b[1];
+  return {
+    'sensor': sensorModels[b[0]] ?? 'id${b[0]}',
+    'valid': fl & 1 == 1,
+    'temperature': d.getInt16(2, Endian.little) / 100,
+    if (fl & 2 == 2) 'humidity': d.getUint16(4, Endian.little) / 100,
+    'pressure': d.getUint32(6, Endian.little) / 100,
+    if (fl & 4 == 4) 'gas_resistance': d.getUint32(10, Endian.little),
+    'voltage': d.getUint16(14, Endian.little) / 1000,
+  };
+}
+
+/// Спільний інтерфейс: напряму або через станцію.
+abstract class AirSensorLink {
+  String get via;
+  Future<SensorState> read();
+  Future<SensorState> write(SensorCfg cfg);
+  Future<void> command(String cmd); // measure | reboot | defaults | end_config
+  Future<void> close();
+}
+
+const _cmdCodes = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4};
+
+/// Напряму: телефон підключається до датчика по Bluetooth.
+class AirSensorBle implements AirSensorLink {
+  AirSensorBle(this.device);
+  final BluetoothDevice device;
+  BluetoothCharacteristic? _cfg, _live, _cmd, _info;
+
+  @override
+  String get via => 'напряму по Bluetooth';
+
+  Future<void> _open() async {
+    if (_cfg != null && device.isConnected) return;
+    await FlutterBluePlus.stopScan();
+    await device.connect(license: License.nonprofit, timeout: const Duration(seconds: 15));
+    final svc = (await device.discoverServices()).where((s) => s.uuid == asService).firstOrNull;
+    if (svc == null) {
+      await device.disconnect();
+      throw Exception('Це не AirSensor (немає сервісу налаштувань)');
+    }
+    BluetoothCharacteristic? ch(Guid g) => svc.characteristics.where((c) => c.uuid == g).firstOrNull;
+    _cfg = ch(asCfg);
+    _live = ch(asLive);
+    _cmd = ch(asCmd);
+    _info = ch(asInfo);
+  }
+
+  @override
+  Future<SensorState> read() async {
+    await _open();
+    final cfg = SensorCfg.fromBytes(await _cfg!.read());
+    final live = _live == null ? <String, dynamic>{} : _liveFromBytes(await _live!.read());
+    Map<String, dynamic>? info;
+    if (_info != null) {
+      try {
+        info = jsonDecode(utf8.decode(await _info!.read(), allowMalformed: true)) as Map<String, dynamic>;
+      } catch (_) {}
+    }
+    return SensorState(cfg, info, live);
+  }
+
+  @override
+  Future<SensorState> write(SensorCfg cfg) async {
+    await _open();
+    await _cfg!.write(cfg.toBytes(), allowLongWrite: true);
+    await Future.delayed(const Duration(seconds: 2)); // датчик пише flash і оновлює info
+    return read();
+  }
+
+  @override
+  Future<void> command(String cmd) async {
+    await _open();
+    await _cmd!.write([_cmdCodes[cmd]!]);
+  }
+
+  @override
+  Future<void> close() async {
+    try {
+      await device.disconnect();
+    } catch (_) {}
+  }
+}
+
+/// Через станцію: станція сама підключається до датчика (op ext_read / ext_write / ext_cmd).
+class AirSensorViaStation implements AirSensorLink {
+  AirSensorViaStation(this.station, this.mac);
+  final Station station;
+  final String mac;
+
+  @override
+  String get via => 'через станцію';
+
+  Future<Map<String, dynamic>> _job(String op, Map<String, dynamic> args) async {
+    final r = await station.request(op, {'mac': mac, ...args});
+    final id = r['job'];
+    final until = DateTime.now().add(const Duration(seconds: 75));
+    while (DateTime.now().isBefore(until)) {
+      await Future.delayed(const Duration(seconds: 1));
+      final j = await station.request('ext_job', {'job': id});
+      if (j['state'] == 'done') return Map<String, dynamic>.from((j['result'] as Map?) ?? {});
+      if (j['state'] == 'error') {
+        final e = '${j['err']}';
+        throw Exception(e == 'not_found' ? 'Станція не бачить датчик' : 'Станція: $e');
+      }
+    }
+    throw TimeoutException('Станція не дочекалася датчика');
+  }
+
+  SensorState _state(Map<String, dynamic> r) => SensorState(
+        SensorCfg.fromJson(Map<String, dynamic>.from(r['cfg'] as Map)),
+        (r['info'] as Map?)?.cast<String, dynamic>(),
+        Map<String, dynamic>.from((r['live'] as Map?) ?? {}),
+      );
+
+  @override
+  Future<SensorState> read() async => _state(await _job('ext_read', {}));
+
+  @override
+  Future<SensorState> write(SensorCfg cfg) async => _state(await _job('ext_write', {'cfg': cfg.toJson()}));
+
+  @override
+  Future<void> command(String cmd) async => _job('ext_cmd', {'cmd': cmd});
+
+  @override
+  Future<void> close() async {}
+}
+
+/// Пошук датчиків станцією (op ext_scan): ті самі дані, що бачить вона.
+Future<List<SensorSeen>> stationScan(Station station) async {
+  final r = await station.request('ext_scan', {'secs': 20});
+  final out = <SensorSeen>[];
+  for (final e in (r['list'] as List? ?? [])) {
+    final m = Map<String, dynamic>.from(e as Map);
+    final s = SensorSeen('${m['mac']}')
+      ..name = '${m['name'] ?? ''}'
+      ..rssi = (m['rssi'] as num?)?.toInt()
+      ..airsensor = m['airsensor'] == true
+      ..seen = DateTime.now().subtract(Duration(seconds: (m['age'] as num?)?.toInt() ?? 0));
+    s.vals.addAll(Map<String, dynamic>.from((m['vals'] as Map?) ?? {}));
+    out.add(s);
+  }
+  return out;
+}

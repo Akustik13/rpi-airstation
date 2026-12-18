@@ -1,0 +1,429 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../services/air_sensor.dart';
+import '../station.dart';
+import 'common.dart';
+
+/// «Зовнішній датчик»: пошук датчиків AirSensor / BTHome, їхні дані, налаштування.
+/// Шукати й налаштовувати може телефон (напряму) або станція (через неї — коли телефон далеко).
+class ExtSensorPage extends StatefulWidget {
+  const ExtSensorPage({super.key, required this.station});
+  final Station station;
+
+  @override
+  State<ExtSensorPage> createState() => _ExtSensorPageState();
+}
+
+class _ExtSensorPageState extends State<ExtSensorPage> {
+  bool _viaStation = false;
+  final _phone = AirSensorScanner();
+  List<SensorSeen> _stationList = [];
+  Timer? _poll;
+  String? _msg;
+  bool _busy = false;
+
+  Station get st => widget.station;
+  String get _extMac => (st.settings['ext_mac'] ?? '').toUpperCase();
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _phone.stop();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    _poll?.cancel();
+    setState(() => _msg = null);
+    if (_viaStation) {
+      await _phone.stop();
+      Future<void> tick() async {
+        try {
+          final l = await stationScan(st);
+          if (mounted) setState(() => _stationList = l);
+        } catch (e) {
+          if (mounted) {
+            setState(() => _msg = '$e'.contains('unknown_op')
+                ? 'Станцію треба оновити — ця версія не вміє шукати датчики'
+                : 'Станція: ${'$e'.replaceFirst('Exception: ', '')}');
+          }
+          _poll?.cancel();
+        }
+      }
+
+      await tick();
+      _poll = Timer.periodic(const Duration(seconds: 3), (_) => tick());
+    } else {
+      try {
+        await _phone.start(() {
+          if (mounted) setState(() {});
+        });
+      } catch (e) {
+        setState(() => _msg = 'Не вдалося почати пошук: $e');
+      }
+    }
+  }
+
+  List<SensorSeen> get _list {
+    final l = _viaStation ? _stationList : _phone.found.values.toList();
+    l.sort((a, b) {
+      final ma = a.mac == _extMac ? 0 : 1, mb = b.mac == _extMac ? 0 : 1;
+      if (ma != mb) return ma - mb;
+      if (a.airsensor != b.airsensor) return a.airsensor ? -1 : 1;
+      return (b.rssi ?? -200) - (a.rssi ?? -200);
+    });
+    return l;
+  }
+
+  Future<void> _useForStation(SensorSeen s) async {
+    setState(() => _busy = true);
+    final ok = await st.saveSettings({'ext_mac': s.mac});
+    if (mounted) {
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok ? 'Станція тепер показує «${s.title}» як «Надворі»' : (st.error ?? 'Не вдалося'))));
+    }
+  }
+
+  void _open(SensorSeen s) {
+    final AirSensorLink link =
+        _viaStation ? AirSensorViaStation(st, s.mac) : AirSensorBle(s.device!);
+    _poll?.cancel();
+    _phone.stop();
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => _SensorDetail(seen: s, link: link)))
+        .then((_) => mounted ? _start() : null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = _list;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Зовнішній датчик')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: [
+              const ButtonSegment(value: false, label: Text('Телефон шукає'), icon: Icon(Icons.smartphone)),
+              ButtonSegment(
+                  value: true,
+                  label: const Text('Станція шукає'),
+                  icon: const Icon(Icons.router_outlined),
+                  enabled: st.connected),
+            ],
+            selected: {_viaStation},
+            onSelectionChanged: (v) {
+              setState(() => _viaStation = v.first);
+              _start();
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+            child: Text(
+              _viaStation
+                  ? 'Станція слухає ефір і сама підключається до датчика — так можна налаштувати його здалеку.'
+                  : 'Телефон слухає ефір поруч. Торкніться датчика, щоб побачити дані й змінити налаштування.',
+              style: const TextStyle(color: kMuted, fontSize: 12),
+            ),
+          ),
+          if (_msg != null) Padding(padding: const EdgeInsets.all(8), child: Text(_msg!, style: const TextStyle(color: kWarn))),
+          if (list.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: Text('Шукаю датчики…', style: TextStyle(color: kMuted))),
+            ),
+          for (final s in list)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Card(
+                child: ListTile(
+                  leading: Icon(s.airsensor ? Icons.sensors : Icons.bluetooth,
+                      color: s.mac == _extMac ? kGood : kAccent),
+                  title: Text(s.title + (s.mac == _extMac ? ' · датчик станції' : '')),
+                  subtitle: Text(
+                    [
+                      if (s.vals['sensor'] != null) '${s.vals['sensor']}',
+                      _brief(s.vals),
+                      '${s.mac}${s.rssi != null ? ' · ${s.rssi} дБм' : ''}',
+                    ].where((e) => e.isNotEmpty).join('\n'),
+                    style: const TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                  isThreeLine: true,
+                  onTap: s.airsensor && (_viaStation || s.device != null) ? () => _open(s) : null,
+                  trailing: st.connected && s.mac != _extMac
+                      ? IconButton(
+                          tooltip: 'Показувати на станції',
+                          icon: const Icon(Icons.push_pin_outlined),
+                          onPressed: _busy ? null : () => _useForStation(s),
+                        )
+                      : null,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+String _fmt(String k, Object? v) {
+  if (v is! num) return '$v';
+  return switch (k) {
+    'temperature' || 'dewpoint' => '${v.toStringAsFixed(1)} °C',
+    'humidity' => '${v.toStringAsFixed(0)} %',
+    'pressure' => '${v.toStringAsFixed(1)} гПа',
+    'battery' => '🔋 ${v.toInt()} %',
+    'voltage' => '${v.toStringAsFixed(2)} В',
+    'gas_resistance' => '${(v / 1000).toStringAsFixed(1)} кОм',
+    'co2' => '${v.toInt()} ppm',
+    _ => '$v',
+  };
+}
+
+String _brief(Map<String, dynamic> v) => [
+      for (final k in ['temperature', 'humidity', 'pressure', 'battery', 'voltage', 'gas_resistance', 'co2'])
+        if (v[k] != null) _fmt(k, v[k]),
+      if (v['battery_low'] == 1) '⚠ батарея розряджена',
+    ].join(' · ');
+
+class _SensorDetail extends StatefulWidget {
+  const _SensorDetail({required this.seen, required this.link});
+  final SensorSeen seen;
+  final AirSensorLink link;
+
+  @override
+  State<_SensorDetail> createState() => _SensorDetailState();
+}
+
+class _SensorDetailState extends State<_SensorDetail> {
+  SensorState? _s;
+  SensorCfg? _edit;
+  String? _err;
+  String? _busy = 'Підключаюся…';
+  final _name = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _run('Підключаюся…', () async => _set(await widget.link.read()));
+  }
+
+  @override
+  void dispose() {
+    widget.link.close();
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _set(SensorState s) {
+    _s = s;
+    _edit = SensorCfg.fromBytes(s.cfg.toBytes());
+    _name.text = _edit!.name;
+  }
+
+  Future<void> _run(String what, Future<void> Function() f, {String? done}) async {
+    setState(() {
+      _busy = what;
+      _err = null;
+    });
+    try {
+      await f();
+      if (done != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
+    } catch (e) {
+      _err = '$e'.replaceFirst('Exception: ', '');
+    }
+    if (mounted) setState(() => _busy = null);
+  }
+
+  Widget _drop<T>(String title, T value, List<(String, T)> opts, void Function(T) on) {
+    final has = opts.any((o) => o.$2 == value);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(title),
+      trailing: DropdownButton<T>(
+        value: value,
+        items: [
+          if (!has) DropdownMenuItem(value: value, child: Text('$value')),
+          for (final o in opts) DropdownMenuItem(value: o.$2, child: Text(o.$1)),
+        ],
+        onChanged: (v) => v == null ? null : setState(() => on(v)),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _s, c = _edit;
+    final info = s?.info;
+    final gas = ['BME680', 'BME688', 'BME690'].contains(info?['sensor'] ?? s?.live['sensor']);
+    return Scaffold(
+      appBar: AppBar(title: Text(c != null && c.name.isNotEmpty ? c.name : widget.seen.title)),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+        children: [
+          if (_busy != null) LinearProgressIndicator(minHeight: 3, color: kAccent),
+          if (_busy != null)
+            Padding(padding: const EdgeInsets.all(8), child: Text('$_busy (${widget.link.via})', style: const TextStyle(color: kMuted))),
+          if (_err != null)
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.error_outline, color: kBad),
+                title: Text(_err!),
+                subtitle: const Text(
+                    'Датчик приймає з\'єднання, якщо в налаштуваннях «завжди», або 2 хв після ввімкнення / піднесення магніту.',
+                    style: TextStyle(color: kMuted, fontSize: 12)),
+                trailing: TextButton(
+                    onPressed: () => _run('Підключаюся…', () async => _set(await widget.link.read())),
+                    child: const Text('Ще раз')),
+              ),
+            ),
+          if (s != null) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${info?['sensor'] ?? s.live['sensor'] ?? ''} · прошивка ${info?['fw'] ?? '1.0'}',
+                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Text(_brief({...widget.seen.vals, ...s.live}),
+                      style: const TextStyle(fontSize: 16)),
+                  Text(widget.seen.mac, style: const TextStyle(color: kMuted, fontSize: 12)),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (c!.v2)
+                    TextField(
+                      controller: _name,
+                      maxLength: 11,
+                      decoration: const InputDecoration(labelText: 'Назва мітки (латиницею, до 11 знаків)'),
+                      onChanged: (v) => c.name = v,
+                    )
+                  else
+                    const Text('Оновіть прошивку датчика до 1.2, щоб міняти назву й склад даних',
+                        style: TextStyle(color: kWarn, fontSize: 12)),
+                  _drop('Потужність передавача', c.txPower, txPowers, (v) => c.txPower = v),
+                  _drop('Як часто слати пакет', c.advIntervalMs, const [
+                    ('0.1 с', 100), ('0.25 с', 250), ('0.5 с', 500), ('1 с', 1000), ('2 с', 2000), ('5 с', 5000), ('10 с', 10000),
+                  ], (v) => c.advIntervalMs = v),
+                  _drop('Як часто міряти', c.measPeriodS, const [
+                    ('10 с', 10), ('30 с', 30), ('1 хв', 60), ('2 хв', 120), ('5 хв', 300), ('10 хв', 600), ('30 хв', 1800), ('1 год', 3600),
+                  ], (v) => c.measPeriodS = v),
+                  _drop("З'єднання для налаштувань", c.connMode, const [
+                    ('завжди', 1), ('лише після ввімкнення / магніту', 0),
+                  ], (v) => c.connMode = v),
+                  _drop('Світлодіод', c.ledMode, const [
+                    ('блимає при передачі', 1), ('лише при ввімкненні', 2), ('вимкнено', 0),
+                  ], (v) => c.ledMode = v),
+                  if (gas) ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Газовий сенсор (нагрівач)'),
+                      value: c.gasEnable == 1,
+                      onChanged: (v) => setState(() => c.gasEnable = v ? 1 : 0),
+                    ),
+                    _drop('Температура нагрівача', c.heaterTempC, const [
+                      ('200 °C', 200), ('250 °C', 250), ('300 °C', 300), ('350 °C', 350), ('400 °C', 400),
+                    ], (v) => c.heaterTempC = v),
+                  ],
+                ]),
+              ),
+            ),
+            if (c.v2) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 16, 4, 6),
+                child: Text('Що передавати', style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+              Card(
+                child: Column(children: [
+                  for (final p in capParams)
+                    if (s.availMask >> p.$1 & 1 == 1)
+                      CheckboxListTile(
+                        dense: true,
+                        title: Text(p.$3),
+                        value: c.sendMask >> p.$1 & 1 == 1,
+                        onChanged: (v) => setState(() => c.sendMask = v == true
+                            ? c.sendMask | (1 << p.$1)
+                            : c.sendMask & ~(1 << p.$1)),
+                      ),
+                ]),
+              ),
+            ],
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 16, 4, 6),
+              child: Text('Батарея', style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+                child: Column(children: [
+                  _drop('0 % — при напрузі', c.battMinMv, const [
+                    ('2.0 В', 2000), ('2.2 В', 2200), ('2.4 В', 2400), ('2.7 В', 2700), ('3.0 В', 3000), ('3.3 В', 3300),
+                  ], (v) => c.battMinMv = v),
+                  _drop('100 % — при напрузі', c.battMaxMv, const [
+                    ('3.0 В', 3000), ('3.2 В', 3200), ('3.3 В', 3300), ('3.6 В', 3600), ('4.2 В', 4200),
+                  ], (v) => c.battMaxMv = v),
+                  if (c.v2)
+                    _drop('«Батарея розряджена» від', c.battLowPct, const [
+                      ('5 %', 5), ('10 %', 10), ('15 %', 15), ('20 %', 20), ('30 %', 30),
+                    ], (v) => c.battLowPct = v),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Зберегти в датчик'),
+              onPressed: _busy != null
+                  ? null
+                  : () => _run('Записую…', () async => _set(await widget.link.write(c)), done: 'Збережено'),
+            ),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              OutlinedButton(
+                onPressed: _busy != null
+                    ? null
+                    : () => _run('Вимірюю…', () async {
+                          await widget.link.command('measure');
+                          await Future.delayed(const Duration(seconds: 2));
+                          _set(await widget.link.read());
+                        }),
+                child: const Text('Виміряти зараз'),
+              ),
+              OutlinedButton(
+                onPressed: _busy != null
+                    ? null
+                    : () => _run('Скидаю…', () async {
+                          await widget.link.command('defaults');
+                          await Future.delayed(const Duration(seconds: 2));
+                          _set(await widget.link.read());
+                        }, done: 'Заводські налаштування'),
+                child: const Text('Заводські налаштування'),
+              ),
+              OutlinedButton(
+                onPressed: _busy != null
+                    ? null
+                    : () => _run('Перезапускаю…', () => widget.link.command('reboot'), done: 'Датчик перезапускається'),
+                child: const Text('Перезапустити'),
+              ),
+            ]),
+          ],
+        ],
+      ),
+    );
+  }
+}
