@@ -36,6 +36,24 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
 
   Set<String> get _boundMacs => {for (final b in _bound) '${b['mac']}'.toUpperCase()};
 
+  /// Сигнал до станції — лише якщо станція чула мітку за останні 10 хв.
+  int? _stationRssi(Map<String, dynamic> b) {
+    final age = (b['age'] as num?)?.toInt();
+    return age != null && age < 600 ? (b['rssi'] as num?)?.toInt() : null;
+  }
+
+  /// «Сигнал: до станції −64 дБм (добрий) · до телефона −71 дБм (середній)».
+  String _signalLine(Map<String, dynamic> b) {
+    final st = _stationRssi(b);
+    final ph = _phone.found['${b['mac']}'.toUpperCase()];
+    final phr = ph != null && DateTime.now().difference(ph.seen).inSeconds < 60 ? ph.rssi : null;
+    final parts = [
+      if (st != null) 'до станції $st дБм (${rssiWord(st)})',
+      if (phr != null) 'до телефона $phr дБм (${rssiWord(phr)})',
+    ];
+    return parts.isEmpty ? 'Сигнал: станція зараз не чує мітку' : 'Сигнал: ${parts.join(' · ')}';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -180,12 +198,18 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
                 child: Card(
                   child: ListTile(
                     leading: Icon(Icons.sensors, color: b['outdoor'] == true ? kGood : kAccent),
-                    title: Text('${(b['name'] ?? '').toString().isNotEmpty ? b['name'] : b['mac']}'
-                        '${b['outdoor'] == true ? ' · Надворі' : ''}'),
+                    title: Row(children: [
+                      Expanded(
+                        child: Text('${(b['name'] ?? '').toString().isNotEmpty ? b['name'] : b['mac']}'
+                            '${b['outdoor'] == true ? ' · Надворі' : ''}'),
+                      ),
+                      SignalBars(_stationRssi(b)),
+                    ]),
                     subtitle: Text(
                       [
                         [b['sensor'], b['mac']].where((e) => e != null && '$e'.isNotEmpty).join(' · '),
                         _brief(Map<String, dynamic>.from((b['vals'] as Map?) ?? {})),
+                        _signalLine(b),
                         if (b['cfg'] is Map)
                           'вимір кожні ${(b['cfg'] as Map)['meas_period_s']} с · '
                               '${txPowers.where((t) => t.$2 == (b['cfg'] as Map)['tx_power']).map((t) => t.$1).firstOrNull ?? ''}',
@@ -226,12 +250,13 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
                 child: ListTile(
                   leading: Icon(s.airsensor ? Icons.sensors : Icons.bluetooth,
                       color: s.mac == _extMac ? kGood : kAccent),
-                  title: Text(s.title),
+                  title: Row(children: [Expanded(child: Text(s.title)), SignalBars(s.rssi)]),
                   subtitle: Text(
                     [
                       if (s.vals['sensor'] != null) '${s.vals['sensor']}',
                       _brief(s.vals),
-                      '${s.mac}${s.rssi != null ? ' · ${s.rssi} дБм' : ''}',
+                      '${s.mac}${s.rssi != null ? ' · ${_viaStation ? 'до станції' : 'до телефона'} '
+                          '${s.rssi} дБм, ${rssiWord(s.rssi!)}' : ''}',
                     ].where((e) => e.isNotEmpty).join('\n'),
                     style: const TextStyle(color: kMuted, fontSize: 12),
                   ),
@@ -532,4 +557,43 @@ String _span(int minutes) {
   if (minutes < 60 * 48) return '${(minutes / 60).round()} год';
   if (minutes < 60 * 24 * 60) return '${(minutes / 1440).round()} дн';
   return '${(minutes / 43200).round()} міс';
+}
+
+/// Якість сигналу BLE за RSSI (дБм).
+String rssiWord(int rssi) => rssi >= -60
+    ? 'відмінний'
+    : rssi >= -70
+        ? 'добрий'
+        : rssi >= -80
+            ? 'середній'
+            : rssi >= -90
+                ? 'слабкий'
+                : 'дуже слабкий';
+
+/// Чотири стовпчики сигналу, як на телефоні; null — сигналу немає.
+class SignalBars extends StatelessWidget {
+  const SignalBars(this.rssi, {super.key});
+  final int? rssi;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = rssi;
+    final lv = r == null ? 0 : r >= -60 ? 4 : r >= -70 ? 3 : r >= -80 ? 2 : r >= -90 ? 1 : 0;
+    final col = lv >= 3 ? kGood : lv == 2 ? kWarn : Colors.redAccent;
+    return Tooltip(
+      message: r == null ? 'немає сигналу' : '$r дБм · ${rssiWord(r)}',
+      child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+        for (var i = 0; i < 4; i++)
+          Container(
+            width: 4,
+            height: 5.0 + i * 4,
+            margin: const EdgeInsets.only(left: 2),
+            decoration: BoxDecoration(
+              color: i < lv ? col : kMuted.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(1),
+            ),
+          ),
+      ]),
+    );
+  }
 }
