@@ -6,6 +6,14 @@
  *  0x61                 0x02                 BME690    Bosch BME69x SensorAPI (new T/P compensation)
  *  0x60                 -                    BME280    sens_bme280.c
  *  0x58                 -                    BMP280    sens_bme280.c (no humidity)
+ *
+ *  reg 0x00 (chip id), same addresses 0x76 / 0x77:
+ *  0x50                                      BMP388    sens_bmp3.c (temperature + pressure)
+ *  0x60                                      BMP390    sens_bmp3.c
+ *
+ *  reg 0x01 (chip id), addresses 0x46 / 0x47:
+ *  0x50                                      BMP581    sens_bmp5.c (temperature + pressure)
+ *  0x51                                      BMP585    sens_bmp5.c
  */
 #include "sensor.h"
 #include "main.h"
@@ -43,11 +51,19 @@ static uint8_t _read8(uint8_t addr, uint8_t reg, uint8_t *v)
 
 uint8_t Sensor_Detect(void)
 {
-    static const uint8_t addrs[2] = { 0x76U, 0x77U };
+    static const uint8_t addrs[4] = { 0x76U, 0x77U, 0x46U, 0x47U };
 
     g_sens_type = SENS_NONE;
-    for (uint8_t i = 0U; i < 2U; i++) {
+    for (uint8_t i = 0U; i < 4U; i++) {
         uint8_t a = addrs[i], id = 0U;
+        if (a < 0x76U) {                               /* BMP581 / BMP585 */
+            if (!_read8(a, 0x01U, &id)) continue;
+            g_sens_addr = a; g_sens_chip_id = id; g_sens_variant = 0U;
+            if ((id == 0x50U || id == 0x51U) && Bmp5_Init(a))
+                g_sens_type = (id == 0x51U) ? SENS_BMP585 : SENS_BMP581;
+            if (g_sens_type != SENS_NONE) return 1U;
+            continue;
+        }
         if (!_read8(a, 0xD0U, &id)) continue;
         g_sens_addr    = a;
         g_sens_chip_id = id;
@@ -65,6 +81,9 @@ uint8_t Sensor_Detect(void)
             if (Bme280_Init(a, 1U)) g_sens_type = SENS_BME280;
         } else if (id == 0x58U) {
             if (Bme280_Init(a, 0U)) g_sens_type = SENS_BMP280;
+        } else if (_read8(a, 0x00U, &id) && (id == 0x50U || id == 0x60U)) {   /* BMP388 / BMP390 */
+            g_sens_chip_id = id;
+            if (Bmp3_Init(a)) g_sens_type = (id == 0x60U) ? SENS_BMP390 : SENS_BMP388;
         }
         if (g_sens_type != SENS_NONE) return 1U;
     }
@@ -82,6 +101,10 @@ uint8_t Sensor_Measure(SensData_t *out, uint8_t gas_en, uint16_t heater_c)
     case SENS_BME690: ok = Bme69x_Measure(&d, gas_en, heater_c); break;
     case SENS_BME280:
     case SENS_BMP280: ok = Bme280_Measure(&d); break;
+    case SENS_BMP388:
+    case SENS_BMP390: ok = Bmp3_Measure(&d); break;
+    case SENS_BMP581:
+    case SENS_BMP585: ok = Bmp5_Measure(&d); break;
     default: break;
     }
     d.valid = ok;
@@ -97,6 +120,10 @@ const char *Sensor_Name(void)
     case SENS_BME690: return "BME690";
     case SENS_BME280: return "BME280";
     case SENS_BMP280: return "BMP280";
+    case SENS_BMP388: return "BMP388";
+    case SENS_BMP390: return "BMP390";
+    case SENS_BMP581: return "BMP581";
+    case SENS_BMP585: return "BMP585";
     default:          return "none";
     }
 }

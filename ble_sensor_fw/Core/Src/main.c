@@ -229,7 +229,9 @@ static void _handle_cfg_write(void)
 {
     AppCfg_t c = g_cfg;                   /* a v1 (16-byte) write keeps the v2 fields */
     memcpy(&c, g_ble_cfg_buf, g_ble_cfg_len <= sizeof(c) ? g_ble_cfg_len : sizeof(c));
+    if (c.profile != CFG_PROF_OWN && c.profile != g_cfg.profile) Cfg_ApplyProfile(&c);  /* new mode chosen */
     Cfg_Clamp(&c);
+    if (c.profile != CFG_PROF_OWN && !Cfg_ProfileMatches(&c)) c.profile = CFG_PROF_OWN;   /* changed by hand */
     g_cfg = c;
     if (Health_PowerState() != PWR_CRIT && Cfg_Save()) g_dbg.cfg_saves++;   /* critical: RAM only */
     g_tx_cap = _eco(LOW_TX_0DBM) ? 0x19U : 0x1FU;

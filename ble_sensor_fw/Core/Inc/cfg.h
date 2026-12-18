@@ -28,8 +28,18 @@ typedef struct __attribute__((packed)) {
     uint16_t vcrit_mv;         /* below: critical - no flash writes, measure every >= 10 min, 0 = off */
     uint8_t  low_mode;         /* LOW_* bits: what economy does */
     uint8_t  vhyst_10mv;       /* back to normal at threshold + this x 10 mV */
-    uint8_t  rsv[2];
+    uint8_t  profile;          /* operating mode (fw 1.8): 0 own settings, CFG_PROF_* sets the fields below */
+    uint8_t  rsv;
 } AppCfg_t;
+
+/* Operating modes: choosing one sets measurement / advertising period, TX power, LED, gas and
+ * log period together (table in cfg.c, docs/PROTOCOL.md §7). Changing any of them by hand -> 0. */
+#define CFG_PROF_OWN      0U
+#define CFG_PROF_FAST     1U
+#define CFG_PROF_NORMAL   2U
+#define CFG_PROF_ECO      3U
+#define CFG_PROF_MAXLIFE  4U
+#define CFG_PROF_MAX      4U
 
 #define LOW_GAS_OFF  0x01U     /* no gas heater */
 #define LOW_SLOW     0x02U     /* measure 4x less often */
@@ -44,6 +54,8 @@ extern AppCfg_t g_cfg;
 
 void    Cfg_Defaults(AppCfg_t *c);
 void    Cfg_Clamp(AppCfg_t *c);
+void    Cfg_ApplyProfile(AppCfg_t *c);          /* c->profile's values into c */
+uint8_t Cfg_ProfileMatches(const AppCfg_t *c);  /* fields still equal c->profile's values */
 void    Cfg_Load(void);
 uint8_t Cfg_Save(void);   /* main-loop context only (uses SHCI) */
 
