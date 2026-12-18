@@ -58,6 +58,54 @@ String groupForKind(String kind) => switch (kind) {
   _ => '',
 };
 
+/// Де мітка, словами: «Спальня», «Балкон · надворі», «Брелок, з собою»; '' — кімнату не вибрано.
+String placeName(String group, String kind) => switch (kind) {
+  'carry' => group.isEmpty || group == kCarryGroup ? 'Брелок, з собою' : '$group · брелок',
+  'outdoor' => group.isEmpty || group == kOutdoorGroup ? 'Надворі' : '$group · надворі',
+  _ => group,
+};
+
+/// Сила сигналу 0…4 за RSSI, дБм: ≥ −60 відмінний, ≥ −70 добрий, ≥ −80 середній, ≥ −90 слабкий.
+int signalLevel(int? rssi) =>
+    rssi == null ? 0 : (rssi >= -60 ? 4 : (rssi >= -70 ? 3 : (rssi >= -80 ? 2 : (rssi >= -90 ? 1 : 0))));
+
+/// «добрий сигнал (−67 дБм)».
+String signalText(int? rssi) => rssi == null
+    ? ''
+    : '${const ['дуже слабкий', 'слабкий', 'середній', 'добрий', 'відмінний'][signalLevel(rssi)]} сигнал'
+          ' ($rssi дБм)';
+
+/// Що сталося з новим місцем мітки: station — станція прийняла; queued — на телефоні, чекає на станцію;
+/// notBound — мітка не прив'язана до станції (місце лише на телефоні); oldStation — станція до 7.01 кімнат
+/// не знає; phone — станції немає (лише мітки), місце на телефоні.
+enum PlaceOutcome { station, queued, notBound, oldStation, phone }
+
+class PlaceSaved {
+  const PlaceSaved(this.outcome, [this.why]);
+  final PlaceOutcome outcome;
+
+  /// Чому не дійшло до станції: not_bound, bad_pin, timeout… (null — станції не було на зв'язку).
+  final String? why;
+
+  /// Повідомлення для людини: що збережено і де.
+  String text(String place) {
+    final p = place.isEmpty ? 'без кімнати' : place;
+    return switch (outcome) {
+      PlaceOutcome.station => 'Збережено: $p — на станції й на телефоні',
+      PlaceOutcome.phone => 'Збережено: $p',
+      PlaceOutcome.notBound =>
+        'Збережено на телефоні: $p. Мітка не прив\'язана до станції, тож станція її місця не знає',
+      PlaceOutcome.oldStation => 'Збережено на телефоні: $p. Щоб і станція знала кімнату, оновіть її до 7.01',
+      PlaceOutcome.queued => switch (why) {
+        'bad_pin' => 'Збережено на телефоні: $p. Станція не прийняла (невірний PIN) — передам пізніше',
+        'not_bound' => 'Збережено на телефоні: $p. Станція ще не знає цю мітку — передам, щойно її прив\'яжете',
+        'timeout' || 'error' => 'Збережено на телефоні: $p. Станція не відповіла — передам сам, щойно вийде',
+        _ => 'Збережено на телефоні: $p. Станції зараз немає на зв\'язку — передам, щойно з\'явиться',
+      },
+    };
+  }
+}
+
 /// Групи, що самі кажуть призначення: «Надворі» → outdoor, «З собою» → carry.
 String kindOfGroup(String g) => switch (g) {
   kOutdoorGroup => 'outdoor',
@@ -130,6 +178,8 @@ class TagView {
     this.stationMiss,
     this.phoneAge,
     this.phonePeriod,
+    this.stationRssi,
+    this.phoneRssi,
   });
   final TagMeta meta;
   final Map<String, dynamic> vals;
@@ -163,6 +213,10 @@ class TagView {
   final int? phoneAge;
   final double? phonePeriod;
 
+  /// Сигнал мітки, як його чують станція і телефон, дБм (null — не чують).
+  final int? stationRssi;
+  final int? phoneRssi;
+
   String get mac => meta.mac;
   String get shortMac {
     final m = mac.replaceAll(':', '');
@@ -186,14 +240,7 @@ class TagView {
   bool get carry => kind == 'carry';
 
   /// Де мітка, словами: «Спальня», «Балкон · надворі», «Брелок, з собою»; '' — кімнату не вибрано.
-  String get place {
-    final g = group;
-    return switch (kind) {
-      'carry' => g.isEmpty || g == kCarryGroup ? 'Брелок, з собою' : '$g · брелок',
-      'outdoor' => g.isEmpty || g == kOutdoorGroup ? 'Надворі' : '$g · надворі',
-      _ => g,
-    };
-  }
+  String get place => placeName(group, kind);
 
   /// Після скількох секунд тиші «пропуски» і «немає зв'язку»: 3 і 10 пропущених пакетів.
   /// Телефон слухає ефір уривками (Android приглушує пошук) — йому більший запас.
@@ -226,6 +273,23 @@ class TagView {
 
   /// Станція загубила прив'язану мітку, хоча телефон поруч її чує (показані дані — з телефона).
   bool get stationLost => station && !fromStation && stationState == 'lost';
+
+  /// Станція зараз чує мітку (прив'язана, пакети йдуть).
+  bool get stationHears => stationState == 'ok' || stationState == 'gaps';
+
+  /// Телефон зараз чує мітку в ефірі.
+  bool get phoneHears => phoneState == 'ok' || phoneState == 'gaps';
+
+  /// Хто чує мітку, коротко: «станція · щойно», «телефон · 2 хв тому», «станція і телефон · щойно»,
+  /// «ніхто не чує · 40 хв»; брелок, якого немає поруч, — «не поруч · 2 год» (це не тривога).
+  String get whoText {
+    final a = age;
+    if (a == null) return station ? 'станція ще не чула' : 'ще не чути';
+    final s = stationHears, p = phoneHears;
+    if (!s && !p) return carry ? 'не поруч · ${durText(a)}' : 'ніхто не чує · ${durText(a)}';
+    final who = s && p ? 'станція і телефон' : (s ? 'станція' : 'телефон');
+    return '$who · ${link == 'gaps' ? 'пропуски' : ageText(a)}${p && !s && station ? ' · станція не чує' : ''}';
+  }
 
   /// Коли востаннє були дані.
   DateTime? get lastSeen => age == null ? null : DateTime.now().subtract(Duration(seconds: age!));
@@ -384,6 +448,11 @@ class TagStore {
     collapsed.value = (p.getStringList('tags_collapsed') ?? []).toSet();
     _synced = (p.getStringList('tags_synced') ?? []).toSet();
     _dirty = (p.getStringList('tags_dirty') ?? []).toSet();
+    try {
+      _base = (jsonDecode(p.getString('tags_dirty_base') ?? '{}') as Map).map((k, v) => MapEntry('$k', '$v'));
+    } catch (_) {
+      _base = {};
+    }
   }
 
   static Future<void> _save(List<TagMeta> l, {bool push = true}) async {
@@ -402,7 +471,7 @@ class TagStore {
     final k = t.kind.isNotEmpty
         ? t.kind
         : (kindOfGroup(t.group).isNotEmpty ? kindOfGroup(t.group) : (e['outdoor'] == true ? 'outdoor' : 'room'));
-    var g = t.group.trim();
+    var g = t.group.split(RegExp(r'\s+')).where((x) => x.isNotEmpty).join(' '); // як зберігає станція
     if (k == 'carry' && g == kCarryGroup) g = ''; // брелок без кімнати — на станції «не вказано»
     return (g.length > 24 ? g.substring(0, 24) : g, k);
   }
@@ -419,26 +488,161 @@ class TagStore {
     for (final t in l) {
       final o = old[t.mac], e = ext[t.mac];
       if (o == null || e == null || !e.containsKey('kind') || (o.$1 == t.group && o.$2 == t.kind)) continue;
-      marked |= _dirty.add(t.mac);
-      if (st.connected) _deliver(st, t.mac, _metaFor(t, e));
+      _markDirty(t.mac, _cur(e));
+      marked = true;
+      if (_live(st)) _deliver(st, t.mac, _metaFor(t, e));
     }
-    if (marked) _saveSets();
-  }
-
-  /// Надіслати кімнату й тип на станцію; вийшло — станція знову головна для цієї мітки.
-  static void _deliver(Station st, String mac, (String, String) m) {
-    if (!_sending.add(mac)) return;
-    _send(st, mac, m).then((ok) {
-      _sending.remove(mac);
-      if (!ok) return; // лишається в tags_dirty — спробуємо при наступному підключенні
-      _dirty.remove(mac);
-      _synced.add(mac);
+    if (marked) {
       _saveSets();
-    });
+      _notify();
+    }
   }
 
-  static Future<bool> _send(Station st, String mac, (String, String) m) =>
-      st.command('ext_meta', {'mac': mac, 'room': m.$1, 'kind': m.$2});
+  /// Станція справді на зв'язку: телефон підключений і стан станції свіжий.
+  static bool _live(Station st) => st.connected && !st.offline && !st.stationOffline;
+
+  /// Кімната й тип, як їх зараз показує станція: «кімната|тип».
+  static String _cur(Map e) => '${e['room'] ?? ''}|${e['kind'] ?? ''}';
+
+  static void _markDirty(String mac, String base) {
+    _dirty.add(mac);
+    _base[mac] = base;
+  }
+
+  static void _clearDirty(String mac) {
+    _dirty.remove(mac);
+    _base.remove(mac);
+    _why.remove(mac);
+  }
+
+  /// Перемалювати все, що показує мітки (позначка «чекає» з'явилась чи зникла).
+  static void _notify() => tags.value = List.of(tags.value);
+
+  /// Надіслати кімнату й тип на станцію; дійшло — станція знову головна для цієї мітки.
+  /// Не дійшло — лишається в черзі (tags_dirty) з причиною; дошлемо, коли станція знову з'явиться.
+  /// null — дійшло; інакше код: not_bound, bad_pin, timeout, unknown_op (стара станція), busy.
+  static Future<String?> _deliver(Station st, String mac, (String, String) m) async {
+    if (!_sending.add(mac)) return 'busy';
+    final err = await _send(st, mac, m);
+    _sending.remove(mac);
+    if (err == null || err == 'unknown_op') {
+      _clearDirty(mac); // станція до 7.01 кімнат не знає — місце лишається на телефоні, чекати нічого
+      if (err == null) {
+        _synced.add(mac);
+        _sent[mac] = ('${m.$1}|${m.$2}', DateTime.now());
+      }
+    } else {
+      _why[mac] = err;
+    }
+    await _saveSets();
+    _notify();
+    return err;
+  }
+
+  /// op ext_meta. Станція прийняла — одразу показуємо збережене (не чекаючи її наступного стану).
+  static Future<String?> _send(Station st, String mac, (String, String) m) async {
+    try {
+      final r = await st.request('ext_meta', {'mac': mac, 'room': m.$1, 'kind': m.$2}, const Duration(seconds: 8));
+      final main = r['ext_mac'] is String ? (r['ext_mac'] as String).toUpperCase() : null;
+      final ext = st.state?['ext'];
+      if (ext is List) {
+        for (final e in ext) {
+          if (e is! Map) continue;
+          final em = '${e['mac']}'.toUpperCase();
+          if (em == mac) {
+            e['room'] = '${r['room'] ?? m.$1}';
+            e['kind'] = '${r['kind'] ?? m.$2}';
+          }
+          // мітка «надворі» могла стати головною міткою «Надворі» станції
+          if (main != null && main.isNotEmpty) e['outdoor'] = em == main;
+        }
+      }
+      if (main != null) st.settings['ext_mac'] = main;
+      return null;
+    } catch (e) {
+      final s = '$e';
+      for (final c in const ['not_bound', 'unknown_op', 'bad_pin']) {
+        if (s.contains(c)) return c;
+      }
+      return e is TimeoutException ? 'timeout' : 'error';
+    }
+  }
+
+  /// Людина вибрала, де мітка: [group] — кімната на телефоні (для брелока без кімнати — «З собою»,
+  /// надворі без місця — «Надворі»), [kind] — room | outdoor | carry.
+  /// Завжди зберігається на телефоні. Мітка прив'язана до станції — іде й на станцію (тоді однаково на всіх
+  /// телефонах, на сайті й на екрані станції); не вийшло — чекає в черзі з позначкою «чекає» і дійде сама.
+  static Future<PlaceSaved> setPlace(Station? st, String mac, {required String group, required String kind}) async {
+    final m = mac.toUpperCase();
+    final l = snapshot();
+    var t = l.where((x) => x.mac == m).firstOrNull;
+    if (t == null) l.add(t = TagMeta(m));
+    t
+      ..group = group
+      ..kind = kind;
+    await _save(l, push: false);
+    final e = st == null ? null : stationExt(st)[m];
+    if (st == null || e == null) {
+      if (_dirty.contains(m)) {
+        _clearDirty(m);
+        await _saveSets();
+      }
+      _notify();
+      return PlaceSaved(st?.state?['ext'] is List ? PlaceOutcome.notBound : PlaceOutcome.phone);
+    }
+    if (!e.containsKey('kind')) return const PlaceSaved(PlaceOutcome.oldStation);
+    _sent.remove(m);
+    _markDirty(m, _cur(e));
+    await _saveSets();
+    _notify();
+    if (!_live(st)) return const PlaceSaved(PlaceOutcome.queued);
+    final err = await _deliver(st, m, _metaFor(t, e));
+    return switch (err) {
+      null => const PlaceSaved(PlaceOutcome.station),
+      'unknown_op' => const PlaceSaved(PlaceOutcome.oldStation),
+      'busy' => const PlaceSaved(PlaceOutcome.queued),
+      _ => PlaceSaved(PlaceOutcome.queued, err),
+    };
+  }
+
+  /// Демо (?demo=1&pending=1): показати, як виглядає мітка, чиє нове місце ще чекає на станцію.
+  static void demoPending(String mac) {
+    if (!inDemo) return;
+    _markDirty(mac.toUpperCase(), '');
+    _notify();
+  }
+
+  /// Нове місце мітки ще не дійшло до станції (на картці — «чекає на станцію»).
+  static bool isPending(String mac) => _dirty.contains(mac.toUpperCase());
+
+  /// Скільки змін чекає на станцію.
+  static int get pendingCount => _dirty.length;
+
+  /// Коротко, чого чекає зміна.
+  static String pendingText(String mac) => switch (_why[mac.toUpperCase()]) {
+    'not_bound' => 'чекає прив\'язки до станції',
+    'bad_pin' => 'чекає: PIN станції',
+    _ => 'чекає на станцію',
+  };
+
+  /// «Надіслати зараз»: дошле зміни, що чекають ([only] — лише цієї мітки). null — усе дійшло.
+  static Future<String?> retryPending(Station st, {String? only}) async {
+    if (!_live(st)) return 'offline';
+    final ext = stationExt(st);
+    String? last;
+    for (final mac in [..._dirty]) {
+      if (only != null && mac != only.toUpperCase()) continue;
+      final e = ext[mac], t = byMac(mac);
+      if (e == null || t == null || !e.containsKey('kind')) {
+        _why[mac] = 'not_bound';
+        last = 'not_bound';
+        continue;
+      }
+      last = await _deliver(st, mac, _metaFor(t, e)) ?? last;
+    }
+    _notify();
+    return last;
+  }
 
   /// Замінити весь список (порядок, кімнати) — для сторінки «Порядок і кімнати» і «Скасувати».
   static Future<void> setAll(List<TagMeta> l) => _save(l);
@@ -594,6 +798,17 @@ class TagStore {
 
   /// Мітки, змінені на телефоні, поки станція не чула (офлайн, помилка): своє головніше, доки не дійде.
   static Set<String> _dirty = {};
+
+  /// Що показувала станція, коли місце змінили на телефоні («кімната|тип»; '' — невідомо).
+  /// Станція відтоді показує інше — значить, його змінили там (сайт, інший телефон, екран станції),
+  /// і тоді головна станція: давня зміна з телефона її не перепише.
+  static Map<String, String> _base = {};
+
+  /// Чому зміна ще не дійшла: not_bound, bad_pin, timeout… (немає — станції не було на зв'язку).
+  static final Map<String, String> _why = {};
+
+  /// Щойно прийняте станцією («кімната|тип», коли): стан, зібраний до зміни, ще трохи буде старим.
+  static final Map<String, (String, DateTime)> _sent = {};
   static final Set<String> _sending = {};
 
   static Future<void> _saveSets() async {
@@ -601,16 +816,20 @@ class TagStore {
     final p = await SharedPreferences.getInstance();
     await p.setStringList('tags_synced', _synced.toList());
     await p.setStringList('tags_dirty', _dirty.toList());
+    await p.setString('tags_dirty_base', jsonEncode(_base));
   }
 
   static Future<void> syncFromExt(Object? ext, {Station? station}) async {
     if (ext is! List) return;
     var changed = false, sets = false;
-    final live = station != null && station.connected;
+    final live = station != null && _live(station);
     final l = snapshot();
+    final now = DateTime.now();
+    final seen = <String>{};
     for (final e in ext) {
       if (e is! Map || e['mac'] == null) continue;
       final mac = '${e['mac']}'.toUpperCase();
+      seen.add(mac);
       final knows = e.containsKey('kind');
       final kind = '${e['kind'] ?? ''}';
       final room = '${e['room'] ?? ''}';
@@ -626,21 +845,44 @@ class TagStore {
       }
       final t = l[i];
       if (!knows) continue; // стара станція: кімнати лише на телефоні
+      final cur = _cur(e);
+      final mine = _metaFor(t, e);
+      final same = '${mine.$1}|${mine.$2}' == cur;
+      final typical =
+          (kind == 'room' && room.isEmpty) || (e['outdoor'] == true && kind == 'outdoor' && room == kOutdoorGroup);
       if (!_dirty.contains(mac) && !_synced.contains(mac)) {
         // уперше бачимо станцію 7.01: на ній ще типове, а на телефоні вибрано — переносимо на станцію
-        final typical =
-            (kind == 'room' && room.isEmpty) || (e['outdoor'] == true && kind == 'outdoor' && room == kOutdoorGroup);
-        final mine = _metaFor(t, e);
-        if (typical && (mine.$1 != room || mine.$2 != kind) && (t.group.isNotEmpty || t.kind.isNotEmpty)) {
-          _dirty.add(mac);
+        if (typical && !same && (t.group.isNotEmpty || t.kind.isNotEmpty)) {
+          _markDirty(mac, cur);
         } else {
           _synced.add(mac);
         }
         sets = true;
       }
       if (_dirty.contains(mac)) {
-        if (live) _deliver(station, mac, _metaFor(t, e));
-        continue; // своє, доки не дійде до станції
+        if (same) {
+          _clearDirty(mac); // на станції вже те саме
+          _synced.add(mac);
+          sets = true;
+          continue;
+        }
+        final base = _base[mac] ?? '';
+        // на станції змінили вже після телефона (сайт, інший телефон, екран станції) — тоді головна станція
+        final theirs = base.isEmpty ? !typical : base != cur;
+        if (!theirs) {
+          if (_why[mac] == 'not_bound') _why.remove(mac); // мітка вже прив'язана
+          if (live) _deliver(station, mac, mine);
+          continue; // своє, доки не дійде до станції
+        }
+        _clearDirty(mac);
+        _synced.add(mac);
+        sets = true;
+      }
+      final js = _sent[mac];
+      if (js != null) {
+        // стан станції, зібраний ще до зміни: не повертаємо старе місце
+        if (js.$1 != cur && now.difference(js.$2).inSeconds < 30) continue;
+        _sent.remove(mac);
       }
       if (t.kind != kind || t.group != g) {
         t
@@ -649,8 +891,13 @@ class TagStore {
         changed = true;
       }
     }
+    // зміна чекає, а мітки на станції вже немає (відв'язали) — чекає прив'язки
+    for (final mac in _dirty) {
+      if (!seen.contains(mac)) _why[mac] = 'not_bound';
+    }
     if (sets) await _saveSets();
     if (changed) await _save(l, push: false);
+    if (sets && !changed) _notify();
   }
 
   static String _extSig = '';
@@ -659,6 +906,7 @@ class TagStore {
   static List<TagMeta>? _real;
   static List<String> _realOrder = [];
   static Set<String> _realCollapsed = {}, _realSynced = {}, _realDirty = {};
+  static Map<String, String> _realBase = {};
   static bool _demoFilled = false;
   static bool get inDemo => _real != null;
 
@@ -669,12 +917,14 @@ class TagStore {
       _realCollapsed = collapsed.value;
       _realSynced = _synced;
       _realDirty = _dirty;
+      _realBase = _base;
       _demoFilled = false;
       tags.value = [];
       groupOrder.value = [];
       collapsed.value = {};
       _synced = {};
       _dirty = {};
+      _base = {};
     }
     // Заповнюємо, коли демо вже віддало свій стан: під час підключення state ще може бути старий, справжній.
     if (!_demoFilled && st.connected) {
@@ -693,6 +943,7 @@ class TagStore {
     collapsed.value = _realCollapsed;
     _synced = _realSynced;
     _dirty = _realDirty;
+    _base = _realBase;
     heard.value = {};
   }
 
@@ -711,7 +962,7 @@ class TagStore {
       final ext = st.state?['ext'];
       // і коли станція щойно підключилась: тоді вже можна переносити на неї кімнати з телефона
       final sig = ext is List
-          ? '${st.connected}:${[for (final e in ext)
+          ? '${_live(st)}:${[for (final e in ext)
               if (e is Map) '${e['mac']}|${e['room'] ?? ''}|${e['kind'] ?? ''}'].join(',')}'
           : '';
       if (sig == _extSig) return;
@@ -788,6 +1039,8 @@ class TagStore {
               stationMiss: lag > 90 ? null : (e?['miss'] as num?)?.toInt(),
               phoneAge: ha,
               phonePeriod: (hv['period'] as num?)?.toDouble(),
+              stationRssi: (e?['rssi'] as num?)?.toInt(),
+              phoneRssi: h?.rssi,
             );
           }(),
     ];

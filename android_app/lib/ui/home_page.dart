@@ -23,6 +23,7 @@ import '../services/connector.dart';
 import '../services/app_mode.dart';
 import '../services/home_cards.dart';
 import '../services/home_layout.dart';
+import '../services/nav_menu.dart';
 import '../services/keep_alive.dart';
 import '../services/tag_store.dart';
 import 'app_drawer.dart';
@@ -30,6 +31,7 @@ import 'tags_pages.dart';
 import 'tags_ui.dart';
 import 'gauge.dart';
 import 'home_layouts.dart';
+import 'nav_menu_page.dart';
 import 'link_map.dart';
 import 'about_page.dart';
 import 'account_page.dart';
@@ -67,6 +69,13 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     // ?page=settings|look|screens|schedule — для скріншотів демо
     final pg = Uri.base.queryParameters['page'];
+    // &pending=1 — друга мітка «чекає на станцію» (як буває без зв'язку)
+    if (Uri.base.queryParameters['pending'] == '1') {
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        final macs = orderedMacs();
+        if (macs.length > 1) TagStore.demoPending(macs[1]);
+      });
+    }
     if (pg == 'crop') {
       // демо кадрування: згенероване «фото» 4:3
       final im = img.Image(width: 1200, height: 900);
@@ -127,6 +136,10 @@ class _HomePageState extends State<HomePage> {
                       _ => WidgetsPage(station: widget.station),
                     }));
           }));
+    } else if (pg == 'navmenu') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) showNavMenuEditor(context, widget.station);
+          }));
     } else if (pg == 'drawer') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 1), () {
             if (mounted) _scaffold.currentState?.openDrawer();
@@ -136,13 +149,19 @@ class _HomePageState extends State<HomePage> {
             final macs = orderedMacs();
             if (mounted && macs.length > 1) showTagMenu(context, widget.station, macs[1]);
           }));
-    } else if (pg == 'tagsetup' || pg == 'place') {
-      // ?demo=1&page=tagsetup — тап по «Мітки» на Головній; &page=place&kind=room|outdoor|carry — вибір місця
+    } else if (pg == 'tagsetup' || pg == 'place' || pg == 'tagsnow') {
+      // ?demo=1&page=tagsetup — тап по «Мітки» на Головній; &page=place&kind=room|outdoor|carry — вибір місця;
+      // &page=tagsnow — «Мітки зараз» (тап по міткам у шапці)
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
             if (!mounted) return;
-            pg == 'tagsetup'
-                ? showTagsSetup(context, widget.station)
-                : pickPlace(context, group: 'Спальня', kind: Uri.base.queryParameters['kind'] ?? 'room');
+            switch (pg) {
+              case 'tagsetup':
+                showTagsSetup(context, widget.station);
+              case 'tagsnow':
+                showTagsNow(context, widget.station);
+              default:
+                pickPlace(context, group: 'Спальня', kind: Uri.base.queryParameters['kind'] ?? 'room', title: 'Спальня');
+            }
           }));
     } else if (pg == 'tag' || pg == 'tags' || pg == 'tagsadd' || pg == 'tagsorder' || pg == 'mode' || pg == 'homelook') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
@@ -230,12 +249,11 @@ class _HomePageState extends State<HomePage> {
 
   static const _allIds = ['home', 'photo', 'astro', 'well'];
 
-  /// Вкладки внизу: «Фото» — лише коли є фоторамка (станція її вміє і людина нею користується).
+  /// Вкладки внизу — як людина склала (затиснути меню — переставити, прибрати, додати), лише доречні зараз:
+  /// «Фото» — коли є фоторамка, «Мітки» — коли є мітки, «Графіки» й «Керування» — зі станцією.
   List<DrawerTab> _tabs(Station st) => [
-        const DrawerTab('home', Icons.home_outlined, 'Головна'),
-        if (AppMode.showFrame(st)) const DrawerTab('photo', Icons.photo_library_outlined, 'Фото'),
-        const DrawerTab('astro', Icons.nightlight_outlined, 'Астро'),
-        const DrawerTab('well', Icons.favorite_outline, 'Самопочуття'),
+        for (final id in NavMenu.ids.value)
+          if (navAvailable(id, st)) DrawerTab(id, navItems[id]!.$1, navItems[id]!.$2),
       ];
 
   /// Перейти на вкладку (кнопкою внизу, з бокової панелі, з Головної): сусідню — гортанням, дальню — одразу.
@@ -268,7 +286,10 @@ class _HomePageState extends State<HomePage> {
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18)),
             Row(mainAxisSize: MainAxisSize.min, children: [
               LinkBadge(station: st),
-              if (st.state?['ver'] != null)
+              // мітки схемою: хто їх чує (станція / телефон / ніхто); тап — список і пошук нових
+              if (AppMode.showTags(st) && TagStore.views(st).isNotEmpty)
+                Flexible(child: TagsHeaderBadge(station: st))
+              else if (st.state?['ver'] != null)
                 Flexible(
                   child: Text('  v${st.state!['ver']}',
                       maxLines: 1, softWrap: false, overflow: TextOverflow.fade,
@@ -278,8 +299,11 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
-          IconButton(tooltip: 'Графіки', onPressed: () => _openChart(_chartKey), icon: const Icon(Icons.show_chart)),
-          IconButton(tooltip: 'Керування станцією', onPressed: _openControl, icon: const Icon(Icons.tune)),
+          // уже є вкладкою внизу — у шапці не дублюємо
+          if (!NavMenu.ids.value.contains('charts'))
+            IconButton(tooltip: 'Графіки', onPressed: () => _openChart(_chartKey), icon: const Icon(Icons.show_chart)),
+          if (!NavMenu.ids.value.contains('control'))
+            IconButton(tooltip: 'Керування станцією', onPressed: _openControl, icon: const Icon(Icons.tune)),
           IconButton(
             tooltip: 'Налаштування',
             icon: const Icon(Icons.settings_outlined),
@@ -291,9 +315,29 @@ class _HomePageState extends State<HomePage> {
   /// Одна вкладка: своя шапка і плашки зв'язку — гортається разом зі сторінкою.
   Widget _page(String id, Station st) {
     if (id == 'well') return const DiaryPage(); // має свою шапку
+    if (id == 'tags') {
+      return Scaffold(
+        appBar: _appBar(st),
+        floatingActionButton: FloatingActionButton.extended(
+          heroTag: null,
+          onPressed: () => openTagsSearch(context, st),
+          icon: const Icon(Icons.bluetooth_searching),
+          label: const Text('Шукати мітки'),
+        ),
+        body: RefreshIndicator(
+          onRefresh: TagStore.rescan,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
+            children: [TagsSection(station: st, page: true, all: true)],
+          ),
+        ),
+      );
+    }
     final body = switch (id) {
       'photo' => PhotosPage(station: st, embedded: true),
       'astro' => AstroTab(station: st),
+      'charts' => ChartsView(key: ValueKey('tab/$_chartKey/$_chartGen'), station: st, initial: _chartKey),
+      'control' => ControlTab(station: st),
       _ => DashboardTab(
           station: st,
           onOpenChart: _openChart,
@@ -330,7 +374,7 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final st = widget.station;
     return ListenableBuilder(
-      listenable: Listenable.merge([st, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags, HomeLayout.layout, HomeLayout.tiles]),
+      listenable: Listenable.merge([st, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags, HomeLayout.layout, HomeLayout.tiles, NavMenu.ids]),
       builder: (context, _) {
         final tabs = _tabs(st);
         final ids = [for (final t in tabs) t.id];
@@ -368,6 +412,7 @@ class _HomePageState extends State<HomePage> {
               onChart: () => _openChart(_chartKey),
               onControl: _openControl,
               onSensors: _openSensors,
+              onEditMenu: () => showNavMenuEditor(context, st),
             ),
             // свайп уліво/вправо — сусідня вкладка; управо на Головній — бокова панель
             body: NotificationListener<OverscrollNotification>(
@@ -388,12 +433,17 @@ class _HomePageState extends State<HomePage> {
                 children: [for (final id in ids) _page(id, st)],
               ),
             ),
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: ids.indexOf(_tab),
-              onDestinationSelected: (i) => _go(ids[i]),
-              destinations: [
-                for (final t in tabs) NavigationDestination(icon: Icon(t.icon), label: t.label),
-              ],
+            // затиснути меню — налаштувати під себе: переставити, прибрати, додати вкладки
+            bottomNavigationBar: GestureDetector(
+              onLongPress: () => showNavMenuEditor(context, st),
+              child: NavigationBar(
+                selectedIndex: ids.indexOf(_tab),
+                onDestinationSelected: (i) => _go(ids[i]),
+                destinations: [
+                  // без підказки на довге натискання: воно відкриває налаштування меню
+                  for (final t in tabs) NavigationDestination(icon: Icon(t.icon), label: t.label, tooltip: ''),
+                ],
+              ),
             ),
           ),
         );

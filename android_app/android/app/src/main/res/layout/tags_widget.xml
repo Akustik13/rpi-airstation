@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Віджет «Мітки» (TagsWidget.kt): заголовок і до 6 рядків — крапка стану зв'язку (зелена — на зв'язку,
-     жовта — пропуски, помаранчева — немає зв'язку, сіра — брелок не поруч), назва, де стоїть і стан, значення.
+<!-- Віджет «Мітки» (TagsWidget.kt): заголовок «Мітки · 3 з 5 на зв'язку» і до 6 рядків. Рядок: крапка стану
+     зв'язку (зелена — на зв'язку, жовта — пропуски, помаранчева — немає зв'язку, сіра — брелок не поруч),
+     назва; під нею — де стоїть, хто чує (станція / телефон) і сигнал; праворуч — значення, під ним друге.
      Скільки рядків видно — залежить від висоти віджета. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/t_root"
@@ -43,14 +44,14 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:gravity="center"
-        android:text="Ще немає міток. Відкрийте додаток → Мітки → Шукати нові мітки"
+        android:text="Ще немає міток. Відкрийте додаток → Мітки → Шукати мітки"
         android:textColor="#D9FFFFFF"
         android:textSize="12sp" />
 
     <LinearLayout
         android:id="@+id/t_row0"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="44dp"
         android:layout_marginTop="3dp"
         android:background="@drawable/wchip"
         android:gravity="center_vertical"
@@ -89,28 +90,34 @@
                 android:textColor="#94A3B8"
                 android:textSize="10.5sp" />
         </LinearLayout>
-        <TextView
-            android:id="@+id/t_val20"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#B3FFFFFF"
-            android:textSize="11sp" />
-        <TextView
-            android:id="@+id/t_val0"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:gravity="end"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/t_val0"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/t_val20"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#B3FFFFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
+
     <LinearLayout
         android:id="@+id/t_row1"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="44dp"
         android:layout_marginTop="3dp"
         android:background="@drawable/wchip"
         android:gravity="center_vertical"
@@ -149,28 +156,34 @@
                 android:textColor="#94A3B8"
                 android:textSize="10.5sp" />
         </LinearLayout>
-        <TextView
-            android:id="@+id/t_val21"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#B3FFFFFF"
-            android:textSize="11sp" />
-        <TextView
-            android:id="@+id/t_val1"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:gravity="end"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/t_val1"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/t_val21"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#B3FFFFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
+
     <LinearLayout
         android:id="@+id/t_row2"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="44dp"
         android:layout_marginTop="3dp"
         android:background="@drawable/wchip"
         android:gravity="center_vertical"
@@ -209,28 +222,34 @@
                 android:textColor="#94A3B8"
                 android:textSize="10.5sp" />
         </LinearLayout>
-        <TextView
-            android:id="@+id/t_val22"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#B3FFFFFF"
-            android:textSize="11sp" />
-        <TextView
-            android:id="@+id/t_val2"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:gravity="end"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/t_val2"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/t_val22"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#B3FFFFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
+
     <LinearLayout
         android:id="@+id/t_row3"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="44dp"
         android:layout_marginTop="3dp"
         android:background="@drawable/wchip"
         android:gravity="center_vertical"
@@ -269,28 +288,34 @@
                 android:textColor="#94A3B8"
                 android:textSize="10.5sp" />
         </LinearLayout>
-        <TextView
-            android:id="@+id/t_val23"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#B3FFFFFF"
-            android:textSize="11sp" />
-        <TextView
-            android:id="@+id/t_val3"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:gravity="end"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/t_val3"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/t_val23"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#B3FFFFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
+
     <LinearLayout
         android:id="@+id/t_row4"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="44dp"
         android:layout_marginTop="3dp"
         android:background="@drawable/wchip"
         android:gravity="center_vertical"
@@ -329,28 +354,34 @@
                 android:textColor="#94A3B8"
                 android:textSize="10.5sp" />
         </LinearLayout>
-        <TextView
-            android:id="@+id/t_val24"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#B3FFFFFF"
-            android:textSize="11sp" />
-        <TextView
-            android:id="@+id/t_val4"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:gravity="end"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/t_val4"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/t_val24"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#B3FFFFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
+
     <LinearLayout
         android:id="@+id/t_row5"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="44dp"
         android:layout_marginTop="3dp"
         android:background="@drawable/wchip"
         android:gravity="center_vertical"
@@ -389,22 +420,27 @@
                 android:textColor="#94A3B8"
                 android:textSize="10.5sp" />
         </LinearLayout>
-        <TextView
-            android:id="@+id/t_val25"
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#B3FFFFFF"
-            android:textSize="11sp" />
-        <TextView
-            android:id="@+id/t_val5"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:gravity="end"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/t_val5"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/t_val25"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:textColor="#B3FFFFFF"
+                android:textSize="11sp" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

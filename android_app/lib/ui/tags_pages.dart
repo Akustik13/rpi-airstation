@@ -50,11 +50,11 @@ void openTagsAll(BuildContext context, Station st, {String? room}) => Navigator.
   ),
 );
 
-/// Налаштування самої мітки (період, потужність, батарея, журнал): прив'язана до станції — одразу її сторінка
-/// (через станцію), інакше — сторінка датчиків, де телефон шукає мітки поруч.
+/// Налаштування самої мітки (період, потужність, батарея, журнал): прив'язана до станції — через станцію (вона сама
+/// з'єднується з міткою, телефон поруч не потрібен), інакше — сторінка датчиків, де телефон шукає мітки поруч.
 void openTagSettings(BuildContext context, Station st, String? mac) {
   final v = mac == null ? null : TagStore.view(st, mac);
-  if (v != null && v.station && st.connected && !st.offline) {
+  if (v != null && v.station && st.connected && !st.offline && !st.stationOffline) {
     ExtSensorPage.openTag(context, st, v.mac);
   } else {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ExtSensorPage(station: st)));
@@ -256,8 +256,12 @@ class _TagBodyState extends State<_TagBody> {
   }
 
   Widget _status(TagView v) {
-    final st = v.stationState, ph = v.phoneState;
     final advice = v.linkAdvice;
+    final wait = TagStore.isPending(v.mac);
+    final live = st.connected && !st.offline && !st.stationOffline;
+    // станція вміє мітки (є state.ext), а ця мітка до неї не прив'язана
+    final unbound = !v.station && st.state?['ext'] is List;
+    final seen = PhoneSeen.of(v.mac);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -277,40 +281,88 @@ class _TagBodyState extends State<_TagBody> {
                       children: [
                         Text(placeText(v), style: const TextStyle(fontWeight: FontWeight.w600)),
                         Text(
-                          [
-                            if (v.via.isNotEmpty) v.via,
-                            ageText(v.age),
-                            if (v.rssi != null) _signal(v.rssi!),
-                          ].join(' · '),
-                          style: const TextStyle(color: kMuted, fontSize: 12),
+                          wait ? 'Нове місце ${TagStore.pendingText(v.mac)}' : 'Де мітка — торкніться, щоб змінити',
+                          style: TextStyle(color: wait ? kWarn : kMuted, fontSize: 12),
                         ),
                       ],
                     ),
                   ),
-                  const Icon(Icons.edit_location_alt_outlined, size: 20, color: kMuted),
+                  Icon(
+                    wait ? Icons.schedule_send : Icons.edit_location_alt_outlined,
+                    size: 20,
+                    color: wait ? kWarn : kMuted,
+                  ),
                 ],
               ),
             ),
-            // хто як чує мітку: станція рахує свій зв'язок, телефон — свій
-            if (st != null || ph != null) ...[
-              const SizedBox(height: 10),
-              if (st != null)
-                _linkRow(
-                  Icons.router_outlined,
-                  'Станція',
-                  st,
-                  TagView.stateLine(st, v.stationAge, carry: v.carry, miss: v.stationMiss),
-                  v.carry,
-                ),
-              if (ph != null)
-                _linkRow(
-                  Icons.smartphone,
-                  'Телефон',
-                  ph,
-                  ph == 'ok' ? 'поруч · ${ageText(v.phoneAge)}' : TagView.stateLine(ph, v.phoneAge, carry: v.carry),
-                  v.carry,
+            if (wait) ...[
+              const SizedBox(height: 8),
+              _note(
+                Icons.schedule_send,
+                kWarn,
+                live
+                    ? 'Місце збережено на телефоні, станція його ще не прийняла. Передам сам, або натисніть «Надіслати».'
+                    : 'Місце збережено на телефоні. Станції зараз немає на зв\'язку — передам, щойно з\'явиться.',
+              ),
+              if (live)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      final m = ScaffoldMessenger.of(context);
+                      final err = await TagStore.retryPending(st, only: v.mac);
+                      m.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            err == null
+                                ? 'Станція прийняла: ${placeText(v)}'
+                                : (err == 'not_bound'
+                                      ? 'Станція не знає цю мітку — прив\'яжіть її, і місце передам'
+                                      : 'Станція не відповіла — спробую ще, коли вона буде на зв\'язку'),
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.send, size: 18),
+                    label: const Text('Надіслати'),
+                  ),
                 ),
             ],
+            const SizedBox(height: 10),
+            const Text('Хто чує мітку', style: TextStyle(color: kMuted, fontSize: 12)),
+            const SizedBox(height: 2),
+            // станція рахує свій зв'язок, телефон — свій; кожен може чути або ні
+            if (v.station)
+              _linkRow(
+                Icons.router_outlined,
+                'Станція',
+                v.stationState ?? 'lost',
+                [
+                  TagView.stateLine(v.stationState ?? 'lost', v.stationAge, carry: v.carry, miss: v.stationMiss),
+                  if (v.stationHears && v.stationRssi != null) signalText(v.stationRssi),
+                ].join(' · '),
+                v.carry,
+              )
+            else if (unbound)
+              _linkRow(
+                Icons.router_outlined,
+                'Станція',
+                'none',
+                'не прив\'язана — збирає дані лише телефон, поки він поруч',
+                v.carry,
+                action: live ? ('Прив\'язати', () => openTagsSearch(context, st)) : null,
+              ),
+            _linkRow(
+              Icons.smartphone,
+              'Телефон',
+              v.phoneHears ? v.phoneState! : 'none',
+              v.phoneHears
+                  ? ['чує зараз', if (v.phoneRssi != null) signalText(v.phoneRssi)].join(' · ')
+                  : (seen != null
+                        ? 'не чує · востаннє ${sinceText(DateTime.fromMillisecondsSinceEpoch(seen.$1 * 1000))}'
+                        : 'не чує'),
+              v.carry,
+            ),
             if (advice.isNotEmpty) ...[
               const SizedBox(height: 10),
               _note(
@@ -329,41 +381,45 @@ class _TagBodyState extends State<_TagBody> {
     );
   }
 
-  Widget _linkRow(IconData icon, String who, String state, String text, bool carry) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 2),
-    child: Row(
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(
-            color: linkColor(state, carry: carry),
-            shape: BoxShape.circle,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Icon(icon, size: 15, color: kMuted),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: '$who: ',
-                  style: const TextStyle(color: kMuted),
-                ),
-                TextSpan(text: text),
-              ],
+  Widget _linkRow(IconData icon, String who, String state, String text, bool carry, {(String, VoidCallback)? action}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: linkColor(state, carry: carry),
+                shape: BoxShape.circle,
+              ),
             ),
-            style: const TextStyle(fontSize: 13),
-          ),
+            const SizedBox(width: 8),
+            Icon(icon, size: 15, color: kMuted),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: '$who: ',
+                      style: const TextStyle(color: kMuted),
+                    ),
+                    TextSpan(text: text),
+                  ],
+                ),
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+            if (action != null)
+              TextButton(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: action.$2,
+                child: Text(action.$1),
+              ),
+          ],
         ),
-      ],
-    ),
-  );
-
-  static String _signal(int rssi) =>
-      'сигнал ${rssi > -65 ? 'сильний' : (rssi > -80 ? 'середній' : 'слабкий')} ($rssi дБм)';
+      );
 
   Widget _note(IconData i, Color c, String t) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -857,7 +913,7 @@ class _TagsAddPageState extends State<TagsAddPage> {
         subtitle: Text(
           [
             v.shown.map((k) => fmtParam(k, v.values[k])).join(' · '),
-            if (s.rssi != null) _TagBodyState._signal(s.rssi!),
+            if (s.rssi != null) signalText(s.rssi),
           ].where((e) => e.isNotEmpty).join('\n'),
           style: const TextStyle(color: kMuted, fontSize: 12),
         ),
@@ -957,21 +1013,23 @@ class TagsAllPage extends StatelessWidget {
       title: Text(room == null ? 'Мітки' : roomName(room!)),
       actions: [
         IconButton(
-          tooltip: 'Шукати нові мітки',
-          icon: const Icon(Icons.add),
-          onPressed: () => openTagsSearch(context, station),
-        ),
-        IconButton(
           tooltip: 'Порядок і кімнати',
           icon: const Icon(Icons.swap_vert),
           onPressed: () => openTagsManage(context, station),
         ),
       ],
     ),
+    // пошук нових міток — завжди на видноті
+    floatingActionButton: FloatingActionButton.extended(
+      heroTag: null,
+      onPressed: () => openTagsSearch(context, station),
+      icon: const Icon(Icons.bluetooth_searching),
+      label: const Text('Шукати мітки'),
+    ),
     body: RefreshIndicator(
       onRefresh: TagStore.rescan,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
         children: [TagsSection(station: station, page: true, all: true, room: room)],
       ),
     ),
@@ -1025,13 +1083,15 @@ class _TagsHomeState extends State<TagsHome> {
       appBar: _tab == 1
           ? null
           : AppBar(
-              title: const Text('Мої мітки'),
+              title: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Мої мітки'),
+                  TagsHeaderBadge(station: st),
+                ],
+              ),
               actions: [
-                IconButton(
-                  tooltip: 'Шукати нові мітки',
-                  icon: const Icon(Icons.add),
-                  onPressed: () => openTagsSearch(context, st),
-                ),
                 IconButton(
                   tooltip: 'Налаштування',
                   icon: const Icon(Icons.settings_outlined),
@@ -1039,12 +1099,20 @@ class _TagsHomeState extends State<TagsHome> {
                 ),
               ],
             ),
+      floatingActionButton: _tab == 1
+          ? null
+          : FloatingActionButton.extended(
+              heroTag: null,
+              onPressed: () => openTagsSearch(context, st),
+              icon: const Icon(Icons.bluetooth_searching),
+              label: const Text('Шукати мітки'),
+            ),
       body: _tab == 1
           ? const DiaryPage()
           : RefreshIndicator(
               onRefresh: TagStore.rescan,
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
                 children: [
                   // вигляд — як вибрано для Головної: «Список» і «Великі цифри» — рядками, решта — картками
                   ValueListenableBuilder<String>(

@@ -1149,47 +1149,43 @@ class _TagsListState extends State<TagsList> {
 
   Widget _header(BuildContext context, int n) => Padding(
     padding: const EdgeInsets.fromLTRB(0, 14, 0, 0),
-    child: Row(
-      children: [
-        TagsTitle(title: widget.page ? 'УСІ МІТКИ' : 'МІТКИ', n: n, onTap: () => showTagsSetup(context, st)),
-        const Spacer(),
-        if (!widget.page)
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            tooltip: 'Шукати нові мітки',
-            icon: const Icon(Icons.add, size: 22),
-            onPressed: () => openTagsSearch(context, st),
+    child: LayoutBuilder(builder: (context, c) => _headerRow(context, n, narrow: c.maxWidth < 320)),
+  );
+
+  Widget _headerRow(BuildContext context, int n, {required bool narrow}) => Row(
+    children: [
+      TagsTitle(title: widget.page ? 'УСІ МІТКИ' : 'МІТКИ', n: n, onTap: () => showTagsSetup(context, st)),
+      const Spacer(),
+      if (!widget.page) TagsSearchButton(station: st, narrow: narrow),
+      PopupMenuButton<String>(
+        tooltip: 'Ще',
+        icon: const Icon(Icons.more_vert, size: 20),
+        onSelected: (v) => switch (v) {
+          'setup' => showTagsSetup(context, st),
+          'order' => openTagsManage(context, st),
+          'all' => openTagsAll(context, st),
+          _ => openSettings(context, st, initial: 'tags'),
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            value: 'setup',
+            child: ListTile(leading: Icon(Icons.place_outlined), title: Text('Де стоять мітки')),
           ),
-        PopupMenuButton<String>(
-          tooltip: 'Ще',
-          icon: const Icon(Icons.more_vert, size: 20),
-          onSelected: (v) => switch (v) {
-            'setup' => showTagsSetup(context, st),
-            'order' => openTagsManage(context, st),
-            'all' => openTagsAll(context, st),
-            _ => openSettings(context, st, initial: 'tags'),
-          },
-          itemBuilder: (_) => const [
-            PopupMenuItem(
-              value: 'setup',
-              child: ListTile(leading: Icon(Icons.place_outlined), title: Text('Де стоять мітки')),
-            ),
-            PopupMenuItem(
-              value: 'order',
-              child: ListTile(leading: Icon(Icons.swap_vert), title: Text('Порядок і кімнати')),
-            ),
-            PopupMenuItem(
-              value: 'all',
-              child: ListTile(leading: Icon(Icons.grid_view), title: Text('Усі мітки, і сховані')),
-            ),
-            PopupMenuItem(
-              value: 'settings',
-              child: ListTile(leading: Icon(Icons.settings_outlined), title: Text('Налаштування міток')),
-            ),
-          ],
-        ),
-      ],
-    ),
+          PopupMenuItem(
+            value: 'order',
+            child: ListTile(leading: Icon(Icons.swap_vert), title: Text('Порядок і кімнати')),
+          ),
+          PopupMenuItem(
+            value: 'all',
+            child: ListTile(leading: Icon(Icons.grid_view), title: Text('Усі мітки, і сховані')),
+          ),
+          PopupMenuItem(
+            value: 'settings',
+            child: ListTile(leading: Icon(Icons.settings_outlined), title: Text('Налаштування міток')),
+          ),
+        ],
+      ),
+    ],
   );
 }
 
@@ -1214,15 +1210,21 @@ class _TagRow extends StatelessWidget {
     final room = showRoom && v.group.isNotEmpty && v.group != v.title;
     final lk = linkLook(v);
     final fs = big ? 13.0 : 11.5;
-    // де мітка (сірим) · зв'язок (кольором стану), зі значком того, хто її чує
+    final wait = TagStore.isPending(v.mac);
+    // хто чує (значки станції й телефона) · де мітка (сірим) · зв'язок (кольором стану)
     final age = Row(
       children: [
-        Icon(lk.icon, size: fs + 1, color: lk.color),
+        TagWho(v, size: fs + 1),
         const SizedBox(width: 4),
         Flexible(
           child: Text.rich(
             TextSpan(
               children: [
+                if (wait)
+                  TextSpan(
+                    text: '${TagStore.pendingText(v.mac)} · ',
+                    style: const TextStyle(color: kWarn),
+                  ),
                 if (room) TextSpan(text: '${v.group} · '),
                 TextSpan(
                   text: lk.text,

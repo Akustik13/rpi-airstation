@@ -32,12 +32,16 @@ class AppDrawer extends StatelessWidget {
     this.onControl,
     this.onSensors,
     this.onConnectStation,
+    this.onEditMenu,
   });
   final Station station;
   final List<DrawerTab> tabs;
   final String current;
   final ValueChanged<String> onTab;
   final VoidCallback? onChart, onControl, onSensors, onConnectStation;
+
+  /// Налаштувати нижнє меню (затиснути вкладку тут чи меню внизу).
+  final VoidCallback? onEditMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -60,15 +64,26 @@ class AppDrawer extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 16),
           children: [
             _header(),
-            for (final t in tabs) _item(t.icon, t.label, selected: t.id == current, onTap: () => go(() => onTab(t.id))),
+            for (final t in tabs)
+              _item(
+                t.icon,
+                t.label,
+                selected: t.id == current,
+                onTap: () => go(() => onTab(t.id)),
+                onLongPress: onEditMenu == null ? null : () => go(onEditMenu!),
+              ),
             if (has && (onChart != null || onSensors != null || onControl != null)) ...[
               _label('Станція'),
-              if (onChart != null) _item(Icons.show_chart, 'Графіки', onTap: () => go(onChart!)),
+              // те, що вже є вкладкою вгорі списку, не дублюємо
+              if (onChart != null && !tabs.any((t) => t.id == 'charts'))
+                _item(Icons.show_chart, 'Графіки', onTap: () => go(onChart!)),
               if (onSensors != null) _item(Icons.dashboard_outlined, 'Усі датчики', onTap: () => go(onSensors!)),
-              if (onControl != null) _item(Icons.tune, 'Керування екраном', onTap: () => go(onControl!)),
+              if (onControl != null && !tabs.any((t) => t.id == 'control'))
+                _item(Icons.tune, 'Керування екраном', onTap: () => go(onControl!)),
             ],
             if (tags) ...[
               _label('Мітки'),
+              _item(Icons.bluetooth_searching, 'Шукати мітки', onTap: () => go(() => openTagsSearch(nav.context, st))),
               _item(
                 Icons.grid_view,
                 'Усі мітки',
@@ -83,13 +98,13 @@ class AppDrawer extends StatelessWidget {
                   trailing: '${views.where((v) => v.group == g).length}',
                   onTap: () => page(() => TagsAllPage(station: st, room: g)),
                 ),
-              _item(Icons.add, 'Додати мітку', dense: true, onTap: () => page(() => TagsAddPage(station: st))),
             ],
             _label('Налаштування'),
             if (has)
               _item(Icons.router_outlined, 'Станція', onTap: () => go(() => nav.push(settingsRoute(st, 'station')))),
             if (tags) _item(Icons.sensors, 'Мітки', onTap: () => go(() => nav.push(settingsRoute(st, 'tags')))),
             _item(Icons.smartphone, 'Додаток', onTap: () => go(() => nav.push(settingsRoute(st, 'app')))),
+            if (onEditMenu != null) _item(Icons.call_to_action_outlined, 'Нижнє меню', onTap: () => go(onEditMenu!)),
             _item(
               Icons.view_quilt_outlined,
               'Вигляд Головної',
@@ -173,6 +188,7 @@ class AppDrawer extends StatelessWidget {
     bool dense = false,
     String? trailing,
     VoidCallback? onTap,
+    VoidCallback? onLongPress,
   }) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 10),
     child: ListTile(
@@ -186,6 +202,7 @@ class AppDrawer extends StatelessWidget {
       title: Text(t, maxLines: 1, overflow: TextOverflow.ellipsis),
       trailing: trailing == null ? null : Text(trailing, style: const TextStyle(color: kMuted, fontSize: 12)),
       onTap: onTap,
+      onLongPress: onLongPress,
     ),
   );
 }

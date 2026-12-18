@@ -10,15 +10,19 @@ import '../station.dart';
 import '../ui/common.dart' show normColors, normLevel;
 import 'tag_store.dart';
 
-/// Віджет «Мітки» на домашньому екрані (TagsWidget.kt): до 6 BLE-міток — значення, де стоїть і чи на зв'язку.
-/// Порядок — як у додатку (сховані з Головної не показуємо). Стан зв'язку Kotlin перераховує сам за часом
-/// останніх даних (t_ts_N) і порогами t_gap_N / t_lost_N — 3 і 10 пропущених пакетів, — тож «немає зв'язку»
-/// з'являється й тоді, коли додаток закритий. Оновлюється з додатку і у фоні разом з віджетом «Повітря».
+/// Віджет «Мітки» на домашньому екрані (TagsWidget.kt): до 6 BLE-міток — значення, де стоїть, хто її чує
+/// (станція / телефон) і з яким сигналом, батарея. Порядок — як у додатку (сховані з Головної не показуємо).
+/// Стан зв'язку Kotlin перераховує сам за часом останніх даних (t_ts_N) і порогами t_gap_N / t_lost_N — 3 і 10
+/// пропущених пакетів, — тож «немає зв'язку» з'являється й тоді, коли додаток закритий. Оновлюється з додатку
+/// і у фоні разом з віджетом «Повітря».
 class TagsWidgetSync {
   static const android = 'com.akustik13.airstation_app.TagsWidget';
   static const rows = 6;
 
   static String _hex(int argb) => '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+
+  /// Що пам'ятаємо про мітку, коли її зараз ніхто не чує (хто чує і сигнал — лише живі).
+  static const _cached = ['val', 'val2', 'vcol', 'ts', 'gap', 'lost', 'src', 'batp'];
 
   /// Рядки для віджета. [cache] — останні відомі значення міток (MAC → рядок): мітку, яку зараз ніхто
   /// не чує (телефон без пошуку у фоні), показуємо з її останніми даними і часом, а не порожньою.
@@ -42,7 +46,8 @@ class TagsWidgetSync {
       final (gap, lost) = v.limits;
       final row = <String, String>{
         't_name_$i': v.title,
-        't_room_$i': v.place,
+        // місце, якщо воно не повторює назву (мітка «Спальня» у спальні)
+        't_room_$i': v.place == v.title ? '' : v.place,
         't_val_$i': main == null ? '—' : fmtParam(main, v.values[main]),
         't_val2_$i': keys.length > 1 ? fmtParam(keys[1], v.values[keys[1]]) : '',
         't_vcol_$i': lvl == null || lvl == 0 ? '' : _hex(normColors[lvl].toARGB32()),
@@ -55,11 +60,18 @@ class TagsWidgetSync {
         't_stl_$i': v.stationLost && !v.carry ? '1' : '0',
         't_bat_$i': v.lowBattery ? '1' : '0',
         't_mac_$i': v.mac,
+        // хто чує зараз і з яким сигналом (дБм) — того, хто чує; батарея, %; прив'язана до станції
+        't_who_$i': v.stationHears && v.phoneHears
+            ? 'both'
+            : (v.stationHears ? 'station' : (v.phoneHears ? 'phone' : '')),
+        't_sig_$i': '${(v.stationHears ? v.stationRssi : (v.phoneHears ? v.phoneRssi : null)) ?? ''}',
+        't_batp_$i': v.vals['battery'] is num ? '${(v.vals['battery'] as num).round()}' : '',
+        't_bound_$i': v.station ? '1' : '0',
       };
       // зараз даних немає — останні відомі з минулого разу (Kotlin покаже «немає зв'язку з …»)
       final c = cache[v.mac];
       if (v.age == null && c is Map && '${c['ts'] ?? 0}' != '0') {
-        for (final k in const ['val', 'val2', 'vcol', 'ts', 'gap', 'lost', 'src']) {
+        for (final k in _cached) {
           if (c[k] != null) row['t_${k}_$i'] = '${c[k]}';
         }
         row['t_link_$i'] = 'ok';
@@ -75,9 +87,7 @@ class TagsWidgetSync {
     for (var i = 0; i < rows; i++) {
       final mac = rowsOut['t_mac_$i'] ?? '';
       if (mac.isEmpty || (rowsOut['t_ts_$i'] ?? '0') == '0') continue;
-      c[mac] = {
-        for (final k in const ['val', 'val2', 'vcol', 'ts', 'gap', 'lost', 'src']) k: rowsOut['t_${k}_$i'] ?? '',
-      };
+      c[mac] = {for (final k in _cached) k: rowsOut['t_${k}_$i'] ?? ''};
     }
     return c;
   }

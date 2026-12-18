@@ -6,6 +6,7 @@ import '../services/air_sensor.dart';
 import '../station.dart';
 import 'common.dart';
 import 'sensor_help_page.dart';
+import 'tags_ui.dart';
 
 /// «Мітки»: прив'язані до станції мітки (згруповані за кімнатами, зі станом зв'язку станції і телефона),
 /// нові мітки поруч і пошук, прив'язка з вибором кімнати й типу. Шукають телефон і станція разом.
@@ -26,34 +27,12 @@ class ExtSensorPage extends StatefulWidget {
             seen: SensorSeen(m)..airsensor = true, link: AirSensorViaStation(station, m), station: station)));
   }
 
-  /// «Де ця мітка?» — кімната й тип прив'язаної мітки (зберігає станція, op `ext_meta`).
-  /// true — збережено. Для Головної / списку міток.
-  static Future<bool> editPurpose(BuildContext context, Station station, String mac) async {
-    final t = _extOf(station, mac) ?? {'mac': mac.toUpperCase()};
-    final r = await showModalBottomSheet<(String, String)>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _PurposeSheet(tag: t),
-    );
-    if (r == null || !context.mounted) return false;
-    try {
-      await station.request('ext_meta', {'mac': mac.toUpperCase(), 'kind': r.$1, 'room': r.$2});
-      await station.refreshAll();
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Збережено: ${r.$2.isEmpty ? _kindName(r.$1) : r.$2}')));
-      }
-      return true;
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('$e'.contains('unknown_op')
-                ? 'Станцію треба оновити до 7.01, щоб задавати кімнату мітки'
-                : '$e'.replaceFirst('Exception: ', ''))));
-      }
-      return false;
-    }
-  }
+  /// «Де ця мітка?» — кімната й тип мітки, той самий вибір, що на Головній і сторінці мітки
+  /// (tags_ui.editTagPlaceOf): зберігається завжди — на телефоні одразу, прив'язана мітка ще й на станції
+  /// (op `ext_meta`); станції немає на зв'язку чи вона не прийняла — зміна чекає в черзі з позначкою
+  /// «чекає на станцію» і дійде сама. true — місце вибрали.
+  static Future<bool> editPurpose(BuildContext context, Station station, String mac) =>
+      editTagPlaceOf(context, station, mac);
 
   @override
   State<ExtSensorPage> createState() => _ExtSensorPageState();
@@ -238,9 +217,9 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
   void _openBound(Map<String, dynamic> b) {
     final mac = '${b['mac']}'.toUpperCase();
     final ph = _phone.found[mac];
-    final near = ph != null && ph.device != null && DateTime.now().difference(ph.seen).inSeconds < 30;
-    // станція чує — через неї (налаштування не переривають її збір даних), інакше напряму телефоном
-    final viaStation = _linkOf(b) == 'ok' || _linkOf(b) == 'gaps' || !near;
+    // прив'язана мітка — налаштування через станцію: вона сама з'єднується з міткою (телефон поруч не потрібен,
+    // її збір даних не переривається); напряму телефоном — лише коли станції немає на зв'язку
+    final viaStation = st.connected && !st.offline && !st.stationOffline;
     _open(ph ?? (SensorSeen(mac)..airsensor = true), forceStation: viaStation);
   }
 
@@ -548,86 +527,6 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
       );
 }
 
-/// «Де ця мітка?»: тип (у кімнаті / надворі / брелок) і кімната з підказок або своя.
-class _PurposeSheet extends StatefulWidget {
-  const _PurposeSheet({required this.tag});
-  final Map<String, dynamic> tag;
-
-  @override
-  State<_PurposeSheet> createState() => _PurposeSheetState();
-}
-
-class _PurposeSheetState extends State<_PurposeSheet> {
-  late String _kind = widget.tag['kind'] as String? ?? (widget.tag['outdoor'] == true ? 'outdoor' : 'room');
-  late final _room = TextEditingController(text: '${widget.tag['room'] ?? ''}');
-
-  @override
-  void dispose() {
-    _room.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = widget.tag;
-    final name = '${t['name'] ?? ''}'.isNotEmpty ? '${t['name']}' : '${t['mac']}';
-    final cur = _room.text.trim();
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
-      child: SingleChildScrollView(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          const Text('Де ця мітка?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-          Text(name, style: const TextStyle(color: kMuted, fontSize: 12)),
-          const SizedBox(height: 14),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final k in tagKinds)
-              ChoiceChip(
-                avatar: Icon(_kindIcon(k.$1), size: 18),
-                label: Text(k.$2),
-                selected: _kind == k.$1,
-                onSelected: (_) => setState(() {
-                  _kind = k.$1;
-                  if (k.$1 == 'outdoor' && _room.text.trim().isEmpty) _room.text = 'Надворі';
-                }),
-              ),
-          ]),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(tagKinds.firstWhere((k) => k.$1 == _kind).$3, style: const TextStyle(color: kMuted, fontSize: 12)),
-          ),
-          const SizedBox(height: 16),
-          Text(_kind == 'carry' ? 'Де зазвичай (необов\'язково)' : 'Кімната / місце',
-              style: const TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final r in tagRooms)
-              ChoiceChip(
-                label: Text(r),
-                selected: cur == r,
-                onSelected: (on) => setState(() => _room.text = on ? r : ''),
-              ),
-          ]),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _room,
-            maxLength: 24,
-            decoration: const InputDecoration(labelText: 'Або своя назва', hintText: 'Напр. «Майстерня»'),
-            onChanged: (_) => setState(() {}),
-          ),
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Скасувати')),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, (_kind, _room.text.trim())),
-              child: const Text('Зберегти'),
-            ),
-          ]),
-        ]),
-      ),
-    );
-  }
-}
-
 String _fmt(String k, Object? v) {
   if (v is! num) return '$v';
   return switch (k) {
@@ -871,6 +770,7 @@ class _SensorDetailState extends State<_SensorDetail> {
   Widget build(BuildContext context) {
     final s = _s, c = _edit;
     final info = s?.info;
+    final viaStation = widget.link is AirSensorViaStation;
     final gas = ['BME680', 'BME688', 'BME690'].contains(info?['sensor'] ?? s?.live['sensor']);
     return Scaffold(
       appBar: AppBar(title: Text(c != null && c.name.isNotEmpty ? c.name : widget.seen.title), actions: [
@@ -887,18 +787,48 @@ class _SensorDetailState extends State<_SensorDetail> {
           if (_busy != null) LinearProgressIndicator(minHeight: 3, color: kAccent),
           if (_busy != null)
             Padding(padding: const EdgeInsets.all(8), child: Text('$_busy (${widget.link.via})', style: const TextStyle(color: kMuted))),
+          if (viaStation && _err == null)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
+              child: Row(children: [
+                Icon(Icons.router_outlined, size: 16, color: kMuted),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text('Через станцію: вона сама з\'єднується з міткою, телефон поруч не потрібен.',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                ),
+              ]),
+            ),
           if (_err != null)
             Card(
-              child: ListTile(
-                leading: const Icon(Icons.error_outline, color: kBad),
-                title: Text(_err!),
-                subtitle: const Text(
-                    'Датчик приймає з\'єднання, якщо в налаштуваннях «завжди», або 2 хв після ввімкнення / піднесення магніту.',
-                    style: TextStyle(color: kMuted, fontSize: 12)),
-                trailing: TextButton(
-                    onPressed: () => _run('Підключаюся…', () async => _set(await widget.link.read())),
-                    child: const Text('Ще раз')),
-              ),
+              child: Column(children: [
+                ListTile(
+                  leading: const Icon(Icons.error_outline, color: kBad),
+                  title: Text(_err!),
+                  subtitle: Text(
+                      '${viaStation ? 'Станція не змогла з\'єднатися з міткою. ' : ''}'
+                      'Датчик приймає з\'єднання, якщо в налаштуваннях «завжди», або 2 хв після ввімкнення / піднесення магніту.',
+                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                  trailing: TextButton(
+                      onPressed: () => _run('Підключаюся…', () async => _set(await widget.link.read())),
+                      child: const Text('Ще раз')),
+                ),
+                // станція не дістає мітку, а телефон її чує — можна напряму
+                if (viaStation && widget.seen.device != null)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 8, bottom: 4),
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(
+                            builder: (_) => _SensorDetail(
+                                seen: widget.seen, link: AirSensorBle(widget.seen.device!), station: widget.station))),
+                        icon: const Icon(Icons.smartphone, size: 18),
+                        label: const Text('Напряму з телефона'),
+                      ),
+                    ),
+                  ),
+              ]),
             ),
           ?_purposeCard(),
           if (s != null) ...[

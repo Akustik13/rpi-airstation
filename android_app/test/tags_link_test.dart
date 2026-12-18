@@ -324,7 +324,7 @@ void main() {
       },
     );
     expect([out['t_n'], out['t_total']], ['2', '2']);
-    expect([out['t_name_0'], out['t_room_0'], out['t_val_0'], out['t_val2_0']], ['Спальня', 'Спальня', '21.5°', '40%']);
+    expect([out['t_name_0'], out['t_room_0'], out['t_val_0'], out['t_val2_0']], ['Спальня', '', '21.5°', '40%']);
     expect([out['t_link_0'], out['t_gap_0'], out['t_lost_0'], out['t_src_0']], ['gaps', '15', '60', 'station']);
     expect(out['t_ts_0'], '${now.millisecondsSinceEpoch - 20000}');
     // брелок зараз ніхто не чує — останні відомі значення й час
