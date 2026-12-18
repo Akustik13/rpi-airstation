@@ -193,4 +193,37 @@ void main() {
     expect(queued, false);
     expect(e!.maybe.single.causes.single.what, contains('сухе повітря'));
   });
+
+  testWidgets('setup wizard: intro, steps with explanations, finish saves', (t) async {
+    t.view.physicalSize = const Size(360 * 3, 2400);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    DiaryProfile? got;
+    await t.pumpWidget(MaterialApp(
+        home: Builder(
+            builder: (c) => TextButton(
+                onPressed: () async => got = await Navigator.push<DiaryProfile>(
+                    c, MaterialPageRoute(builder: (_) => DiarySetupPage(initial: DiaryProfile(), wizard: true))),
+                child: const Text('go')))));
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    expect(find.text('Щоденник самопочуття'), findsOneWidget);
+    await t.tap(find.text('Почнімо'));
+    await t.pumpAndSettle();
+    expect(find.text('Крок 1 з 10'), findsOneWidget);
+    expect(find.textContaining('проактивний'), findsWidgets);
+    await t.tap(find.textContaining('Активний'));
+    await t.pump();
+    for (var i = 0; i < 9; i++) {
+      await t.tap(find.text('Далі'));
+      await t.pumpAndSettle();
+    }
+    expect(find.text('Готово'), findsOneWidget);
+    await t.tap(find.text('Готово'));
+    for (var i = 0; i < 30 && got == null; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+      await t.pump();
+    }
+    expect(got?.mode, 'active');
+  });
 }

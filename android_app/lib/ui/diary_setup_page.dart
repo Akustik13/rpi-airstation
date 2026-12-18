@@ -8,8 +8,11 @@ import 'common.dart';
 /// показує віджет), у що вона вірить, що система враховує сама, нагадування й звіти.
 /// Усе необов'язкове й приватне: профіль бачить лише сама людина. Повертає збережений профіль.
 class DiarySetupPage extends StatefulWidget {
-  const DiarySetupPage({super.key, this.initial});
+  const DiarySetupPage({super.key, this.initial, this.wizard = false});
   final DiaryProfile? initial;
+
+  /// Помічник: вступ і анкета по кроках з поясненнями (перший запуск, після «Почати заново»).
+  final bool wizard;
   @override
   State<DiarySetupPage> createState() => _DiarySetupPageState();
 }
@@ -24,6 +27,8 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
   bool _askWhy = true, _askPlace = true, _remind = false, _warn = true, _busy = false, _loading = true;
   int _remindH = 24;
   String _report = 'off';
+  late bool _wizard = widget.wizard;
+  int _stepI = 0; // 0 — вступ, далі кроки анкети
 
   @override
   void initState() {
@@ -49,7 +54,7 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
     _askWhy = p.askWhy;
     _askPlace = p.askPlace;
     _remind = p.remind;
-    _mode = p.mode;
+    _mode = p.done || p.j['mode'] != null ? p.mode : 'proactive'; // новим — рекомендований
     _warn = p.warn;
     _remindH = const [12, 24, 48, 72].contains(p.remindH) ? p.remindH : 24;
     _report = p.report;
@@ -158,6 +163,8 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
       _warn = true;
       _remindH = 24;
       _report = 'off';
+      _wizard = true;
+      _stepI = 0;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(all ? 'Видалено записів: $n. Заповніть анкету заново' : 'Анкету скинуто — заповніть заново')));
@@ -168,8 +175,264 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
     if (mounted) setState(() => _busy = false);
   }
 
+  /// Розділи анкети: (заголовок, підказка, вміст). У звичайному вигляді — усі одразу, у помічнику — по одному.
+  List<(String, String?, List<Widget>)> _steps() => [
+    ('Режим роботи', 'Наскільки активно щоденник стежить і питає. Змінити можна будь-коли.', [
+      for (final m in diaryModes)
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () async {
+            setState(() => _mode = m.$1);
+            if (m.$1 == 'active' || m.$1 == 'proactive') await Alerts.requestPermission();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(_mode == m.$1 ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                  color: _mode == m.$1 ? kAccent : kMuted, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${m.$3} ${m.$2}${m.$1 == 'proactive' ? ' (рекомендовано)' : ''}',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(m.$4, style: const TextStyle(color: kMuted, fontSize: 12)),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+    ]),
+    ('Про вас', null, [
+      _label('Вік'),
+      _choices([...diaryAges, ('', 'не вказувати')], _age, (v) => setState(() => _age = v)),
+      const SizedBox(height: 8),
+      _label('Стать'),
+      _choices([...diarySexes, ('', 'не вказувати')], _sex, (v) => setState(() => _sex = v)),
+    ]),
+    ('Спосіб життя', 'Допоможе відрізнити вплив погоди від звичок', [
+      for (final q in diaryLifestyle) ...[
+        _label(q.$2),
+        _choices([...q.$3, ('', 'не вказувати')], _life[q.$1] ?? '', (v) => setState(() => _life[q.$1] = v)),
+        const SizedBox(height: 8),
+      ],
+    ]),
+    ('Що вас стосується?', 'Підкажу, що відстежувати', [
+      _wrap([
+        for (final c in diaryConditions)
+          FilterChip(
+              label: Text('${c.$3} ${c.$2}'),
+              selected: _cond.contains(c.$1),
+              onSelected: (on) => _toggleCond(c.$1, on)),
+      ]),
+    ]),
+    ('Що оцінювати щоразу', 'Від «дуже погано» до «чудово». Саме ці шкали буде на віджеті «Як ви?» (до $diaryRateMax).', [
+      _wrap([
+        for (final k in ['well', 'mood', for (final s in diaryScores) s.$1])
+          FilterChip(
+            label: Text('${diaryScale(k).$2} ${k == 'well' ? 'Загальне самопочуття' : diaryScale(k).$1}'),
+            selected: _rate.contains(k),
+            onSelected: k == 'well' ? null : (on) => _toggleRate(k, on),
+          ),
+      ]),
+    ]),
+    ('Що ще можна відмітити', 'Ці симптоми покажу першими, решта — під «ще…»', [
+      _wrap([
+        for (final s in diarySymptoms.where((s) => !_rate.contains(s.$1)))
+          FilterChip(
+              label: Text('${s.$3} ${s.$2}'),
+              selected: _sym.contains(s.$1),
+              onSelected: (on) => setState(() => on ? _sym.add(s.$1) : _sym.remove(s.$1))),
+      ]),
+    ]),
+    ('Що, на вашу думку, на вас впливає?', 'Перевірю за вашими записами й чесно скажу, видно це чи ні', [
+      _wrap([
+        for (final b in diaryBeliefs)
+          FilterChip(
+              label: Text('${b.$3} ${b.$2}'),
+              selected: _bel.contains(b.$1),
+              onSelected: (on) => setState(() => on ? _bel.add(b.$1) : _bel.remove(b.$1))),
+      ]),
+    ]),
+    ('Що система враховує сама', 'Додається до кожного запису автоматично. Вимкніть, що вам не цікаво.', [
+      for (final t in diaryTrack)
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          value: !_off.contains(t.$1),
+          onChanged: (on) => setState(() => on ? _off.remove(t.$1) : _off.add(t.$1)),
+          title: Text('${t.$3} ${t.$2}'),
+          subtitle: Text(t.$4, style: const TextStyle(color: kMuted, fontSize: 12)),
+        ),
+    ]),
+    ('Коли погано', 'Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу', [
+      SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          value: _askWhy,
+          onChanged: (v) => setState(() => _askWhy = v),
+          title: const Text('Питати, з чим пов\'язуєте')),
+      SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          value: _askPlace,
+          onChanged: (v) => setState(() => _askPlace = v),
+          title: const Text('Питати, де були')),
+    ]),
+    ('Нагадування й звіти', 'Сповіщення на цьому телефоні, лише вдень (9:00–21:00)', [
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        value: _warn,
+        onChanged: (v) async {
+          setState(() => _warn = v);
+          if (v) await Alerts.requestPermission();
+        },
+        title: const Text('Попередження'),
+        subtitle: const Text(
+            'Магнітна буря, повітря в кімнаті не в нормі або імовірний для вас ризик сьогодні — '
+            'коротко, що може відчуватися і що допоможе. Раз на день на кожну подію.',
+            style: TextStyle(color: kMuted, fontSize: 12)),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        value: _remind,
+        onChanged: (v) async {
+          setState(() => _remind = v);
+          if (v) await Alerts.requestPermission();
+        },
+        title: const Text('Нагадати відмітитись'),
+        subtitle: const Text('Якщо записів давно не було', style: TextStyle(color: kMuted, fontSize: 12)),
+      ),
+      if (_remind) ...[
+        _label('Якщо записів не було'),
+        _choices(const [('12', '12 год'), ('24', 'доба'), ('48', '2 доби'), ('72', '3 доби')], '$_remindH',
+            (v) => setState(() => _remindH = int.parse(v))),
+      ],
+      const SizedBox(height: 8),
+      _label('Звіт про самопочуття'),
+      _choices(const [('off', 'не надсилати'), ('day', 'щовечора'), ('week', 'щотижня'), ('month', 'щомісяця')], _report, (v) async {
+        setState(() => _report = v);
+        if (v != 'off') await Alerts.requestPermission();
+      }),
+    ]),
+      ];
+
+  /// Навіщо кожен крок — пояснення в помічнику.
+  static const _why = {
+    'Режим роботи': 'Це головне: наскільки активно щоденник стежить за погодою, бурями й повітрям і чи питає вас сам. '
+        'Не знаєте — оберіть проактивний: питає мало і лише про ваше.',
+    'Про вас': 'Вік і стать впливають на те, як ми реагуємо на погоду (напр. перепади тиску). Можна не вказувати.',
+    'Спосіб життя': 'Щоб відрізнити вплив погоди від звичок: після вечора з алкоголем чи без сну голова болить і без '
+        'магнітної бурі. Звички враховуються в аналізі, а не оцінюються.',
+    'Що вас стосується?': 'Мігрені, тиск, суглоби, алергія… Від цього залежить, що підказати відстежувати і про які '
+        'ризики попереджати першими.',
+    'Що оцінювати щоразу': 'Ваші шкали 1–5 — головне для пошуку закономірностей. Загальне самопочуття завжди, плюс до 3 '
+        'ваших (напр. головний біль і сон). Саме їх покаже віджет.',
+    'Що ще можна відмітити': 'Симптоми, які відмічаєте лише коли є. Їх покажу першими у формі запису.',
+    'Що, на вашу думку, на вас впливає?': 'Ваші здогадки. Щоденник перевірить кожну на ваших записах і чесно скаже: '
+        'впливає, ні, чи ще не ясно.',
+    'Що система враховує сама': 'Погода, тиск, бурі, Місяць, повітря в кімнаті додаються автоматично — вам нічого '
+        'вводити не треба. Вимкніть те, що вам не цікаво.',
+    'Коли погано': 'Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу. Можна пропускати.',
+    'Нагадування й звіти': 'Що й коли повідомляти на цьому телефоні. Усе лише вдень і не частіше, ніж раз на день на подію.',
+  };
+
+  Widget _wizardView() {
+    final steps = _steps();
+    final n = steps.length;
+    final last = _stepI == n;
+    Widget body;
+    if (_stepI == 0) {
+      body = ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+        const SizedBox(height: 8),
+        const Text('💚', style: TextStyle(fontSize: 48), textAlign: TextAlign.center),
+        const SizedBox(height: 8),
+        const Text('Щоденник самопочуття', textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 12),
+        const Text(
+            'Допоможе з\'ясувати, що саме впливає на ваше самопочуття: перепади тиску, магнітні бурі, Місяць, спека, '
+            'сухе чи задушливе повітря, пил, пилок — чи, може, звички й недосип.',
+            style: TextStyle(height: 1.4)),
+        const SizedBox(height: 12),
+        for (final (e, t) in const [
+          ('✍️', 'Ви відмічаєте, як почуваєтесь — кілька секунд, 1–2 рази на день'),
+          ('📡', 'Погоду, тиск, бурі й повітря система додає сама'),
+          ('🧮', 'Після ~2 тижнів покаже, що на вас справді впливає, а що ні'),
+          ('💡', 'Щодня — короткий прогноз і на що звернути увагу'),
+        ])
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 32, child: Text(e, style: const TextStyle(fontSize: 18))),
+              Expanded(child: Text(t)),
+            ]),
+          ),
+        const SizedBox(height: 12),
+        Text('Далі — $n коротких кроків, близько хвилини. Усе необов\'язково й видно лише вам; змінити можна будь-коли.',
+            style: const TextStyle(color: kMuted, fontSize: 13)),
+      ]);
+    } else {
+      final st = steps[_stepI - 1];
+      body = ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+        Text('Крок $_stepI з $n', style: const TextStyle(color: kMuted, fontSize: 12)),
+        const SizedBox(height: 4),
+        Text(st.$1, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+        if (_why[st.$1] != null)
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: kAccent.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(10)),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.lightbulb_outline, color: kAccent, size: 20),
+              const SizedBox(width: 8),
+              Expanded(child: Text(_why[st.$1]!, style: const TextStyle(fontSize: 13, height: 1.35))),
+            ]),
+          ),
+        if (st.$2 != null) ...[
+          const SizedBox(height: 8),
+          Text(st.$2!, style: const TextStyle(color: kMuted, fontSize: 12)),
+        ],
+        const SizedBox(height: 12),
+        ...st.$3,
+      ]);
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Налаштування щоденника'), actions: [
+        if (!last && _stepI > 0)
+          TextButton(onPressed: _busy ? null : _save, child: const Text('Пропустити')),
+      ]),
+      body: Column(children: [
+        LinearProgressIndicator(value: _stepI / n, minHeight: 3),
+        Expanded(child: body),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Flexible(
+                child: _stepI > 0
+                    ? TextButton(onPressed: () => setState(() => _stepI--), child: const Text('Назад'))
+                    : TextButton(
+                        onPressed: () => setState(() => _wizard = false),
+                        child: const Text('Усе на одній сторінці', overflow: TextOverflow.ellipsis)),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _busy ? null : (last ? _save : () => setState(() => _stepI++)),
+                child: Text(_stepI == 0 ? 'Почнімо' : last ? 'Готово' : 'Далі'),
+              ),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_wizard && !_loading) return _wizardView();
     return Scaffold(
       appBar: AppBar(title: const Text('Налаштування щоденника'), actions: [
         TextButton(onPressed: _busy || _loading ? null : _save, child: const Text('Зберегти')),
@@ -179,145 +442,7 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
           : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
               const Text('Усе необов\'язково й видно лише вам. Від цього залежить, що показувати, про що питати '
                   'і що перевіряти першим.', style: TextStyle(color: kMuted, fontSize: 13)),
-              _section('Режим роботи', 'Наскільки активно щоденник стежить і питає. Змінити можна будь-коли.', [
-                for (final m in diaryModes)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () async {
-                      setState(() => _mode = m.$1);
-                      if (m.$1 == 'active' || m.$1 == 'proactive') await Alerts.requestPermission();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Icon(_mode == m.$1 ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                            color: _mode == m.$1 ? kAccent : kMuted, size: 22),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text('${m.$3} ${m.$2}${m.$1 == 'proactive' ? ' (рекомендовано)' : ''}',
-                                style: const TextStyle(fontWeight: FontWeight.w600)),
-                            Text(m.$4, style: const TextStyle(color: kMuted, fontSize: 12)),
-                          ]),
-                        ),
-                      ]),
-                    ),
-                  ),
-              ]),
-              _section('Про вас', null, [
-                _label('Вік'),
-                _choices([...diaryAges, ('', 'не вказувати')], _age, (v) => setState(() => _age = v)),
-                const SizedBox(height: 8),
-                _label('Стать'),
-                _choices([...diarySexes, ('', 'не вказувати')], _sex, (v) => setState(() => _sex = v)),
-              ]),
-              _section('Спосіб життя', 'Допоможе відрізнити вплив погоди від звичок', [
-                for (final q in diaryLifestyle) ...[
-                  _label(q.$2),
-                  _choices([...q.$3, ('', 'не вказувати')], _life[q.$1] ?? '', (v) => setState(() => _life[q.$1] = v)),
-                  const SizedBox(height: 8),
-                ],
-              ]),
-              _section('Що вас стосується?', 'Підкажу, що відстежувати', [
-                _wrap([
-                  for (final c in diaryConditions)
-                    FilterChip(
-                        label: Text('${c.$3} ${c.$2}'),
-                        selected: _cond.contains(c.$1),
-                        onSelected: (on) => _toggleCond(c.$1, on)),
-                ]),
-              ]),
-              _section('Що оцінювати щоразу', 'Від «дуже погано» до «чудово». Саме ці шкали буде на віджеті «Як ви?» (до $diaryRateMax).', [
-                _wrap([
-                  for (final k in ['well', 'mood', for (final s in diaryScores) s.$1])
-                    FilterChip(
-                      label: Text('${diaryScale(k).$2} ${k == 'well' ? 'Загальне самопочуття' : diaryScale(k).$1}'),
-                      selected: _rate.contains(k),
-                      onSelected: k == 'well' ? null : (on) => _toggleRate(k, on),
-                    ),
-                ]),
-              ]),
-              _section('Що ще можна відмітити', 'Ці симптоми покажу першими, решта — під «ще…»', [
-                _wrap([
-                  for (final s in diarySymptoms.where((s) => !_rate.contains(s.$1)))
-                    FilterChip(
-                        label: Text('${s.$3} ${s.$2}'),
-                        selected: _sym.contains(s.$1),
-                        onSelected: (on) => setState(() => on ? _sym.add(s.$1) : _sym.remove(s.$1))),
-                ]),
-              ]),
-              _section('Що, на вашу думку, на вас впливає?', 'Перевірю за вашими записами й чесно скажу, видно це чи ні', [
-                _wrap([
-                  for (final b in diaryBeliefs)
-                    FilterChip(
-                        label: Text('${b.$3} ${b.$2}'),
-                        selected: _bel.contains(b.$1),
-                        onSelected: (on) => setState(() => on ? _bel.add(b.$1) : _bel.remove(b.$1))),
-                ]),
-              ]),
-              _section('Що система враховує сама', 'Додається до кожного запису автоматично. Вимкніть, що вам не цікаво.', [
-                for (final t in diaryTrack)
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    value: !_off.contains(t.$1),
-                    onChanged: (on) => setState(() => on ? _off.remove(t.$1) : _off.add(t.$1)),
-                    title: Text('${t.$3} ${t.$2}'),
-                    subtitle: Text(t.$4, style: const TextStyle(color: kMuted, fontSize: 12)),
-                  ),
-              ]),
-              _section('Коли погано', 'Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу', [
-                SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    value: _askWhy,
-                    onChanged: (v) => setState(() => _askWhy = v),
-                    title: const Text('Питати, з чим пов\'язуєте')),
-                SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    value: _askPlace,
-                    onChanged: (v) => setState(() => _askPlace = v),
-                    title: const Text('Питати, де були')),
-              ]),
-              _section('Нагадування й звіти', 'Сповіщення на цьому телефоні, лише вдень (9:00–21:00)', [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  value: _warn,
-                  onChanged: (v) async {
-                    setState(() => _warn = v);
-                    if (v) await Alerts.requestPermission();
-                  },
-                  title: const Text('Попередження'),
-                  subtitle: const Text(
-                      'Магнітна буря, повітря в кімнаті не в нормі або імовірний для вас ризик сьогодні — '
-                      'коротко, що може відчуватися і що допоможе. Раз на день на кожну подію.',
-                      style: TextStyle(color: kMuted, fontSize: 12)),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  value: _remind,
-                  onChanged: (v) async {
-                    setState(() => _remind = v);
-                    if (v) await Alerts.requestPermission();
-                  },
-                  title: const Text('Нагадати відмітитись'),
-                  subtitle: const Text('Якщо записів давно не було', style: TextStyle(color: kMuted, fontSize: 12)),
-                ),
-                if (_remind) ...[
-                  _label('Якщо записів не було'),
-                  _choices(const [('12', '12 год'), ('24', 'доба'), ('48', '2 доби'), ('72', '3 доби')], '$_remindH',
-                      (v) => setState(() => _remindH = int.parse(v))),
-                ],
-                const SizedBox(height: 8),
-                _label('Звіт про самопочуття'),
-                _choices(const [('off', 'не надсилати'), ('day', 'щовечора'), ('week', 'щотижня'), ('month', 'щомісяця')], _report, (v) async {
-                  setState(() => _report = v);
-                  if (v != 'off') await Alerts.requestPermission();
-                }),
-              ]),
+              for (final st in _steps()) _section(st.$1, st.$2, st.$3),
               const SizedBox(height: 16),
               FilledButton(onPressed: _busy ? null : _save, child: const Text('Зберегти')),
               const SizedBox(height: 8),

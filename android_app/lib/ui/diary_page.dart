@@ -99,6 +99,14 @@ class _DiaryPageState extends State<DiaryPage> {
     }
     _queued = (await Diary.queue()).length;
     if (mounted) setState(() => _loading = false);
+    // перший візит без анкети — одразу помічник налаштування (один раз; далі — картка «Налаштуйте»)
+    if (_err == null && _list != null && !_prof.done && (_list!.me == null || _person == _list!.me)) {
+      final sp = await SharedPreferences.getInstance();
+      if (!(sp.getBool('diary_intro_seen') ?? false) && mounted) {
+        await sp.setBool('diary_intro_seen', true);
+        _setup(wizard: true);
+      }
+    }
   }
 
   /// Один ненав'язливий запит: останній запис за добу, де було погано, а причину не вказано
@@ -138,9 +146,11 @@ class _DiaryPageState extends State<DiaryPage> {
         if (!diaryLow(_well, _mood, _scores)) _tags.removeWhere((t) => t.startsWith('c_') || t.startsWith('p_'));
       });
 
-  Future<void> _setup() async {
+  Future<void> _setup({bool? wizard}) async {
     final p = await Navigator.push<DiaryProfile>(
-        context, MaterialPageRoute(builder: (_) => DiarySetupPage(initial: _prof.done ? _prof : null)));
+        context,
+        MaterialPageRoute(
+            builder: (_) => DiarySetupPage(initial: _prof.done ? _prof : null, wizard: wizard ?? !_prof.done)));
     if (p == null || !mounted) return;
     setState(() {
       _prof = p;

@@ -88,7 +88,7 @@ class _HomePageState extends State<HomePage> {
             Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => pg == 'now' ? NowPlayingPage(station: widget.station) : DayAlbumPage(station: widget.station)));
           }));
-    } else if (pg == 'diary' || pg == 'diaryset' || pg == 'diaryhelp') {
+    } else if (pg == 'diary' || pg == 'diaryset' || pg == 'diaryhelp' || pg == 'diarywiz') {
       Diary.fake = demoDiary;
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 1), () {
             if (mounted) {
@@ -97,7 +97,7 @@ class _HomePageState extends State<HomePage> {
                       ? const DiaryPage()
                       : pg == 'diaryhelp'
                           ? const DiaryHelpPage()
-                          : const DiarySetupPage()));
+                          : DiarySetupPage(wizard: pg == 'diarywiz')));
             }
           }));
     } else if (pg == 'allergy') {
