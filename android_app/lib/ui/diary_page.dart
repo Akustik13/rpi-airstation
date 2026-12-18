@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/diary.dart';
 import 'common.dart';
+import 'diary_help_page.dart';
 import 'diary_setup_page.dart';
 
 /// «Самопочуття»: швидкий запис (смайл самопочуття й настрою, симптоми, нотатка),
@@ -39,6 +40,8 @@ class _DiaryPageState extends State<DiaryPage> {
   final _askTags = <String>{};
   DiaryEntry? _edit; // редагуємо свій запис (тап по ньому в списку)
   DiaryNudge? _nudge; // «зараз буря — як ви?» (розумні питання)
+  DiaryToday? _today; // прогноз на сьогодні
+  List<DiaryMaybe> _maybe = const []; // «може бути пов'язано» після щойно відміченого симптому
   final _scroll = ScrollController();
 
   @override
@@ -80,11 +83,16 @@ class _DiaryPageState extends State<DiaryPage> {
       _ins = r[1] as DiaryInsights;
       _prof = r[2] as DiaryProfile;
       _nudge = null;
+      _today = null;
+      if (_list!.me == null || _person == _list!.me) {
+        _today = await Diary.today().then<DiaryToday?>((v) => v).catchError((_) => null);
+      }
       if (_prof.smart && (_list!.me == null || _person == _list!.me)) {
         _nudge = await Diary.nudge().catchError((_) => null);
       }
       if (_list!.me != null) _person ??= _list!.me;
       await _findAsk();
+      if (_today != null) await DiaryWidgetSync.saveRisk(_today);
       DiaryWidgetSync.push(tip: DiaryWidgetSync.tipText(_ins!));
     } catch (e) {
       _err = '$e';
@@ -165,8 +173,10 @@ class _DiaryPageState extends State<DiaryPage> {
             note: _note.text.trim(),
             at: _at);
       } else {
-        (_, queued) = await Diary.add(Diary.body(
+        final DiaryEntry? saved;
+        (saved, queued) = await Diary.add(Diary.body(
             well: _well, mood: _mood, scores: _scores, tags: _tags.toList(), note: _note.text.trim(), at: _at, person: name));
+        _maybe = saved?.maybe.where((m) => m.causes.isNotEmpty || m.hint.isNotEmpty).toList() ?? const [];
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -262,6 +272,10 @@ class _DiaryPageState extends State<DiaryPage> {
                     child: Text(p == l.me ? 'Мій щоденник' : (p.isEmpty ? '(без імені)' : p))),
             ],
           ),
+        IconButton(
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DiaryHelpPage())),
+            tooltip: 'Як це працює',
+            icon: const Icon(Icons.help_outline)),
         IconButton(onPressed: _setup, tooltip: 'Налаштувати щоденник', icon: const Icon(Icons.tune)),
         IconButton(onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh)),
       ]),
@@ -272,6 +286,8 @@ class _DiaryPageState extends State<DiaryPage> {
           padding: const EdgeInsets.all(16),
           children: [
             if (mine && !_prof.done && !_loading) _setupCard(),
+            if (mine && _maybe.isNotEmpty && _edit == null) _maybeCard(),
+            if (mine && _today != null && _edit == null) _todayCard(_today!),
             if (mine && _nudge != null && _edit == null) _nudgeCard(_nudge!),
             if (_ask != null) _askCard(_ask!),
             if (mine) _entryCard(l),
@@ -281,8 +297,9 @@ class _DiaryPageState extends State<DiaryPage> {
                 child: Text('Не відправлено: $_queued — дошлю, щойно буде зв\'язок із сервером',
                     style: const TextStyle(color: kWarn, fontSize: 13)),
               ),
-            const SectionTitle('Закономірності'),
+            const SectionTitle('Результати: що помічено у ваших записах'),
             _insightsCard(),
+            if ((_ins?.sens ?? const []).isNotEmpty) _sensCard(_ins!.sens),
             if ((l?.entries.length ?? 0) > 1) ...[
               const SectionTitle('Останні 60 днів'),
               Card(
@@ -431,6 +448,147 @@ class _DiaryPageState extends State<DiaryPage> {
             label: Text(_allSym ? 'менше' : 'ще…'), onPressed: () => setState(() => _allSym = !_allSym)),
     ];
   }
+
+  Widget _todayCard(DiaryToday d) {
+    const colors = [kMuted, kMuted, kWarn, kBad];
+    const words = ['', 'можливо', 'імовірно', 'дуже імовірно'];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Сьогодні', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(d.summary, style: const TextStyle(color: kMuted, fontSize: 13)),
+            for (final r in d.risks.take(4))
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.04),
+                  border: Border(left: BorderSide(color: colors[r.level.clamp(1, 3)], width: 3)),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${r.emoji} ${r.text}'),
+                  const SizedBox(height: 2),
+                  Text(
+                      '${words[r.level.clamp(1, 3)]} · ${r.why}${r.sens != null ? ' · ваша чутливість ${r.sens} %' : ''}'
+                      '${r.tip.isEmpty ? '' : ' · ${r.tip}'}',
+                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                ]),
+              ),
+            if (d.focus.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Text('Що ви відстежуєте — що зараз може це порушити:', style: TextStyle(color: kMuted, fontSize: 12)),
+              for (final (name, causes, hint) in d.focus)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text.rich(TextSpan(children: [
+                    TextSpan(text: '$name: ', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    causes.isEmpty
+                        ? TextSpan(text: hint, style: const TextStyle(color: kMuted))
+                        : TextSpan(text: causes.join(', ')),
+                  ]), style: const TextStyle(fontSize: 13)),
+                ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// Розширений звіт: чутливість до кожної умови — смужка 0–100 % і висновок.
+  Widget _sensCard(List<DiarySens> sv) {
+    const labels = {'yes': 'впливає', 'maybe': 'ще не ясно', 'no': 'не впливає', 'unknown': 'мало даних'};
+    final colors = {'yes': kBad, 'maybe': kWarn, 'no': kMuted, 'unknown': kMuted};
+    final known = sv.where((x) => x.verdict != 'unknown').toList();
+    final unk = sv.where((x) => x.verdict == 'unknown').toList();
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: known.isNotEmpty,
+          title: const Text('Розширений звіт: ваша чутливість', style: TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: const Text('Наскільки частіше вам погано під час кожної умови, ніж зазвичай',
+              style: TextStyle(color: kMuted, fontSize: 12)),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final x in known) ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: Text('${x.emoji} ${x.name}')),
+                Text('${labels[x.verdict]} · ${x.sens ?? 0} %', style: TextStyle(color: colors[x.verdict], fontSize: 12)),
+              ]),
+              const SizedBox(height: 4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: ((x.sens ?? 0) / 100).clamp(0.02, 1.0),
+                  minHeight: 8,
+                  color: colors[x.verdict],
+                  backgroundColor: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(x.text, style: const TextStyle(color: kMuted, fontSize: 12)),
+            ],
+            if (unk.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Ще з\'ясовуємо: ${unk.map((x) => '${x.emoji} ${x.name.toLowerCase()} (${x.nIn}/${x.need})').join(', ')}',
+                  style: const TextStyle(color: kMuted, fontSize: 12)),
+            ],
+            const SizedBox(height: 8),
+            const Text(
+                'Що «не впливає» — прибрано з прогнозу й питань. Про «ще не ясно» і «мало даних» щоденник питатиме далі '
+                '(в активному чи проактивному режимі).',
+                style: TextStyle(color: kMuted, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Після запису симптому: що з поточних умов могло його спричинити («очі — сухе повітря 28 %»).
+  Widget _maybeCard() => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Card(
+          color: kAccent.withValues(alpha: 0.10),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 6, 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Expanded(
+                    child: Text('Може бути пов\'язано', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+                IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    tooltip: 'Закрити',
+                    onPressed: () => setState(() => _maybe = const [])),
+              ]),
+              for (final m in _maybe) ...[
+                Text(m.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (m.causes.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, bottom: 6),
+                    child: Text(m.hint, style: const TextStyle(color: kMuted, fontSize: 13)),
+                  ),
+                for (final c in m.causes)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, bottom: 6),
+                    child: Text('${c.emoji} ${c.what}${c.tip.isEmpty ? '' : ' — ${c.tip}'}',
+                        style: const TextStyle(fontSize: 13)),
+                  ),
+              ],
+              const Text('Це підказка, не діагноз. Чи це справді так у вас — покажуть записи в «Результатах».',
+                  style: TextStyle(color: kMuted, fontSize: 12)),
+            ]),
+          ),
+        ),
+      );
 
   Widget _nudgeCard(DiaryNudge n) => Padding(
         padding: const EdgeInsets.only(bottom: 12),

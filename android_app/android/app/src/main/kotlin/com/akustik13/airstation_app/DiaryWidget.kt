@@ -209,6 +209,12 @@ class DiaryWidget : HomeWidgetProvider() {
         val rows = rows(widgetData)
         val sel = selection(widgetData)
         val tip = widgetData.getString("d_tip", "") ?: ""
+        val risk = widgetData.getString("d_risk", "") ?: ""
+        val riskColor = when ((widgetData.getString("d_risk_lvl", "0") ?: "0").toIntOrNull() ?: 0) {
+            3 -> 0xFFFF8A80.toInt()
+            2 -> 0xFFFFD180.toInt()
+            else -> 0xE6FFFFFF.toInt()
+        }
         val expanded = System.currentTimeMillis() - widgetData.getLong("d_exp_t", 0L) < EXPAND_MS
         val td = today(widgetData)
         for (id in appWidgetIds) {
@@ -250,6 +256,13 @@ class DiaryWidget : HomeWidgetProvider() {
                     v.setOnClickPendingIntent(CELL[r][i], tap(context, r, key, i))
                 }
             }
+            v.setTextViewText(R.id.d_risk, risk)
+            v.setTextColor(R.id.d_risk, riskColor)
+            v.setViewVisibility(R.id.d_risk, if (risk.isEmpty()) View.GONE else View.VISIBLE)
+            v.setOnClickPendingIntent(
+                R.id.d_risk,
+                HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java, Uri.parse("airstation://diary")),
+            )
             v.setTextViewText(R.id.d_tip, tip)
             v.setViewVisibility(R.id.d_tip, if (tip.isEmpty()) View.GONE else View.VISIBLE)
             v.setOnClickPendingIntent(

@@ -20,7 +20,8 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
   final _life = <String, String>{};
   final _cond = <String>{}, _sym = <String>{}, _bel = <String>{}, _off = <String>{};
   final _rate = <String>['well'];
-  bool _askWhy = true, _askPlace = true, _remind = false, _smart = false, _busy = false, _loading = true;
+  String _mode = 'proactive'; // режим роботи (diaryModes)
+  bool _askWhy = true, _askPlace = true, _remind = false, _warn = true, _busy = false, _loading = true;
   int _remindH = 24;
   String _report = 'off';
 
@@ -48,7 +49,8 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
     _askWhy = p.askWhy;
     _askPlace = p.askPlace;
     _remind = p.remind;
-    _smart = p.smart;
+    _mode = p.mode;
+    _warn = p.warn;
     _remindH = const [12, 24, 48, 72].contains(p.remindH) ? p.remindH : 24;
     _report = p.report;
     if (mounted) setState(() => _loading = false);
@@ -101,7 +103,9 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
       'ask_why': _askWhy,
       'ask_place': _askPlace,
       'remind': _remind,
-      'smart': _smart,
+      'mode': _mode,
+      'smart': _mode == 'active' || _mode == 'proactive',
+      'warn': _warn,
       'remind_h': _remindH,
       'report': _report,
     });
@@ -150,7 +154,8 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
         ..addAll(_p0.rate);
       _askWhy = _askPlace = true;
       _remind = false;
-      _smart = false;
+      _mode = 'proactive';
+      _warn = true;
       _remindH = 24;
       _report = 'off';
       if (mounted) {
@@ -174,6 +179,31 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
           : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
               const Text('Усе необов\'язково й видно лише вам. Від цього залежить, що показувати, про що питати '
                   'і що перевіряти першим.', style: TextStyle(color: kMuted, fontSize: 13)),
+              _section('Режим роботи', 'Наскільки активно щоденник стежить і питає. Змінити можна будь-коли.', [
+                for (final m in diaryModes)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () async {
+                      setState(() => _mode = m.$1);
+                      if (m.$1 == 'active' || m.$1 == 'proactive') await Alerts.requestPermission();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Icon(_mode == m.$1 ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                            color: _mode == m.$1 ? kAccent : kMuted, size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('${m.$3} ${m.$2}${m.$1 == 'proactive' ? ' (рекомендовано)' : ''}',
+                                style: const TextStyle(fontWeight: FontWeight.w600)),
+                            Text(m.$4, style: const TextStyle(color: kMuted, fontSize: 12)),
+                          ]),
+                        ),
+                      ]),
+                    ),
+                  ),
+              ]),
               _section('Про вас', null, [
                 _label('Вік'),
                 _choices([...diaryAges, ('', 'не вказувати')], _age, (v) => setState(() => _age = v)),
@@ -254,15 +284,15 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  value: _smart,
+                  value: _warn,
                   onChanged: (v) async {
-                    setState(() => _smart = v);
+                    setState(() => _warn = v);
                     if (v) await Alerts.requestPermission();
                   },
-                  title: const Text('Розумні питання'),
+                  title: const Text('Попередження'),
                   subtitle: const Text(
-                      'Спитаю, коли зараз магнітна буря, падає тиск, повня чи багато пилку, і коли ваші записи натякають, '
-                      'що щось на вас впливає, — щоб перевірити. Не частіше, ніж раз на 3 години.',
+                      'Магнітна буря, повітря в кімнаті не в нормі або імовірний для вас ризик сьогодні — '
+                      'коротко, що може відчуватися і що допоможе. Раз на день на кожну подію.',
                       style: TextStyle(color: kMuted, fontSize: 12)),
                 ),
                 SwitchListTile(
@@ -283,7 +313,7 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
                 ],
                 const SizedBox(height: 8),
                 _label('Звіт про самопочуття'),
-                _choices(const [('off', 'не надсилати'), ('week', 'щотижня'), ('month', 'щомісяця')], _report, (v) async {
+                _choices(const [('off', 'не надсилати'), ('day', 'щовечора'), ('week', 'щотижня'), ('month', 'щомісяця')], _report, (v) async {
                   setState(() => _report = v);
                   if (v != 'off') await Alerts.requestPermission();
                 }),

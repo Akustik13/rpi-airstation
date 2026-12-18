@@ -13,6 +13,7 @@ import '../services/allergy.dart';
 import 'allergy_page.dart';
 import '../services/diary.dart';
 import '../services/diary_demo.dart';
+import 'diary_help_page.dart';
 import 'diary_page.dart';
 import 'diary_setup_page.dart';
 import 'astro_more.dart';
@@ -87,12 +88,16 @@ class _HomePageState extends State<HomePage> {
             Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => pg == 'now' ? NowPlayingPage(station: widget.station) : DayAlbumPage(station: widget.station)));
           }));
-    } else if (pg == 'diary' || pg == 'diaryset') {
+    } else if (pg == 'diary' || pg == 'diaryset' || pg == 'diaryhelp') {
       Diary.fake = demoDiary;
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 1), () {
             if (mounted) {
               Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => pg == 'diary' ? const DiaryPage() : const DiarySetupPage()));
+                  builder: (_) => pg == 'diary'
+                      ? const DiaryPage()
+                      : pg == 'diaryhelp'
+                          ? const DiaryHelpPage()
+                          : const DiarySetupPage()));
             }
           }));
     } else if (pg == 'allergy') {

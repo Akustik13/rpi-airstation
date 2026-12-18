@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:material_ui/material_ui.dart' show DateUtils;
 import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -159,10 +160,21 @@ class DiaryProfile {
   bool get remind => j['remind'] == true;
   int get remindH => (j['remind_h'] as num?)?.toInt() ?? 24;
 
-  /// Розумні питання: питати під час бурі, падіння тиску, повні… або коли записи натякають на зв'язок.
-  bool get smart => j['smart'] == true;
+  /// Режим роботи: active — стежить за всім і питає детально; proactive — питає лише про обране;
+  /// passive — нічого не питає, лише аналізує записи; off — нічого не відстежує, лише поради на день.
+  String get mode {
+    final m = '${j['mode'] ?? ''}';
+    if (diaryModes.any((x) => x.$1 == m)) return m;
+    return j['smart'] == true ? 'proactive' : 'passive';
+  }
 
-  /// Звіт сповіщенням: off | week | month.
+  /// Розумні питання (буря, падіння тиску, повня, підозри з записів) — в активному й проактивному режимах.
+  bool get smart => mode == 'active' || mode == 'proactive';
+
+  /// Попередження (магнітна буря, імовірний ризик для вас, повітря не в нормі) — раз на день, за замовчуванням увімкнено.
+  bool get warn => j['warn'] != false;
+
+  /// Звіт сповіщенням: off | day (щовечора) | week | month.
   String get report => '${j['report'] ?? 'off'}';
 
   String life(String key) => '${j[key] ?? ''}';
@@ -182,10 +194,77 @@ class DiaryProfile {
         'ask_why': askWhy,
         'ask_place': askPlace,
         'remind': remind,
+        'mode': mode,
         'smart': smart,
+        'warn': warn,
         'remind_h': remindH,
         'report': report,
       };
+}
+
+/// Прогноз на сьогодні (/diary/today): що може вплинути і на що прислухатися.
+class DiaryRisk {
+  DiaryRisk(this.j);
+  final Map<String, dynamic> j;
+  String get key => '${j['key'] ?? ''}';
+  String get emoji => '${j['emoji'] ?? ''}';
+  String get what => '${j['what'] ?? ''}';
+  String get text => '${j['text'] ?? ''}';
+  String get tip => '${j['tip'] ?? ''}';
+  String get why => '${j['why'] ?? ''}';
+
+  /// 1 можливо, 2 імовірно, 3 дуже імовірно.
+  int get level => (j['level'] as num?)?.toInt() ?? 1;
+  bool get personal => j['personal'] == true;
+
+  /// Ваша чутливість до цієї умови з записів, % (null — ще не відомо).
+  int? get sens => (j['sens'] as num?)?.toInt();
+  List<String> get symptoms => ((j['symptoms'] as List?) ?? const []).map((e) => '$e').toList();
+}
+
+class DiaryToday {
+  DiaryToday(this.j);
+  final Map<String, dynamic> j;
+  String get summary => '${j['summary'] ?? ''}';
+  List<DiaryRisk> get risks =>
+      ((j['risks'] as List?) ?? const []).map((e) => DiaryRisk((e as Map).cast<String, dynamic>())).toList();
+  List<String> get watch => ((j['watch'] as List?) ?? const []).map((e) => '$e').toList();
+
+  /// Що людина відстежує (сон, головний біль…) і що зараз теоретично може це порушити.
+  List<(String, List<String>, String)> get focus => ((j['focus'] as List?) ?? const []).map((e) {
+        final m = (e as Map).cast<String, dynamic>();
+        return ('${m['name'] ?? ''}', ((m['causes'] as List?) ?? const []).map((x) => '$x').toList(), '${m['hint'] ?? ''}');
+      }).toList();
+
+  /// Рядок для віджета: головні ризики і на що звернути увагу.
+  /// «🧲 Магнітна буря (Kp 6) · стежте: тиск, головний біль»; порожньо — нічого особливого.
+  String widgetLine() {
+    final rs = risks.take(2).toList();
+    if (rs.isEmpty) return '';
+    String cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+    final head = rs.map((r) => '${r.emoji} ${cap(r.what)}').join(' · ');
+    final syms = <String>[];
+    for (final r in rs) {
+      for (final s in r.symptoms) {
+        if (!syms.contains(s)) syms.add(s);
+      }
+    }
+    final names = syms.take(3).map((k) => diaryScale(k).$1.toLowerCase()).join(', ');
+    return names.isEmpty ? head : '$head · стежте: $names';
+  }
+
+  /// Найвищий рівень (0 — нічого) — для кольору рядка у віджеті.
+  int get top => risks.isEmpty ? 0 : risks.map((r) => r.level).reduce((a, b) => a > b ? a : b);
+}
+
+/// Симптом і що з поточних умов могло його спричинити (сухе повітря → очі).
+class DiaryMaybe {
+  DiaryMaybe(this.j);
+  final Map<String, dynamic> j;
+  String get name => '${j['name'] ?? ''}';
+  String get hint => '${j['hint'] ?? ''}';
+  List<DiaryRisk> get causes =>
+      ((j['causes'] as List?) ?? const []).map((e) => DiaryRisk((e as Map).cast<String, dynamic>())).toList();
 }
 
 /// «Зараз магнітна буря. Як ви?» / «Перевіримо здогадку» — від сервера (/diary/nudge).
@@ -262,6 +341,10 @@ class DiaryEntry {
   int? get well => (j['well'] as num?)?.toInt();
   int? get mood => (j['mood'] as num?)?.toInt();
   List<String> get tags => ((j['tags'] as List?) ?? const []).map((e) => '$e').toList();
+
+  /// Лише у відповіді на новий запис: «може бути пов'язано» для відмічених симптомів.
+  List<DiaryMaybe> get maybe =>
+      ((j['maybe'] as List?) ?? const []).map((e) => DiaryMaybe((e as Map).cast<String, dynamic>())).toList();
   String get note => '${j['note'] ?? ''}';
   String get person => '${j['person'] ?? ''}';
   Map<String, int> get scores =>
@@ -282,6 +365,35 @@ class DiaryFinding {
   int get n => (j['n'] as num?)?.toInt() ?? 0;
 }
 
+/// Режими роботи щоденника: (ключ, назва, емодзі, пояснення).
+const diaryModes = [
+  ('active', 'Активний', '🔎',
+      'Стежить за всім: питає під час кожної особливої умови (буря, тиск, Місяць, повітря, пилок) і перевіряє підозри.'),
+  ('proactive', 'Проактивний', '🎯',
+      'Питає лише про те, що ви обрали відстежувати (ваші шкали, симптоми, здогадки). Решту аналізує мовчки.'),
+  ('passive', 'Пасивний', '📝',
+      'Нічого не питає. Лише аналізує те, що ви самі записали, і показує, що може порушувати ваш сон, тиск тощо.'),
+  ('off', 'Вимкнено', '💤', 'Нічого не відстежує й не аналізує — лише загальний прогноз і поради на день.'),
+];
+
+/// Чутливість до умови з ваших записів (розширений звіт).
+class DiarySens {
+  DiarySens(this.j);
+  final Map<String, dynamic> j;
+  String get key => '${j['key'] ?? ''}';
+  String get name => '${j['name'] ?? ''}';
+  String get emoji => '${j['emoji'] ?? ''}';
+  String get text => '${j['text'] ?? ''}';
+
+  /// yes — впливає, no — не впливає (прибрано з прогнозу), maybe — ще не ясно, unknown — мало даних.
+  String get verdict => '${j['verdict'] ?? 'unknown'}';
+
+  /// Наскільки частіше погано під час умови, ніж зазвичай, 0–100 %.
+  int? get sens => (j['sens'] as num?)?.toInt();
+  int get nIn => (j['n_in'] as num?)?.toInt() ?? 0;
+  int get need => (j['need'] as num?)?.toInt() ?? 6;
+}
+
 class DiaryInsights {
   DiaryInsights(this.j);
   final Map<String, dynamic> j;
@@ -294,6 +406,8 @@ class DiaryInsights {
   String get causesText => '${j['causes_text'] ?? ''}';
   List<DiaryBelief> get beliefs =>
       ((j['beliefs'] as List?) ?? const []).map((e) => DiaryBelief((e as Map).cast<String, dynamic>())).toList();
+  List<DiarySens> get sens =>
+      ((j['sens'] as List?) ?? const []).map((e) => DiarySens((e as Map).cast<String, dynamic>())).toList();
   List<DiaryFinding> get findings =>
       ((j['findings'] as List?) ?? const []).map((e) => DiaryFinding((e as Map).cast<String, dynamic>())).toList();
 }
@@ -393,6 +507,13 @@ class Diary {
     final out = DiaryProfile(((r as Map?) ?? p.j).cast<String, dynamic>());
     await _cacheProfile(out);
     return out;
+  }
+
+  /// Прогноз самопочуття на сьогодні.
+  static Future<DiaryToday> today() async {
+    final n = await myName();
+    final r = await _req('GET', '/api/{dev}/diary/today', q: {'person': ?(n.isEmpty ? null : n)});
+    return DiaryToday(((r as Map?) ?? const {}).cast<String, dynamic>());
   }
 
   /// Розумне питання від сервера (null — зараз не треба питати).
@@ -600,9 +721,37 @@ class DiaryWidgetSync {
     } catch (_) {}
   }
 
-  static Future<void> push({String? tip}) async {
+  static const riskAtKey = 'diary_risk_at';
+
+  /// Рядок ризиків дня у віджет (d_risk, d_risk_lvl). Свіжий прогноз — не частіше, ніж раз на годину.
+  static Future<void> saveRisk(DiaryToday? d) async {
+    if (kIsWeb) return;
+    final p = await SharedPreferences.getInstance();
+    final on = p.getBool('wp_diary_risks') ?? true;
+    try {
+      await HomeWidget.saveWidgetData<String>('d_risk', on && d != null ? d.widgetLine() : '');
+      await HomeWidget.saveWidgetData<String>('d_risk_lvl', '${d?.top ?? 0}');
+    } catch (_) {}
+    if (d != null) await p.setInt(riskAtKey, DateTime.now().millisecondsSinceEpoch);
+  }
+
+  static Future<void> _refreshRisk({bool force = false}) async {
+    final p = await SharedPreferences.getInstance();
+    if (!(p.getBool('wp_diary_risks') ?? true)) return saveRisk(null);
+    final at = p.getInt(riskAtKey) ?? 0;
+    if (!force && DateTime.now().millisecondsSinceEpoch - at < 3600 * 1000) return;
+    if (!await Diary.configured()) return;
+    try {
+      await saveRisk(await Diary.today());
+    } catch (e) {
+      debugPrint('[diary] risk: $e');
+    }
+  }
+
+  static Future<void> push({String? tip, bool refreshRisk = false}) async {
     if (kIsWeb) return;
     try {
+      await _refreshRisk(force: refreshRisk);
       final x = await Diary.ctx();
       final name = await Diary.myName();
       await HomeWidget.saveWidgetData<String>(
@@ -690,6 +839,11 @@ class DiaryNudges {
 
   /// Чи пора звіт: тиждень/місяць від минулого (перший — через період після ввімкнення).
   static bool reportDue({required DateTime now, required String mode, required int lastReportMs}) {
+    if (mode == 'day') {
+      // щовечора о 20–22, раз на день
+      final last = DateTime.fromMillisecondsSinceEpoch(lastReportMs);
+      return now.hour >= 20 && now.hour < 22 && !DateUtils.isSameDay(last, now);
+    }
     if (mode != 'week' && mode != 'month') return false;
     if (now.hour < dayFrom || now.hour >= dayTo) return false;
     final days = mode == 'week' ? 7 : 30;
@@ -700,7 +854,7 @@ class DiaryNudges {
     final t = now ?? DateTime.now();
     final p = await SharedPreferences.getInstance();
     final prof = await Diary.cachedProfile();
-    if (prof.remind) {
+    if (prof.remind && prof.mode != 'off') {
       final last = await _lastEntry(p);
       if (last == 0) await sawEntry(t); // ще не бачили записів — відлік з цього моменту
       if (remindDue(now: t, lastEntryMs: last, lastRemindMs: p.getInt(lastRemindKey) ?? 0, hours: prof.remindH)) {
@@ -710,6 +864,7 @@ class DiaryNudges {
             channel: 'diary', payload: 'diary');
       }
     }
+    if (prof.warn) await _warn(p, t);
     if (prof.smart) await _smart(p, t);
     if (prof.report == 'off') return;
     final lastRep = p.getInt(lastReportKey);
@@ -718,13 +873,49 @@ class DiaryNudges {
       return;
     }
     if (!reportDue(now: t, mode: prof.report, lastReportMs: lastRep) || !await Diary.configured()) return;
-    final days = prof.report == 'week' ? 7 : 30;
+    final days = switch (prof.report) { 'day' => 1, 'week' => 7, _ => 30 };
     final name = await Diary.myName();
     final l = await Diary.list(days: days * 2, person: name.isEmpty ? null : name);
     final ins = await Diary.insights(person: name.isEmpty ? null : name);
-    final (title, body) = reportText(l.entries, ins, days: days, now: t, rate: prof.rate);
+    var (title, body) = reportText(l.entries, ins, days: days, now: t, rate: prof.rate);
+    if (days == 1) {
+      try {
+        body = '${(await Diary.today()).summary} $body';
+      } catch (_) {}
+    }
     await p.setInt(lastReportKey, t.millisecondsSinceEpoch);
     await Alerts.notify(7701, title, body, channel: 'diary', payload: 'diary');
+  }
+
+  static const warnIdsKey = 'diary_warn_ids';
+
+  /// Які ризики варті сповіщення: магнітна буря завжди, повітря в кімнаті не в нормі — з рівня «імовірно»,
+  /// решта — лише «імовірно» і вище саме для цієї людини.
+  static bool warnWorthy(DiaryRisk r) =>
+      r.key == 'storm' ||
+      (r.level >= 2 && (r.personal || const {'stuffy', 'dry', 'dust', 'voc'}.contains(r.key)));
+
+  static Future<void> _warn(SharedPreferences p, DateTime t) async {
+    if (t.hour < 8 || t.hour >= dayTo || !await Diary.configured()) return;
+    DiaryToday? d;
+    try {
+      d = await Diary.today();
+    } catch (e) {
+      debugPrint('[diary] today: $e');
+      return;
+    }
+    final day = '${t.year}-${t.month}-${t.day}';
+    final seen = p.getStringList(warnIdsKey) ?? const <String>[];
+    final fresh = d.risks.where((r) => warnWorthy(r) && !seen.contains('$day:${r.key}')).toList();
+    if (fresh.isEmpty) return;
+    await p.setStringList(warnIdsKey, [
+      ...seen.where((s) => s.startsWith(day)),
+      for (final r in fresh) '$day:${r.key}',
+    ]);
+    final r = fresh.first;
+    final more = fresh.length > 1 ? ' Також: ${fresh.skip(1).map((x) => x.what).join(', ')}.' : '';
+    await Alerts.notify(7703, '${r.emoji} Сьогодні ${r.what}', '${r.text}. ${r.tip}.$more',
+        channel: 'diary', payload: 'diary');
   }
 
   static Future<void> _smart(SharedPreferences p, DateTime t) async {

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/allergy.dart';
 import '../services/astro_loc.dart';
+import '../services/diary.dart';
 import '../services/home_widget_sync.dart';
 import '../services/weather_widget.dart';
 import '../services/widget_prefs.dart';
@@ -37,6 +38,7 @@ class _WidgetsPageState extends State<WidgetsPage> {
     final s = widget.station.state;
     if (s != null) await HomeWidgetSync.push(s, day: widget.station.day.isEmpty ? null : widget.station.day);
     await HomeWidget.updateWidget(qualifiedAndroidName: 'com.akustik13.airstation_app.MemoryWidget');
+    await DiaryWidgetSync.push(refreshRisk: true);
   }
 
   Widget _chips<T>(Map<T, String> opts, T cur, void Function(T) on) => Wrap(
@@ -197,6 +199,14 @@ class _WidgetsPageState extends State<WidgetsPage> {
                     ),
                   ],
                 ),
+                _card('💚', 'Як ви? (самопочуття)', 'Смужки сьогоднішніх оцінок; тап — швидка оцінка смайлами', [
+                  _switch('Ризики дня', p.diaryRisks, (v) => _set(p.copyWith(diaryRisks: v))),
+                  const Text(
+                    'Рядок угорі: що сьогодні може вплинути і на що звернути увагу — напр. «🧲 Магнітна буря · '
+                    'стежте: тиск, головний біль». З\'являється лише коли щось є.',
+                    style: TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                ]),
                 _card('✨', 'Спогад дня', 'Фото з альбому дня. Стрілки ‹ › гортають, тап відкриває альбом', [
                   const Text('Гортати саме', style: TextStyle(color: kMuted, fontSize: 12)),
                   const SizedBox(height: 6),

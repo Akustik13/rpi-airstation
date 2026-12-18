@@ -106,19 +106,34 @@ void main() {
                     c, MaterialPageRoute(builder: (_) => DiarySetupPage(initial: DiaryProfile()))),
                 child: const Text('go')))));
     await t.tap(find.text('go'));
+    for (var i = 0; i < 30 && find.byType(CircularProgressIndicator).evaluate().isNotEmpty; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+      await t.pump();
+    }
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
     final sc = find.byType(Scrollable).first;
-    await t.scrollUntilVisible(find.text('3 і більше').first, 200, scrollable: sc);
+    await t.scrollUntilVisible(find.text('Кава'), 200, scrollable: sc);
     await t.pumpAndSettle();
-    await t.tap(find.text('3 і більше').first); // спорт 3+ разів на тиждень
+    // спорт 3+ разів на тиждень: той «3 і більше», що між «Спорт» і «Кава»
+    final y0 = t.getTopLeft(find.text('Спорт, спортзал')).dy, y1 = t.getTopLeft(find.text('Кава')).dy;
+    final sport = find.text('3 і більше').evaluate().firstWhere((e) {
+      final y = t.getTopLeft(find.byElementPredicate((x) => x == e)).dy;
+      return y > y0 && y < y1;
+    });
+    await t.ensureVisible(find.byElementPredicate((x) => x == sport));
+    await t.pumpAndSettle();
+    await t.tap(find.byElementPredicate((x) => x == sport));
     await t.pump();
     await t.scrollUntilVisible(find.text('🤕 Мігрені, головний біль'), 200, scrollable: sc);
     await t.pumpAndSettle();
     await t.tap(find.text('🤕 Мігрені, головний біль'));
     await t.pump();
     await t.tap(find.widgetWithText(TextButton, 'Зберегти'));
-    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 300)));
+    for (var i = 0; i < 30 && got == null; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+      await t.pump();
+    }
     await t.pumpAndSettle();
     expect(got?.rate, ['well', 'mood', 'headache']);
     expect(got?.beliefs, containsAll(['pressure', 'weather', 'air']));
@@ -164,5 +179,18 @@ void main() {
       e(DateTime(2026, 12, 18, 12), {'well': 4, 'scores': {'sleep': 5}}),
     ], now: now);
     expect(v, {'well': 4, 'headache': 2, 'sleep': 5});
+  });
+
+  test('widget risk line: top risks and what to watch', () async {
+    final d = await Diary.today();
+    expect(d.widgetLine(), '🌡️ Тиск падає (−7,4 гПа за добу) · 🧲 Магнітна буря (Kp 5,7) · стежте: головний біль, втома, запаморочення');
+    expect(d.top, 3);
+    expect(DiaryToday(const {}).widgetLine(), '');
+  });
+
+  test('new entry with a symptom gets maybe-related hints', () async {
+    final (e, queued) = await Diary.add(Diary.body(well: 2, tags: ['eyes']));
+    expect(queued, false);
+    expect(e!.maybe.single.causes.single.what, contains('сухе повітря'));
   });
 }

@@ -32,6 +32,18 @@
             android:textSize="11sp" />
     </LinearLayout>
 
+    <!-- Ризики дня («🧲 Магнітна буря · стежте: тиск…»), лише коли щось є; вимикається в «Віджети» -->
+    <TextView
+        android:id="@+id/d_risk"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textColor="#E6FFFFFF"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/d_compact"
         android:layout_width="match_parent"

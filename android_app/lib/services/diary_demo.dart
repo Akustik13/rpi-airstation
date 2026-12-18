@@ -5,7 +5,44 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
   if (method == 'POST') {
     final e = {...?body, 'id': 999, 'factors': _f(0, 0)};
     _demo.add(e);
-    return e;
+    final tags = ((body?['tags'] as List?) ?? const []).map((x) => '$x');
+    return {
+      ...e,
+      if (tags.contains('eyes'))
+        'maybe': [
+          {
+            'sym': 'eyes', 'name': 'Сверблять, сльозяться очі', 'hint': '',
+            'causes': [
+              {'key': 'dry', 'emoji': '🏜️', 'level': 1, 'what': 'сухе повітря в кімнаті (28 %)',
+               'tip': 'зволожувач або мокрий рушник, пити воду'},
+            ],
+          },
+        ],
+    };
+  }
+  if (path.endsWith('/today')) {
+    return {
+      'summary': 'Сьогодні тиск падає (−7,4 гПа за добу), магнітна буря (Kp 5,7). Варто прислухатися: головний біль, втома.',
+      'watch': ['headache', 'fatigue'],
+      'focus': [
+        {'sym': 'headache', 'name': 'Головний біль', 'causes': ['тиск падає (−7,4 гПа за добу)', 'магнітна буря (Kp 5,7)'], 'hint': ''},
+        {'sym': 'sleep', 'name': 'Поганий сон', 'causes': ['магнітна буря (Kp 5,7)'], 'hint': ''},
+      ],
+      'risks': [
+        {
+          'key': 'p_fall', 'emoji': '🌡️', 'level': 3, 'what': 'тиск падає (−7,4 гПа за добу)', 'personal': true, 'sens': 72,
+          'text': 'Тиск падає (−7,4 гПа за добу): дуже імовірно головний біль, втома, запаморочення',
+          'why': 'у ваших записах це підтверджується', 'tip': 'більше води, менше кави й навантажень',
+          'symptoms': ['headache', 'fatigue', 'dizzy', 'pressure'],
+        },
+        {
+          'key': 'storm', 'emoji': '🧲', 'level': 1, 'what': 'магнітна буря (Kp 5,7)', 'personal': false,
+          'text': 'Магнітна буря (Kp 5,7): можливо головний біль, скаче тиск, поганий сон, тривога',
+          'why': 'загальне спостереження', 'tip': 'спокійний режим, раніше лягти спати',
+          'symptoms': ['headache', 'pressure', 'sleep', 'anxiety', 'fatigue'],
+        },
+      ],
+    };
   }
   if (path.endsWith('/nudge')) {
     return _prof['smart'] == true
@@ -42,6 +79,16 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
         {'key': 'moon', 'verdict': 'no', 'text': 'Місяць, повня: поки не видно — у такі дні ви почуваєтесь так само, як в інші'},
       ],
       'causes_text': 'Коли було погано (9 разів): стрес — 3, не знаю, без причини — 2; без відповіді — 4',
+      'sens': [
+        {'key': 'p_fall', 'name': 'Падіння тиску', 'emoji': '🌡️', 'verdict': 'yes', 'sens': 72, 'n_in': 14, 'need': 6,
+         'text': 'Впливає: майже завжди відчуваєте (погано в 78 % таких випадків, зазвичай 21 %).'},
+        {'key': 'storm', 'name': 'Магнітні бурі', 'emoji': '🧲', 'verdict': 'maybe', 'sens': 30, 'n_in': 7, 'need': 6,
+         'text': 'Поки не ясно: погано в 43 % таких випадків, зазвичай 21 % — стежимо далі.'},
+        {'key': 'moon', 'name': 'Повня і молодик', 'emoji': '🌕', 'verdict': 'no', 'sens': 0, 'n_in': 11, 'need': 6,
+         'text': 'Схоже, не впливає: погано в 20 % таких випадків, як і зазвичай (21 %). Прибрано з прогнозу.'},
+        {'key': 'dry', 'name': 'Сухе повітря в кімнаті', 'emoji': '🏜️', 'verdict': 'unknown', 'n_in': 2, 'need': 6,
+         'text': 'Ще мало даних'},
+      ],
       'findings': [
         {
           'text': 'Коли тиск за добу падає (зміна тиску за добу ≤ −2,3 гПа), самопочуття в середньому 2,4 проти 4,3',
