@@ -220,10 +220,11 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div><div class="muted">Що система враховує сама (зніміть, щоб не аналізувати)</div><div id="dgtrack" style="display:flex;flex-direction:column;gap:4px;margin-top:4px"></div></div>
     <label class="row"><input type="checkbox" id="dgaskwhy"> Коли погано — питати, з чим пов'язуєте</label>
     <label class="row"><input type="checkbox" id="dgaskplace"> Коли погано — питати, де були</label>
+    <label class="row"><input type="checkbox" id="dgwarn"> Попередження в додатку: магнітна буря чи інший імовірний ризик для вас сьогодні (раз на день)</label>
     <label class="row"><input type="checkbox" id="dgsmart"> Розумні питання: питати, коли зараз магнітна буря, падає тиск, повня, багато пилку — або коли записи натякають, що це на вас впливає (щоб перевірити)</label>
     <div><div class="muted">Нагадування й звіти (у додатку на телефоні)</div>
       <label class="row"><input type="checkbox" id="dgremind"> Нагадати відмітитись, якщо записів не було <select id="dgremh"><option value="12">12 год</option><option value="24">доби</option><option value="48">2 діб</option><option value="72">3 діб</option></select></label>
-      <label class="row">Звіт про самопочуття <select id="dgreport"><option value="off">не надсилати</option><option value="week">щотижня</option><option value="month">щомісяця</option></select></label></div>
+      <label class="row">Звіт про самопочуття <select id="dgreport"><option value="off">не надсилати</option><option value="day">щовечора</option><option value="week">щотижня</option><option value="month">щомісяця</option></select></label></div>
     <div class="row"><span class="sp"></span><button class="pri" id="dgsetsave">Зберегти</button></div>
     <details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Почати заново</summary>
       <div class="muted" style="margin:6px 0">Стосується лише вашого щоденника. Видалене не повернути — спершу можна зберегти записи в CSV.</div>
@@ -332,6 +333,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div class="two">
       <div class="card">
         <h3 style="display:flex;align-items:center">Як ви зараз? <span class="sp"></span><button id="dgsetbtn" title="Налаштувати щоденник" style="padding:3px 9px">⚙ Налаштувати</button></h3>
+        <div id="dgtoday" class="hide" style="margin-bottom:10px"></div>
         <div id="dgnudge" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)"></div>
         <div id="dgsetnote" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)">Налаштуйте щоденник за пів хвилини — тоді тут буде лише те, що важливо саме вам. <a href="#" id="dgsetlink">Налаштувати</a></div>
         <div id="dgscales"></div>
@@ -937,7 +939,7 @@ async function loadDiary(force){if(!dev)return;
   if(!$('#dgts').value)$('#dgts').value=dgLocalNow();
   if(dgData&&!force){dgDraw();return}
   const who=dgPerson??(localStorage.dgname||'');const pq=who!==''||dgData?.me?`&person=${encodeURIComponent(who)}`:'';
-  try{const [l,ins,prof]=await Promise.all([api(`/api/${dev}/diary?days=60${pq}`),api(`/api/${dev}/diary/insights?days=365${pq}`),api(`/api/${dev}/diary/profile?${pq.slice(1)}`).catch(()=>({}))]);dgData={...l,ins};dgProf=prof||{};dgApplyProf();dgNudge(pq);
+  try{const [l,ins,prof]=await Promise.all([api(`/api/${dev}/diary?days=60${pq}`),api(`/api/${dev}/diary/insights?days=365${pq}`),api(`/api/${dev}/diary/profile?${pq.slice(1)}`).catch(()=>({}))]);dgData={...l,ins};dgProf=prof||{};dgApplyProf();dgToday(pq);dgNudge(pq);
     if(l.me){$('#dgwho').classList.add('hide');if(dgPerson==null)dgPerson=l.me}
     const ps=l.persons||[];$('#dgperson').classList.toggle('hide',ps.length<2);
     $('#dgperson').innerHTML=ps.map(p=>`<option value="${esc(p)}">${p===l.me?'Мій щоденник':esc(p||'(без імені)')}</option>`).join('');
@@ -945,6 +947,15 @@ async function loadDiary(force){if(!dev)return;
     $('#dgcsv').href=`/api/${dev}/diary.csv?${pq.slice(1)}`;dgDraw()}catch(e){$('#dgins').textContent=e.message}}
 // ── профіль (одноразове налаштування): показувати лише важливе ──
 let dgProf={},dgAll=false;
+// прогноз на сьогодні: що зараз може вплинути і на що прислухатися
+const DG_LVL=['','можливо','імовірно','дуже імовірно'],DG_LC=['','var(--text2)','#fbbf24','#f87171'];
+async function dgToday(pq){const box=$('#dgtoday');if(dgData?.me&&dgPerson!==dgData.me){box.classList.add('hide');return}
+  try{const o=await api(`/api/${dev}/diary/today?${pq.slice(1)}`);
+    box.innerHTML=`<div style="display:flex;align-items:center"><b>Сьогодні</b><span class="sp"></span><a href="#help" onclick="setTimeout(()=>{const d=[...document.querySelectorAll('#helpbox details')].find(x=>x.textContent.startsWith('Самопочуття'));if(d){d.open=true;d.scrollIntoView()}},300)" class="muted" style="font-size:12px">як це працює?</a></div>
+      <div class="muted" style="margin:4px 0 6px">${esc(o.summary)}</div>`+
+      (o.risks||[]).slice(0,5).map(r=>`<div style="margin:4px 0;padding:6px 8px;border-left:3px solid ${DG_LC[r.level]};background:var(--card2);border-radius:6px">${r.emoji} ${esc(r.text)}
+        <div class="muted" style="font-size:12px">${esc(r.why)}${r.tip?' · '+esc(r.tip):''}</div></div>`).join('');
+    box.classList.remove('hide')}catch(e){box.classList.add('hide')}}
 // розумне питання: зараз особлива ситуація або підозра з записів → картка над формою
 async function dgNudge(pq){const box=$('#dgnudge');box.classList.add('hide');if(!dgProf.smart||(dgData?.me&&dgPerson!==dgData.me))return;
   try{const n=await api(`/api/${dev}/diary/nudge?${pq.slice(1)}`);if(!n.ask)return;
@@ -972,9 +983,9 @@ function dgSetup(){const M=dgMeta,P=dgProf;if(!M)return;
     k.symptoms.slice(0,1).forEach(s=>{if($$('#dgrate .chip.on').length<(M.rate_max||4))$(`#dgrate .chip[data-k="${s}"]`)?.classList.add('on')});k.beliefs.forEach(b=>$(`#dgbel .chip[data-k="${b}"]`)?.classList.add('on'));
     if(k.beliefs.some(b=>b==='pollen'||b==='dust')){const x=$('#dgtrack input[data-k="allergy"]');if(x)x.checked=true}}));
   $('#dgtrack').innerHTML=(M.track||[]).map(t=>`<label style="display:block;line-height:1.5"><input type="checkbox" style="vertical-align:middle;margin-right:6px" data-k="${t.key}" data-opt="${t.opt_in?1:''}" ${(P.off_eff||P.track_off||(t.opt_in?[t.key]:[])).includes(t.key)?'':'checked'}> ${t.emoji} <b>${esc(t.name)}</b> <span class="muted">— ${esc(t.desc)}</span></label>`).join('');
-  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgsmart').checked=!!P.smart;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
+  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgsmart').checked=!!P.smart;$('#dgwarn').checked=P.warn!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
 async function dgSetSave(){const on=id=>$$(id+' .chip.on').map(c=>c.dataset.k),seg=id=>$(id+' button.act')?.dataset.v||'';
-  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,smart:$('#dgsmart').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),track_on:$$('#dgtrack input').filter(i=>i.checked&&i.dataset.opt).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
+  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,smart:$('#dgsmart').checked,warn:$('#dgwarn').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),track_on:$$('#dgtrack input').filter(i=>i.checked&&i.dataset.opt).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
     extras:body0Extras()};
   (dgMeta.lifestyle||[]).forEach(q=>{const v=seg('#dgl-'+q.key);body[q.key]=v;if(q.extra&&v&&v!==q.options[0].key)body.extras.push(q.extra)});
   const who=dgPerson??(localStorage.dgname||'');
@@ -1044,7 +1055,7 @@ const HELP=[
  ['Архів і маркери','<ul><li>Виберіть до 4 показників — кожен має свою шкалу (ліва — перший, права — другий).</li><li>Період: кнопки або дати «з… по…». «мін–макс» — смуга розкиду в кожній точці.</li><li><b>Клік</b> — поставити маркер; він прив\'язується до найближчої точки графіка (вимикається «прив\'язка»).</li><li><b>Shift + клік</b> — горизонтальна лінія-рівень.</li><li><b>Правий клік</b> біля маркера чи лінії — прибрати; «Очистити маркери» — прибрати всі.</li><li>Таблиця під графіком показує час, значення й різницю між маркерами (і швидкість зміни за годину). Маркери зберігаються в браузері.</li><li>«CSV за період» — завантажити всі виміри для Excel.</li></ul>'],
  ['Аналіз','<p>Середнє, мінімум і максимум з часом, найбільший перепад за день, тенденція (друга половина періоду проти першої), діапазон по днях, таблиця й розподіл значень. Для CO₂, VOC, PM і вологості — частка часу в кожній зоні якості.</p>'],
  ['Астро','<p>Дані рахує станція: фаза Місяця, схід і захід Сонця, магнітні бурі (Kp, з прогнозом на 3 дні й порадами), ретроградні планети, положення планет у справжніх сузір\'ях. Перемикач «астрологія» вмикає знаки, аспекти й пораду за гороскопом (для настрою, не наука).</p>'],
- ['Самопочуття','<p>Відмічайте, як почуваєтесь (смайл 1–5) і настрій, за бажанням — симптоми й нотатку. До кожного запису сервер сам додає погоду й тиск (і як він змінився за 3 год і добу), повітря в кімнаті, магнітні бурі Kp, фазу Місяця й ретроградні планети. Після 14 записів з’являються «Закономірності» — лише те, що виділяється сильніше за випадковий збіг. «Впевнено» — зв’язок стійкий, «помітно» — ймовірний, «можливо» — варто перевірити ще кількома тижнями записів.</p>'],
+ ['Самопочуття','<p><b>Як користуватися.</b> 1) Один раз заповніть анкету (⚙ Налаштувати): що вас турбує, що оцінювати щоразу (загальне самопочуття + ваші шкали, напр. головний біль і сон), що, на вашу думку, на вас впливає. 2) Відмічайтесь 1–2 рази на день — у додатку, віджетом «Як ви?» чи тут. 3) Решту система робить сама.</p><p><b>«Сьогодні»</b> — прогноз: що зараз може вплинути (тиск, магнітна буря, Місяць, спека чи похолодання, сухе чи задушливе повітря, пил, пилок) і на які відчуття прислухатися. «Можливо / імовірно / дуже імовірно» — загальні знання плюс ваша анкета й ваші ж записи. Комбінації (напр. падіння тиску + буря) підсилюють ризик.</p><p><b>Розумні питання</b> (вмикаються в анкеті): система питає лише тоді, коли є що перевірити — зараз буря, падає тиск, повня чи ваші записи натякають на зв\'язок — і лише про найімовірніше (напр. «як спали?»), а не всю анкету.</p><p><b>Результати</b> («Закономірності», «Ваші здогадки»): після 14 записів — що у вас справді пов\'язано і наскільки впевнено. Це статистика ваших записів, а не діагноз.</p><p>Відмічайте, як почуваєтесь (смайл 1–5) і настрій, за бажанням — симптоми й нотатку. До кожного запису сервер сам додає погоду й тиск (і як він змінився за 3 год і добу), повітря в кімнаті, магнітні бурі Kp, фазу Місяця й ретроградні планети. Після 14 записів з’являються «Закономірності» — лише те, що виділяється сильніше за випадковий збіг. «Впевнено» — зв’язок стійкий, «помітно» — ймовірний, «можливо» — варто перевірити ще кількома тижнями записів.</p>'],
  ['Галерея','<ul><li>Перетягніть фото в рамку зверху — станція забере їх сама.</li><li>Клік — перегляд (стрілки ← → на клавіатурі), «Показати на рамці».</li><li>Галочки або Ctrl/Shift+клік — вибрати кілька, далі «В альбом…» чи «Видалити».</li><li>«Що показувати» — вибір альбому, категорії чи спогадів для фоторамки.</li></ul>'],
  ['Налаштування','<p>Усі налаштування станції з пошуком. Зміна зберігається одразу. «розширені» — показати й технічні. Позначка ↻ — застосується після перезапуску програми станції.</p>'],
  ['Система й оновлення','<p>«Перевірити оновлення» порівнює версію з GitHub. «Оновити і перезапустити» — станція завантажить нову версію й перезапуститься (~1 хв); нова версія з\'явиться тут сама. Тут же — стан зв\'язку, Wi-Fi, діагностика Bluetooth.</p>'],

@@ -166,7 +166,7 @@ LIFESTYLE = [
 ]
 LIFE = {k: {v for v, _ in opts} for k, _, opts, _ in LIFESTYLE}
 PROFILE_KEYS = {'symptoms': list, 'extras': list, 'beliefs': list, 'conditions': list, 'track_off': list,
-                'rate': list, 'track_on': list, 'smart': bool,
+                'rate': list, 'track_on': list, 'smart': bool, 'warn': bool,
                 'ask_why': bool, 'ask_place': bool}
 
 
@@ -194,7 +194,7 @@ def clean_profile(body):
             out['remind_h'] = max(6, min(int(body['remind_h']), 168))
         except (TypeError, ValueError):
             raise ValueError('remind_h: hours')
-    if body.get('report') in ('off', 'week', 'month'):
+    if body.get('report') in ('off', 'day', 'week', 'month'):
         out['report'] = body['report']
     if body.get('age') in {k for k, _ in AGES} | {''}:
         out['age'] = body['age']
@@ -1325,7 +1325,18 @@ def nudge(prof, f_now, entries, ins, now=None):
                 'body': f'У ваших записах помітно: {fnd["text"][0].lower() + fnd["text"][1:]}. Зараз саме така ситуація — '
                         f'відмітьте самопочуття, щоб підтвердити чи спростувати.',
                 'why': fnd['text'], 'keys': keys}
-    # 2) особливі умови, про які мало даних
+    # 2) сьогодні імовірний ризик саме для цієї людини → спитати лише про нього
+    ol = outlook(prof, f_now, ins)
+    top = [r for r in ol['risks'] if r['level'] >= 2 and r['personal']]
+    if top:
+        r = top[0]
+        extra = [x for x in r['symptoms'] if x in SCORE and x not in rate][:2]
+        names = ', '.join(SYM_NAME[x].lower() for x in r['symptoms'][:3] if x in SYM_NAME)
+        return {'ask': True, 'id': f'risk:{r["key"]}:{day}', 'kind': 'risk',
+                'title': f'Сьогодні {r["what"]}. Як ви?',
+                'body': f'Це може позначитися на вас ({r["why"]}): {names}. Відмітьте, як насправді.',
+                'why': r['text'], 'keys': list(rate) + extra}
+    # 3) особливі умови, про які мало даних
     for key, group, cond, now_txt, where in TRIGGERS:
         if group in off or not cond(f_now):
             continue
@@ -1334,14 +1345,139 @@ def nudge(prof, f_now, entries, ins, now=None):
             continue
         believes = any(b in (prof.get('beliefs') or ()) for b in GROUP_BELIEFS.get(group, ()))
         hint = ('Ви вважаєте, що це на вас впливає — ' if believes else 'Щоб з\'ясувати, чи ви до цього чутливі, ')
+        risk = next((r for r in ol['risks'] if r['key'] == key or (key in ('full', 'new') and r['key'] == 'moon')), None)
+        extra = [x for x in (risk['symptoms'] if risk else ()) if x in SCORE and x not in rate][:1]
         return {'ask': True, 'id': f'trg:{key}:{day}', 'kind': 'explore',
                 'title': f'Зараз {now_txt(f_now)}. Як ви?',
                 'body': f'{hint}{"перевірмо" if believes else "відмітьте самопочуття"}: записів {where} поки {n_in} '
                         f'з {NUDGE_EXPLORE_N} потрібних.',
-                'why': f'{now_txt(f_now)}; записів {where}: {n_in}', 'keys': list(rate)}
+                'why': f'{now_txt(f_now)}; записів {where}: {n_in}', 'keys': list(rate) + extra}
     return {'ask': False, 'reason': 'nothing'}
 
 
 # здогадки, що стосуються групи (для тексту «ви вважаєте…»)
 GROUP_BELIEFS = {'storm': ('storm',), 'pressure': ('pressure',), 'moon': ('moon',), 'weather': ('weather', 'humid'),
                  'allergy': ('pollen', 'dust'), 'air': ('air',)}
+
+
+# ── прогноз самопочуття на день ─────────────────────────────────────────────
+# Загальний довідник: умова → на що може вплинути. Рівень 1 — «можливо», 2 — «імовірно».
+# Персонально рівень росте, якщо в людини відповідний стан (анкета) або її записи це підтверджують.
+def _mx(*v):
+    v = [x for x in v if x is not None]
+    return max(v) if v else None
+
+
+RISKS = [  # (ключ, група факторів, емодзі, f→(рівень 0..2, опис ситуації) , симптоми, стани, фактори, порада)
+    ('p_fall', 'pressure', '🌡️',
+     lambda f: (2 if (f.get('dp24') or 0) <= -10 or (f.get('dp3') or 0) <= -4 else
+                1 if (f.get('dp24') or 0) <= -6 or (f.get('dp3') or 0) <= -2.5 else 0, f'тиск падає ({_dp_txt(f)})'),
+     ('headache', 'fatigue', 'dizzy', 'joints', 'pressure'), ('meteo', 'migraine', 'hypo', 'joints', 'heart'),
+     ('p', 'dp3', 'dp24', 'p_fall'), 'більше води, менше кави й навантажень; гіпотонікам — повільно вставати'),
+    ('p_rise', 'pressure', '🌡️',
+     lambda f: (1 if (f.get('dp24') or 0) >= 7 or (f.get('dp3') or 0) >= 3 else 0, f'тиск різко росте ({_dp_txt(f)})'),
+     ('headache', 'pressure'), ('meteo', 'migraine', 'hyper', 'heart'),
+     ('p', 'dp3', 'dp24'), 'гіпертонікам — контролювати тиск, менше солі'),
+    ('storm', 'storm', '🧲',
+     lambda f: (2 if (f.get('kp') or 0) >= 7 else 1 if (f.get('kp') or 0) >= 5 else 0,
+                f'магнітна буря (Kp {_fmt(f.get("kp"), 1)})'),
+     ('headache', 'pressure', 'sleep', 'anxiety', 'fatigue'), ('meteo', 'heart', 'hyper', 'migraine'),
+     ('kp', 'kp_prev', 'storm'), 'спокійний режим, раніше лягти спати'),
+    ('moon', 'moon', '🌕',
+     lambda f: (1 if f.get('moon_phase') in ('full', 'new') else 0,
+                'повня' if f.get('moon_phase') == 'full' else 'молодик'),
+     ('sleep', 'anxiety', 'irritable'), ('sleep', 'anxiety'),
+     ('moon_ill', 'moon_phase'), 'науково зв\'язок слабкий — перевіримо саме на вас'),
+    ('cold', 'weather', '🥶',
+     lambda f: (1 if (f.get('dt24') or 0) <= -6 else 0, f'різко похолодало ({_fmt(f.get("dt24"), 0, "°C", True)} за добу)'),
+     ('joints', 'headache', 'pressure'), ('joints', 'meteo', 'heart'),
+     ('t_out', 'dt24'), 'тепліше вдягтися, берегти суглоби'),
+    ('heat', 'weather', '🥵',
+     lambda f: (2 if (f.get('t_out') or 0) >= 33 else 1 if (f.get('t_out') or 0) >= 29 else 0,
+                f'спека ({_fmt(f.get("t_out"), 0, "°C")})'),
+     ('fatigue', 'dizzy', 'headache', 'pressure'), ('hypo', 'heart', 'meteo'),
+     ('t_out',), 'пити воду, уникати сонця вдень'),
+    ('damp', 'weather', '💧',
+     lambda f: (1 if (f.get('h_out') or 0) >= 85 and (f.get('t_out') if f.get('t_out') is not None else 99) <= 10 else 0,
+                'сиро й холодно'),
+     ('joints',), ('joints',), ('h_out', 't_out'), 'тепло й сухо — суглобам легше'),
+    ('dry', 'air', '🏜️',
+     lambda f: (2 if (f.get('h_in') or 99) <= 25 else 1 if (f.get('h_in') or 99) <= 32 else 0,
+                f'сухе повітря в кімнаті ({_fmt(f.get("h_in"), 0, "%")})'),
+     ('eyes', 'runny', 'sleep', 'headache'), ('allergy', 'asthma', 'sleep'),
+     ('h_in',), 'зволожувач або мокрий рушник, пити воду'),
+    ('stuffy', 'air', '🪟',
+     lambda f: (2 if (f.get('co2') or 0) >= 1500 else 1 if (f.get('co2') or 0) >= 1100 else 0,
+                f'задушливо в кімнаті (CO₂ {_fmt(f.get("co2"), 0)} ppm)'),
+     ('headache', 'fatigue', 'sleep'), ('migraine', 'sleep'),
+     ('co2',), 'провітрити 10 хвилин'),
+    ('voc', 'air', '🧪',
+     lambda f: (1 if (f.get('voc') or 0) >= 250 else 0, f'у повітрі леткі речовини (VOC {_fmt(f.get("voc"), 0)})'),
+     ('headache', 'eyes', 'breath'), ('migraine', 'asthma', 'allergy'),
+     ('voc',), 'провітрити, прибрати джерело запаху'),
+    ('dust', 'allergy', '🌫️',
+     lambda f: (2 if (_mx(f.get('pm25_in'), f.get('pm25_out')) or 0) >= 50 else
+                1 if (_mx(f.get('pm25_in'), f.get('pm25_out')) or 0) >= 25 or (_mx(f.get('pm10_in'), f.get('pm10_out')) or 0) >= 50
+                else 0, f'пил у повітрі (PM2.5 {_fmt(_mx(f.get("pm25_in"), f.get("pm25_out")), 0)} мкг/м³)'),
+     ('breath', 'eyes', 'runny'), ('asthma', 'allergy'),
+     ('pm1_in', 'pm25_in', 'pm10_in', 'pm25_out', 'pm10_out'), 'очищувач, вологе прибирання, менше бути надворі'),
+    ('pollen', 'allergy', '🌼',
+     lambda f: (lambda v: (2 if v >= 100 else 1 if v >= 30 else 0,
+                           'цвітіння: ' + ', '.join(n for k, n in (('pollen_tree', 'дерева'), ('pollen_grass', 'трави'),
+                                                                   ('pollen_weed', 'бур\'яни')) if (f.get(k) or 0) >= 30)))(
+         _mx(f.get('pollen_tree'), f.get('pollen_grass'), f.get('pollen_weed')) or 0),
+     ('runny', 'eyes', 'breath'), ('allergy', 'asthma'),
+     ('pollen_tree', 'pollen_grass', 'pollen_weed'), 'зачиняти вікна вдень, після вулиці вмитися'),
+    ('retro', 'planets', '🪐',
+     lambda f: (1 if f.get('merc_retro') or (f.get('retro_n') or 0) >= 3 else 0,
+                'ретроградний Меркурій' if f.get('merc_retro') else f'ретроградні планети ({f.get("retro_n")})'),
+     ('fatigue', 'irritable', 'anxiety'), (),
+     ('retro_n', 'merc_retro'), 'це астрологія, не наука — показую, бо ви хочете перевірити; записи покажуть, чи є зв\'язок'),
+]
+LEVEL_UK = {1: 'можливо', 2: 'імовірно', 3: 'дуже імовірно'}
+
+
+def outlook(prof, f, ins=None):
+    """Прогноз на сьогодні: які ризики зараз, для кого, і що варто відмітити.
+    Загальні правила + персонально: стан з анкети (+1) і підтвердження в записах людини (+1)."""
+    prof = prof or {}
+    off = set(effective_off(prof))
+    conds = set(prof.get('conditions') or ())
+    found = [x for x in (ins or {}).get('findings') or () if x.get('strength') in ('strong', 'medium')]
+    risks, weight = [], {}
+    for key, group, emo, fn, syms, rconds, facts, tip in RISKS:
+        if group in off:
+            continue
+        lvl, what = fn(f)
+        if not lvl:
+            continue
+        mine = sorted(conds & set(rconds))
+        proof = [x for x in found if x['factor'] in facts and not (x['kind'] == 'cat' and x['effect'] > 0)]
+        lvl = min(3, lvl + (1 if mine else 0) + (1 if proof else 0))
+        # ретрогради — лише тим, хто сам хоче це перевірити (здогадка «ретроградні планети») або це підтвердили записи
+        if group == 'planets' and 'retro' not in (prof.get('beliefs') or ()) and not proof:
+            continue
+        # алергенні ризики без алергії/астми — лише як довідка
+        if group == 'allergy' and not conds & {'allergy', 'asthma'} and not proof:
+            lvl = 1
+        names = [SYM_NAME[x].lower() for x in syms if x in SYM_NAME][:4]
+        text = f'{what[0].upper() + what[1:]}: {LEVEL_UK[lvl]} ' + ', '.join(names)
+        risks.append({'key': key, 'emoji': emo, 'level': lvl, 'what': what, 'symptoms': list(syms),
+                      'text': text, 'tip': tip,
+                      'personal': bool(mine or proof),
+                      'why': ('у ваших записах це підтверджується' if proof else
+                              'з урахуванням вашої анкети' if mine else 'загальне спостереження')})
+        for x in syms:
+            weight[x] = weight.get(x, 0) + lvl
+    # комбінації: кілька умов б'ють по тому самому — вище ризик
+    combo = [x for x, w in weight.items() if sum(1 for r in risks if x in r['symptoms']) >= 2]
+    risks.sort(key=lambda r: (-r['level'], not r['personal']))
+    watch = sorted(weight, key=lambda x: -weight[x])[:3]
+    if risks:
+        head = ', '.join(r['what'] for r in risks[:3])
+        summary = f'Сьогодні {head}.'
+        if watch:
+            summary += ' Варто прислухатися: ' + ', '.join(SYM_NAME[x].lower() for x in watch if x in SYM_NAME) + '.'
+    else:
+        summary = 'Сьогодні нічого особливого: погода, тиск і повітря спокійні.'
+    return {'risks': risks, 'watch': watch, 'combo': combo, 'summary': summary}
