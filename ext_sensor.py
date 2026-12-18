@@ -11,9 +11,11 @@
 Дані з кількох рекламних пакетів (якщо параметрів більше, ніж влазить в один) зливаються.
 """
 import asyncio
+import atexit
 import os
 import re
 import struct
+import sys
 import threading
 import time
 
@@ -311,6 +313,178 @@ def bound():
 
 def reload_macs():
     _mac_cache['t'] = 0.0
+    _meta_cache['t'] = 0.0
+
+
+# ── v7.01: зв'язок з міткою і призначення (кімната / надворі / брелок), PROTOCOL.md §7 ─────────
+# Станція пам'ятає, коли востаннє чула кожну прив'язану мітку (і після перезапуску, налаштування
+# ext_last), і рахує пропущені пакети: час, коли станція справді слухала ефір (під час з'єднання з
+# міткою скан стоїть, це не пропуски), поділений на інтервал пакетів. Інтервал — з налаштувань мітки
+# (adv_interval_ms) або як часто станція її реально чує (медіана), що більше. Пропущено ≥ ext_gap_n
+# (типово 3) — «пропуски», ≥ ext_lost_n (10) — «немає зв'язку», дані застарілі.
+KINDS = ('room', 'outdoor', 'carry')          # у кімнаті / надворі / брелок, який носять із собою
+ROOMS = ('Вітальня', 'Спальня', 'Дитяча', 'Кухня', 'Кабінет', 'Ванна', 'Надворі', 'Балкон',
+         'Теплиця', 'Гараж', 'Підвал', 'Дача')  # ті самі підказки, що в додатку
+_scan_iv = []            # [[початок, кінець | None]] — коли станція слухала ефір
+_LAST = {}               # mac -> unix-час останнього пакета прив'язаної мітки
+_last_io = {'saved': 0.0, 'loaded': False}
+_meta_cache = {'v': {}, 't': 0.0}
+_thr_cache = {'v': (3, 10), 't': 0.0}
+
+
+def _scan_mark(on):
+    now = time.time()
+    if on:
+        if not _scan_iv or _scan_iv[-1][1] is not None:
+            _scan_iv.append([now, None])
+            del _scan_iv[:-300]
+    elif _scan_iv and _scan_iv[-1][1] is None:
+        _scan_iv[-1][1] = now
+
+
+def listened(since, now=None):
+    """Скільки секунд станція слухала ефір після `since`. Час до першого скану цього запуску теж
+    рахується: попередній запуск станції востаннє чув мітку саме в `since`."""
+    now = now or time.time()
+    if not _scan_iv:
+        return max(0.0, now - since)
+    s = max(0.0, _scan_iv[0][0] - since)
+    for a, b in _scan_iv:
+        b = now if b is None else b
+        if b > since:
+            s += b - max(a, since)
+    return s
+
+
+def _load_last():
+    if _last_io['loaded']:
+        return
+    _last_io['loaded'] = True
+    try:
+        import json
+        d = json.loads(remote_api.get_setting('ext_last', '') or '{}')
+        for k, v in (d.items() if isinstance(d, dict) else ()):
+            if MAC_RE.match(str(k)) and isinstance(v, (int, float)):
+                _LAST.setdefault(str(k), float(v))
+    except Exception:
+        pass
+
+
+def _save_last(force=False):
+    """Раз на 5 хв (і при зупинці) — щоб після перезапуску станція знала, коли чула мітку."""
+    now = time.time()
+    if not _LAST or (not force and now - _last_io['saved'] < 300):
+        return
+    _last_io['saved'] = now
+    b = set(bound())
+    try:
+        import json
+        import db
+        db.set_setting('ext_last', json.dumps({k: int(v) for k, v in _LAST.items() if k in b}))
+    except Exception:
+        pass
+
+
+def _heard(e, mac, now):
+    """Пакет прив'язаної мітки: час і проміжки між пакетами (для інтервалу, який станція реально чує)."""
+    lt = _LAST.get(mac)
+    if lt is not None:
+        dt = now - lt
+        if 0.08 <= dt < 600 and listened(lt, now) >= dt * 0.9:   # увесь проміжок слухали
+            iv = e.setdefault('iv', [])
+            iv.append(dt)
+            del iv[:-24]
+        if dt > 600:
+            e['gap_from'], e['gap'] = lt, dt                     # → забрати журнал мітки
+    _LAST[mac] = now
+
+
+def pkt_interval(mac):
+    """Очікуваний інтервал між пакетами мітки, с: як часто мітка шле (adv_interval_ms) або як часто
+    станція її реально чує (75-й процентиль останніх 24 проміжків), що більше. Поки проміжків менше
+    5 — щонайменше 5 с, щоб одразу після старту не було хибних «пропусків»."""
+    c = CFG_CACHE.get(mac) or {}
+    adv = ((c.get('cfg') or {}).get('adv_interval_ms') or (c.get('info') or {}).get('adv_ms') or 0) / 1000
+    iv = sorted((SEEN.get(mac) or {}).get('iv') or [])
+    obs = iv[(len(iv) * 3) // 4] if len(iv) >= 5 else 5.0
+    return round(min(120.0, max(0.1, adv, obs)), 1)
+
+
+def _thresholds():
+    if time.time() - _thr_cache['t'] > 10:
+        def num(k, d):
+            try:
+                return int(remote_api.get_setting(k, str(d)) or d)
+            except (TypeError, ValueError):
+                return d
+        g = max(2, min(num('ext_gap_n', 3), 50))
+        _thr_cache.update(v=(g, max(g + 1, min(num('ext_lost_n', 10), 200))), t=time.time())
+    return _thr_cache['v']
+
+
+def link(mac, now=None):
+    """Зв'язок станції з міткою: {last, age, pkt_s, miss, link: ok|gaps|lost|none}."""
+    _load_last()
+    now = now or time.time()
+    p = pkt_interval(mac)
+    last = _LAST.get(mac)
+    if last is None:
+        return {'last': None, 'age': None, 'pkt_s': p, 'miss': None, 'link': 'none'}
+    miss = int(max(0.0, listened(last, now) - p * 0.25) // p)     # чверть інтервалу — на затримку в ефірі
+    g, lost = _thresholds()
+    st = 'ok' if miss < g else ('gaps' if miss < lost else 'lost')
+    return {'last': int(last), 'age': int(max(0, now - last)), 'pkt_s': p, 'miss': miss, 'link': st}
+
+
+def _meta_all():
+    if time.time() - _meta_cache['t'] > 10:
+        try:
+            import json
+            d = json.loads(remote_api.get_setting('ext_meta', '') or '{}')
+        except Exception:
+            d = {}
+        _meta_cache.update(v=d if isinstance(d, dict) else {}, t=time.time())
+    return _meta_cache['v']
+
+
+def meta(mac):
+    """Призначення мітки {room, kind}. Без збереженого: мітка «Надворі» — outdoor / «Надворі», інші — room."""
+    m = _meta_all().get(mac)
+    if not isinstance(m, dict):
+        return ({'room': 'Надворі', 'kind': 'outdoor'} if mac == _ext_mac() else {'room': '', 'kind': 'room'})
+    kind = m.get('kind') if m.get('kind') in KINDS else 'room'
+    return {'room': str(m.get('room') or '')[:24], 'kind': kind}
+
+
+def _save_meta(allm):
+    import json
+    remote_api.set_setting('ext_meta', json.dumps(allm, ensure_ascii=False))
+    _meta_cache.update(v=dict(allm), t=time.time())
+
+
+def set_meta(mac, room=None, kind=None):
+    """Змінити кімнату і/або тип мітки. Мітка, яку позначили «надворі», стає міткою «Надворі»
+    станції, якщо там зараз мітка не надворі; і навпаки."""
+    mac = str(mac or '').upper()
+    if mac not in bound():
+        raise ValueError('not_bound')
+    if kind is not None and kind not in KINDS:
+        raise ValueError('kind: room|outdoor|carry')
+    allm = {x: meta(x) for x in bound()}        # типові значення фіксуємо, щоб не «переїхали» з ext_mac
+    m = allm[mac]
+    if room is not None:
+        m['room'] = ' '.join(str(room).split())[:24]
+    if kind is not None:
+        m['kind'] = kind
+    _save_meta(allm)
+    main = _ext_mac()
+    if m['kind'] == 'outdoor' and mac != main and allm.get(main, {}).get('kind') != 'outdoor':
+        bind(mac, outdoor=True)
+    elif mac == main and m['kind'] != 'outdoor':
+        other = next((x for x in bound() if x != mac and allm[x]['kind'] == 'outdoor'), None)
+        if other:
+            bind(other, outdoor=True)
+    return dict(mac=mac, **meta(mac), ext_mac=_ext_mac())
 
 
 def _on_adv(dev, adv, st):
@@ -328,9 +502,8 @@ def _on_adv(dev, adv, st):
     e['vals'].update(vals)
     if mac not in bound():
         return
-    if e.get('last') and time.time() - e['last'] > 600:
-        e['gap_from'], e['gap'] = e['last'], time.time() - e['last']    # → завантажити журнал
-    e['last'] = time.time()
+    _load_last()
+    _heard(e, mac, time.time())
     if mac != _ext_mac():
         return
     if not vals or (pkt is not None and pkt == st['pkt']):
@@ -500,11 +673,17 @@ async def _main():
         want = bool(bound()) or time.time() < _scan_until
         _auto_read()
         _push_unsent()
+        _save_last()
         if want and scanner is None:
-            scanner = BleakScanner(detection_callback=lambda d, a: _on_adv(d, a, st), scanning_mode='active')
+            kw = {}
+            if sys.platform.startswith('linux'):   # BlueZ: кожен пакет, а не лише змінені дані
+                kw['bluez'] = {'filters': {'DuplicateData': True}}
+            scanner = BleakScanner(detection_callback=lambda d, a: _on_adv(d, a, st), scanning_mode='active', **kw)
             await scanner.start()
+            _scan_mark(True)
         elif not want and scanner is not None:
             await scanner.stop(); scanner = None
+            _scan_mark(False)
         try:
             jid = await asyncio.wait_for(_queue.get(), timeout=2)
         except asyncio.TimeoutError:
@@ -513,6 +692,7 @@ async def _main():
         job['state'] = 'running'
         if scanner is not None:             # BlueZ: не сканувати під час з'єднання
             await scanner.stop(); scanner = None
+            _scan_mark(False)
         try:
             job['result'] = await asyncio.wait_for(
                 _gatt(job), timeout=360 if job['action'] in ('log', 'sync', 'ota') else 60)
@@ -535,6 +715,7 @@ def _run():
             _log('ext_sensor: бібліотека bleak не встановлена')
             return
         except Exception as e:
+            _scan_mark(False)
             _log(f'ext_sensor: {e!r}; retry in 30s')
         time.sleep(30)
 
@@ -547,6 +728,7 @@ def start(log=print):
             return
         _thread = threading.Thread(target=_run, name='ext_sensor', daemon=True)
         _thread.start()
+        atexit.register(_save_last, True)
 
 
 # ── API для remote_api (не блокує: з'єднання виконується у потоці модуля) ──────────────
@@ -625,9 +807,11 @@ def summary():
         info = c.get('info') or {}
         d = {'mac': mac, 'name': e.get('name') or cfg.get('name') or '', 'outdoor': mac == _ext_mac(),
              'sensor': v.pop('sensor', None) or info.get('sensor'), 'fw': v.pop('fw', None) or info.get('fw'),
-             'rssi': e.get('rssi'), 'age': int(now - e['ts']) if e.get('ts') else None,
+             'rssi': e.get('rssi'),
              'vals': {k: x for k, x in v.items() if k not in ('params', 'parts', 'period')},
              'params': v.get('params') or [p[0] for p in info.get('params') or []]}
+        d.update(link(mac, now))            # last, age, pkt_s, miss, link
+        d.update(meta(mac))                 # room, kind
         if cfg:
             d['cfg'] = cfg
             d['cfg_age'] = int(now - c['ts'])
@@ -650,34 +834,48 @@ def summary():
 
 
 def live_tags(max_age=600):
-    """Прив'язані мітки зі свіжими даними (для картки «Надворі» по черзі): [{mac, name, outdoor, vals, ts}]."""
+    """Прив'язані мітки з даними за max_age (для картки «Надворі» по черзі):
+    [{mac, name, outdoor, vals, ts, link, room, kind}]; ts — коли станція востаннє чула мітку."""
     now, main, out = time.time(), _ext_mac(), []
     for mac in bound():
         e = SEEN.get(mac) or {}
         if e.get('ts') and now - e['ts'] < max_age and e.get('vals'):
             c = (CFG_CACHE.get(mac) or {}).get('cfg') or {}
-            out.append({'mac': mac, 'name': e.get('name') or c.get('name') or '', 'outdoor': mac == main,
-                        'vals': dict(e['vals']), 'ts': e['ts']})
+            ln = link(mac, now)
+            out.append(dict(meta(mac), mac=mac, name=e.get('name') or c.get('name') or '', outdoor=mac == main,
+                            vals=dict(e['vals']), ts=e['ts'], link=ln['link'], miss=ln['miss']))
     return out
 
 
-def bind(mac, outdoor=False):
-    """Прив'язати датчик. Перший або з outdoor=True — стає «Надворі»."""
+def bind(mac, outdoor=False, room=None, kind=None):
+    """Прив'язати датчик. Перший або з outdoor=True — стає «Надворі». room / kind — одразу призначення."""
     mac = str(mac or '').upper()
     if not MAC_RE.match(mac):
         raise ValueError('mac')
+    if kind is not None and kind not in KINDS:
+        raise ValueError('kind: room|outdoor|carry')
     cur = bound()
+    allm = {x: meta(x) for x in cur}       # типові призначення фіксуємо до зміни ext_mac
     main = _ext_mac()
     if outdoor or not main:
         main = mac
     more = [m for m in cur if m != main]
     if mac != main and mac not in more:
         more.append(mac)
+    m = allm.setdefault(mac, {'room': '', 'kind': 'room'})
+    if mac == main and (outdoor or mac not in cur):     # мітка «Надворі» — надворі
+        m['kind'] = 'outdoor'
+        m['room'] = m['room'] or 'Надворі'
+    if kind is not None:
+        m['kind'] = kind
+    if room is not None:
+        m['room'] = ' '.join(str(room).split())[:24]
     remote_api.set_setting('ext_mac', main)
     remote_api.set_setting('ext_macs', ','.join(more[:8]))
+    _save_meta(allm)
     reload_macs()
     start(_log)
-    return {'ext_mac': main, 'bound': bound()}
+    return {'ext_mac': _ext_mac(), 'bound': bound()}
 
 
 def unbind(mac):
@@ -690,6 +888,9 @@ def unbind(mac):
     remote_api.set_setting('ext_macs', ','.join(m for m in cur if m != main))
     reload_macs()
     CFG_CACHE.pop(mac, None)
+    _LAST.pop(mac, None)
+    if mac in _meta_all():
+        _save_meta({k: v for k, v in _meta_all().items() if k != mac})
     return {'ext_mac': main, 'bound': bound()}
 
 

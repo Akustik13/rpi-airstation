@@ -768,11 +768,19 @@ def _b_uv(surf, rect, p, data):
 def _b_outdoor(surf, rect, p, data):
     live = data.get('out_live', False)
     inet = (not live) and data.get('out_src') == 'inet'
-    on = live or inet
+    lnk = data.get('out_link') if live else None      # v7.01: gaps — пропуски, lost — станція не чує мітку
+    on = (live or inet) and lnk != 'lost'
+    dot = C.GREEN if live else (C.BLUE if inet else C.MUTED)
+    if lnk == 'gaps':
+        dot = getattr(C, 'YELLOW', C.ORANGE)
+    elif lnk == 'lost':
+        dot = C.MUTED if data.get('out_carry') else C.ORANGE
     card(surf, rect, data.get('out_title') or ('Надворі · BLE' if not inet else 'Надворі · інтернет'),
-         C.GREEN if live else (C.BLUE if inet else C.BORDER))
+         dot if lnk else (C.GREEN if live else (C.BLUE if inet else C.BORDER)))
     x, y, w, h = rect
-    pygame.draw.circle(surf, C.GREEN if live else (C.BLUE if inet else C.MUTED), (x + w - 28, y + 22), 7)
+    pygame.draw.circle(surf, dot, (x + w - 28, y + 22), 7)
+    if lnk:
+        draw_text(surf, data.get('out_link_txt', ''), font(14), dot, x + w - 14, y + h - 10, 'br')
     ic_thermo(surf, x + 34, y + h // 2 + 4, C.CYAN if on else C.MUTED)
     r = draw_num_unit(surf, data.get('out_temp', '—'), data.get('temp_unit', '°C'), x + 64, y + h // 2 - 22, h * 0.45, 18,
                       C.WHITE if on else C.MUTED, C.TEXT2 if on else C.MUTED, w * 0.5)

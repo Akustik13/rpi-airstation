@@ -12152,14 +12152,83 @@ def _rssi_bars(x, y, rssi, stale=False):
     text_at(screen, t, GUI.fit_font(t, 64, 13, False, minsize=9), C.TEXT2, x + 20, y + 42, 'mc')
 
 
-def _ext_row(rect, title, sub, fill, border, bw=1, reserve=420, rssi=None, stale=False):
+def _ext_row(rect, title, sub, fill, border, bw=1, reserve=420, rssi=None, stale=False, sub_color=None):
     fill_rect(screen, fill, rect, radius=10)
     stroke_rect(screen, border, rect, bw, radius=10)
     if rssi is not None or stale:
         reserve += 80
         _rssi_bars(rect.right - reserve + 14, rect.y + 6, rssi, stale)
     text_at(screen, title, GUI.fit_font(title, rect.w - reserve, 20, True, minsize=11), C.WHITE, rect.x + 16, rect.y + 8, 'tl')
-    text_at(screen, sub, GUI.fit_font(sub, rect.w - reserve, 16, False, minsize=10), C.TEXT2, rect.x + 16, rect.y + 36, 'tl')
+    text_at(screen, sub, GUI.fit_font(sub, rect.w - reserve, 16, False, minsize=10), sub_color or C.TEXT2,
+            rect.x + 16, rect.y + 36, 'tl')
+
+
+# ── v7.01: зв'язок з міткою і її призначення ────────────────────────────────────────────────
+_KIND_UK = {'room': ('у кімнаті', 'in a room'), 'outdoor': ('надворі', 'outdoor'),
+            'carry': ('брелок, з собою', 'carried keyfob')}
+_KIND_ORDER = {'outdoor': 0, 'room': 1, 'carry': 2}
+
+
+def _ago_s(sec, uk):
+    sec = int(sec or 0)
+    if sec < 90:
+        return f'{sec} с' if uk else f'{sec} s'
+    if sec < 3600:
+        return f'{sec // 60} хв' if uk else f'{sec // 60} min'
+    if sec < 86400:
+        return f'{sec // 3600} год' if uk else f'{sec // 3600} h'
+    return f'{sec // 86400} дн' if uk else f'{sec // 86400} d'
+
+
+def _room_label(d, uk):
+    if d.get('room'):
+        return d['room']
+    k = d.get('kind')
+    if k == 'outdoor':
+        return 'Надворі' if uk else 'Outdoor'
+    if k == 'carry':
+        return 'З собою' if uk else 'Carried'
+    return 'Без кімнати' if uk else 'No room'
+
+
+def _link_status(d, uk):
+    """(текст, колір) стану зв'язку станції з міткою; текст порожній, коли все гаразд."""
+    ln, age = d.get('link'), d.get('age')
+    yel = getattr(C, 'YELLOW', C.ORANGE)
+    if ln == 'none':
+        return ('ще не чула' if uk else 'not heard yet'), C.MUTED
+    if ln == 'lost':
+        if d.get('kind') == 'carry':
+            return (f'не поруч · {_ago_s(age, uk)} тому' if uk else f'away · {_ago_s(age, uk)} ago'), C.MUTED
+        return (f'немає зв\'язку {_ago_s(age, uk)}' if uk else f'no link {_ago_s(age, uk)}'), C.ORANGE
+    if ln == 'gaps':
+        return (f'пропуски: {d.get("miss")} пак.' if uk else f'gaps: {d.get("miss")} pkts'), yel
+    return '', C.TEXT2
+
+
+def _ext_sort_key(d):
+    return (_KIND_ORDER.get(d.get('kind'), 1), (d.get('room') or '\uffff').lower(), (d.get('name') or '').lower())
+
+
+def _ext_link_now():
+    """(link, age, kind) мітки, яку зараз показує картка «Надворі», або None."""
+    m = _ext_mod()
+    if not m or db.get_setting('outdoor_src', 'ble') != 'ble':
+        return None
+    v = _tag_view()
+    if v:
+        mac = v[0].get('_mac', '')
+    elif _outdoor_live():
+        mac = (db.get_setting('ext_mac', '') or '').upper()
+    else:
+        return None
+    if not mac:
+        return None
+    try:
+        ln = m.link(mac)
+        return ln['link'], ln['age'], m.meta(mac)['kind'], ln.get('miss')
+    except Exception:
+        return None
 
 
 _EXT_LOG_STEPS = (0, 5, 10, 15, 30, 60, 120, 240)
@@ -12363,6 +12432,7 @@ def _tag_view():
     t = tags[i]
     d = dict(t['vals'])
     d['ts'] = t['ts']
+    d['_mac'] = t['mac']
     uk = _uk()
     nm = t['name'] or (('Мітка ' if uk else 'Tag ') + t['mac'].replace(':', '')[-4:])
     title = (('Надворі · ' if uk else 'Outdoor · ') + nm) if t['outdoor'] else nm
@@ -12502,8 +12572,8 @@ def _draw_menu_ext():
     uk = _uk()
     x, y, full = 150, 154, 1100
     m = _ext_mod()
-    lst = m.summary() if m else []
-    rh, ex = 60, 100                                  # рядок мітки; розгорнута — ще ex (2 рядки)
+    lst = sorted(m.summary() if m else [], key=_ext_sort_key)    # надворі, кімнати, брелоки
+    rh, ex = 60, 150                                  # рядок мітки; розгорнута — ще ex (3 рядки)
     sel = _ext_ui.get('sel')
     if sel not in {d['mac'] for d in lst}:
         sel = _ext_ui['sel'] = None
@@ -12524,19 +12594,23 @@ def _draw_menu_ext():
         opened = d['mac'] == sel
         rect = pygame.Rect(x + 16, yy, full - 32, rh)
         v = d.get('vals') or {}
-        t1 = ' · '.join(t for t in (d.get('name') or ('датчик' if uk else 'sensor'), d.get('sensor') or '', d['mac']) if t)
+        t1 = ' · '.join(t for t in (_room_label(d, uk), d.get('name') or ('датчик' if uk else 'sensor'),
+                                     d.get('sensor') or '', d['mac'][-5:]) if t)
         age = d.get('age')
-        live = age is not None and age < 600
-        sub = _ext_vals_line(v) if live else ('немає даних' if uk else 'no data')
+        live = d.get('link') in ('ok', 'gaps') and age is not None and age < 600
+        st_txt, st_col = _link_status(d, uk)
+        vl = _ext_vals_line(v) if age is not None and age < 600 else ''
+        sub = '  ·  '.join(t for t in (st_txt, vl) if t) or ('немає даних' if uk else 'no data')
         c = d.get('cfg') or {}
-        if c:
+        if c and live:
             sub += (f"   · вимір кожні {c.get('meas_period_s')} с" if uk else f"   · every {c.get('meas_period_s')} s")
         has_log = bool(d.get('log')) or str(d.get('fw') or '0') >= '1.3'
         if opened:          # розгорнута: рамка на весь блок
             stroke_rect(screen, C.CYAN, (rect.x - 4, rect.y - 4, rect.w + 8, rh + ex + 4), 2, radius=12)
         _ext_row(rect, t1, sub, C.ACCENT_D if d.get('outdoor') else C.PANEL2,
                  C.GREEN if d.get('outdoor') else C.BORDER, 2 if d.get('outdoor') else 1,
-                 reserve=620 if has_log else 420, rssi=d.get('rssi'), stale=not live)
+                 reserve=620 if has_log else 420, rssi=d.get('rssi'), stale=not live,
+                 sub_color=st_col if st_txt else None)
         if has_log:      # журнал (логер) мітки: натискання — наступний період, запис у мітку
             _v14_button('ext:log:' + d['mac'], (rect.right - 584, rect.y + 8, 190, rh - 16), C.PURPLE
                         if hasattr(C, 'PURPLE') else C.CYAN, _ext_log_label(m, d, uk))
@@ -12580,6 +12654,16 @@ def _draw_menu_ext():
                 info.append('налаштування ще не прочитані' if uk else 'settings not read yet')
             text_at(screen, '  ·  '.join(info), FNT_SMALL, C.RED if d.get('pwr') in ('low', 'crit') else C.TEXT2,
                     rect.x + 528, by + 21, 'ml')
+            by += 50                                    # кімната, тип, зв'язок
+            _v14_button('ext:room:' + d['mac'], (rect.x, by, 300, 42), C.CYAN,
+                        (f'Кімната: {_room_label(d, uk)}' if uk else f'Room: {_room_label(d, uk)}')[:28])
+            kd = _KIND_UK.get(d.get('kind'), _KIND_UK['room'])[0 if uk else 1]
+            _v14_button('ext:kind:' + d['mac'], (rect.x + 312, by, 300, 42), C.CYAN,
+                        (f'Тип: {kd}' if uk else f'Kind: {kd}')[:28])
+            li = [(f"пакет ~{d.get('pkt_s')} с" if uk else f"packet ~{d.get('pkt_s')} s")]
+            if d.get('last'):
+                li.append((('востаннє ' if uk else 'last ') + time.strftime('%H:%M:%S', time.localtime(d['last']))))
+            text_at(screen, '  ·  '.join(li), FNT_SMALL, C.TEXT2, rect.x + 628, by + 21, 'ml')
         # увесь рядок — розгорнути / згорнути (після кнопок, щоб вони мали першість)
         _menu_buttons_v14.append(('ext:sel:' + d['mac'], pygame.Rect(rect.x, rect.y, rect.w, rh + (ex if opened else 0))))
         yy += rh + 6 + (ex if opened else 0)
@@ -12655,6 +12739,23 @@ def menu_hit(pos, buttons):
                 except Exception as e:
                     _menu_msg[0] = str(e)
                 return
+            if m and (label.startswith('ext:room:') or label.startswith('ext:kind:')):
+                mac = label[9:]
+                d = next((x for x in m.summary() if x['mac'] == mac), None) or {}
+                try:
+                    if label.startswith('ext:room:'):
+                        opts = [''] + list(m.ROOMS)
+                        cur = d.get('room') or ''
+                        nxt = opts[(opts.index(cur) + 1) % len(opts)] if cur in opts else ''
+                        m.set_meta(mac, room=nxt)
+                    else:
+                        ks = list(m.KINDS)
+                        cur = d.get('kind') if d.get('kind') in ks else 'room'
+                        m.set_meta(mac, kind=ks[(ks.index(cur) + 1) % len(ks)])
+                except Exception as e:
+                    _menu_msg[0] = str(e)
+                _wake_main()
+                return
             if m and label.startswith('ext:find:'):
                 mac = label[9:]
                 try:
@@ -12666,6 +12767,34 @@ def menu_hit(pos, buttons):
                 return
             break
     return _menu_hit_v98(pos, buttons)
+
+# ── v7.01: картка «Надворі» показує, коли станція не чує мітку ─────────────────────────────
+_grid_data_v701 = _grid_data
+
+
+def _grid_data():
+    d = _grid_data_v701()
+    s = _ext_link_now() if d.get('out_live') else None
+    if s and s[0] in ('gaps', 'lost'):
+        uk = _uk()
+        d['out_link'] = s[0]
+        d['out_link_txt'] = _link_status({'link': s[0], 'age': s[1], 'kind': s[2], 'miss': s[3]}, uk)[0]
+        d['out_carry'] = s[2] == 'carry'
+    return d
+
+
+_outdoor_block_v701 = _outdoor_block
+
+
+def _outdoor_block(x, y, cw, hh, big=56):
+    _outdoor_block_v701(x, y, cw, hh, big)
+    s = _ext_link_now()
+    if not s or s[0] not in ('gaps', 'lost'):
+        return
+    txt, col = _link_status({'link': s[0], 'age': s[1], 'kind': s[2], 'miss': s[3]}, _uk())
+    pygame.draw.circle(screen, col, (x + cw - 28, y + 25), 7)
+    _t(txt, FNT_TINY, col, x + cw - 44, y + 25, 'mr')
+
 
 if __name__ == '__main__':
     main()
