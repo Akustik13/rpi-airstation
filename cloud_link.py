@@ -145,14 +145,14 @@ def _publish_state():
         _log(f'cloud_link: publish failed: {e}')
 
 
-def publish_samples(rows):
-    """Історичні точки (журнал BLE-міток) на сервер: [[ts, key, value], ...], топік samples.
-    True — передано брокеру (QoS 1)."""
+def publish_samples(rows=None, tags=None):
+    """Журнали BLE-міток на сервер, топік samples: tags=[{mac, prefix, rows: [[seq, ts, {…}]]}]
+    (сервер відкидає записи, які вже має, наприклад від телефона). True — передано брокеру (QoS 1)."""
     c = _client
-    if c is None or not c.is_connected() or not rows:
+    if c is None or not c.is_connected() or not (rows or tags):
         return False
     try:
-        info = c.publish(_topic('samples'), _dump({'rows': rows}), qos=1)
+        info = c.publish(_topic('samples'), _dump({'rows': rows or [], 'tags': tags or []}), qos=1)
         return info.rc == 0
     except Exception as e:
         _log(f'cloud_link: samples: {e}')

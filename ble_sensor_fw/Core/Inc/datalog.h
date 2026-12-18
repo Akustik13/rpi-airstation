@@ -22,6 +22,7 @@ _Static_assert(sizeof(LogRec_t) == 16, "LogRec_t must be 16 bytes");
 #define LOG_F_TP    0x02U  /* temperature + pressure valid */
 #define LOG_F_HUM   0x04U
 #define LOG_F_GAS   0x08U
+#define LOG_F_EVT   0x40U  /* event (fw 1.5): temp = code, hum = detail, press = extra (health.h EV_*) */
 #define LOG_F_BOOT  0x80U  /* first record after power-up / reset */
 
 #define LOG_PAGE_HDR   24U
@@ -34,6 +35,7 @@ uint32_t Log_Uptime(void);                    /* s since boot, no 49-day wrap */
 void     Log_SetTime(uint32_t unix_s);
 uint32_t Log_Unix(void);                      /* 0 = clock not set since boot */
 uint8_t  Log_Append(const SensData_t *d, uint16_t vdd_mv, uint8_t batt_pct);
+uint8_t  Log_Event(uint8_t code, uint16_t detail, uint32_t extra, uint16_t vdd_mv, uint8_t batt_pct);
 uint8_t  Log_Clear(void);
 uint32_t Log_First(void);
 uint32_t Log_Next(void);

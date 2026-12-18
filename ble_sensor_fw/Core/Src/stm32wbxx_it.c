@@ -1,8 +1,14 @@
 #include "main.h"
 #include "hw.h"
+#include "health.h"
 
 void NMI_Handler(void)          { NVIC_SystemReset(); }
-void HardFault_Handler(void)    { Error_Handler(); }
+/* HardFault: keep the faulting PC for the next boot's reset event, then reset */
+void HardFault_C(const uint32_t *sp) { Health_FaultPc(sp[6]); Error_Handler(); }
+__attribute__((naked)) void HardFault_Handler(void)
+{
+    __asm volatile("tst lr, #4\n ite eq\n mrseq r0, msp\n mrsne r0, psp\n b HardFault_C\n");
+}
 void MemManage_Handler(void)    { Error_Handler(); }
 void BusFault_Handler(void)     { Error_Handler(); }
 void UsageFault_Handler(void)   { Error_Handler(); }

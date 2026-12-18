@@ -129,17 +129,20 @@ def parse_adv(adv) -> dict:
 # ── Налаштування датчика по GATT (AirSensor fw ≥ 1.2, docs/PROTOCOL.md §7) ───────────────
 _BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
 U_CFG, U_LIVE, U_CMD, U_INFO, U_LOG = (_BASE.format(i) for i in (1, 2, 3, 4, 5))
-CFG_FMT = '<BBHHBBBBHHHH12sBB'
+CFG_FMT = '<BBHHBBBBHHHH12sBBHHBB2x'     # прошивка ≥ 1.5 (40 байт); 1.2–1.4 — перші 32
 CFG_FIELDS = ('version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
               'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c',
-              'send_mask', 'name', 'batt_low_pct', 'log_period_min')
+              'send_mask', 'name', 'batt_low_pct', 'log_period_min',
+              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv')
+V2_FMT = '<BBHHBBBBHHHH12sBB'
 V1_FMT = '<BBHHBBBBHHH'
-CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5}
+CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6,
+        'identify': 7}
 
 # ── журнал (логер) мітки, прошивка ≥ 1.3, PROTOCOL.md §7 ─────────────────────
 LOG_HDR = '<IIIBBBBII'          # first, next, start, n, rec_size, period_min, flags, uptime_s, unix_now
 LOG_REC = '<IhH3sBHBB'          # t, T×100, RH×100, P Pa u24, flags, gas/100 Ом, батарея %, (VDD-1500)/10
-F_UNIX, F_TP, F_HUM, F_GAS, F_BOOT = 1, 2, 4, 8, 0x80
+F_UNIX, F_TP, F_HUM, F_GAS, F_EVT, F_BOOT = 1, 2, 4, 8, 0x40, 0x80   # F_EVT — подія (прошивка ≥ 1.5)
 LOG_KEYS = ('temperature', 'humidity', 'pressure', 'battery', 'voltage', 'gas_resistance')
 
 
@@ -158,6 +161,10 @@ def parse_log_page(b):
         r = {'seq': start + i, 't': t, 'flags': f, 'battery': bp}
         if vd:
             r['voltage'] = round((1500 + vd * 10) / 1000, 2)
+        if f & F_EVT:                       # [код, деталь, додатково]: перезапуск, напруга, датчик
+            r['_ev'] = [tc, hc, int.from_bytes(p3, 'little')]
+            recs.append(r)
+            continue
         if f & F_TP:
             r['temperature'] = tc / 100
             r['pressure'] = int.from_bytes(p3, 'little') / 100
@@ -223,7 +230,8 @@ async def read_log(c, since=0, sync=True, limit=4000):
 
 def unpack_cfg(b: bytes) -> dict:
     if len(b) >= 32:
-        d = dict(zip(CFG_FIELDS, struct.unpack(CFG_FMT, bytes(b[:32]))))
+        fmt, n = (CFG_FMT, len(CFG_FIELDS)) if len(b) >= 40 else (V2_FMT, 15)
+        d = dict(zip(CFG_FIELDS[:n], struct.unpack(fmt, bytes(b[:struct.calcsize(fmt)]))))
         d['name'] = d['name'].split(b'\0')[0].decode('ascii', 'replace')
     else:                                   # прошивка 1.0/1.1
         d = dict(zip(CFG_FIELDS[:11], struct.unpack(V1_FMT, bytes(b[:16]))))
@@ -236,7 +244,8 @@ def pack_cfg(d: dict) -> bytes:
         return struct.pack(V1_FMT, *(int(d[f]) for f in CFG_FIELDS[:11]))
     v = dict(d, reserved=0)
     v['name'] = str(d.get('name') or '').encode('ascii', 'replace')[:11]
-    return struct.pack(CFG_FMT, *(v[f] if f == 'name' else int(v[f]) for f in CFG_FIELDS))
+    fmt, fields = (CFG_FMT, CFG_FIELDS) if 'vlow_mv' in d else (V2_FMT, CFG_FIELDS[:15])
+    return struct.pack(fmt, *(v[f] if f == 'name' else int(v[f]) for f in fields))
 
 
 def _live(b: bytes) -> dict:
@@ -305,7 +314,7 @@ def _on_adv(dev, adv, st):
     e['vals'].update(vals)
     if mac not in bound():
         return
-    if e.get('last') and time.time() - e['last'] > 1200:
+    if e.get('last') and time.time() - e['last'] > 600:
         e['gap_from'], e['gap'] = e['last'], time.time() - e['last']    # → завантажити журнал
     e['last'] = time.time()
     if mac != _ext_mac():
@@ -467,7 +476,7 @@ def _auto_read():
             continue
         # журнал: мітка мала перерву у зв'язку (> 20 хв) або минуло 6 год від останнього
         lg = (c or {}).get('log') or {}
-        gap = seen.get('gap_from') and seen.get('gap', 0) > 1200
+        gap = seen.get('gap_from') and seen.get('gap', 0) > 600
         log_due = lg.get('period_min') and now - lg.get('ts', 0) > CFG_MAX_AGE
         if not c or now - c['ts'] > CFG_MAX_AGE or gap or log_due:
             _auto_tried[mac] = now
@@ -501,7 +510,28 @@ def summary():
             d['cfg_age'] = int(now - c['ts'])
         if c.get('log'):
             d['log'] = {k: c['log'].get(k) for k in ('n', 'cap', 'period_min', 'clock', 'got', 'ts', 'new')}
+        if info.get('pwr'):                 # прошивка ≥ 1.5: живлення і причина перезапуску
+            d['pwr'], d['rst'] = info.get('pwr'), info.get('rst')
+        try:
+            import db
+            ev = db.ext_log_events(mac, 6)
+            if ev:
+                d['events'] = ev            # [[ts, код, деталь, додатково], ...] новіші першими
+        except Exception:
+            pass
         out.append(d)
+    return out
+
+
+def live_tags(max_age=600):
+    """Прив'язані мітки зі свіжими даними (для картки «Надворі» по черзі): [{mac, name, outdoor, vals, ts}]."""
+    now, main, out = time.time(), _ext_mac(), []
+    for mac in bound():
+        e = SEEN.get(mac) or {}
+        if e.get('ts') and now - e['ts'] < max_age and e.get('vals'):
+            c = (CFG_CACHE.get(mac) or {}).get('cfg') or {}
+            out.append({'mac': mac, 'name': e.get('name') or c.get('name') or '', 'outdoor': mac == main,
+                        'vals': dict(e['vals']), 'ts': e['ts']})
     return out
 
 
@@ -563,8 +593,11 @@ async def _download_log(c, mac):
         since = hdr['first'] if since > hdr['next'] else since   # мітку стерли / перепрошили
     hdr, recs = await read_log(c, since=since)
     # «старі» записи без часу, які не прив'язати до годинника, пропускаємо
-    rows = [(mac, int(r['ts']), r['seq'], json.dumps({k: r[k] for k in LOG_KEYS if k in r}),
+    rows = [(mac, int(r['ts']), r['seq'], json.dumps({k: r[k] for k in LOG_KEYS + ('_ev',) if k in r}),
              int(r['approx'])) for r in recs if r.get('ts')]
+    for r in recs:
+        if r.get('_ev') and r['_ev'][0] != 1:
+            _log(f'ext_sensor: {mac} подія {r["_ev"]}')
     db.ext_log_add(rows)
     cur = _cursors()
     cur[mac] = hdr['next']
@@ -588,13 +621,13 @@ def _push_unsent():
         if not rows:
             return
         main = _ext_mac()
-        out = []
+        tags = {}
         import json
-        for rid, mac, ts, data, approx in rows:
-            p = 'out_' if mac == main else 'x' + mac.replace(':', '')[-4:].lower() + '_'
-            for k, v in json.loads(data).items():
-                out.append([ts, p + k, v])
-        if cloud_link.publish_samples(out):
+        for rid, mac, ts, seq, data, approx in rows:
+            t = tags.setdefault(mac, {'mac': mac, 'rows': [],
+                                      'prefix': 'out_' if mac == main else 'x' + mac.replace(':', '')[-4:].lower() + '_'})
+            t['rows'].append([seq, ts, json.loads(data)])
+        if cloud_link.publish_samples(tags=list(tags.values())):
             db.ext_log_mark_sent([r[0] for r in rows])
             _push['t'] = 0.0 if len(rows) == 500 else _push['t']
     except Exception as e:

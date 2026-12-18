@@ -76,6 +76,11 @@ class DB:
                                                PRIMARY KEY(dev, key, ts)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS devices(dev TEXT PRIMARY KEY, last_ts REAL,
                                                status TEXT, state TEXT);
+            CREATE TABLE IF NOT EXISTS tag_seq(dev TEXT, mac TEXT, seq INTEGER, ts INTEGER, via TEXT,
+                                               PRIMARY KEY(dev, mac, seq)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS tag_event(dev TEXT, mac TEXT, seq INTEGER, ts INTEGER, code INTEGER,
+                                                 detail INTEGER, extra INTEGER,
+                                                 PRIMARY KEY(dev, mac, seq)) WITHOUT ROWID;
         ''')
         self.c.commit()
 
@@ -111,6 +116,52 @@ class DB:
         self.c.executemany('INSERT OR REPLACE INTO samples VALUES(?,?,?,?)', ok)
         self.c.commit()
         return len(ok)
+
+    TAG_PREFIX = re.compile(r'^(out|x[0-9a-f]{4})_$')
+    TAG_KEY = re.compile(r'^[a-z0-9_]{1,30}$')
+    MAC = re.compile(r'^[0-9A-F]{2}(:[0-9A-F]{2}){5}$')
+    LIVE_WINDOW = 30     # с: живі дані станції (раз на 60 с) поруч — запис журналу не дублюємо
+
+    def add_tag_log(self, dev, mac, prefix, rows, via=''):
+        """Записи журналу BLE-мітки: [[seq, ts, {параметр: значення}], ...]. Той самий запис
+        (mac, seq) від станції й від телефона береться один раз; якщо на цей час уже є живі дані
+        станції — значення не дублюються, лише позначаємо seq як отриманий. → кількість нових."""
+        mac = str(mac or '').upper()
+        if not self.MAC.match(mac) or not self.TAG_PREFIX.match(str(prefix or '')):
+            raise ValueError('mac/prefix')
+        now = time.time()
+        new = 0
+        for r in (rows or [])[:5000]:
+            if not (isinstance(r, (list, tuple)) and len(r) == 3 and isinstance(r[2], dict)):
+                continue
+            try:
+                seq, ts = int(r[0]), int(r[1])
+            except (TypeError, ValueError):
+                continue
+            if not 1.5e9 < ts < now + 3600:
+                continue
+            cur = self.c.execute('INSERT OR IGNORE INTO tag_seq VALUES(?,?,?,?,?)', (dev, mac, seq, ts, via[:10]))
+            if cur.rowcount != 1:
+                continue                                  # уже є від станції чи іншого телефона
+            new += 1
+            ev = r[2].get('_ev')
+            if isinstance(ev, list) and len(ev) == 3 and all(isinstance(x, int) for x in ev):
+                self.c.execute('INSERT OR IGNORE INTO tag_event VALUES(?,?,?,?,?,?,?)', (dev, mac, seq, ts, *ev))
+            for k, v in r[2].items():
+                if not self.TAG_KEY.match(str(k)) or isinstance(v, bool) or not isinstance(v, (int, float)):
+                    continue
+                key = prefix + k
+                near = self.c.execute('SELECT 1 FROM samples WHERE dev=? AND key=? AND ts BETWEEN ? AND ? LIMIT 1',
+                                      (dev, key, ts - self.LIVE_WINDOW, ts + self.LIVE_WINDOW)).fetchone()
+                if not near:
+                    self.c.execute('INSERT OR REPLACE INTO samples VALUES(?,?,?,?)', (dev, ts, key, float(v)))
+        self.c.commit()
+        return new
+
+    def tag_events(self, dev, mac=None, limit=50):
+        q = 'SELECT mac, ts, code, detail, extra FROM tag_event WHERE dev=?' + (' AND mac=?' if mac else '')
+        return [list(r) for r in self.c.execute(q + ' ORDER BY ts DESC LIMIT ?',
+                                                (dev, str(mac).upper(), limit) if mac else (dev, limit))]
 
     def set_status(self, dev, status):
         self.c.execute('INSERT INTO devices(dev, status) VALUES(?,?) '
@@ -266,8 +317,13 @@ class Bus:
                 self.emit_links(dev)
         elif kind == 'samples':           # журнал BLE-міток: [[ts, key, v], ...] (PROTOCOL.md §5)
             msg = json.loads(text)
-            n = self.db.add_samples(dev, (msg or {}).get('rows') or [])
-            log.info('%s: %d samples from tag logs', dev, n)
+            n = self.db.add_samples(dev, (msg or {}).get('rows') or [])     # станції 6.96
+            for t in (msg or {}).get('tags') or []:
+                try:
+                    n += self.db.add_tag_log(dev, t.get('mac'), t.get('prefix'), t.get('rows'), 'station')
+                except Exception as e:
+                    log.warning('%s: tag log: %s', dev, e)
+            log.info('%s: %d new samples from tag logs', dev, n)
         elif kind == 'resp':
             msg = json.loads(text)
             fut = self.pending.pop((dev, msg.get('id')), None)
@@ -638,6 +694,26 @@ async def export_csv(request):
     await resp.write(''.join(buf).encode())
     await resp.write_eof()
     return resp
+
+
+@routes.post('/api/{dev}/tag_log')
+async def tag_log(request):
+    """Журнал BLE-мітки, який забрав телефон: {mac, prefix, rows: [[seq, ts, {…}]]} → {new}.
+    Без дублів зі станцією (PROTOCOL.md §7)."""
+    dev = _dev(request)
+    b = await request.json()
+    try:
+        n = request.app['db'].add_tag_log(dev, b.get('mac'), b.get('prefix'), b.get('rows'), 'app')
+    except ValueError as e:
+        raise web.HTTPBadRequest(text=str(e))
+    return web.json_response({'new': n})
+
+
+@routes.get('/api/{dev}/tag_events')
+async def tag_events(request):
+    """Події BLE-міток (перезапуски, напруга, датчик): [[mac, ts, код, деталь, додатково]]."""
+    return web.json_response(request.app['db'].tag_events(_dev(request), request.query.get('mac'),
+                                                          min(500, int(request.query.get('limit', 50)))))
 
 
 @routes.post('/api/{dev}/cmd')

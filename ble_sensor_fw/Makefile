@@ -35,6 +35,7 @@ LDFLAGS += -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map=$(BUILD)/$(TARG
 
 APP_SRCS = Core/Src/main.c Core/Src/stm32wbxx_it.c Core/Src/syscalls.c Core/Src/cfg.c \
            Core/Src/led.c Core/Src/vbat.c Core/Src/sensor.c Core/Src/power.c Core/Src/params.c Core/Src/datalog.c \
+Core/Src/health.c \
            Core/Src/sens_bme68x.c Core/Src/sens_bme69x.c Core/Src/sens_bme280.c \
            STM32_WPAN/App/app_ble.c
 

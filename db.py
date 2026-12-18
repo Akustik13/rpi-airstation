@@ -117,13 +117,22 @@ def ext_log_add(rows):
 def ext_log_unsent(limit=500):
     with _lock:
         return [tuple(r) for r in _get().execute(
-            "SELECT id, mac, ts, data, approx FROM ext_log WHERE sent=0 ORDER BY ts LIMIT ?", (limit,))]
+            "SELECT id, mac, ts, seq, data, approx FROM ext_log WHERE sent=0 ORDER BY ts LIMIT ?", (limit,))]
 
 
 def ext_log_mark_sent(ids):
     with _lock:
         _get().executemany("UPDATE ext_log SET sent=1 WHERE id=?", [(i,) for i in ids])
         _get().commit()
+
+
+def ext_log_events(mac, n=6):
+    """Останні події мітки (перезапуски, напруга, датчик): [[ts, код, деталь, додатково], ...]."""
+    import json
+    with _lock:
+        rows = _get().execute("SELECT ts, data FROM ext_log WHERE mac=? AND data LIKE '%\"_ev\"%' "
+                              "ORDER BY seq DESC LIMIT ?", (mac, n)).fetchall()
+    return [[ts] + list(json.loads(d)['_ev']) for ts, d in rows]
 
 
 def ext_log_query(mac, hours=24 * 7, limit=5000):
