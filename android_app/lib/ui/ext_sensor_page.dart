@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../services/air_sensor.dart';
 import '../station.dart';
 import 'common.dart';
+import 'sensor_help_page.dart';
 
 /// «Зовнішній датчик»: пошук датчиків AirSensor / BTHome, їхні дані, налаштування.
 /// Шукати й налаштовувати може телефон (напряму) або станція (через неї — коли телефон далеко).
@@ -157,7 +158,13 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
   Widget build(BuildContext context) {
     final list = _list;
     return Scaffold(
-      appBar: AppBar(title: const Text('Зовнішній датчик')),
+      appBar: AppBar(title: const Text('Зовнішній датчик'), actions: [
+        IconButton(
+          tooltip: 'Які бувають сенсори',
+          icon: const Icon(Icons.help_outline),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SensorHelpPage())),
+        ),
+      ]),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
@@ -398,7 +405,14 @@ class _SensorDetailState extends State<_SensorDetail> {
     final info = s?.info;
     final gas = ['BME680', 'BME688', 'BME690'].contains(info?['sensor'] ?? s?.live['sensor']);
     return Scaffold(
-      appBar: AppBar(title: Text(c != null && c.name.isNotEmpty ? c.name : widget.seen.title)),
+      appBar: AppBar(title: Text(c != null && c.name.isNotEmpty ? c.name : widget.seen.title), actions: [
+        IconButton(
+          tooltip: 'Які бувають сенсори',
+          icon: const Icon(Icons.help_outline),
+          onPressed: () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => SensorHelpPage(current: '${info?['sensor'] ?? s?.live['sensor'] ?? ''}'))),
+        ),
+      ]),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [

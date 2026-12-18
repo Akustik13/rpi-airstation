@@ -19,7 +19,10 @@ final Guid asInfo = Guid('6e5a0004-7b1c-4f3a-9a52-415253454e53');
 /// Журнал (логер) мітки, прошивка ≥ 1.3: запис u32 seq + u32 unix → читання сторінки.
 final Guid asLog = Guid('6e5a0005-7b1c-4f3a-9a52-415253454e53');
 
-const sensorModels = {0: 'немає', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280'};
+const sensorModels = {
+  0: 'немає', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280',
+  6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585',
+};
 
 /// Біти параметрів (як CAP_* у прошивці): ключ, назва, одиниця.
 const capParams = <(int, String, String, String)>[
