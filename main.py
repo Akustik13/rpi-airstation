@@ -12796,5 +12796,121 @@ def _outdoor_block(x, y, cw, hh, big=56):
     _t(txt, FNT_TINY, col, x + cw - 44, y + 25, 'mr')
 
 
+# ── v7.02: продувка датчика пилу SPS30 і позначення вимірів ─────────────────────────────────
+# sensors.py позначає PM-виміри під час продувки/стабілізації (і після старту датчика): вони не
+# йдуть у БД, історію, хмару й тривоги. Тут: налаштування для sensors.py, показ останніх
+# нормальних значень на екрані, кнопка в Меню → Сенсори і позначка на екрані під час продувки.
+S.PM_SETTINGS['get'] = lambda k, d: db.get_setting(k, d)
+S.PM_SETTINGS['set'] = lambda k, v: db.set_setting(k, v)
+
+_on_data_v701 = on_data
+
+
+def on_data(data: dict):
+    _on_data_v701(data)                     # БД/історія — без PM, якщо продувка
+    if data.get('pm_clean'):
+        with data_lock:
+            latest.update(S.PM_CLEAN.get('hold') or {})   # на екрані — останні нормальні значення
+
+
+def _pm_clean_label(st, uk):
+    ph = st['phase']
+    if ph == 'clean':
+        t = 'Продувка датчика пилу' if uk else 'Dust sensor cleaning'
+    elif ph == 'settle':
+        t = 'Датчик пилу стабілізується' if uk else 'Dust sensor settling'
+    else:
+        t = 'Датчик пилу прогрівається' if uk else 'Dust sensor warming up'
+    return f"{t} · {st['left']} {'с' if uk else 's'}"
+
+
+def _pm_clean_run(reason='manual'):
+    ok, msg = S.sps30_fan_clean(reason)
+    uk = _uk()
+    if ok:
+        _menu_msg[0] = 'Продувка SPS30 запущена' if uk else 'SPS30 cleaning started'
+    elif msg == 'busy':
+        _menu_msg[0] = 'Продувка вже йде' if uk else 'Cleaning already running'
+    else:
+        _menu_msg[0] = ('SPS30: ' + str(msg))[:40]
+    _wake_main()
+    return ok
+
+
+_draw_menu_sensors_v701 = _draw_menu_sensors_v14
+
+
+def _draw_menu_sensors_v14():
+    _draw_menu_sensors_v701()
+    uk = _uk()
+    x, y = 150, 158
+    st = S.pm_clean_state()
+    _v14_button('pm_clean', (x + 748, y + 308, 200, 50), C.CYAN,
+                ('Продути SPS30' if uk else 'Clean SPS30') if not st else
+                (f"Продувка {st['left']} с" if uk else f"Cleaning {st['left']} s"))
+    last = S.PM_CLEAN.get('last') or float(db.get_setting('pm_clean_last', '0') or 0)
+    try:
+        days = int(db.get_setting('pm_clean_days', '7'))
+    except ValueError:
+        days = 7
+    if st:
+        info = _pm_clean_label(st, uk)
+    else:
+        info = (('Остання продувка: ' if uk else 'Last cleaning: ') +
+                (datetime.fromtimestamp(last).strftime('%d.%m %H:%M') if last else '—') + '   ' +
+                ((f'авто: кожні {days} діб' if days else 'авто: вимкнено') if uk else
+                 (f'auto: every {days} d' if days else 'auto: off')))
+    text_at(screen, info, FNT_SMALL, C.CYAN if st else C.MUTED, x, y + 460, 'tl')
+
+
+_menu_hit_v701 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active'] and _menu_tab[0] == 'sensors':
+        for label, rect in list(_menu_buttons_v14):
+            if label == 'pm_clean' and pygame.Rect(rect).collidepoint(pos):
+                threading.Thread(target=_pm_clean_run, daemon=True).start()
+                return
+    return _menu_hit_v701(pos, buttons)
+
+
+_hook_action_v701 = HOOKS.get('action')
+
+
+def _hook_action(name):
+    if name == 'pm_clean':
+        ok = _pm_clean_run('remote')
+        return S.pm_clean_state() if ok else None
+    return _hook_action_v701(name) if _hook_action_v701 else None
+
+
+HOOKS['action'] = _hook_action
+
+_draw_current_screen_v701 = _draw_current_screen
+
+
+def _draw_current_screen():
+    _draw_current_screen_v701()
+    st = S.pm_clean_state()
+    if not st or st['phase'] == 'start':
+        return
+    try:
+        uk = _uk()
+        txt = _pm_clean_label(st, uk)
+        f = _wf(20, True)
+        r = pygame.Rect(0, 0, f.size(txt)[0] + 50, 36)
+        r.top, r.right = 6, C.W - 190          # між заголовком екрана і «Онлайн»
+        sf = pygame.Surface(r.size, pygame.SRCALPHA)
+        pygame.draw.rect(sf, (10, 12, 20, 210), sf.get_rect(), border_radius=18)
+        screen.blit(sf, r.topleft)
+        pygame.draw.rect(screen, C.CYAN, r, 2, border_radius=18)
+        pygame.draw.circle(screen, C.CYAN, (r.left + 19, r.centery), 6)
+        text_at(screen, txt, f, C.WHITE, r.left + 34, r.centery, 'ml')
+        pygame.display.update(r)
+    except Exception:
+        pass
+
+
 if __name__ == '__main__':
     main()

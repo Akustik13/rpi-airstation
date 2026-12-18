@@ -61,7 +61,7 @@
 | `ping` | — | `{t}` | ні |
 | `astro` | — | `{moon:{illum %, age_d, phase 0..1, idx, name, waxing}, sun:{rise, set}, kp:{now, status, storm, hist:[[ts,kp]], days:[{date,max}], updated}, aurora:{possible, need_kp, text}, retro:[{planet, glyph, from, to, days_left, progress, phase, area, advice}], forecast, tip, disclaimer}` | ні |
 | `settings_schema` | — | `{items:[{key, group, title, type: choice\|bool\|int\|float\|text\|time\|secret\|csv\|action, options:[[v, label]], min, max, step, unit, hint, restart, confirm, value}]}` у порядку меню (v6.45) | ні |
-| `action` | `{name}` — `gauge_reset`, `wx_refresh`, `ble_test`, `ble_fix`, `ble_restart`, `ota_check`, `ota_apply`, `reboot` | `{done, result?}` | так |
+| `action` | `{name}` — `gauge_reset`, `wx_refresh`, `ble_test`, `ble_fix`, `ble_restart`, `ota_check`, `ota_apply`, `reboot`, `pm_clean` (v7.02: продути SPS30; помилка `busy` / `sps30_offline`) | `{done, result?}` | так |
 | `diag` | `{run:true}` (необов. — заново виконати самоперевірку) | `{ble:{state, detail, hint, address, clients, bluez, checks:[{id, ok, title, detail}], log:[...]}, status}` | ні |
 
 `subscribe` по BLE діє, поки телефон пише хоч щось раз на 90 с (додаток шле `ping` кожні 30 с).
@@ -83,6 +83,15 @@
 }
 ```
 `outdoor` — `null`, поки немає свіжих (< 10 хв) даних від зовнішнього датчика.
+
+`pm_clean` (v7.02) — `null` або `{phase, left, reason, last}`, поки виміри датчика пилу SPS30 позначені:
+`phase` = `clean` (вентилятор продуває, ~10 с) · `settle` (стабілізація, `pm_clean_settle` с) ·
+`start` (перші 30–60 с після старту датчика); `left` — скільки секунд ще; `reason` = `auto`/`manual`/`remote`/`start`;
+`last` — час останньої продувки (unix). Поки `pm_clean` не `null`, у `sensors` немає `pm1_0`, `pm2_5`, `pm4_0`, `pm10`
+і `aqi`: ці виміри не зберігаються в історії станції й сервера і не мають давати тривог «перевищення пилу».
+Налаштування: `pm_clean_days` (0–30, типово 7; 0 = лише вручну), `pm_clean_hour` (-1–23, типово 3; -1 = будь-коли),
+`pm_clean_settle` (10–600 с, типово 60). Власну автопродувку датчика (раз на 168 год, станція про неї не знала)
+станція вимикає при старті SPS30 і продуває його сама за цим розкладом.
 
 `status` (v6.41) — стан модулів зв'язку станції:
 * `ble`: `off` (вимкнено, `ble_ctl=0`) · `starting` · `advertising` (реклама, чекає телефон) ·
