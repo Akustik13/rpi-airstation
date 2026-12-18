@@ -376,7 +376,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
         <div id="dgmaybe" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)"></div>
         <div id="dgsetnote" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)">Налаштуйте щоденник за пів хвилини — тоді тут буде лише те, що важливо саме вам. <a href="#" id="dgsetlink">Налаштувати</a></div>
         <div id="dgscales"></div>
-        <div class="muted" style="margin-top:10px">Що турбує (необов'язково)</div><div class="chips" id="dgsym"></div>
+        <div class="muted" style="margin-top:10px">Що турбує (необов'язково)</div><div class="chips" id="dgsym"></div><div id="dgdurw" class="hide"><div class="muted" style="margin-top:8px">Коли турбувало?</div><div class="chips" id="dgdur"></div></div>
         <div id="dgask" class="hide" style="margin-top:10px;padding:10px;border:1px dashed var(--line);border-radius:10px">
           <div id="dgcausebox"><div class="muted">З чим пов'язуєте? <small>(можна пропустити)</small></div><div class="chips" id="dgcause" style="margin-top:4px"></div></div>
           <div id="dgplacebox"><div class="muted" style="margin-top:8px">Де були останні години?</div><div class="chips" id="dgplace" style="margin-top:4px"></div></div>
@@ -1108,7 +1108,9 @@ function dgLocalNow(){const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezo
 async function loadDiary(force){if(!dev)return;
   if(!dgMeta){try{dgMeta=await api('/api/diary/meta')}catch(e){$('#dgins').textContent=e.message;return}
     const chips=l=>(l||[]).map(s=>`<span class="chip" data-k="${s.key}">${s.emoji} ${esc(s.name)}</span>`).join('');
-    $('#dgsym').innerHTML=chips(dgMeta.symptoms);$('#dgcause').innerHTML=chips(dgMeta.causes);$('#dgplace').innerHTML=chips(dgMeta.places);$('#dgextra').innerHTML=chips(dgMeta.extras);
+    $('#dgsym').innerHTML=chips(dgMeta.symptoms);$('#dgcause').innerHTML=chips(dgMeta.causes);$('#dgplace').innerHTML=chips(dgMeta.places);$('#dgextra').innerHTML=chips(dgMeta.extras);$('#dgdur').innerHTML=chips(dgMeta.durations||[]);
+    $$('#dgdur .chip').forEach(c=>c.onclick=()=>{const k=c.dataset.k,was=dgSel.tags.has(k);[...dgSel.tags].filter(t=>t.startsWith('d_')).forEach(t=>dgSel.tags.delete(t));if(!was)dgSel.tags.add(k);$$('#dgdur .chip').forEach(x=>x.classList.toggle('on',dgSel.tags.has(x.dataset.k)))});
+    $$('#dgsym .chip').forEach(c=>c.addEventListener('click',()=>$('#dgdurw').classList.toggle('hide',![...dgSel.tags].some(t=>(dgMeta.symptoms||[]).some(s=>s.key===t)))));
     $$('#dgsym .chip,#dgcause .chip,#dgplace .chip,#dgextra .chip').forEach(c=>c.onclick=()=>{const k=c.dataset.k;dgSel.tags.has(k)?dgSel.tags.delete(k):dgSel.tags.add(k);c.classList.toggle('on',dgSel.tags.has(k))});
     $('#dgname').value=localStorage.dgname||'';$('#dgsave').onclick=dgSave;$('#dgre').onclick=()=>loadDiary(true);
     $('#dgperson').onchange=()=>{dgPerson=$('#dgperson').value;loadDiary(true)};
@@ -1237,7 +1239,7 @@ function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
   dgSens(ins.sens||[]);
   const es=d.entries||[];
   $('#dglist').innerHTML='<tr><th>Коли</th><th>Сам.</th><th>Настр.</th><th style="text-align:left">Симптоми / нотатка</th><th>Тиск Δдоба</th><th>Kp</th><th>Місяць</th><th></th></tr>'+
-    es.slice().reverse().map(e=>{const f=e.factors||{},sy=[...(dgMeta?.symptoms||[]),...(dgMeta?.causes||[]),...(dgMeta?.places||[]),...(dgMeta?.extras||[])];const scs=Object.entries(e.scores||{}).map(([k,v])=>{const s=(dgMeta?.scores||[]).find(x=>x.key===k);return s?`${s.emoji} ${s.name}: ${s.words[v-1]}`:''}).filter(Boolean);
+    es.slice().reverse().map(e=>{const f=e.factors||{},sy=[...(dgMeta?.symptoms||[]),...(dgMeta?.causes||[]),...(dgMeta?.places||[]),...(dgMeta?.extras||[]),...(dgMeta?.durations||[])];const scs=Object.entries(e.scores||{}).map(([k,v])=>{const s=(dgMeta?.scores||[]).find(x=>x.key===k);return s?`${s.emoji} ${s.name}: ${s.words[v-1]}`:''}).filter(Boolean);
       const tg=[...scs,...e.tags.filter(t=>!(t in (e.scores||{}))).map(t=>{const s=sy.find(x=>x.key===t);return s?s.emoji+' '+s.name:t})].join(', ');
       return `<tr class="dg-row"><td>${new Date(e.ts*1000).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td class="em" title="${DG_TXT[e.well]||''}">${DG_FACE[e.well]||'—'}</td><td class="em" title="${DG_TXT[e.mood]||''}">${DG_FACE[e.mood]||'—'}</td>
       <td style="text-align:left">${esc(tg)}${e.note?`<div class="muted">${esc(e.note)}</div>`:''}</td><td>${f.dp24!=null?(f.dp24>0?'+':'')+fmt(f.dp24,1):'—'}</td><td>${f.kp!=null?fmt(f.kp,1):'—'}</td><td>${MOON_IC[f.moon_phase]||''} ${f.moon_ill!=null?Math.round(f.moon_ill)+'%':''}</td>

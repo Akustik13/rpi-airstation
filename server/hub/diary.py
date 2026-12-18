@@ -91,6 +91,14 @@ PLACES = [  # «Де були останні години?»
     ('p_work', 'На роботі', '🏢'),
     ('p_road', 'У дорозі', '🚗'),
 ]
+DURATIONS = [  # «Коли турбувало?» — до симптомів, одна відповідь
+    ('d_now', 'Щойно', '⏱️'),
+    ('d_morning', 'Зранку', '🌅'),
+    ('d_day', 'Вдень', '☀️'),
+    ('d_evening', 'Увечері', '🌆'),
+    ('d_night', 'Вночі', '🌙'),
+    ('d_allday', 'Весь день', '🔁'),
+]
 EXTRAS = [  # «Детальніше» — лише якщо людина сама хоче
     ('x_coffee', 'Багато кави', '☕'),
     ('x_alcohol', 'Алкоголь', '🍺'),
@@ -251,7 +259,7 @@ def focus_of(prof):
 
 # причини «не від погоди»: без цих днів перевіряємо погоду ще раз
 OTHER_CAUSES = {'c_stress', 'c_sleep', 'c_ill', 'c_tired', 'c_food'}
-CTX_PREFIX = ('c_', 'p_', 'x_')
+CTX_PREFIX = ('c_', 'p_', 'x_', 'd_')
 TAG_RE = re.compile(r'^[\w-]{1,24}$', re.U)
 PERSON_RE = re.compile(r'^[\w .-]{0,30}$', re.U)
 
@@ -1286,6 +1294,7 @@ def meta():
         'causes': [{'key': k, 'name': n, 'emoji': e} for k, n, e in CAUSES],
         'places': [{'key': k, 'name': n, 'emoji': e} for k, n, e in PLACES],
         'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
+        'durations': [{'key': k, 'name': n, 'emoji': e} for k, n, e in DURATIONS],
         'beliefs': [{'key': k, 'name': n, 'emoji': e} for k, n, e, _ in BELIEFS],
         'conditions': [{'key': k, 'name': n, 'emoji': e, 'symptoms': list(s), 'beliefs': list(b)}
                        for k, n, e, s, b in CONDITIONS],
