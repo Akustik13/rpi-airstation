@@ -16,6 +16,8 @@ final Guid asCfg = Guid('6e5a0001-7b1c-4f3a-9a52-415253454e53');
 final Guid asLive = Guid('6e5a0002-7b1c-4f3a-9a52-415253454e53');
 final Guid asCmd = Guid('6e5a0003-7b1c-4f3a-9a52-415253454e53');
 final Guid asInfo = Guid('6e5a0004-7b1c-4f3a-9a52-415253454e53');
+/// Журнал (логер) мітки, прошивка ≥ 1.3: запис u32 seq + u32 unix → читання сторінки.
+final Guid asLog = Guid('6e5a0005-7b1c-4f3a-9a52-415253454e53');
 
 const sensorModels = {0: 'немає', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280'};
 
@@ -197,6 +199,7 @@ class SensorCfg {
       final z = n.indexOf(0);
       name = ascii.decode(z < 0 ? n : n.sublist(0, z), allowInvalid: true);
       battLowPct = b[30];
+      logPeriodMin = b[31];
     }
   }
 
@@ -215,6 +218,7 @@ class SensorCfg {
     sendMask = _i(j['send_mask'], 0xFFFF);
     name = '${j['name'] ?? ''}';
     battLowPct = _i(j['batt_low_pct'], 10);
+    logPeriodMin = _i(j['log_period_min']);
   }
 
   static int _i(Object? v, [int d = 0]) => v is num ? v.toInt() : int.tryParse('$v') ?? d;
@@ -223,13 +227,15 @@ class SensorCfg {
   int version = 0, ledMode = 1, advIntervalMs = 1000, measPeriodS = 30, txPower = 0x1F, connMode = 1;
   int gasEnable = 1, connWindowS = 120, battMinMv = 2000, battMaxMv = 3000, heaterTempC = 300;
   int sendMask = 0xFFFF, battLowPct = 10;
+  /// Журнал у flash мітки: запис кожні N хв, 0 = вимкнено (прошивка ≥ 1.3; на старшій — резерв).
+  int logPeriodMin = 0;
   String name = '';
 
   Map<String, dynamic> toJson() => {
         'led_mode': ledMode, 'adv_interval_ms': advIntervalMs, 'meas_period_s': measPeriodS,
         'tx_power': txPower, 'conn_mode': connMode, 'gas_enable': gasEnable, 'conn_window_s': connWindowS,
         'batt_min_mv': battMinMv, 'batt_max_mv': battMaxMv, 'heater_temp_c': heaterTempC,
-        if (v2) ...{'send_mask': sendMask, 'name': name, 'batt_low_pct': battLowPct},
+        if (v2) ...{'send_mask': sendMask, 'name': name, 'batt_low_pct': battLowPct, 'log_period_min': logPeriodMin},
       };
 
   Uint8List toBytes() {
@@ -251,6 +257,7 @@ class SensorCfg {
       final n = ascii.encode(name.replaceAll(RegExp(r'[^\x20-\x7E]'), '_'));
       b.setRange(18, 18 + (n.length > 11 ? 11 : n.length), n);
       b[30] = battLowPct;
+      b[31] = logPeriodMin;
     }
     return b;
   }
@@ -264,6 +271,9 @@ class SensorState {
   final Map<String, dynamic> live;
 
   int get availMask => (info?['avail'] as num?)?.toInt() ?? 0x1F;
+
+  /// Стан журналу з info: {per, n, cap, clk} або null (прошивка < 1.3).
+  Map<String, dynamic>? get log => info?['log'] is Map ? Map<String, dynamic>.from(info!['log'] as Map) : null;
 }
 
 Map<String, dynamic> _liveFromBytes(List<int> b) {
@@ -290,13 +300,13 @@ abstract class AirSensorLink {
   Future<void> close();
 }
 
-const _cmdCodes = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4};
+const _cmdCodes = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5};
 
 /// Напряму: телефон підключається до датчика по Bluetooth.
 class AirSensorBle implements AirSensorLink {
   AirSensorBle(this.device);
   final BluetoothDevice device;
-  BluetoothCharacteristic? _cfg, _live, _cmd, _info;
+  BluetoothCharacteristic? _cfg, _live, _cmd, _info, _log;
 
   @override
   String get via => 'напряму по Bluetooth';
@@ -315,11 +325,21 @@ class AirSensorBle implements AirSensorLink {
     _live = ch(asLive);
     _cmd = ch(asCmd);
     _info = ch(asInfo);
+    _log = ch(asLog);
   }
 
   @override
   Future<SensorState> read() async {
     await _open();
+    if (_log != null) {
+      // виставити годинник мітки, щоб записи журналу мали точний час
+      final b = ByteData(8)
+        ..setUint32(0, 0xFFFFFFFF, Endian.little)
+        ..setUint32(4, DateTime.now().millisecondsSinceEpoch ~/ 1000, Endian.little);
+      try {
+        await _log!.write(b.buffer.asUint8List());
+      } catch (_) {}
+    }
     final cfg = SensorCfg.fromBytes(await _cfg!.read());
     final live = _live == null ? <String, dynamic>{} : _liveFromBytes(await _live!.read());
     Map<String, dynamic>? info;

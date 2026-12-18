@@ -460,6 +460,30 @@ class _SensorDetailState extends State<_SensorDetail> {
                 ]),
               ),
             ),
+            if (s.log != null) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 16, 4, 6),
+                child: Text('Журнал (логер)', style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    _drop('Записувати в пам\'ять мітки', c.logPeriodMin, const [
+                      ('вимкнено', 0), ('кожну хвилину', 1), ('кожні 5 хв', 5), ('кожні 10 хв', 10), ('кожні 15 хв', 15),
+                      ('кожні 30 хв', 30), ('щогодини', 60), ('кожні 2 год', 120), ('кожні 4 год', 240),
+                    ], (v) => c.logPeriodMin = v),
+                    Text(
+                      'Мітка зберігає виміри у flash навіть без зв\'язку і після заміни батареї: '
+                      '${s.log!['n']} з ${s.log!['cap']} записів'
+                      '${c.logPeriodMin > 0 ? ' (вистачить на ~${_span((s.log!['cap'] as num).toInt() * c.logPeriodMin)})' : ''}. '
+                      'Станція сама забирає журнал, коли мітка знову на зв\'язку, і досилає пропущене на сервер.',
+                      style: const TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             FilledButton.icon(
               icon: const Icon(Icons.save_outlined),
@@ -502,4 +526,10 @@ class _SensorDetailState extends State<_SensorDetail> {
       ),
     );
   }
+}
+
+String _span(int minutes) {
+  if (minutes < 60 * 48) return '${(minutes / 60).round()} год';
+  if (minutes < 60 * 24 * 60) return '${(minutes / 1440).round()} дн';
+  return '${(minutes / 43200).round()} міс';
 }
