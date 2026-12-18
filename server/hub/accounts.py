@@ -407,19 +407,34 @@ async def auth_enter(request):
             raise web.HTTPUnauthorized(text='Невірний пароль')
         raise web.HTTPBadRequest(text='Введіть email (або лише старий пароль сервера)')
     row = acc.by_email(email) if email else None
+    # хто знає старий спільний пароль (вхід ним, або додаток передає збережений) — адміністратор
+    admin = bool(request.get('legacy')) or _is_app_pass(acc, body.get('admin_pass'))
     if row:
         user = acc.verify(email, pw)
         if not user:
             _fail(acc, ip, n, t0)
             raise web.HTTPUnauthorized(text='Невірний пароль')
+        if admin:
+            user = _make_admin(acc, user)
         return _session_reply(acc, user, request, body)
-    legacy = bool(request.get('legacy'))
-    admin = legacy or (body.get('admin_pass') and acc.app_pass and
-                       hmac.compare_digest(str(body['admin_pass']).encode(), acc.app_pass.encode()))
-    user = acc.create_user(email, pw, str(body.get('name') or ''), admin=bool(admin))
-    if admin and acc.station_id and not acc.has_owner(acc.station_id):
-        acc.set_member(acc.station_id, user['id'], 'owner', 'active', by=user['id'])
+    user = acc.create_user(email, pw, str(body.get('name') or ''), admin=admin)
+    if admin:
+        user = _make_admin(acc, user)
     return _session_reply(acc, user, request, body, status=201)
+
+
+def _is_app_pass(acc, s):
+    return bool(s) and bool(acc.app_pass) and hmac.compare_digest(str(s).encode(), acc.app_pass.encode())
+
+
+def _make_admin(acc, user):
+    """Адміністратор сервера; якщо в головної станції ще немає власника — він і власник."""
+    if not user.get('admin'):
+        acc.c.execute('UPDATE users SET admin=1 WHERE id=?', (user['id'],))
+        acc.c.commit()
+    if acc.station_id and not acc.has_owner(acc.station_id):
+        acc.set_member(acc.station_id, user['id'], 'owner', 'active', by=user['id'])
+    return acc.user(user['id'])
 
 
 @routes.post('/api/auth/logout')
@@ -487,8 +502,9 @@ def _known_station(acc, dev):
 @routes.post('/api/{dev}/join')
 async def join(request):
     """Запит доступу до станції (після сканування QR).
-    Тіло: {note?, proof?}. proof = пароль станції з QR (поле pass) — якщо в станції ще
-    немає власника, людина з доказом стає власником одразу."""
+    Тіло: {note?, proof?, admin_pass?}. proof = пароль станції з QR (поле pass) — якщо в
+    станції ще немає власника, людина з доказом стає власником одразу. admin_pass (або proof)
+    = старий спільний пароль APP_PASS — людина стає адміністратором і отримує доступ одразу."""
     acc, u = _acc(request), _me(request)
     dev = request.match_info['dev']
     if not _known_station(acc, dev):
@@ -507,6 +523,8 @@ async def join(request):
         acc.set_member(dev, u['id'], r[3] or 'member', 'active', by=r[0])
         return web.json_response({'status': 'active', 'role': r[3] or 'member'})
     proof = str(body.get('proof') or '')
+    if _is_app_pass(acc, body.get('admin_pass')) or _is_app_pass(acc, proof):
+        u = _make_admin(acc, u)                  # телефон знає старий пароль сервера
     proven = bool(proof) and dev == acc.station_id and acc.station_pass and \
         hmac.compare_digest(proof.encode(), acc.station_pass.encode())
     if u.get('admin') or (proven and not acc.has_owner(dev)):
