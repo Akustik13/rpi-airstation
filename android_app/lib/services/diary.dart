@@ -51,6 +51,15 @@ const diaryPlaces = [
   ('p_work', 'На роботі', '🏢'),
   ('p_road', 'У дорозі', '🚗'),
 ];
+/// Коли турбувало (для симптомів): одна відповідь, тег d_*.
+const diaryDurations = [
+  ('d_now', 'Щойно', '⏱️'),
+  ('d_morning', 'Зранку', '🌅'),
+  ('d_day', 'Вдень', '☀️'),
+  ('d_evening', 'Увечері', '🌆'),
+  ('d_night', 'Вночі', '🌙'),
+  ('d_allday', 'Весь день', '🔁'),
+];
 const diaryExtras = [
   ('x_coffee', 'Багато кави', '☕'),
   ('x_alcohol', 'Алкоголь', '🍺'),
@@ -316,6 +325,9 @@ const diaryScores = [
 ];
 const diaryRateMax = 4;
 
+/// З якої оцінки шкала вважається симптомом (як на сервері: сон, втома, дратівливість — від «погано»).
+int diaryScoreThreshold(String key) => const {'sleep', 'fatigue', 'irritable'}.contains(key) ? 2 : 3;
+
 /// Назва, емодзі й слова шкали (well, mood або ключ із [diaryScores]).
 (String, String, List<String>) diaryScale(String key) {
   if (key == 'well') return ('Самопочуття', '🙂', diaryWords);
@@ -327,7 +339,7 @@ const diaryRateMax = 4;
 }
 
 String symptomLabel(String k) {
-  for (final s in [...diarySymptoms, ...diaryCauses, ...diaryPlaces, ...diaryExtras]) {
+  for (final s in [...diarySymptoms, ...diaryCauses, ...diaryPlaces, ...diaryExtras, ...diaryDurations]) {
     if (s.$1 == k) return '${s.$3} ${s.$2}';
   }
   return k;
@@ -392,6 +404,10 @@ class DiarySens {
   int? get sens => (j['sens'] as num?)?.toInt();
   int get nIn => (j['n_in'] as num?)?.toInt() ?? 0;
   int get need => (j['need'] as num?)?.toInt() ?? 6;
+
+  /// % поганих записів під час умови і в інші дні.
+  int? get pIn => (j['p_in'] as num?)?.toInt();
+  int? get pOut => (j['p_out'] as num?)?.toInt();
 }
 
 class DiaryInsights {

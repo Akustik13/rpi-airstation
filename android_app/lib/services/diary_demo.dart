@@ -80,14 +80,17 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
       ],
       'causes_text': 'Коли було погано (9 разів): стрес — 3, не знаю, без причини — 2; без відповіді — 4',
       'sens': [
-        {'key': 'p_fall', 'name': 'Падіння тиску', 'emoji': '🌡️', 'verdict': 'yes', 'sens': 72, 'n_in': 14, 'need': 6,
+        {'key': 'p_fall', 'name': 'Падіння тиску', 'emoji': '🌡️', 'verdict': 'yes', 'sens': 72, 'n_in': 14, 'need': 6, 'p_in': 78, 'p_out': 21,
          'text': 'Впливає: майже завжди відчуваєте (погано в 78 % таких випадків, зазвичай 21 %).'},
-        {'key': 'storm', 'name': 'Магнітні бурі', 'emoji': '🧲', 'verdict': 'maybe', 'sens': 30, 'n_in': 7, 'need': 6,
+        {'key': 'storm', 'name': 'Магнітні бурі', 'emoji': '🧲', 'verdict': 'maybe', 'sens': 30, 'n_in': 7, 'need': 6, 'p_in': 43, 'p_out': 21,
          'text': 'Поки не ясно: погано в 43 % таких випадків, зазвичай 21 % — стежимо далі.'},
-        {'key': 'moon', 'name': 'Повня і молодик', 'emoji': '🌕', 'verdict': 'no', 'sens': 0, 'n_in': 11, 'need': 6,
+        {'key': 'moon', 'name': 'Повня і молодик', 'emoji': '🌕', 'verdict': 'no', 'sens': 0, 'n_in': 11, 'need': 6, 'p_in': 20, 'p_out': 21,
          'text': 'Схоже, не впливає: погано в 20 % таких випадків, як і зазвичай (21 %). Прибрано з прогнозу.'},
         {'key': 'dry', 'name': 'Сухе повітря в кімнаті', 'emoji': '🏜️', 'verdict': 'unknown', 'n_in': 2, 'need': 6,
          'text': 'Ще мало даних'},
+        {'key': 'dust', 'name': 'Пил', 'emoji': '🌫️', 'verdict': 'unknown', 'n_in': 3, 'need': 6, 'text': ''},
+        {'key': 'stuffy', 'name': 'Задуха (CO₂)', 'emoji': '🪟', 'verdict': 'unknown', 'n_in': 0, 'need': 6, 'text': ''},
+        {'key': 'cold', 'name': 'Різке похолодання', 'emoji': '🥶', 'verdict': 'unknown', 'n_in': 1, 'need': 6, 'text': ''},
       ],
       'findings': [
         {

@@ -1,0 +1,409 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
+
+import '../services/diary.dart';
+import 'common.dart';
+
+/// Картки вкладки «Самопочуття»: прогноз «Сьогодні» і «Ваша чутливість».
+/// Мало суцільного тексту: рівень — кольором і плашкою, симптоми — чипами, порада — окремим рядком.
+
+const _levelColor = [kGood, kCyan, kWarn, kBad];
+const _levelWord = ['', 'можливо', 'імовірно', 'дуже імовірно'];
+const _dayWord = ['Спокійний день', 'Невеликий ризик', 'Помірний ризик', 'Високий ризик'];
+
+String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+/// (назва, емодзі) симптому чи шкали.
+(String, String) _sym(String k) {
+  for (final s in diarySymptoms) {
+    if (s.$1 == k) return (s.$2, s.$3);
+  }
+  final sc = diaryScale(k);
+  return (sc.$1, sc.$2);
+}
+
+Widget _pill(String text, Color c, {double size = 12}) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: c.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(20)),
+      child: Text(text, style: TextStyle(color: c, fontSize: size, fontWeight: FontWeight.w600)),
+    );
+
+Widget _symChip(String k) {
+  final (name, emoji) = _sym(k);
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.06),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Text('$emoji $name', style: const TextStyle(fontSize: 12.5)),
+  );
+}
+
+Widget _caption(String t) => Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(t.toUpperCase(),
+          style: const TextStyle(color: kMuted, fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.8)),
+    );
+
+/// «Сьогодні»: загальний рівень дня, на що прислухатися, ризики плитками, і що з відстежуваного може порушитися.
+class DiaryTodayCard extends StatefulWidget {
+  const DiaryTodayCard(this.d, {super.key});
+  final DiaryToday d;
+  @override
+  State<DiaryTodayCard> createState() => _DiaryTodayCardState();
+}
+
+class _DiaryTodayCardState extends State<DiaryTodayCard> {
+  bool _all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = widget.d;
+    final top = d.top.clamp(0, 3);
+    final risks = _all ? d.risks : d.risks.take(3).toList();
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Expanded(child: Text('Сьогодні', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+            _pill(_dayWord[top], _levelColor[top]),
+          ]),
+          if (d.risks.isEmpty) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.check_circle_outline, color: kGood, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                  child: Text('Погода, тиск і повітря спокійні — нічого особливого.', style: TextStyle(fontSize: 14))),
+            ]),
+          ],
+          if (d.watch.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _caption('Прислухайтеся'),
+            Wrap(spacing: 6, runSpacing: 6, children: [for (final k in d.watch) _symChip(k)]),
+          ],
+          if (risks.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            _caption('Що може вплинути'),
+            for (final r in risks) _RiskTile(r),
+          ],
+          if (d.risks.length > 3)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => setState(() => _all = !_all),
+                child: Text(_all ? 'Згорнути' : 'Ще ${d.risks.length - 3}'),
+              ),
+            ),
+          if (d.focus.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _caption('Що ви відстежуєте'),
+            for (final (name, causes, _) in d.focus)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(causes.isEmpty ? Icons.check_circle_outline : Icons.error_outline,
+                      size: 18, color: causes.isEmpty ? kGood : kWarn),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text.rich(TextSpan(children: [
+                      TextSpan(text: name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      TextSpan(
+                          text: causes.isEmpty ? ' — спокійно' : ' — ${causes.join(', ')}',
+                          style: const TextStyle(color: kMuted)),
+                    ])),
+                  ),
+                ]),
+              ),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+class _RiskTile extends StatelessWidget {
+  const _RiskTile(this.r);
+  final DiaryRisk r;
+
+  @override
+  Widget build(BuildContext context) {
+    final lvl = r.level.clamp(1, 3);
+    final c = _levelColor[lvl];
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.035),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.withValues(alpha: 0.35)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: c.withValues(alpha: 0.15), shape: BoxShape.circle),
+            child: Text(r.emoji, style: const TextStyle(fontSize: 20)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(_cap(r.what), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, height: 1.25)),
+              const SizedBox(height: 4),
+              Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                _pill(_levelWord[lvl], c, size: 11),
+                if (r.personal)
+                  _pill(r.sens != null ? 'ваша чутливість ${r.sens} %' : 'стосується вас', kAccent, size: 11),
+              ]),
+            ]),
+          ),
+        ]),
+        if (r.symptoms.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(spacing: 6, runSpacing: 6, children: [for (final k in r.symptoms.take(4)) _symChip(k)]),
+        ],
+        if (r.tip.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Icon(Icons.lightbulb_outline, size: 16, color: kAccent),
+            const SizedBox(width: 6),
+            Expanded(child: Text(_cap(r.tip), style: const TextStyle(fontSize: 13, color: Color(0xFFCBD5E1)))),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
+/// «Ваша чутливість»: для з'ясованих умов — відсоток і смужка, для решти — плитки з прогресом збору даних.
+class DiarySensCard extends StatelessWidget {
+  const DiarySensCard(this.sv, {super.key});
+  final List<DiarySens> sv;
+
+  static const _verdict = {'yes': 'впливає', 'maybe': 'ще не ясно', 'no': 'не впливає'};
+  static const _vColor = {'yes': kBad, 'maybe': kWarn, 'no': kGood};
+
+  @override
+  Widget build(BuildContext context) {
+    final known = sv.where((x) => x.verdict != 'unknown').toList();
+    final unk = sv.where((x) => x.verdict == 'unknown').toList()..sort((a, b) => b.nIn.compareTo(a.nIn));
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _caption('Розширений звіт'),
+          const Text('Ваша чутливість', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          const Text('Наскільки частіше вам погано під час кожної умови, ніж зазвичай',
+              style: TextStyle(color: kMuted, fontSize: 12.5)),
+          const SizedBox(height: 12),
+          if (known.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                  color: kAccent.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12)),
+              child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.hourglass_bottom, size: 18, color: kAccent),
+                SizedBox(width: 8),
+                Expanded(
+                    child: Text(
+                        'Висновків ще немає. Щойно назбирається по 6 записів під час умови, тут з\'явиться відсоток.',
+                        style: TextStyle(fontSize: 13))),
+              ]),
+            ),
+          for (final x in known) _knownRow(x),
+          if (unk.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _caption('Ще з\'ясовуємо'),
+            LayoutBuilder(builder: (_, c) {
+              final w = (c.maxWidth - 8) / 2;
+              return Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final x in unk) SizedBox(width: w, child: _unknownTile(x)),
+              ]);
+            }),
+          ],
+          const SizedBox(height: 12),
+          const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.info_outline, size: 15, color: kMuted),
+            SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                  'Що не впливає — прибрано з прогнозу й питань. Про невияснене щоденник ще питатиме.',
+                  style: TextStyle(color: kMuted, fontSize: 12)),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _knownRow(DiarySens x) {
+    final c = _vColor[x.verdict] ?? kMuted;
+    final pct = x.sens ?? 0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(x.emoji, style: const TextStyle(fontSize: 20)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(x.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              _pill(_verdict[x.verdict] ?? '', c, size: 11),
+            ]),
+          ),
+          Text('$pct %', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: c)),
+        ]),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: (pct / 100).clamp(0.015, 1.0),
+            minHeight: 10,
+            color: c,
+            backgroundColor: Colors.white.withValues(alpha: 0.07),
+          ),
+        ),
+        if (x.pIn != null && x.pOut != null) ...[
+          const SizedBox(height: 4),
+          Text('Погано в ${x.pIn} % таких днів · зазвичай ${x.pOut} %',
+              style: const TextStyle(color: kMuted, fontSize: 12)),
+        ],
+      ]),
+    );
+  }
+
+  Widget _unknownTile(DiarySens x) {
+    final p = x.need == 0 ? 0.0 : (x.nIn / x.need).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(x.emoji, style: const TextStyle(fontSize: 16)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(x.name,
+                maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, height: 1.2)),
+          ),
+        ]),
+        const SizedBox(height: 6),
+        Row(children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: p,
+                minHeight: 5,
+                color: kAccent,
+                backgroundColor: Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text('${x.nIn}/${x.need}', style: const TextStyle(color: kMuted, fontSize: 11)),
+        ]),
+      ]),
+    );
+  }
+}
+
+/// Колір оцінки 1–5 (1 — погано, 5 — добре).
+Color diaryRateColor(int? v) => switch (v) {
+      1 => kBad,
+      2 => const Color(0xFFFB923C),
+      3 => kWarn,
+      4 => const Color(0xFFA3E635),
+      5 => kGood,
+      _ => kMuted,
+    };
+
+/// Оцінка повзунком: тягнете — мордочка й слово міняються на ходу, колір доріжки — від червоного до зеленого.
+/// Поки не відмічено — сіра мордочка «торкніться»; тап по мордочці знімає оцінку.
+class DiaryRateSlider extends StatelessWidget {
+  const DiaryRateSlider({super.key, required this.title, required this.value, required this.onChanged, this.words = diaryWords});
+  final String title;
+  final int? value;
+  final ValueChanged<int?> onChanged;
+  final List<String> words;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = value;
+    final c = diaryRateColor(v);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(children: [
+        GestureDetector(
+          onTap: v == null ? () => onChanged(3) : () => onChanged(null),
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (w, a) => ScaleTransition(scale: Tween(begin: 0.6, end: 1.0).animate(a), child: w),
+                child: v == null
+                    ? const Opacity(
+                        key: ValueKey(0), opacity: 0.35, child: Text('😐', style: TextStyle(fontSize: 30)))
+                    : Text(diaryFaces[v], key: ValueKey(v), style: const TextStyle(fontSize: 36)),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(
+                  child: Text(title,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 13))),
+              AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 180),
+                style: TextStyle(color: c, fontSize: 14, fontWeight: FontWeight.w700),
+                child: Text(v == null ? 'потягніть' : words[v]),
+              ),
+            ]),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 6,
+                activeTrackColor: v == null ? Colors.white24 : c,
+                inactiveTrackColor: Colors.white.withValues(alpha: 0.08),
+                thumbColor: v == null ? Colors.white38 : c,
+                overlayColor: c.withValues(alpha: 0.15),
+                activeTickMarkColor: Colors.black26,
+                inactiveTickMarkColor: Colors.white24,
+                showValueIndicator: ShowValueIndicator.never,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              child: Slider(
+                min: 1,
+                max: 5,
+                divisions: 4,
+                value: (v ?? 3).toDouble(),
+                onChanged: (x) {
+                  final n = x.round();
+                  if (n != v) {
+                    HapticFeedback.selectionClick();
+                    onChanged(n);
+                  }
+                },
+              ),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}

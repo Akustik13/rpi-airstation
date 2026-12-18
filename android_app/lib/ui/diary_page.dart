@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/diary.dart';
 import 'common.dart';
+import 'diary_cards.dart';
 import 'diary_help_page.dart';
 import 'diary_setup_page.dart';
 
@@ -334,41 +335,13 @@ class _DiaryPageState extends State<DiaryPage> {
     );
   }
 
-  Widget _scale(String title, int? v, ValueChanged<int?> set, [List<String> words = diaryWords]) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: const TextStyle(color: kMuted, fontSize: 13)),
-          const SizedBox(height: 6),
-          Row(children: [
-            for (var i = 1; i <= 5; i++)
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => set(v == i ? null : i),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      decoration: BoxDecoration(
-                        color: v == i ? kAccent.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.04),
-                        border: Border.all(color: v == i ? kAccent : Colors.white12),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Column(children: [
-                        Text(diaryFaces[i], style: const TextStyle(fontSize: 26)),
-                        const SizedBox(height: 2),
-                        Text(words[i],
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: kMuted, fontSize: 10)),
-                      ]),
-                    ),
-                  ),
-                ),
-              ),
-          ]),
-        ],
-      );
+  Widget _scale(String title, int? v, ValueChanged<int?> set, [List<String> words = diaryWords]) =>
+      DiaryRateSlider(title: title, value: v, onChanged: set, words: words);
+
+  /// Є відмічений симптом (чіпом або шкалою «помірно» і гірше) — тоді питаємо, коли турбувало.
+  bool get _hasSymptom =>
+      _tags.any((t) => diarySymptoms.any((s) => s.$1 == t)) ||
+      _scores.entries.any((e) => e.value <= diaryScoreThreshold(e.key));
 
   Widget _entryCard(DiaryList? l) => Card(
         child: Padding(
@@ -392,6 +365,22 @@ class _DiaryPageState extends State<DiaryPage> {
               const Text('Що турбує (необов\'язково)', style: TextStyle(color: kMuted, fontSize: 13)),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 6, children: _symChips()),
+              if (_hasSymptom) ...[
+                const SizedBox(height: 12),
+                const Text('Коли турбувало?', style: TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final d in diaryDurations)
+                    ChoiceChip(
+                      label: Text('${d.$3} ${d.$2}'),
+                      selected: _tags.contains(d.$1),
+                      onSelected: (on) => setState(() {
+                        _tags.removeWhere((t) => t.startsWith('d_'));
+                        if (on) _tags.add(d.$1);
+                      }),
+                    ),
+                ]),
+              ],
               if (diaryLow(_well, _mood, _scores) && (_prof.askWhy || _prof.askPlace)) ...[
                 const SizedBox(height: 10),
                 _whyBox(_tags),
@@ -459,109 +448,9 @@ class _DiaryPageState extends State<DiaryPage> {
     ];
   }
 
-  Widget _todayCard(DiaryToday d) {
-    const colors = [kMuted, kMuted, kWarn, kBad];
-    const words = ['', 'можливо', 'імовірно', 'дуже імовірно'];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Сьогодні', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Text(d.summary, style: const TextStyle(color: kMuted, fontSize: 13)),
-            for (final r in d.risks.take(4))
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(top: 8),
-                padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.04),
-                  border: Border(left: BorderSide(color: colors[r.level.clamp(1, 3)], width: 3)),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${r.emoji} ${r.text}'),
-                  const SizedBox(height: 2),
-                  Text(
-                      '${words[r.level.clamp(1, 3)]} · ${r.why}${r.sens != null ? ' · ваша чутливість ${r.sens} %' : ''}'
-                      '${r.tip.isEmpty ? '' : ' · ${r.tip}'}',
-                      style: const TextStyle(color: kMuted, fontSize: 12)),
-                ]),
-              ),
-            if (d.focus.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              const Text('Що ви відстежуєте — що зараз може це порушити:', style: TextStyle(color: kMuted, fontSize: 12)),
-              for (final (name, causes, hint) in d.focus)
-                Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: Text.rich(TextSpan(children: [
-                    TextSpan(text: '$name: ', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    causes.isEmpty
-                        ? TextSpan(text: hint, style: const TextStyle(color: kMuted))
-                        : TextSpan(text: causes.join(', ')),
-                  ]), style: const TextStyle(fontSize: 13)),
-                ),
-            ],
-          ]),
-        ),
-      ),
-    );
-  }
+  Widget _todayCard(DiaryToday d) => DiaryTodayCard(d);
 
-  /// Розширений звіт: чутливість до кожної умови — смужка 0–100 % і висновок.
-  Widget _sensCard(List<DiarySens> sv) {
-    const labels = {'yes': 'впливає', 'maybe': 'ще не ясно', 'no': 'не впливає', 'unknown': 'мало даних'};
-    final colors = {'yes': kBad, 'maybe': kWarn, 'no': kMuted, 'unknown': kMuted};
-    final known = sv.where((x) => x.verdict != 'unknown').toList();
-    final unk = sv.where((x) => x.verdict == 'unknown').toList();
-    return Card(
-      margin: const EdgeInsets.only(top: 12),
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          initiallyExpanded: known.isNotEmpty,
-          title: const Text('Розширений звіт: ваша чутливість', style: TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: const Text('Наскільки частіше вам погано під час кожної умови, ніж зазвичай',
-              style: TextStyle(color: kMuted, fontSize: 12)),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final x in known) ...[
-              const SizedBox(height: 8),
-              Row(children: [
-                Expanded(child: Text('${x.emoji} ${x.name}')),
-                Text('${labels[x.verdict]} · ${x.sens ?? 0} %', style: TextStyle(color: colors[x.verdict], fontSize: 12)),
-              ]),
-              const SizedBox(height: 4),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: ((x.sens ?? 0) / 100).clamp(0.02, 1.0),
-                  minHeight: 8,
-                  color: colors[x.verdict],
-                  backgroundColor: Colors.white.withValues(alpha: 0.08),
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(x.text, style: const TextStyle(color: kMuted, fontSize: 12)),
-            ],
-            if (unk.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text('Ще з\'ясовуємо: ${unk.map((x) => '${x.emoji} ${x.name.toLowerCase()} (${x.nIn}/${x.need})').join(', ')}',
-                  style: const TextStyle(color: kMuted, fontSize: 12)),
-            ],
-            const SizedBox(height: 8),
-            const Text(
-                'Що «не впливає» — прибрано з прогнозу й питань. Про «ще не ясно» і «мало даних» щоденник питатиме далі '
-                '(в активному чи проактивному режимі).',
-                style: TextStyle(color: kMuted, fontSize: 12)),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _sensCard(List<DiarySens> sv) => DiarySensCard(sv);
 
   /// Після запису симптому: що з поточних умов могло його спричинити («очі — сухе повітря 28 %»).
   Widget _maybeCard() => Padding(
