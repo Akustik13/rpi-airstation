@@ -1106,6 +1106,21 @@ async def diary_delete(request):
     return web.json_response({'ok': True})
 
 
+@routes.post('/api/{dev}/diary/reset')
+async def diary_reset(request):
+    """Почати заново: {entries: bool, profile: bool} — лише власні записи й анкета."""
+    dev = _dev(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest(text='object expected')
+    person = _diary_person(request, str(body.get('person') or '')[:30])
+    n = request.app['diary'].reset(dev, person, bool(body.get('entries')), bool(body.get('profile')))
+    return web.json_response({'ok': True, 'deleted': n})
+
+
 @routes.get('/api/{dev}/diary/insights')
 async def diary_insights(request):
     dev = _dev(request)

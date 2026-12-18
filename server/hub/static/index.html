@@ -224,6 +224,10 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
       <label class="row"><input type="checkbox" id="dgremind"> Нагадати відмітитись, якщо записів не було <select id="dgremh"><option value="12">12 год</option><option value="24">доби</option><option value="48">2 діб</option><option value="72">3 діб</option></select></label>
       <label class="row">Звіт про самопочуття <select id="dgreport"><option value="off">не надсилати</option><option value="week">щотижня</option><option value="month">щомісяця</option></select></label></div>
     <div class="row"><span class="sp"></span><button class="pri" id="dgsetsave">Зберегти</button></div>
+    <details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Почати заново</summary>
+      <div class="muted" style="margin:6px 0">Стосується лише вашого щоденника. Видалене не повернути — спершу можна зберегти записи в CSV.</div>
+      <div class="row"><button id="dgresetprof">Скинути анкету й пройти заново</button><button id="dgresetall" style="color:var(--bad)">Видалити всі мої записи й анкету</button></div>
+    </details>
   </div>
 </div>
 <main>
@@ -339,7 +343,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
         <div class="row" style="margin-top:10px">
           <label class="row muted" id="dgwho">Хто <input id="dgname" placeholder="ім'я" maxlength="30" style="width:110px"></label>
           <label class="row muted">Коли <input type="datetime-local" id="dgts"></label>
-          <span class="sp"></span><button class="pri" id="dgsave">Зберегти</button>
+          <span class="sp"></span><button id="dgcancel" class="hide" onclick="dgEditDone()">Скасувати</button><button class="pri" id="dgsave">Зберегти</button>
         </div>
         <div class="muted" id="dgmsg" style="margin-top:6px"></div>
       </div>
@@ -926,7 +930,8 @@ async function loadDiary(force){if(!dev)return;
     $$('#dgsym .chip,#dgcause .chip,#dgplace .chip,#dgextra .chip').forEach(c=>c.onclick=()=>{const k=c.dataset.k;dgSel.tags.has(k)?dgSel.tags.delete(k):dgSel.tags.add(k);c.classList.toggle('on',dgSel.tags.has(k))});
     $('#dgname').value=localStorage.dgname||'';$('#dgsave').onclick=dgSave;$('#dgre').onclick=()=>loadDiary(true);
     $('#dgperson').onchange=()=>{dgPerson=$('#dgperson').value;loadDiary(true)};
-    $('#dgsetbtn').onclick=dgSetup;$('#dgsetlink').onclick=e=>{e.preventDefault();dgSetup()};$('#dgsetx').onclick=()=>$('#dgsetup').classList.add('hide');$('#dgsetsave').onclick=dgSetSave}
+    $('#dgsetbtn').onclick=dgSetup;$('#dgsetlink').onclick=e=>{e.preventDefault();dgSetup()};$('#dgsetx').onclick=()=>$('#dgsetup').classList.add('hide');$('#dgsetsave').onclick=dgSetSave;
+    $('#dgresetprof').onclick=()=>dgReset(false);$('#dgresetall').onclick=()=>dgReset(true)}
   if(!$('#dgts').value)$('#dgts').value=dgLocalNow();
   if(dgData&&!force){dgDraw();return}
   const who=dgPerson??(localStorage.dgname||'');const pq=who!==''||dgData?.me?`&person=${encodeURIComponent(who)}`:'';
@@ -978,10 +983,25 @@ function dgAsk(){const lim=dgMeta?.ask_below||3,low=(dgSel.well&&dgSel.well<lim)
 async function dgSave(){const scores=dgScores();if(!dgSel.well&&!dgSel.mood&&!Object.keys(scores).length){toast('Оберіть, як ви почуваєтесь');return}
   const name=$('#dgname').value.trim();localStorage.dgname=name;
   const t=$('#dgts').value?new Date($('#dgts').value).getTime()/1000:Date.now()/1000;
-  await busy($('#dgsave'),async()=>{await api(`/api/${dev}/diary`,{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,scores,tags:[...dgSel.tags],note:$('#dgnote').value,person:name,ts:Math.round(t),tz:-new Date().getTimezoneOffset()})});
-    toast('Записано 💚');dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
-    $('#dgnote').value='';$('#dgts').value=dgLocalNow();if(!dgData?.me)dgPerson=name;await loadDiary(true)})}
+  const ed=dgEdit,shown=dgRateKeys(),sc=ed?{...Object.fromEntries(Object.entries(ed.scores||{}).filter(([k])=>!shown.includes(k))),...scores}:scores;
+  await busy($('#dgsave'),async()=>{await api(ed?`/api/${dev}/diary/${ed.id}`:`/api/${dev}/diary`,{method:ed?'PUT':'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,scores:sc,tags:[...dgSel.tags],note:$('#dgnote').value,person:ed?ed.person:name,ts:Math.round(t),tz:ed?ed.tz:-new Date().getTimezoneOffset()})});
+    toast(ed?'Змінено':'Записано 💚');if(ed)dgEditDone();dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
+    $('#dgnote').value='';$('#dgts').value=dgLocalNow();if(!dgData?.me&&!ed)dgPerson=name;await loadDiary(true)})}
+// «Почати заново»: анкета (і, якщо треба, усі власні записи)
+async function dgReset(all){if(!confirm(all?'Видалити ВСІ ваші записи самопочуття й анкету? Цього не повернути.':'Скинути відповіді анкети? Записи залишаться.'))return;
+  const who=dgPerson??(localStorage.dgname||'');
+  try{const r=await api(`/api/${dev}/diary/reset`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({person:dgData?.me?'':who,profile:true,entries:all})});
+    toast(all?`Видалено записів: ${r.deleted}`:'Анкету скинуто');dgProf={};$('#dgsetup').classList.add('hide');await loadDiary(true);dgSetup()}catch(e){toast(e.message)}}
+// редагування свого запису: заповнює форму, «Зберегти» робить PUT
+let dgEdit=null;
+function dgEditEnt(id){const e=(dgData?.entries||[]).find(x=>x.id===id);if(!e)return;dgEdit=e;
+  dgSel={well:e.well,mood:e.mood,tags:new Set(e.tags.filter(t=>!(t in (e.scores||{}))))};Object.entries(e.scores||{}).forEach(([k,v])=>dgSel[k]=v);
+  dgBuildScales();$$('#t-diary .chip').forEach(c=>c.classList.toggle('on',dgSel.tags.has(c.dataset.k)));dgAsk();
+  $('#dgnote').value=e.note||'';const d=new Date(e.ts*1000);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());$('#dgts').value=d.toISOString().slice(0,16);
+  $('#dgsave').textContent='Зберегти зміни';$('#dgcancel').classList.remove('hide');$('#t-diary').scrollIntoView({behavior:'smooth'})}
+function dgEditDone(){dgEdit=null;dgSel={well:null,mood:null,tags:new Set()};dgBuildScales();$$('#t-diary .chip').forEach(x=>x.classList.remove('on'));dgAsk();
+  $('#dgnote').value='';$('#dgts').value=dgLocalNow();$('#dgsave').textContent='Зберегти';$('#dgcancel').classList.add('hide')}
 async function dgDel(id){if(!confirm('Видалити запис?'))return;try{await api(`/api/${dev}/diary/${id}`,{method:'DELETE'});loadDiary(true)}catch(e){toast(e.message)}}
 function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
   if(!ins.ready){const n=ins.n||0,need=ins.need||14;$('#dgins').innerHTML=`<p>Записів: <b>${n}</b> з ${need} потрібних для перших висновків.</p><div class="bar"><i style="width:${Math.min(100,n/need*100)}%"></i></div><p class="muted">Відмічайте самопочуття щодня, а краще двічі (вранці й увечері). Погоду, тиск, магнітні бурі й Місяць система додасть сама.</p>`}
@@ -997,7 +1017,7 @@ function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
       const tg=[...scs,...e.tags.filter(t=>!(t in (e.scores||{}))).map(t=>{const s=sy.find(x=>x.key===t);return s?s.emoji+' '+s.name:t})].join(', ');
       return `<tr class="dg-row"><td>${new Date(e.ts*1000).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td class="em" title="${DG_TXT[e.well]||''}">${DG_FACE[e.well]||'—'}</td><td class="em" title="${DG_TXT[e.mood]||''}">${DG_FACE[e.mood]||'—'}</td>
       <td style="text-align:left">${esc(tg)}${e.note?`<div class="muted">${esc(e.note)}</div>`:''}</td><td>${f.dp24!=null?(f.dp24>0?'+':'')+fmt(f.dp24,1):'—'}</td><td>${f.kp!=null?fmt(f.kp,1):'—'}</td><td>${MOON_IC[f.moon_phase]||''} ${f.moon_ill!=null?Math.round(f.moon_ill)+'%':''}</td>
-      <td><button onclick="dgDel(${e.id})" title="Видалити" style="padding:2px 8px">✕</button></td></tr>`}).join('');
+      <td style="white-space:nowrap">${!d.me||dgPerson===d.me||!dgPerson?`<button onclick="dgEditEnt(${e.id})" title="Змінити" style="padding:2px 8px">✎</button> `:''}<button onclick="dgDel(${e.id})" title="Видалити" style="padding:2px 8px">✕</button></td></tr>`}).join('');
   dgChart(es)}
 function dgChart(es){const c=$('#dgchart'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;if(!W)return;c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);
   const L=34,R=10,T=10,B=44,day=86400,now=Date.now()/1000,t0=Math.floor((now-60*day)/day)*day;const X=t=>L+(t-t0)/(now-t0)*(W-L-R),Y=v=>T+(5-v)/4*(H-T-B);

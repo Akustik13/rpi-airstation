@@ -582,6 +582,16 @@ class Diary:
         self.kv_set(f'dprof:{dev}:{person or ""}', prof)
         return prof
 
+    def reset(self, dev, person, entries=True, profile=True):
+        """«Почати заново»: видалити свої записи і/або анкету. Повертає кількість видалених записів."""
+        n = 0
+        if entries:
+            n = self.c.execute('DELETE FROM diary WHERE dev=? AND person=?', (dev, person or '')).rowcount
+        if profile:
+            self.c.execute('DELETE FROM kv WHERE k=?', (f'dprof:{dev}:{person or ""}',))
+        self.c.commit()
+        return n
+
     def save_factors(self, rid, f):
         self.c.execute('UPDATE diary SET factors=?, fts=? WHERE id=?', (json.dumps(f), time.time(), rid))
         self.c.commit()
