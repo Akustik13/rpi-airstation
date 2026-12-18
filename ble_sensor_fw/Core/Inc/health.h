@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 /* Reset causes (log event detail, info JSON "rst") */
-enum { RST_POWER = 1, RST_WDG, RST_WWDG, RST_LOWPWR, RST_CMD, RST_FAULT, RST_PIN, RST_BLE, RST_SENSOR, RST_OB };
+enum { RST_POWER = 1, RST_WDG, RST_WWDG, RST_LOWPWR, RST_CMD, RST_FAULT, RST_PIN, RST_BLE, RST_SENSOR, RST_OB, RST_OTA };
 /* Supply state with hysteresis */
 enum { PWR_OK = 0, PWR_LOW, PWR_CRIT };
 /* Log events (LOG_F_EVT records: temp field = code, hum field = detail, press field = extra) */

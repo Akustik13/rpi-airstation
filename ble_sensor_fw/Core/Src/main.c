@@ -240,8 +240,20 @@ static void _handle_cfg_write(void)
     _publish();                           /* name / send_mask / battery range take effect now */
 }
 
+/* ST BLE_Ota loader (0x08000000..0x08006FFF): it boots the app when the word at app + 0x140 points
+ * to this magic, and takes a new image when SRAM1 bytes 0..2 say so before a software reset.
+ * RAM1 starts at 0x20000008, so the app never touches those bytes. */
+#define OTA_APP_FIRST_PAGE  14U                      /* 0x08007000 */
+#define OTA_APP_PAGES       28U                      /* ..0x08014FFF; the log and settings stay */
+#define OTA_REBOOT_MSG      (*(volatile uint8_t *)(SRAM1_BASE + 0U))
+#define OTA_FIRST_PAGE      (*(volatile uint8_t *)(SRAM1_BASE + 1U))
+#define OTA_PAGES           (*(volatile uint8_t *)(SRAM1_BASE + 2U))
+__attribute__((section("TAG_OTA_END"), used)) const uint32_t g_ota_magic = 0x94448A29UL;
+__attribute__((section("TAG_OTA_START"), used)) const uint32_t g_ota_magic_addr = (uint32_t)&g_ota_magic;
+
 int main(void)
 {
+    SCB->VTOR = 0x08007000UL;
     HAL_Init();
     __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_OPTVERR);
     BLE_SystemPreInit();
@@ -350,6 +362,13 @@ int main(void)
                 if (Health_PowerState() != PWR_CRIT) (void)Log_Clear();
                 s_info_dirty = 1U;
                 _publish();
+                break;
+            case BLE_CMD_OTA:                   /* into the BLE_Ota loader; it erases the app only once an upload starts */
+                BLE_Disconnect(); HAL_Delay(200U);
+                OTA_REBOOT_MSG    = 1U;         /* CFG_REBOOT_ON_BLE_OTA_APP */
+                OTA_FIRST_PAGE    = OTA_APP_FIRST_PAGE;
+                OTA_PAGES         = OTA_APP_PAGES;
+                Health_Reset(RST_OTA);
                 break;
             case BLE_CMD_IDENTIFY:              /* "find me": 10 s of flashing */
                 LED_Pattern(25U, 200U, 200U);

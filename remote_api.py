@@ -664,7 +664,7 @@ def settings_schema():
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
              'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
              'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget', 'touch',
-             'ext_write', 'ext_cmd', 'ext_bind', 'ext_unbind'}
+             'ext_write', 'ext_cmd', 'ext_bind', 'ext_unbind', 'ext_ota'}
 CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums', 'touch', 'ext_sensor']
 
 
@@ -838,6 +838,8 @@ def _dispatch(op, a, session, pin):
             return {'job': ext_sensor.request('write', a.get('mac') or get_setting('ext_mac', ''), cfg=a['cfg'])}
         if op == 'ext_cmd':
             return {'job': ext_sensor.request('cmd', a.get('mac') or get_setting('ext_mac', ''), cmd=a['cmd'])}
+        if op == 'ext_ota':           # оновити прошивку мітки по Bluetooth (завдання, як ext_read)
+            return {'job': ext_sensor.request('ota', a.get('mac') or get_setting('ext_mac', ''))}
         if op == 'ext_job':
             return ext_sensor.job(a['job'])
         if op == 'ext_bind':

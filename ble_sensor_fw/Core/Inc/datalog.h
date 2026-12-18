@@ -3,7 +3,7 @@
 #include "sensor.h"
 
 /* Data logger: ring of 16-byte records in flash (survives power loss).
- * Region 0x08014000..0x080217FF = 27 pages × 2 KB, 127 records per page.
+ * Region 0x08015000..0x080217FF = 25 pages × 2 KB, 127 records per page (fw ≥ 1.9; 0x08014000, 27 pages before).
  * Page header: magic "ALG1", seq of the first record, ~seq, 0xFFFFFFFF. */
 typedef struct __attribute__((packed)) {
     uint32_t t;            /* unix s if LOG_F_UNIX, else seconds since boot */

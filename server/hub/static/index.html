@@ -501,7 +501,7 @@ const LOWB=[[1,'газ вимкнути'],[2,'вимірювати вчетве�
 function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
   const vals=[['temperature','°C',1],['humidity','%',0],['pressure','hPa',1],['battery','%',0],['voltage','В',2],['gas_resistance','Ом',0],['co2','ppm',0]]
     .filter(([k])=>v[k]!=null).map(([k,u,d])=>`<b>${typeof v[k]==='number'?v[k].toFixed(d):esc(v[k])}</b> ${u}`).join(' · ');
-  const kv=[['MAC',t.mac],['Сенсор',(t.sensor||'—')+(t.fw?' · прошивка '+t.fw:'')],
+  const kv=[['MAC',t.mac],['Сенсор',t.sensor||'—'],
     ['Сигнал до станції',t.rssi!=null&&live?t.rssi+' дБм · '+(t.rssi>=-60?'відмінний':t.rssi>=-70?'добрий':t.rssi>=-80?'середній':t.rssi>=-90?'слабкий':'дуже слабкий'):'—'],['Дані',live?(t.age<60?'щойно':fmtDt(t.age)+' тому'):'немає (понад 10 хв)'],
     ['Передає',(t.params||[]).map(p=>PNAME[p]||p).join(', ')||'—']];
   if(c){const PR=[[1,'Швидкий — вимір 10 с, пакет 1 с'],[2,'Звичайний — вимір 1 хв, пакет 2 с'],[3,'Економний — вимір 5 хв, пакет 5 с, газ вимк.'],[4,'Макс. автономність — вимір 10 хв, пакет 10 с']];
@@ -527,6 +527,7 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
   const L=t.log;if(L)kv.push(['У пам\'яті',`${L.n} з ${L.cap} записів${L.clock?'':' · годинник мітки не виставлено'}`+
     (L.ts?` · станція забрала ${fmtDt(Date.now()/1000-L.ts)} тому${L.new?` (+${L.new})`:''}`:'')]);
   if(!c)kv.push(['Налаштування','ще не прочитані (станція читає їх раз на 6 год)']);
+  if(t.fw)kv.push(['Прошивка',esc(t.fw)+(t.fw_avail&&verGt(t.fw_avail,t.fw)?(verGt('1.9',t.fw)?` · є ${esc(t.fw_avail)}, але оновлення по Bluetooth — з прошивки 1.9 (один раз кабелем)`:` · є нова ${esc(t.fw_avail)}`):' · остання'),1]);
   return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(t.name||t.mac)}</b>
     <span class="${t.outdoor?'':'muted'}" style="${t.outdoor?'color:var(--ok)':''}">${t.outdoor?'Надворі':'додаткова'}</span></div>
     ${v.battery_low===1?'<div style="color:var(--bad);margin:4px 0">⚠ Батарея розряджена</div>':''}
@@ -534,7 +535,19 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
     <div class="kv">${kv.map(([a,b,raw])=>`<div>${a}</div><div>${raw?b:esc(b)}</div>`).join('')}</div>
     <div class="row" style="margin-top:10px"><button data-extread="${esc(t.mac)}">Прочитати налаштування</button>
       <button data-extlog="${esc(t.mac)}" title="Забрати журнал з мітки на станцію і завантажити CSV">Журнал (CSV)</button>
-      ${t.fw>='1.6'?`<button data-extfind="${esc(t.mac)}" title="Світлодіод мітки блимає 10 с">Знайти мітку</button>`:''}</div></div>`}
+      ${t.fw>='1.6'?`<button data-extfind="${esc(t.mac)}" title="Світлодіод мітки блимає 10 с">Знайти мітку</button>`:''}
+      ${t.fw_avail&&!verGt('1.9',t.fw||'0')&&verGt(t.fw_avail,t.fw)?`<button data-extota="${esc(t.mac)}" data-v="${esc(t.fw_avail)}" title="Станція передає нову прошивку мітці по Bluetooth (~1 хв); журнал і налаштування лишаються">Оновити прошивку до ${esc(t.fw_avail)}</button>`:''}</div></div>`}
+const verGt=(a,b)=>{const x=String(a).split('.').map(Number),y=String(b).split('.').map(Number);for(let i=0;i<Math.max(x.length,y.length);i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)}return false};
+async function extOta(b){const mac=b.dataset.extota;
+  if(!confirm(`Оновити прошивку мітки ${mac} до ${b.dataset.v}?\nСтанція має бути поруч з міткою. Це займає до хвилини; журнал і налаштування мітки лишаються.`))return;
+  b.disabled=true;const PH={loader:'Мітка переходить в оновлення…',upload:'Передаю',reboot:'Мітка перезапускається…'};
+  try{const j=(await cmd('ext_ota',{mac})).job;
+    for(let i=0;i<400;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});
+      b.textContent=r.phase==='upload'?`${PH.upload} ${r.progress||0}%`:PH[r.phase]||'Чекаю на станцію…';
+      if(r.state==='done'){toast(`Прошивку оновлено: ${r.result?.info?.fw||r.to}`);break}
+      if(r.state==='error'){toast('Станція: '+({not_found:'не бачить мітку',no_loader:'мітка не перейшла в оновлення (потрібна прошивка 1.9)',
+        not_confirmed:'мітка не прийняла образ — спробуйте ще раз',no_return:'мітка не повернулась — перевірте її',no_image:'на станції немає образу прошивки'}[r.err]||r.err));break}}}
+  catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='Оновити прошивку до '+b.dataset.v}}
 // кілька міток: що станція показує в картці «Надворі» (tag_show, tag_rotate_s)
 let tagShow=null;
 function tagShowCard(L){const cur=tagShow?.tag_show||'outdoor',per=tagShow?.tag_rotate_s||'8';
@@ -565,6 +578,7 @@ function renderExt(){const L=state?.ext||[];$('#exth').classList.toggle('hide',!
   $('#exth').textContent=`Мітки (прив'язано: ${L.length})`;$('#ext').innerHTML=(L.length>1?tagShowCard(L):'')+L.map(extCard).join('');
   if(L.length>1)tagShowInit();
   $$('[data-extlog]').forEach(b=>b.onclick=()=>extLogCsv(b.dataset.extlog,b));
+  $$('[data-extota]').forEach(b=>b.onclick=()=>extOta(b));
   $$('[data-extfind]').forEach(b=>b.onclick=async()=>{try{const j=(await cmd('ext_cmd',{mac:b.dataset.extfind,cmd:'identify'})).job;
     b.disabled=true;b.textContent='Шукаю…';
     for(let i=0;i<75;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});

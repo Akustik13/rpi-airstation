@@ -11,6 +11,7 @@
 Дані з кількох рекламних пакетів (якщо параметрів більше, ніж влазить в один) зливаються.
 """
 import asyncio
+import os
 import re
 import struct
 import threading
@@ -150,7 +151,7 @@ PROFILE_NAMES = {0: ('Свої', 'Custom'), 1: ('Швидкий', 'Fast'), 2: ('
 V2_FMT = '<BBHHBBBBHHHH12sBB'
 V1_FMT = '<BBHHBBBBHHH'
 CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6,
-        'identify': 7}
+        'identify': 7, 'ota': 8}
 
 # ── журнал (логер) мітки, прошивка ≥ 1.3, PROTOCOL.md §7 ─────────────────────
 LOG_HDR = '<IIIBBBBII'          # first, next, start, n, rec_size, period_min, flags, uptime_s, unix_now
@@ -345,10 +346,114 @@ def _on_adv(dev, adv, st):
     remote_api.set_outdoor(merged)
 
 
+# ── оновлення прошивки мітки по Bluetooth (прошивка ≥ 1.9 із завантажувачем), PROTOCOL.md §7 ──
+# Образ — ble_sensor_fw/release/AirSensor-X.Y.bin (приходить на станцію разом з оновленням коду).
+# Команда 8: мітка перезапускається в завантажувач ST BLE_Ota (ім'я STM_OTA, адреса — перший байт ^ 0x10),
+# той приймає образ у службу 0000fe20 і запускає його; журнал і налаштування мітки лишаються.
+FW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ble_sensor_fw', 'release')
+OTA_BASE = '0000fe22-8e22-4541-9d4c-21edae82ed19'
+OTA_CONF = '0000fe23-8e22-4541-9d4c-21edae82ed19'
+OTA_RAW = '0000fe24-8e22-4541-9d4c-21edae82ed19'
+OTA_APP, OTA_END, OTA_MAGIC = 0x08007000, 0x08015000, 0x94448A29
+OTA_MIN_FW = (1, 9)
+
+
+def _ver(s):
+    return tuple(int(x) for x in re.findall(r'\d+', str(s or ''))) or (0,)
+
+
+def fw_image():
+    """(версія, шлях) найновішого образу прошивки мітки або (None, None)."""
+    best = (None, None)
+    try:
+        for f in os.listdir(FW_DIR):
+            m = re.match(r'AirSensor-(\d+(?:\.\d+)+)\.bin$', f)
+            if m and (best[0] is None or _ver(m.group(1)) > _ver(best[0])):
+                best = (m.group(1), os.path.join(FW_DIR, f))
+    except OSError:
+        pass
+    return best
+
+
+def ota_image(img):
+    """Перевірити образ (вектори з 0x08007000, вказівник на «магічне» слово на +0x140) і доповнити до 8 байт."""
+    if not 0x200 <= len(img) <= OTA_END - OTA_APP:
+        raise ValueError('image_size')
+    sp, reset = struct.unpack_from('<II', img, 0)
+    off = struct.unpack_from('<I', img, 0x140)[0] - OTA_APP
+    if not (0x20000000 <= sp <= 0x20030000 and OTA_APP < reset < OTA_APP + len(img)) or \
+            not 0 < off <= len(img) - 4 or struct.unpack_from('<I', img, off)[0] != OTA_MAGIC:
+        raise ValueError('not_ota_image')
+    return img + b'\xff' * (-len(img) % 8)
+
+
+def loader_addr(mac):
+    b = mac.upper().split(':')
+    return ':'.join([f'{int(b[0], 16) ^ 0x10:02X}'] + b[1:])
+
+
+async def _ota(job):
+    from bleak import BleakClient, BleakScanner
+    ver, path = fw_image()
+    if not path:
+        raise RuntimeError('no_image')
+    with open(path, 'rb') as f:
+        img = ota_image(f.read())
+    mac, la = job['mac'], loader_addr(job['mac'])
+    job.update(phase='loader', progress=0, to=ver)
+    dev = await BleakScanner.find_device_by_address(la, timeout=4)     # уже в завантажувачі (збій раніше)
+    if dev is None:
+        dev = await BleakScanner.find_device_by_address(mac, timeout=15)
+        async with BleakClient(dev or mac, timeout=20) as c:
+            try:
+                await c.write_gatt_char(U_CMD, bytes([CMDS['ota']]), response=True)
+            except Exception:
+                pass                            # мітка розриває зв'язок одразу
+        dev = await BleakScanner.find_device_by_address(la, timeout=30)
+        if dev is None:
+            raise RuntimeError('no_loader')     # прошивка < 1.9: завантажувача ще немає
+    job['phase'] = 'upload'
+    done = asyncio.Event()
+    async with BleakClient(dev, timeout=20) as c:
+        acq = getattr(getattr(c, '_backend', None), '_acquire_mtu', None)
+        if acq:                                 # BlueZ: справжній MTU, інакше шматки по 20 байт
+            try:
+                await acq()
+            except Exception:
+                pass
+        await c.start_notify(OTA_CONF, lambda _h, d: bytes(d[:1]) == b'\x01' and done.set())
+        n = max(20, min(244, (c.mtu_size or 23) - 3)) // 4 * 4
+        await c.write_gatt_char(OTA_BASE, bytes([2, 0x00, 0x70, 0x00]), response=False)
+        await asyncio.sleep(2.5)                # завантажувач стирає 28 сторінок
+        for i in range(0, len(img), n):
+            await c.write_gatt_char(OTA_RAW, img[i:i + n], response=False)
+            await asyncio.sleep(0.012)
+            job['progress'] = min(100, (i + n) * 100 // len(img))
+        await asyncio.sleep(0.5)
+        await c.write_gatt_char(OTA_BASE, bytes([7, 0, 0, 0]), response=False)
+        try:
+            await asyncio.wait_for(done.wait(), 10)
+        except asyncio.TimeoutError:
+            raise RuntimeError('not_confirmed')
+    _log(f'ext_sensor: {mac} прошивка {ver}: {len(img)} Б передано шматками по {n} Б')
+    job['phase'] = 'reboot'
+    for _ in range(4):                          # мітка перезапускається з новою прошивкою
+        await asyncio.sleep(4)
+        try:
+            out = await _gatt(dict(job, action='read'))
+            out['ota'] = ver
+            return out
+        except Exception:
+            pass
+    raise RuntimeError('no_return')
+
+
 async def _gatt(job):
     """Підключитися до датчика і прочитати / записати налаштування."""
     from bleak import BleakClient, BleakScanner
     mac = job['mac'].upper()
+    if job['action'] == 'ota':
+        return await _ota(job)
     dev = await BleakScanner.find_device_by_address(mac, timeout=15)
     async with BleakClient(dev or mac, timeout=20) as c:    # BlueZ знає адресу з кешу
         if job['action'] == 'write':
@@ -410,7 +515,7 @@ async def _main():
             await scanner.stop(); scanner = None
         try:
             job['result'] = await asyncio.wait_for(
-                _gatt(job), timeout=300 if job['action'] in ('log', 'sync') else 60)
+                _gatt(job), timeout=360 if job['action'] in ('log', 'sync', 'ota') else 60)
             job['state'] = 'done'
             r = job['result']
             if isinstance(r, dict) and r.get('cfg'):
@@ -461,8 +566,8 @@ def scan(secs=20):
 def request(action, mac, **kw):
     """action: read | write (cfg={поля}) | cmd (cmd=measure|reboot|defaults|end_config|log_clear)
     | log (забрати журнал). Повертає id завдання."""
-    if action not in ('read', 'write', 'cmd', 'log'):
-        raise ValueError('action: read|write|cmd|log')
+    if action not in ('read', 'write', 'cmd', 'log', 'ota'):
+        raise ValueError('action: read|write|cmd|log|ota')
     if not re.match(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$', str(mac or '')):
         raise ValueError('mac')
     start(_log)
@@ -528,6 +633,9 @@ def summary():
             d['cfg_age'] = int(now - c['ts'])
         if c.get('log'):
             d['log'] = {k: c['log'].get(k) for k in ('n', 'cap', 'period_min', 'clock', 'got', 'ts', 'new')}
+        fv = fw_image()[0]
+        if fv:                              # прошивка для оновлення по Bluetooth (мітки ≥ 1.9)
+            d['fw_avail'] = fv
         if info.get('pwr'):                 # прошивка ≥ 1.5: живлення і причина перезапуску
             d['pwr'], d['rst'] = info.get('pwr'), info.get('rst')
         try:
@@ -663,4 +771,4 @@ def job(jid):
     j = _jobs.get(str(jid))
     if not j:
         raise ValueError('unknown_job')
-    return {k: j[k] for k in ('state', 'result', 'err', 'action', 'mac') if k in j}
+    return {k: j[k] for k in ('state', 'result', 'err', 'action', 'mac', 'phase', 'progress', 'to') if k in j}
