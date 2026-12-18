@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
+import 'dart:math' show min;
 import 'dart:typed_data';
+
+import 'package:flutter/services.dart' show rootBundle;
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
@@ -18,6 +22,46 @@ final Guid asCmd = Guid('6e5a0003-7b1c-4f3a-9a52-415253454e53');
 final Guid asInfo = Guid('6e5a0004-7b1c-4f3a-9a52-415253454e53');
 /// Журнал (логер) мітки, прошивка ≥ 1.3: запис u32 seq + u32 unix → читання сторінки.
 final Guid asLog = Guid('6e5a0005-7b1c-4f3a-9a52-415253454e53');
+
+/// Оновлення прошивки мітки по Bluetooth (прошивка ≥ 1.9): команда 8 перезапускає мітку в завантажувач
+/// ST BLE_Ota (ім'я STM_OTA, адреса мітки з першим байтом ^ 0x10), той приймає образ у службу 0000fe20.
+final Guid otaService = Guid('0000fe20-cc7a-482a-984a-7f2ed5b3e58f');
+final Guid otaBase = Guid('0000fe22-8e22-4541-9d4c-21edae82ed19');
+final Guid otaConf = Guid('0000fe23-8e22-4541-9d4c-21edae82ed19');
+final Guid otaRaw = Guid('0000fe24-8e22-4541-9d4c-21edae82ed19');
+
+/// Прошивка мітки, вкладена в додаток (assets/firmware/AirSensor.bin).
+const tagFwBundled = '1.9';
+const tagFwAsset = 'assets/firmware/AirSensor.bin';
+
+/// Версія "1.9" → 109 (як [SensorState.fw]).
+int fwNum(String? v) {
+  final p = (v ?? '0.0').split('.');
+  return (int.tryParse(p[0]) ?? 0) * 100 + (p.length > 1 ? int.tryParse(p[1]) ?? 0 : 0);
+}
+
+/// Мінімальна прошивка, яку можна оновити по Bluetooth (у ній є завантажувач).
+const tagFwOtaMin = 109;
+
+String loaderAddr(String mac) {
+  final b = mac.toUpperCase().split(':');
+  return [(int.parse(b[0], radix: 16) ^ 0x10).toRadixString(16).padLeft(2, '0').toUpperCase(), ...b.skip(1)].join(':');
+}
+
+/// Перевірити образ (вектори з 0x08007000, вказівник на «магічне» слово на +0x140) і доповнити до 8 байт.
+Uint8List otaImage(Uint8List img) {
+  const app = 0x08007000, end = 0x08015000, magic = 0x94448A29;
+  if (img.length < 0x200 || img.length > end - app) throw Exception('Образ прошивки завеликий або порожній');
+  final d = ByteData.sublistView(img);
+  final sp = d.getUint32(0, Endian.little), reset = d.getUint32(4, Endian.little);
+  final off = d.getUint32(0x140, Endian.little) - app;
+  if (sp < 0x20000000 || sp > 0x20030000 || reset <= app || reset >= app + img.length ||
+      off <= 0 || off > img.length - 4 || d.getUint32(off, Endian.little) != magic) {
+    throw Exception('Це не образ прошивки мітки для оновлення по Bluetooth');
+  }
+  final pad = (8 - img.length % 8) % 8;
+  return Uint8List.fromList([...img, ...List.filled(pad, 0xFF)]);
+}
 
 const sensorModels = {
   0: 'немає', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280',
@@ -401,11 +445,14 @@ abstract class AirSensorLink {
   Future<SensorState> read();
   Future<SensorState> write(SensorCfg cfg);
   Future<void> command(String cmd); // measure | reboot | defaults | end_config
+  /// Оновити прошивку мітки; [on] — етап і частка 0..1. Повертає стан мітки з новою прошивкою.
+  Future<SensorState> updateFirmware(void Function(String phase, double part) on);
   Future<void> close();
 }
 
 const _cmdCodes = {
   'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6, 'identify': 7,
+  'ota': 8,
 };
 
 /// Напряму: телефон підключається до датчика по Bluetooth.
@@ -471,6 +518,91 @@ class AirSensorBle implements AirSensorLink {
     await _cmd!.write([_cmdCodes[cmd]!]);
   }
 
+  static Future<BluetoothDevice?> _find(String id, Duration t) async {
+    BluetoothDevice? found;
+    final sub = FlutterBluePlus.onScanResults.listen((rs) {
+      for (final r in rs) {
+        if (r.device.remoteId.str.toUpperCase() == id) found = r.device;
+      }
+    });
+    try {
+      await FlutterBluePlus.stopScan();
+      await FlutterBluePlus.startScan(withRemoteIds: [id], timeout: t);
+      final end = DateTime.now().add(t);
+      while (found == null && DateTime.now().isBefore(end)) {
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
+    } finally {
+      await FlutterBluePlus.stopScan();
+      await sub.cancel();
+    }
+    return found;
+  }
+
+  @override
+  Future<SensorState> updateFirmware(void Function(String phase, double part) on) async {
+    final img = otaImage((await rootBundle.load(tagFwAsset)).buffer.asUint8List());
+    final la = loaderAddr(device.remoteId.str);
+    on('Мітка переходить в оновлення…', 0);
+    var ld = await _find(la, const Duration(seconds: 4)); // уже в завантажувачі (збій раніше)
+    if (ld == null) {
+      await _open();
+      try {
+        await _cmd!.write([_cmdCodes['ota']!]);
+      } catch (_) {} // мітка розриває зв'язок одразу
+      await close();
+      _cfg = null;
+      ld = await _find(la, const Duration(seconds: 30));
+      if (ld == null) throw Exception('Мітка не перейшла в оновлення (потрібна прошивка 1.9)');
+    }
+    await ld.connect(license: License.nonprofit, timeout: const Duration(seconds: 15));
+    try {
+      if (Platform.isAndroid) {
+        try {
+          await ld.requestMtu(247);
+        } catch (_) {}
+      }
+      final svc = (await ld.discoverServices()).where((s) => s.uuid == otaService).firstOrNull;
+      if (svc == null) throw Exception('Немає служби оновлення');
+      BluetoothCharacteristic ch(Guid g) => svc.characteristics.firstWhere((c) => c.uuid == g);
+      final base = ch(otaBase), conf = ch(otaConf), raw = ch(otaRaw);
+      final ok = Completer<void>();
+      final sub = conf.onValueReceived.listen((v) {
+        if (v.isNotEmpty && v[0] == 1 && !ok.isCompleted) ok.complete();
+      });
+      try {
+        await conf.setNotifyValue(true);
+        final n = (min(244, ld.mtuNow - 3) ~/ 4) * 4;
+        await base.write([2, 0x00, 0x70, 0x00], withoutResponse: true);
+        await Future.delayed(const Duration(milliseconds: 2500)); // завантажувач стирає 28 сторінок
+        for (var i = 0; i < img.length; i += n) {
+          await raw.write(img.sublist(i, min(i + n, img.length)), withoutResponse: true);
+          await Future.delayed(const Duration(milliseconds: 15));
+          on('Передаю', min(1.0, (i + n) / img.length));
+        }
+        await Future.delayed(const Duration(milliseconds: 500));
+        await base.write([7, 0, 0, 0], withoutResponse: true);
+        await ok.future.timeout(const Duration(seconds: 10),
+            onTimeout: () => throw Exception('Мітка не прийняла образ — спробуйте ще раз'));
+      } finally {
+        await sub.cancel();
+      }
+    } finally {
+      try {
+        await ld.disconnect();
+      } catch (_) {}
+    }
+    on('Мітка перезапускається…', 1);
+    for (var k = 0; k < 4; k++) {
+      await Future.delayed(const Duration(seconds: 4));
+      try {
+        _cfg = null;
+        return await read();
+      } catch (_) {}
+    }
+    throw Exception('Мітка не повернулась після оновлення');
+  }
+
   @override
   Future<void> close() async {
     try {
@@ -518,6 +650,33 @@ class AirSensorViaStation implements AirSensorLink {
 
   @override
   Future<void> command(String cmd) async => _job('ext_cmd', {'cmd': cmd});
+
+  /// Станція бере свій образ (ble_sensor_fw/release) і сама передає його мітці.
+  @override
+  Future<SensorState> updateFirmware(void Function(String phase, double part) on) async {
+    final r = await station.request('ext_ota', {'mac': mac});
+    final id = r['job'];
+    const ph = {'loader': 'Мітка переходить в оновлення…', 'upload': 'Передаю', 'reboot': 'Мітка перезапускається…'};
+    final until = DateTime.now().add(const Duration(minutes: 7));
+    while (DateTime.now().isBefore(until)) {
+      await Future.delayed(const Duration(seconds: 1));
+      final j = await station.request('ext_job', {'job': id});
+      on(ph['${j['phase']}'] ?? 'Чекаю на станцію…', ((j['progress'] as num?) ?? 0) / 100);
+      if (j['state'] == 'done') return _state(Map<String, dynamic>.from((j['result'] as Map?) ?? {}));
+      if (j['state'] == 'error') {
+        final e = '${j['err']}';
+        throw Exception(const {
+              'not_found': 'Станція не бачить мітку',
+              'no_loader': 'Мітка не перейшла в оновлення (потрібна прошивка 1.9)',
+              'not_confirmed': 'Мітка не прийняла образ — спробуйте ще раз',
+              'no_return': 'Мітка не повернулась після оновлення',
+              'no_image': 'На станції немає образу прошивки (оновіть станцію)',
+            }[e] ??
+            'Станція: $e');
+      }
+    }
+    throw TimeoutException('Станція не завершила оновлення');
+  }
 
   @override
   Future<void> close() async {}

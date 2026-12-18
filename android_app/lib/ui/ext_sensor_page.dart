@@ -377,6 +377,68 @@ class _SensorDetailState extends State<_SensorDetail> {
     ];
   }
 
+  /// Прошивка, доступна для оновлення: через станцію — її образ (state.ext[].fw_avail), напряму — вкладений у додаток.
+  String? _fwAvail() {
+    final l = widget.link;
+    if (l is! AirSensorViaStation) return tagFwBundled;
+    final ext = l.station.state?['ext'];
+    if (ext is! List) return null;
+    final t = ext.whereType<Map>().where((e) => '${e['mac']}'.toUpperCase() == l.mac.toUpperCase()).firstOrNull;
+    return t?['fw_avail'] as String?;
+  }
+
+  Widget _fwCard(SensorState s) {
+    final avail = _fwAvail();
+    final newer = avail != null && fwNum(avail) > s.fw;
+    final cur = '${s.info?['fw'] ?? '?'}';
+    final String note;
+    if (!newer) {
+      note = 'Прошивка $cur — остання.';
+    } else if (s.fw < tagFwOtaMin) {
+      note = 'Прошивка $cur, є $avail. Оновлення по Bluetooth працює з прошивки 1.9: її один раз ставлять кабелем (ST-Link).';
+    } else {
+      note = 'Прошивка $cur, є нова $avail. Оновлення займає до хвилини, журнал і налаштування мітки лишаються. '
+          'Тримайте ${widget.link is AirSensorViaStation ? 'станцію' : 'телефон'} поруч з міткою.';
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(note, style: const TextStyle(color: kMuted, fontSize: 12)),
+          if (newer && s.fw >= tagFwOtaMin) ...[
+            const SizedBox(height: 8),
+            FilledButton.tonalIcon(
+              icon: const Icon(Icons.system_update_alt, size: 18),
+              label: Text('Оновити прошивку до $avail'),
+              onPressed: _busy != null ? null : () => _updateFw(avail),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _updateFw(String to) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Оновити прошивку до $to?'),
+        content: const Text('Мітка на хвилину перейде в режим оновлення. Якщо зв\'язок обірветься, '
+            'мітка чекає і оновлення можна повторити; без нової спроби вона за 3 хв повертається до старої прошивки.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Оновити')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run('Оновлюю прошивку…', () async {
+      _set(await widget.link.updateFirmware((phase, part) {
+        if (mounted) setState(() => _busy = phase == 'Передаю' ? 'Передаю ${(part * 100).round()}%' : phase);
+      }));
+    }, done: 'Прошивку оновлено');
+  }
+
   static String _hm(num ts) {
     final d = DateTime.fromMillisecondsSinceEpoch((ts * 1000).round());
     String p(int v) => v.toString().padLeft(2, '0');
@@ -667,6 +729,8 @@ class _SensorDetailState extends State<_SensorDetail> {
                   ? null
                   : () => _run('Записую…', () async => _set(await widget.link.write(c)), done: 'Збережено'),
             ),
+            const SizedBox(height: 8),
+            _fwCard(s),
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
               if (s.fw >= 106)
