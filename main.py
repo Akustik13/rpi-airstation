@@ -12132,11 +12132,66 @@ def _ext_vals_line(v):
     return '  '.join(out)
 
 
-def _ext_row(rect, title, sub, fill, border, bw=1):
+def _rssi_level(rssi):
+    """0..4 поділки сигналу BLE (дБм)."""
+    if rssi is None:
+        return 0
+    return 4 if rssi >= -60 else 3 if rssi >= -70 else 2 if rssi >= -80 else 1 if rssi >= -90 else 0
+
+
+def _rssi_bars(x, y, rssi, stale=False):
+    """Чотири стовпчики сигналу + дБм під ними (x, y — лівий верхній кут, ~64×50)."""
+    lv = 0 if stale else _rssi_level(rssi)
+    col = (C.GREEN if lv >= 3 else C.YELLOW if lv == 2 else C.ORANGE if lv == 1 else C.RED) \
+        if hasattr(C, 'YELLOW') else (C.GREEN if lv >= 3 else C.ORANGE)
+    for i in range(4):
+        h = 8 + i * 7
+        r = pygame.Rect(x + i * 11, y + 29 - h, 8, h)
+        fill_rect(screen, col if i < lv else C.BORDER, r, radius=2)
+    t = '—' if rssi is None or stale else f'{rssi} dBm'
+    text_at(screen, t, GUI.fit_font(t, 64, 13, False, minsize=9), C.TEXT2, x + 20, y + 42, 'mc')
+
+
+def _ext_row(rect, title, sub, fill, border, bw=1, reserve=420, rssi=None, stale=False):
     fill_rect(screen, fill, rect, radius=10)
     stroke_rect(screen, border, rect, bw, radius=10)
-    text_at(screen, title, GUI.fit_font(title, rect.w - 420, 20, True, minsize=11), C.WHITE, rect.x + 16, rect.y + 8, 'tl')
-    text_at(screen, sub, GUI.fit_font(sub, rect.w - 420, 16, False, minsize=10), C.TEXT2, rect.x + 16, rect.y + 36, 'tl')
+    if rssi is not None or stale:
+        reserve += 80
+        _rssi_bars(rect.right - reserve + 14, rect.y + 6, rssi, stale)
+    text_at(screen, title, GUI.fit_font(title, rect.w - reserve, 20, True, minsize=11), C.WHITE, rect.x + 16, rect.y + 8, 'tl')
+    text_at(screen, sub, GUI.fit_font(sub, rect.w - reserve, 16, False, minsize=10), C.TEXT2, rect.x + 16, rect.y + 36, 'tl')
+
+
+_EXT_LOG_STEPS = (0, 5, 10, 15, 30, 60, 120, 240)
+
+
+def _ext_wake_until(jid):
+    """Перемальовувати меню, поки мітка записує налаштування (щоб «…» зникло саме)."""
+    m = _ext_mod()
+    for _ in range(80):
+        time.sleep(1.5)
+        _wake_main()
+        if not m or m.job(jid).get('state') in ('done', 'error', 'unknown'):
+            _wake_main()
+            return
+
+
+def _ext_log_label(m, d, uk):
+    """Кнопка періоду журналу мітки: поточне значення або те, що зараз записується."""
+    p = _ext_ui.setdefault('logset', {}).get(d['mac'])
+    if p:
+        j = m.job(p[1]) if m else {'state': 'error'}
+        if j.get('state') in ('done', 'error', 'unknown'):
+            _ext_ui['logset'].pop(d['mac'], None)
+            _menu_msg[0] = T('saved') if j.get('state') == 'done' else \
+                ('Мітка не відповіла' if uk else 'Tag did not answer')
+        else:
+            v = p[0]
+            return (f'Журнал: {v} хв…' if v else 'Журнал: вимк.…') if uk else (f'Log: {v} min…' if v else 'Log: off…')
+    v = (d.get('cfg') or {}).get('log_period_min')
+    if v is None:
+        return 'Журнал: ?' if uk else 'Log: ?'
+    return (f'Журнал: {v} хв' if v else 'Журнал: вимк.') if uk else (f'Log: {v} min' if v else 'Log: off')
 
 
 def _draw_menu_ext():
@@ -12159,13 +12214,17 @@ def _draw_menu_ext():
         t1 = ' · '.join(t for t in (d.get('name') or ('датчик' if uk else 'sensor'), d.get('sensor') or '', d['mac']) if t)
         age = d.get('age')
         live = age is not None and age < 600
-        sub = (_ext_vals_line(v) if live else ('немає даних' if uk else 'no data')) + \
-            (f"   {d['rssi']} dBm" if live and d.get('rssi') is not None else '')
+        sub = _ext_vals_line(v) if live else ('немає даних' if uk else 'no data')
         c = d.get('cfg') or {}
         if c:
             sub += (f"   · вимір кожні {c.get('meas_period_s')} с" if uk else f"   · every {c.get('meas_period_s')} s")
+        has_log = bool(d.get('log')) or str(d.get('fw') or '0') >= '1.3'
         _ext_row(rect, t1, sub, C.ACCENT_D if d.get('outdoor') else C.PANEL2,
-                 C.GREEN if d.get('outdoor') else C.BORDER, 2 if d.get('outdoor') else 1)
+                 C.GREEN if d.get('outdoor') else C.BORDER, 2 if d.get('outdoor') else 1,
+                 reserve=620 if has_log else 420, rssi=d.get('rssi'), stale=not live)
+        if has_log:      # журнал (логер) мітки: натискання — наступний період, запис у мітку
+            _v14_button('ext:log:' + d['mac'], (rect.right - 584, rect.y + 8, 190, rh - 16), C.PURPLE
+                        if hasattr(C, 'PURPLE') else C.CYAN, _ext_log_label(m, d, uk))
         if d.get('outdoor'):
             text_at(screen, 'Надворі' if uk else 'Outdoor', FNT_SMALL, C.GREEN, rect.right - 300, rect.centery, 'mc')
         else:
@@ -12196,8 +12255,8 @@ def _draw_menu_ext():
         rect = pygame.Rect(x + 16, yy, full - 32, rh)
         v = e.get('vals') or {}
         t1 = ' · '.join(t for t in (e.get('name') or ('датчик' if uk else 'sensor'), v.get('sensor') or '', k) if t)
-        t2 = _ext_vals_line(v) + (f"   {e.get('rssi')} dBm" if e.get('rssi') is not None else '')
-        _ext_row(rect, t1, t2, C.PANEL2, C.BORDER)
+        t2 = _ext_vals_line(v)
+        _ext_row(rect, t1, t2, C.PANEL2, C.BORDER, rssi=e.get('rssi'))
         _v14_button('ext:bind:' + k, (rect.right - 196, rect.y + 8, 180, rh - 16), C.GREEN,
                     'Прив\'язати' if uk else 'Bind')
         yy += rh + 6
@@ -12250,6 +12309,23 @@ def menu_hit(pos, buttons):
                 m.bind(label[9:], outdoor=True)
                 db.set_setting('outdoor_src', 'ble'); _outdoor.clear()
                 _menu_msg[0] = T('saved'); return
+            if m and label.startswith('ext:log:'):
+                mac = label[8:]
+                d = next((x for x in m.summary() if x['mac'] == mac), {})
+                cur = (d.get('cfg') or {}).get('log_period_min')
+                pend = _ext_ui.setdefault('logset', {}).get(mac)
+                if pend:
+                    cur = pend[0]
+                nxt = _EXT_LOG_STEPS[(_EXT_LOG_STEPS.index(cur) + 1) % len(_EXT_LOG_STEPS)] \
+                    if cur in _EXT_LOG_STEPS else 10
+                try:
+                    jid = m.request('write', mac, cfg={'log_period_min': nxt})
+                    _ext_ui['logset'][mac] = (nxt, jid)
+                    threading.Thread(target=_ext_wake_until, args=(jid,), daemon=True).start()
+                    _menu_msg[0] = ('Записую в мітку…' if _uk() else 'Writing to the tag…')
+                except Exception as e:
+                    _menu_msg[0] = str(e)
+                return
             if m and label.startswith('ext:unbind:'):
                 if m._ext_mac() == label[11:]:
                     _outdoor.clear()
