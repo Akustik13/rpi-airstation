@@ -20,6 +20,7 @@ import 'connector.dart';
 import 'link_diag.dart';
 import 'photo_today.dart';
 import 'send_queue.dart';
+import 'tag_sync.dart';
 import 'weather_widget.dart';
 import 'widget_charts.dart';
 import 'widget_prefs.dart';
@@ -357,6 +358,7 @@ class HomeWidgetSync {
       final state = await got.future.timeout(const Duration(seconds: 15));
       await sub.cancel();
       await push(state);
+      await TagSync.remember(state);
       await offlineCheck(state['ts'] as num?, t.peerStatus);
       return true;
     } catch (e) {
@@ -377,6 +379,9 @@ void widgetBackground() {
       _ => WeatherSync.refreshAstroBackground().then((_) => HomeWidgetSync.refreshFromCloud()).then((ok) async {
         await PhotoToday.ensureBackground(); // «Спогад дня» не порожній одразу після додавання
         await DiaryWidgetSync.background(); // щоденник: дослати записи віджета, свіжа порада
+        try {
+          await TagSync.run(background: true); // журнали BLE-міток поруч → сервер (без дублів)
+        } catch (_) {}
         // «Спогад дня» гортається сам: віджет перераховує поточне фото за часом при кожному оновленні
         await HomeWidget.updateWidget(qualifiedAndroidName: 'com.akustik13.airstation_app.MemoryWidget');
         return ok;

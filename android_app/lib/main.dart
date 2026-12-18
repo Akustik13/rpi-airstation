@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'services/tag_sync.dart';
 import 'services/astro_loc.dart';
 import 'services/widget_prefs.dart';
 import 'ui/allergy_page.dart';
@@ -66,6 +67,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     } else {
       BleKeeper(station);
       HomeWidgetSync.attach(station);
+      TagSync.attach(station); // журнали BLE-міток, коли телефон поруч, а станція їх не чує
       HomeWidgetSync.schedule().then((_) => PhotoToday.schedule());
       SendQueue.init(station); // недосланих з минулого разу — дошле
       Diary.flush().then((_) => DiaryWidgetSync.push()).catchError((_) {}); // записи віджета без мережі
