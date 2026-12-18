@@ -1121,6 +1121,36 @@ async def diary_reset(request):
     return web.json_response({'ok': True, 'deleted': n})
 
 
+@routes.get('/api/{dev}/diary/nudge')
+async def diary_nudge(request):
+    """Розумне питання (для фонової перевірки додатка й картки у вебі): чи зараз варто спитати людину,
+    бо є підозра з її записів чи особлива погода/буря/Місяць, а записів у таких умовах мало."""
+    dev = _dev(request)
+    d = request.app['diary']
+    person = _diary_person(request, request.query.get('person'))
+    prof = d.profile(dev, person) or {}
+    if not prof.get('smart'):
+        return web.json_response({'ask': False, 'reason': 'off'})
+    now = time.time()
+    ents = d.entries(dev, now - 365 * 86400, now + 600, person if person is not None else '')
+    loc = await _diary_loc(request, dev)
+    http = request.app['http']
+    try:
+        await d.refresh(http, dev, ents, loc)
+        if http is not None:
+            await d.ensure_kp(http, now, now)
+            await d.ensure_wx(http, loc, now, now)
+            await d.ensure_aq(http, loc, now, now)
+    except Exception as ex:
+        log.warning('diary nudge: %s', ex)
+    f_now = d.compute_factors(dev, {'ts': now, 'tz': 0}, loc)
+    ins = diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
+                             track_off=diary_mod.effective_off(prof))
+    out = diary_mod.nudge(prof, f_now, ents, ins, now)
+    out['now'] = {k: v for k, v in f_now.items() if isinstance(v, (int, float, str))}
+    return web.json_response(out)
+
+
 @routes.get('/api/{dev}/diary/insights')
 async def diary_insights(request):
     dev = _dev(request)

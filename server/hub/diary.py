@@ -166,7 +166,7 @@ LIFESTYLE = [
 ]
 LIFE = {k: {v for v, _ in opts} for k, _, opts, _ in LIFESTYLE}
 PROFILE_KEYS = {'symptoms': list, 'extras': list, 'beliefs': list, 'conditions': list, 'track_off': list,
-                'rate': list, 'track_on': list,
+                'rate': list, 'track_on': list, 'smart': bool,
                 'ask_why': bool, 'ask_place': bool}
 
 
@@ -1237,3 +1237,111 @@ def meta():
         'min_entries': MIN_ENTRIES,
         'scale': {'1': 'Дуже погано', '2': 'Погано', '3': 'Нормально', '4': 'Добре', '5': 'Чудово'},
     }
+
+
+# ── розумні питання ─────────────────────────────────────────────────────────
+def _dp_txt(f):
+    if f.get('dp24') is not None:
+        return _fmt(f['dp24'], 1, 'гПа', True) + ' за добу'
+    return _fmt(f.get('dp3'), 1, 'гПа', True) + ' за 3 год'
+
+
+# Умови «зараз щось особливе»: (ключ, група факторів, перевірка f→bool, опис зараз, назва умови для підрахунку)
+TRIGGERS = [
+    ('storm', 'storm', lambda f: (f.get('kp') or 0) >= 5,
+     lambda f: f'магнітна буря (Kp {_fmt(f["kp"], 1)})', 'під час магнітних бур'),
+    ('p_fall', 'pressure', lambda f: (f.get('dp3') or 0) <= -3 or (f.get('dp24') or 0) <= -8,
+     lambda f: f'тиск падає ({_dp_txt(f)})', 'коли тиск падає'),
+    ('p_rise', 'pressure', lambda f: (f.get('dp3') or 0) >= 3 or (f.get('dp24') or 0) >= 8,
+     lambda f: f'тиск різко росте ({_dp_txt(f)})', 'коли тиск росте'),
+    ('full', 'moon', lambda f: f.get('moon_phase') == 'full', lambda f: 'повня', 'у повню'),
+    ('new', 'moon', lambda f: f.get('moon_phase') == 'new', lambda f: 'молодик', 'на молодик'),
+    ('cold', 'weather', lambda f: (f.get('dt24') or 0) <= -6,
+     lambda f: f'різко похолодало ({_fmt(f["dt24"], 0, "°C", True)} за добу)', 'коли різко холоднішає'),
+    ('warm', 'weather', lambda f: (f.get('dt24') or 0) >= 6,
+     lambda f: f'різко потеплішало ({_fmt(f["dt24"], 0, "°C", True)} за добу)', 'коли різко теплішає'),
+    ('pollen', 'allergy',
+     lambda f: max(f.get('pollen_tree') or 0, f.get('pollen_grass') or 0, f.get('pollen_weed') or 0) >= 50,
+     lambda f: 'багато пилку в повітрі', 'коли багато пилку'),
+    ('stuffy', 'air', lambda f: (f.get('co2') or 0) >= 1400,
+     lambda f: f'у кімнаті задушливо (CO₂ {_fmt(f["co2"], 0)} ppm)', 'коли в кімнаті задушливо'),
+]
+NUDGE_QUIET_H = 3      # якщо людина відмічалась за останні 3 год — не питаємо
+NUDGE_EXPLORE_N = 8    # стільки записів у таких умовах треба, щоб судити про чутливість
+
+
+def _bad_now(fnd, f):
+    """Чи зараз фактор знайденої (ще не певної) закономірності у «поганій» зоні."""
+    fk = fnd['factor']
+    if fnd['kind'] in ('num', 'clean'):
+        v = f.get(fk)
+        if v is None:
+            return False
+        worse_hi = fnd['hi']['mean'] < fnd['lo']['mean']
+        return v >= fnd['hi']['thr'] if worse_hi else v <= fnd['lo']['thr']
+    if fnd['kind'] == 'cat':
+        return fnd['effect'] < 0 and f.get(fk) == fnd['value']
+    if fnd['kind'] == 'symcat':
+        return f.get(fk) == fnd['value']
+    if fnd['kind'] == 'sym':
+        v = f.get(fk)
+        if v is None:
+            return False
+        mid = (fnd['mean_in'] + fnd['mean_out']) / 2
+        return v >= mid if fnd['effect'] > 0 else v <= mid
+    return False
+
+
+def nudge(prof, f_now, entries, ins, now=None):
+    """Чи варто зараз спитати людину і про що.
+    1) підозра з її записів (слабка/помірна закономірність) і фактор зараз саме такий → «перевірмо»;
+    2) особлива умова (буря, падіння тиску, повня…), про яку записів ще мало → «з'ясуймо, чи ви чутливі».
+    Повертає {'ask': False} або {'ask', 'id', 'title', 'body', 'why', 'keys'}."""
+    now = now or time.time()
+    prof = prof or {}
+    if not prof.get('smart'):
+        return {'ask': False, 'reason': 'off'}
+    if entries and now - entries[-1]['ts'] < NUDGE_QUIET_H * 3600:
+        return {'ask': False, 'reason': 'recent'}
+    off = set(effective_off(prof))
+    off_f = set()
+    for g in off:
+        off_f.update(GROUP_FACTORS.get(g, ()))
+    day = time.strftime('%Y-%m-%d', time.gmtime(now))
+    rate = [k for k in (prof.get('rate') or ['well', 'mood']) if k in RATE_KEYS] or ['well']
+    # 1) підозри
+    for fnd in (ins or {}).get('findings') or ():
+        if fnd['factor'] in off_f or fnd.get('strength') == 'strong' and fnd.get('n', 0) >= 40:
+            continue
+        if not _bad_now(fnd, f_now):
+            continue
+        tgt = fnd['target']
+        keys = list(rate)
+        sym = tgt[2:] if tgt.startswith('s_') else (tgt if tgt in SYM_NAME else None)
+        if sym and sym not in keys:
+            keys.append(sym)     # напр. «як спали?», якщо підозра про сон
+        return {'ask': True, 'id': f'sus:{fnd["kind"]}:{tgt}:{fnd["factor"]}:{day}', 'kind': 'suspect',
+                'title': 'Як ви? Перевіримо одну здогадку',
+                'body': f'У ваших записах помітно: {fnd["text"][0].lower() + fnd["text"][1:]}. Зараз саме така ситуація — '
+                        f'відмітьте самопочуття, щоб підтвердити чи спростувати.',
+                'why': fnd['text'], 'keys': keys}
+    # 2) особливі умови, про які мало даних
+    for key, group, cond, now_txt, where in TRIGGERS:
+        if group in off or not cond(f_now):
+            continue
+        n_in = sum(1 for e in entries if e.get('factors') and cond(e['factors']))
+        if n_in >= NUDGE_EXPLORE_N:
+            continue
+        believes = any(b in (prof.get('beliefs') or ()) for b in GROUP_BELIEFS.get(group, ()))
+        hint = ('Ви вважаєте, що це на вас впливає — ' if believes else 'Щоб з\'ясувати, чи ви до цього чутливі, ')
+        return {'ask': True, 'id': f'trg:{key}:{day}', 'kind': 'explore',
+                'title': f'Зараз {now_txt(f_now)}. Як ви?',
+                'body': f'{hint}{"перевірмо" if believes else "відмітьте самопочуття"}: записів {where} поки {n_in} '
+                        f'з {NUDGE_EXPLORE_N} потрібних.',
+                'why': f'{now_txt(f_now)}; записів {where}: {n_in}', 'keys': list(rate)}
+    return {'ask': False, 'reason': 'nothing'}
+
+
+# здогадки, що стосуються групи (для тексту «ви вважаєте…»)
+GROUP_BELIEFS = {'storm': ('storm',), 'pressure': ('pressure',), 'moon': ('moon',), 'weather': ('weather', 'humid'),
+                 'allergy': ('pollen', 'dust'), 'air': ('air',)}

@@ -220,6 +220,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div><div class="muted">Що система враховує сама (зніміть, щоб не аналізувати)</div><div id="dgtrack" style="display:flex;flex-direction:column;gap:4px;margin-top:4px"></div></div>
     <label class="row"><input type="checkbox" id="dgaskwhy"> Коли погано — питати, з чим пов'язуєте</label>
     <label class="row"><input type="checkbox" id="dgaskplace"> Коли погано — питати, де були</label>
+    <label class="row"><input type="checkbox" id="dgsmart"> Розумні питання: питати, коли зараз магнітна буря, падає тиск, повня, багато пилку — або коли записи натякають, що це на вас впливає (щоб перевірити)</label>
     <div><div class="muted">Нагадування й звіти (у додатку на телефоні)</div>
       <label class="row"><input type="checkbox" id="dgremind"> Нагадати відмітитись, якщо записів не було <select id="dgremh"><option value="12">12 год</option><option value="24">доби</option><option value="48">2 діб</option><option value="72">3 діб</option></select></label>
       <label class="row">Звіт про самопочуття <select id="dgreport"><option value="off">не надсилати</option><option value="week">щотижня</option><option value="month">щомісяця</option></select></label></div>
@@ -331,6 +332,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div class="two">
       <div class="card">
         <h3 style="display:flex;align-items:center">Як ви зараз? <span class="sp"></span><button id="dgsetbtn" title="Налаштувати щоденник" style="padding:3px 9px">⚙ Налаштувати</button></h3>
+        <div id="dgnudge" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)"></div>
         <div id="dgsetnote" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)">Налаштуйте щоденник за пів хвилини — тоді тут буде лише те, що важливо саме вам. <a href="#" id="dgsetlink">Налаштувати</a></div>
         <div id="dgscales"></div>
         <div class="muted" style="margin-top:10px">Що турбує (необов'язково)</div><div class="chips" id="dgsym"></div>
@@ -935,7 +937,7 @@ async function loadDiary(force){if(!dev)return;
   if(!$('#dgts').value)$('#dgts').value=dgLocalNow();
   if(dgData&&!force){dgDraw();return}
   const who=dgPerson??(localStorage.dgname||'');const pq=who!==''||dgData?.me?`&person=${encodeURIComponent(who)}`:'';
-  try{const [l,ins,prof]=await Promise.all([api(`/api/${dev}/diary?days=60${pq}`),api(`/api/${dev}/diary/insights?days=365${pq}`),api(`/api/${dev}/diary/profile?${pq.slice(1)}`).catch(()=>({}))]);dgData={...l,ins};dgProf=prof||{};dgApplyProf();
+  try{const [l,ins,prof]=await Promise.all([api(`/api/${dev}/diary?days=60${pq}`),api(`/api/${dev}/diary/insights?days=365${pq}`),api(`/api/${dev}/diary/profile?${pq.slice(1)}`).catch(()=>({}))]);dgData={...l,ins};dgProf=prof||{};dgApplyProf();dgNudge(pq);
     if(l.me){$('#dgwho').classList.add('hide');if(dgPerson==null)dgPerson=l.me}
     const ps=l.persons||[];$('#dgperson').classList.toggle('hide',ps.length<2);
     $('#dgperson').innerHTML=ps.map(p=>`<option value="${esc(p)}">${p===l.me?'Мій щоденник':esc(p||'(без імені)')}</option>`).join('');
@@ -943,6 +945,10 @@ async function loadDiary(force){if(!dev)return;
     $('#dgcsv').href=`/api/${dev}/diary.csv?${pq.slice(1)}`;dgDraw()}catch(e){$('#dgins').textContent=e.message}}
 // ── профіль (одноразове налаштування): показувати лише важливе ──
 let dgProf={},dgAll=false;
+// розумне питання: зараз особлива ситуація або підозра з записів → картка над формою
+async function dgNudge(pq){const box=$('#dgnudge');box.classList.add('hide');if(!dgProf.smart||(dgData?.me&&dgPerson!==dgData.me))return;
+  try{const n=await api(`/api/${dev}/diary/nudge?${pq.slice(1)}`);if(!n.ask)return;
+    box.innerHTML=`<b>${esc(n.title)}</b><div class="muted" style="margin-top:3px">${esc(n.body)}</div>`;box.classList.remove('hide')}catch(e){}}
 function dgApplyProf(){const P=dgProf,syms=P.symptoms||[],rated=dgRateKeys();$('#dgsetnote').classList.toggle('hide',!!P.done);dgBuildScales();
   // те, що оцінюється шкалою, не дублюємо відміткою
   $$('#dgsym .chip').forEach(c=>c.classList.toggle('hide',rated.includes(c.dataset.k)||(!dgAll&&syms.length>0&&!syms.includes(c.dataset.k)&&!dgSel.tags.has(c.dataset.k))));
@@ -966,9 +972,9 @@ function dgSetup(){const M=dgMeta,P=dgProf;if(!M)return;
     k.symptoms.slice(0,1).forEach(s=>{if($$('#dgrate .chip.on').length<(M.rate_max||4))$(`#dgrate .chip[data-k="${s}"]`)?.classList.add('on')});k.beliefs.forEach(b=>$(`#dgbel .chip[data-k="${b}"]`)?.classList.add('on'));
     if(k.beliefs.some(b=>b==='pollen'||b==='dust')){const x=$('#dgtrack input[data-k="allergy"]');if(x)x.checked=true}}));
   $('#dgtrack').innerHTML=(M.track||[]).map(t=>`<label style="display:block;line-height:1.5"><input type="checkbox" style="vertical-align:middle;margin-right:6px" data-k="${t.key}" data-opt="${t.opt_in?1:''}" ${(P.off_eff||P.track_off||(t.opt_in?[t.key]:[])).includes(t.key)?'':'checked'}> ${t.emoji} <b>${esc(t.name)}</b> <span class="muted">— ${esc(t.desc)}</span></label>`).join('');
-  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
+  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgsmart').checked=!!P.smart;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
 async function dgSetSave(){const on=id=>$$(id+' .chip.on').map(c=>c.dataset.k),seg=id=>$(id+' button.act')?.dataset.v||'';
-  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),track_on:$$('#dgtrack input').filter(i=>i.checked&&i.dataset.opt).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
+  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,smart:$('#dgsmart').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),track_on:$$('#dgtrack input').filter(i=>i.checked&&i.dataset.opt).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
     extras:body0Extras()};
   (dgMeta.lifestyle||[]).forEach(q=>{const v=seg('#dgl-'+q.key);body[q.key]=v;if(q.extra&&v&&v!==q.options[0].key)body.extras.push(q.extra)});
   const who=dgPerson??(localStorage.dgname||'');
