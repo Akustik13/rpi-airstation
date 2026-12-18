@@ -194,6 +194,9 @@ def clean_profile(body):
             out['remind_h'] = max(6, min(int(body['remind_h']), 168))
         except (TypeError, ValueError):
             raise ValueError('remind_h: hours')
+    if body.get('mode') in MODES:
+        out['mode'] = body['mode']
+        out['smart'] = body['mode'] in ('active', 'proactive')   # для старих версій додатка
     if body.get('report') in ('off', 'day', 'week', 'month'):
         out['report'] = body['report']
     if body.get('age') in {k for k, _ in AGES} | {''}:
@@ -205,6 +208,23 @@ def clean_profile(body):
             out[k] = body[k]
     out['done'] = int(time.time())
     return out
+
+
+# Режими роботи щоденника (обирає людина):
+#  active    — відстежує все: питає про кожну особливу умову (буря, тиск, Місяць, повітря…), детально;
+#  proactive — питає лише про те, що людина обрала відстежувати; решту аналізує мовчки;
+#  passive   — нічого не питає й не нагадує: лише аналіз того, що людина сама записала;
+#  off       — нічого не відстежує, лише загальні поради на день.
+MODES = ('active', 'proactive', 'passive', 'off')
+MODE_NAME = {'active': 'Активний', 'proactive': 'Проактивний', 'passive': 'Пасивний', 'off': 'Вимкнено'}
+
+
+def mode_of(prof):
+    prof = prof or {}
+    m = prof.get('mode')
+    if m in MODES:
+        return m
+    return 'proactive' if prof.get('smart') else 'passive'
 
 
 def effective_off(prof):
@@ -918,7 +938,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
     rows, targets = _with_scores(rows)
     n = len(rows)
     out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows, targets),
-           'causes_text': causes_text(rows)}
+           'causes_text': causes_text(rows), 'sens': sensitivity(rows, beliefs, track_off)}
     if n < min_entries:
         return out
     tests = []    # (p, finding)
@@ -1131,7 +1151,53 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
     out['findings'] = uniq[:25]
     out['tested'] = len(tests)
     out['beliefs'] = _belief_verdicts(beliefs, uniq, {t['factor'] for _, t in tests}, out['ready'], off)
+    _sens_vs_findings(out['sens'], uniq)
     return out
+
+
+RISK_DIR = {'p_fall': 'lo', 'cold': 'lo', 'dry': 'lo'}   # решта ризиків — «коли більше»
+
+
+def _fnd_dir(f):
+    """У який бік фактора гірше: 'hi' — коли більше, 'lo' — коли менше, None — категорія (Місяць тощо)."""
+    if f['kind'] in ('num', 'clean'):
+        return 'hi' if f['hi']['mean'] < f['lo']['mean'] else 'lo'
+    if f['kind'] == 'sym':
+        return 'hi' if f['effect'] > 0 else 'lo'
+    return None
+
+
+def fnd_matches(key, f):
+    """Чи закономірність із записів підтверджує ризик key (той самий фактор і той самий бік)."""
+    r = next((r for r in RISKS if r[0] == key), None)
+    if not r or f['factor'] not in r[6]:
+        return False
+    if f['kind'] in ('cat', 'symcat'):
+        return not (f['kind'] == 'cat' and f.get('effect', 0) > 0)   # «у повню краще» — не ризик
+    if f['kind'] == 'ctx':
+        return False
+    d = _fnd_dir(f)
+    return d is None or d == RISK_DIR.get(key, 'hi')
+
+
+def _sens_vs_findings(sens, found):
+    """Узгодити чутливість із закономірностями: якщо записи показують зв'язок із цим чинником,
+    «не впливає» не кажемо, а впевнений зв'язок = «впливає», навіть коли порогова умова траплялась рідко."""
+    for x in sens:
+        fs = [f for f in found if fnd_matches(x['key'], f)]
+        if not fs:
+            continue
+        top = fs[0]
+        if top['strength'] in ('strong', 'medium') and x['verdict'] != 'yes':
+            x['verdict'] = 'yes'
+            x['text'] = 'Впливає — за вашими записами: ' + top['text'][0].lower() + top['text'][1:] + '.'
+            if x['sens'] is None:
+                x['sens'] = 50 if top['strength'] == 'medium' else 70
+        elif x['verdict'] in ('no', 'unknown'):
+            x['verdict'] = 'maybe'
+            x['text'] = 'Можливо, впливає: ' + top['text'][0].lower() + top['text'][1:] + ' — стежимо далі.'
+    order = {'yes': 0, 'maybe': 1, 'no': 2, 'unknown': 3}
+    sens.sort(key=lambda x: (order[x['verdict']], -(x['sens'] or 0), -x['n_in']))
 
 
 def _belief_verdicts(beliefs, found, tested, ready, off=frozenset()):
@@ -1216,6 +1282,7 @@ def meta():
     """Довідник для клієнтів: симптоми, фактори, категорії."""
     return {
         'symptoms': [{'key': k, 'name': n, 'emoji': e} for k, n, e in SYMPTOMS],
+        'modes': [{'key': k, 'name': MODE_NAME[k]} for k in MODES],
         'causes': [{'key': k, 'name': n, 'emoji': e} for k, n, e in CAUSES],
         'places': [{'key': k, 'name': n, 'emoji': e} for k, n, e in PLACES],
         'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
@@ -1299,8 +1366,12 @@ def nudge(prof, f_now, entries, ins, now=None):
     Повертає {'ask': False} або {'ask', 'id', 'title', 'body', 'why', 'keys'}."""
     now = now or time.time()
     prof = prof or {}
-    if not prof.get('smart'):
+    mode = mode_of(prof)
+    if mode in ('passive', 'off'):
         return {'ask': False, 'reason': 'off'}
+    focus = focus_of(prof)
+    conds = set(prof.get('conditions') or ())
+    bels = set(prof.get('beliefs') or ())
     if entries and now - entries[-1]['ts'] < NUDGE_QUIET_H * 3600:
         return {'ask': False, 'reason': 'recent'}
     off = set(effective_off(prof))
@@ -1327,7 +1398,7 @@ def nudge(prof, f_now, entries, ins, now=None):
                 'why': fnd['text'], 'keys': keys}
     # 2) сьогодні імовірний ризик саме для цієї людини → спитати лише про нього
     ol = outlook(prof, f_now, ins)
-    top = [r for r in ol['risks'] if r['level'] >= 2 and r['personal']]
+    top = [r for r in ol['risks'] if r['level'] >= 2 and (r['personal'] or mode == 'active')]
     if top:
         r = top[0]
         extra = [x for x in r['symptoms'] if x in SCORE and x not in rate][:2]
@@ -1340,8 +1411,18 @@ def nudge(prof, f_now, entries, ins, now=None):
     for key, group, cond, now_txt, where in TRIGGERS:
         if group in off or not cond(f_now):
             continue
+        risk = next((r for r in RISKS if r[0] == ('moon' if key in ('full', 'new') else key)), None)
+        if mode == 'proactive':
+            # лише те, що людина хоче відстежувати: її симптоми/шкали, стани з анкети або її здогадки
+            mine = risk and (set(risk[4]) & focus or set(risk[5]) & conds)
+            if not mine and not bels & set(GROUP_BELIEFS.get(group, ())):
+                continue
         n_in = sum(1 for e in entries if e.get('factors') and cond(e['factors']))
-        if n_in >= NUDGE_EXPLORE_N:
+        rk = 'moon' if key in ('full', 'new') else key
+        sv = next((x for x in (ins or {}).get('sens') or () if x['key'] == rk), None)
+        if sv and sv['verdict'] in ('yes', 'no'):
+            continue     # уже з'ясовано — не питаємо
+        if n_in >= NUDGE_EXPLORE_N and not (sv and sv['verdict'] in ('maybe', 'unknown') and n_in < 3 * NUDGE_EXPLORE_N):
             continue
         believes = any(b in (prof.get('beliefs') or ()) for b in GROUP_BELIEFS.get(group, ()))
         hint = ('Ви вважаєте, що це на вас впливає — ' if believes else 'Щоб з\'ясувати, чи ви до цього чутливі, ')
@@ -1452,6 +1533,81 @@ SYM_HINTS = {
 }
 
 
+RISK_NAME = {'p_fall': 'Падіння тиску', 'p_rise': 'Різке зростання тиску', 'storm': 'Магнітні бурі',
+             'moon': 'Повня і молодик', 'cold': 'Різке похолодання', 'heat': 'Спека', 'damp': 'Сирість і холод',
+             'dry': 'Сухе повітря в кімнаті', 'stuffy': 'Задуха (CO₂)', 'voc': 'Леткі речовини (VOC)',
+             'dust': 'Пил', 'pollen': 'Пилок', 'retro': 'Ретроградні планети'}
+SENS_MIN = 6        # стільки записів «під час» і «без» потрібно, щоб щось казати
+SENS_NO_N = 10      # «не впливає» — лише коли записів під час умови вже достатньо
+
+
+def _fisher_greater(a, n1, k, n):
+    """Однобічний точний тест Фішера: P(X ≥ a), X — скільки «поганих» серед n1 записів під час умови,
+    якщо всього n записів і k з них погані (гіпергеометричний розподіл)."""
+    from math import comb
+    tot = comb(n, n1)
+    if not tot:
+        return 1.0
+    return min(1.0, sum(comb(k, x) * comb(n - k, n1 - x) for x in range(a, min(k, n1) + 1)) / tot)
+
+
+def sensitivity(entries, beliefs=None, track_off=None):
+    """Чутливість людини до кожної умови з довідника RISKS — з її власних записів.
+    Під час умови (буря, падіння тиску, сухе повітря…) — як часто погано або є «її» симптоми, порівняно з
+    іншими днями. sens = на скільки частіше, ніж зазвичай (0–100 %). verdict: yes — впливає (значущо),
+    no — не впливає (записів достатньо, різниці немає), maybe — схоже, але ще не точно, unknown — мало даних."""
+    off = set(track_off or ())
+    rows = [e for e in entries if e.get('factors')]
+    out = []
+    for key, group, emo, fn, syms, _c, facts, _tip in RISKS:
+        if group in off or (group == 'planets' and 'retro' not in (beliefs or ())):
+            continue
+        ex, rest = [], []
+        for e in rows:
+            try:
+                lvl = fn(e['factors'])[0]
+            except (TypeError, ValueError, KeyError):
+                continue
+            if not any(e['factors'].get(x) is not None for x in facts):
+                continue
+            bad = (any(e.get(k) is not None and e[k] <= 2 for k in ('well', 'mood'))
+                   or bool(set(e.get('tags') or ()) & set(syms)))
+            (ex if lvl else rest).append(bad)
+        n1, n0 = len(ex), len(rest)
+        p1 = sum(ex) / n1 if n1 else None
+        p0 = sum(rest) / n0 if n0 else None
+        item = {'key': key, 'name': RISK_NAME.get(key, key), 'emoji': emo, 'n_in': n1, 'n_out': n0,
+                'need': SENS_MIN, 'p_in': None if p1 is None else round(p1 * 100),
+                'p_out': None if p0 is None else round(p0 * 100), 'sens': None, 'verdict': 'unknown',
+                'symptoms': list(syms)}
+        if n1 < SENS_MIN or n0 < SENS_MIN:
+            item['text'] = f'Ще мало даних: записів під час цього {n1} з {SENS_MIN} — стежимо й спитаємо, коли буде.'
+            out.append(item)
+            continue
+        sens = max(0.0, (p1 - p0) / (1 - p0)) if p0 < 1 else 0.0
+        p = _fisher_greater(sum(ex), n1, sum(ex) + sum(rest), n1 + n0)
+        item['sens'] = round(sens * 100)
+        item['p'] = round(p, 3)
+        if p <= 0.1 and sens >= 0.2:
+            item['verdict'] = 'yes'
+        elif n1 >= SENS_NO_N and p1 - p0 <= 0.05:
+            item['verdict'] = 'no'
+        else:
+            item['verdict'] = 'maybe'
+        word = ('майже завжди' if sens >= 0.7 else 'часто' if sens >= 0.4 else 'іноді' if sens >= 0.2 else 'майже не')
+        item['text'] = {
+            'yes': f'Впливає: {word} відчуваєте (погано в {item["p_in"]} % таких випадків, зазвичай {item["p_out"]} %).',
+            'no': f'Схоже, не впливає: погано в {item["p_in"]} % таких випадків, як і зазвичай ({item["p_out"]} %). '
+                  f'Прибрано з прогнозу.',
+            'maybe': f'Поки не ясно: погано в {item["p_in"]} % таких випадків, зазвичай {item["p_out"]} % — '
+                     f'стежимо далі.',
+        }[item['verdict']]
+        out.append(item)
+    order = {'yes': 0, 'maybe': 1, 'no': 2, 'unknown': 3}
+    out.sort(key=lambda x: (order[x['verdict']], -(x['sens'] or 0), -x['n_in']))
+    return out
+
+
 def maybe_causes(e, prof=None):
     """Людина відмітила симптом — що з того, що ми бачимо зараз, могло його спричинити.
     Наприклад «сверблять очі» + вологість у кімнаті 28% → «можливо, сухе повітря».
@@ -1485,9 +1641,13 @@ def outlook(prof, f, ins=None):
     """Прогноз на сьогодні: які ризики зараз, для кого, і що варто відмітити.
     Загальні правила + персонально: стан з анкети (+1) і підтвердження в записах людини (+1)."""
     prof = prof or {}
+    if mode_of(prof) == 'off':
+        ins = None          # нічого не відстежуємо — лише загальні поради
+        prof = {k: v for k, v in prof.items() if k in ('track_off', 'track_on', 'beliefs')}
     off = set(effective_off(prof))
     conds = set(prof.get('conditions') or ())
     found = [x for x in (ins or {}).get('findings') or () if x.get('strength') in ('strong', 'medium')]
+    sens = {x['key']: x for x in (ins or {}).get('sens') or ()}
     risks, weight = [], {}
     for key, group, emo, fn, syms, rconds, facts, tip in RISKS:
         if group in off:
@@ -1495,8 +1655,13 @@ def outlook(prof, f, ins=None):
         lvl, what = fn(f)
         if not lvl:
             continue
+        sv = sens.get(key) or {}
+        if sv.get('verdict') == 'no':   # записи показали, що на цю людину не впливає — не лякаємо
+            continue
         mine = sorted(conds & set(rconds))
-        proof = [x for x in found if x['factor'] in facts and not (x['kind'] == 'cat' and x['effect'] > 0)]
+        proof = [x for x in found if fnd_matches(key, x)]
+        if sv.get('verdict') == 'yes':
+            proof = proof or [sv]
         lvl = min(3, lvl + (1 if mine else 0) + (1 if proof else 0))
         # ретрогради — лише тим, хто сам хоче це перевірити (здогадка «ретроградні планети») або це підтвердили записи
         if group == 'planets' and 'retro' not in (prof.get('beliefs') or ()) and not proof:
@@ -1508,7 +1673,7 @@ def outlook(prof, f, ins=None):
         text = f'{what[0].upper() + what[1:]}: {LEVEL_UK[lvl]} ' + ', '.join(names)
         risks.append({'key': key, 'emoji': emo, 'level': lvl, 'what': what, 'symptoms': list(syms),
                       'text': text, 'tip': tip,
-                      'personal': bool(mine or proof),
+                      'personal': bool(mine or proof), 'sens': sv.get('sens'),
                       'why': ('у ваших записах це підтверджується' if proof else
                               'з урахуванням вашої анкети' if mine else 'загальне спостереження')})
         for x in syms:
@@ -1524,4 +1689,13 @@ def outlook(prof, f, ins=None):
             summary += ' Варто прислухатися: ' + ', '.join(SYM_NAME[x].lower() for x in watch if x in SYM_NAME) + '.'
     else:
         summary = 'Сьогодні нічого особливого: погода, тиск і повітря спокійні.'
-    return {'risks': risks, 'watch': watch, 'combo': combo, 'summary': summary}
+    # довідка для того, що людина відстежує (сон, головний біль, тиск…): що зараз теоретично може це порушити
+    focus = []
+    for sym in sorted(focus_of(prof), key=lambda k: list(SYM_NAME).index(k) if k in SYM_NAME else 99):
+        if sym not in SYM_NAME:
+            continue
+        cs = [r['what'] for r in risks if sym in r['symptoms']]
+        focus.append({'sym': sym, 'name': SYM_NAME[sym], 'causes': cs[:3],
+                      'hint': '' if cs else 'зараз нічого особливого; загалом буває через: ' + SYM_HINTS.get(sym, '')})
+    return {'risks': risks, 'watch': watch, 'combo': combo, 'summary': summary, 'focus': focus,
+            'mode': mode_of(prof)}
