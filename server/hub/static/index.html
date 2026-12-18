@@ -272,6 +272,8 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div id="tiles"></div>
     <h2>Надворі</h2>
     <div id="out" class="grid"></div>
+    <h2 id="exth" class="hide">Мітки</h2>
+    <div id="ext" class="grid" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))"></div>
     <div class="two" style="margin-top:14px">
       <div class="card"><h3>Зараз на дисплеї</h3><div class="screen" id="nowshot"><img alt=""></div>
         <div class="row" style="margin-top:8px"><button data-go="disp" class="pri">Керувати дисплеєм</button><span class="muted" id="nowscr"></span></div></div>
@@ -478,7 +480,43 @@ const NAMES={temperature:['Температура','°C'],humidity:['Волог�
 const ZONES={co2:[[800,'ok'],[1200,'warn'],[2000,'c2'],[1e9,'bad']],voc_index:[[100,'ok'],[200,'warn'],[300,'c2'],[1e9,'bad']],
   pm2_5:[[12,'ok'],[35,'warn'],[55,'c2'],[1e9,'bad']],pm10:[[54,'ok'],[154,'warn'],[254,'c2'],[1e9,'bad']],humidity:[[30,'warn'],[60,'ok'],[70,'warn'],[1e9,'bad']]};
 const COL=['#60a5fa','#f59e0b','#a78bfa','#34d399'];
-const nm=k=>(NAMES[k]||[k,''])[0],un=k=>(NAMES[k]||[k,''])[1];
+const XK=/^x([0-9a-f]{4})_(.+)$/;
+function xtag(k){const m=XK.exec(k);if(!m)return null;const t=(state?.ext||[]).find(e=>String(e.mac||'').replace(/:/g,'').toLowerCase().endsWith(m[1]));
+  return [t?.name||m[1].toUpperCase(),m[2]]}
+const nm=k=>{const x=xtag(k);return x?x[0]+' · '+(NAMES[x[1]]||[x[1]])[0]:(NAMES[k]||[k,''])[0]},
+  un=k=>{const x=xtag(k);return x?(NAMES[x[1]]||[x[1],''])[1]:(NAMES[k]||[k,''])[1]};
+// BLE-мітки: коди потужності PA → дБм (PROTOCOL.md §7)
+const TXDBM={0:-40,1:-20,6:-15,10:-10,15:-5,25:0,27:2,29:4,31:6};
+const PNAME={battery:'батарея',temperature:'температура',humidity:'вологість',pressure:'тиск',voltage:'напруга',
+  gas_resistance:'газ',battery_low:'прапорець розряду',co2:'CO₂',tvoc:'TVOC',pm2_5:'PM2.5',pm10:'PM10',illuminance:'світло',dewpoint:'точка роси'};
+function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
+  const vals=[['temperature','°C',1],['humidity','%',0],['pressure','hPa',1],['battery','%',0],['voltage','В',2],['gas_resistance','Ом',0],['co2','ppm',0]]
+    .filter(([k])=>v[k]!=null).map(([k,u,d])=>`<b>${typeof v[k]==='number'?v[k].toFixed(d):esc(v[k])}</b> ${u}`).join(' · ');
+  const kv=[['MAC',t.mac],['Сенсор',(t.sensor||'—')+(t.fw?' · прошивка '+t.fw:'')],
+    ['Сигнал',t.rssi!=null?t.rssi+' дБм':'—'],['Дані',live?(t.age<60?'щойно':fmtDt(t.age)+' тому'):'немає (понад 10 хв)'],
+    ['Передає',(t.params||[]).map(p=>PNAME[p]||p).join(', ')||'—']];
+  if(c){kv.push(['Вимір',`кожні ${c.meas_period_s} с`],['Пакет',`кожні ${(c.adv_interval_ms/1000).toFixed(c.adv_interval_ms%1000?2:0)} с`],
+    ['Потужність',(TXDBM[c.tx_power]!=null?(TXDBM[c.tx_power]>0?'+':'')+TXDBM[c.tx_power]:'код '+c.tx_power)+' дБм'],
+    ["З'єднання",c.conn_mode==1?'завжди':'лише після ввімкнення / магніту'],
+    ['Світлодіод',['вимкнено','блимає при передачі','лише при ввімкненні'][c.led_mode]||c.led_mode],
+    ['Батарея',`${(c.batt_min_mv/1000).toFixed(1)}–${(c.batt_max_mv/1000).toFixed(1)} В · розряд ≤ ${c.batt_low_pct??10}%`]);
+    if(['BME680','BME688','BME690'].includes(t.sensor))kv.push(['Газ',c.gas_enable?`увімк., нагрівач ${c.heater_temp_c} °C`:'вимкнено']);
+    kv.push(['Налаштування',t.cfg_age<120?'щойно прочитані':'прочитані '+fmtDt(t.cfg_age)+' тому'])}
+  else kv.push(['Налаштування','ще не прочитані (станція читає їх раз на 6 год)']);
+  return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(t.name||t.mac)}</b>
+    <span class="${t.outdoor?'':'muted'}" style="${t.outdoor?'color:var(--ok)':''}">${t.outdoor?'Надворі':'додаткова'}</span></div>
+    ${v.battery_low===1?'<div style="color:var(--bad);margin:4px 0">⚠ Батарея розряджена</div>':''}
+    <div style="margin:6px 0 10px">${live&&vals?vals:'<span class="muted">немає свіжих даних</span>'}</div>
+    <div class="kv">${kv.map(([a,b])=>`<div>${a}</div><div>${esc(b)}</div>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><button data-extread="${esc(t.mac)}">Прочитати налаштування</button></div></div>`}
+function renderExt(){const L=state?.ext||[];$('#exth').classList.toggle('hide',!L.length);
+  $('#exth').textContent=`Мітки (прив'язано: ${L.length})`;$('#ext').innerHTML=L.map(extCard).join('');
+  $$('[data-extread]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Читаю…';
+    try{const j=(await cmd('ext_read',{mac:b.dataset.extread})).job;
+      for(let i=0;i<75;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});
+        if(r.state==='done'){toast('Налаштування прочитано — оновиться з наступним станом станції');break}
+        if(r.state==='error'){toast('Станція: '+(r.err==='not_found'?'не бачить мітку':r.err));break}}}
+    catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='Прочитати налаштування'}})}
 const css=v=>getComputedStyle(document.documentElement).getPropertyValue('--'+v).trim();
 let dev=null,ws=null,state=null,schema=null,tab='now',keys=[];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -573,6 +611,7 @@ function render(){
     const rest=ks.filter(k=>!used.has(k));if(rest.length)html+=`<h2>Інше</h2><div class="grid">${rest.map(k=>tile(k,s[k],k)).join('')}</div>`;$('#tiles').innerHTML=html}
   else $('#tiles').innerHTML=`<div class="grid">${ks.map(k=>tile(k,s[k],k)).join('')}</div>`;
   const o=state.outdoor;$('#out').innerHTML=o?['temperature','humidity','pressure','battery'].filter(k=>o[k]!=null).map(k=>tile(k,o[k],'out_'+k)).join(''):'<p class="muted">Немає даних зовнішнього датчика</p>';
+  renderExt();
   $$('.tile').forEach(t=>{const z=getComputedStyle(t).getPropertyValue('--zc').trim();drawSpark(t.querySelector('canvas'),spark[t.dataset.key],z||'#60a5fa');t.onclick=()=>{selKeys=[t.dataset.key];go('hist')}});
   $('#upd').textContent='оновлено '+new Date(state.ts*1000).toLocaleTimeString('uk-UA',{hour12:false});
   const st=state.status||{};

@@ -1,10 +1,17 @@
-"""ext_sensor.py — зовнішній датчик (STM32 + BLE) у форматі BTHome v2 (docs/PROTOCOL.md §7).
+"""ext_sensor.py — зовнішній BLE-датчик (STM32 AirSensor або будь-який BTHome v2), docs/PROTOCOL.md §7.
 
-Вмикається, коли в налаштуваннях задано ext_mac (MAC датчика, напр. AA:BB:CC:DD:EE:FF).
+Вмикається, коли в налаштуваннях задано ext_mac (MAC датчика, напр. E2:00:E1:16:E7:EB).
 Потрібна бібліотека:  pip3 install --break-system-packages bleak
 Слухає рекламні пакети (без з'єднання) і передає дані в remote_api.set_outdoor().
+
+Розширюваність: розбирається вся таблиця об'єктів BTHome v2 (https://bthome.io/format/),
+тож новий параметр на датчику (CO2, PM2.5, освітленість…) з'являється тут без змін коду.
+Датчик AirSensor додатково описує себе в scan response (manufacturer data 0xFFFF "AS"):
+модель сенсора, версія прошивки, період, список параметрів, опір газу (BME68x/69x).
+Дані з кількох рекламних пакетів (якщо параметрів більше, ніж влазить в один) зливаються.
 """
 import asyncio
+import re
 import struct
 import threading
 import time
@@ -12,24 +19,62 @@ import time
 import remote_api
 
 BTHOME_UUID = '0000fcd2-0000-1000-8000-00805f9b34fb'
-# id -> (назва, розмір, знаковий, множник)
+AS_COMPANY = 0xFFFF
+
+# BTHome v2: id -> (назва, розмір байт, знаковий, множник). Розмір None = змінна довжина.
 OBJECTS = {
-    0x00: ('packet', 1, False, 1),
-    0x01: ('battery', 1, False, 1),
-    0x02: ('temperature', 2, True, 0.01),
-    0x03: ('humidity', 2, False, 0.01),
-    0x04: ('pressure', 3, False, 0.01),
-    0x0C: ('voltage', 2, False, 0.001),
-    0x12: ('co2', 2, False, 1),
-    0x2E: ('humidity', 1, False, 1),
-    0x45: ('temperature', 2, True, 0.1),
+    0x00: ('packet', 1, False, 1), 0x01: ('battery', 1, False, 1),
+    0x02: ('temperature', 2, True, 0.01), 0x03: ('humidity', 2, False, 0.01),
+    0x04: ('pressure', 3, False, 0.01), 0x05: ('illuminance', 3, False, 0.01),
+    0x06: ('mass_kg', 2, False, 0.01), 0x07: ('mass_lb', 2, False, 0.01),
+    0x08: ('dewpoint', 2, True, 0.01), 0x09: ('count', 1, False, 1),
+    0x0A: ('energy', 3, False, 0.001), 0x0B: ('power', 3, False, 0.01),
+    0x0C: ('voltage', 2, False, 0.001), 0x0D: ('pm2_5', 2, False, 1), 0x0E: ('pm10', 2, False, 1),
+    0x12: ('co2', 2, False, 1), 0x13: ('tvoc', 2, False, 1),
+    0x14: ('moisture', 2, False, 0.01), 0x2E: ('humidity', 1, False, 1), 0x2F: ('moisture', 1, False, 1),
+    0x3A: ('button', 1, False, 1), 0x3C: ('dimmer', 2, False, 1),
+    0x3D: ('count', 2, False, 1), 0x3E: ('count', 4, False, 1), 0x3F: ('rotation', 2, True, 0.1),
+    0x40: ('distance_mm', 2, False, 1), 0x41: ('distance_m', 2, False, 0.1),
+    0x42: ('duration', 3, False, 0.001), 0x43: ('current', 2, False, 0.001),
+    0x44: ('speed', 2, False, 0.01), 0x45: ('temperature', 2, True, 0.1),
+    0x46: ('uv_index', 1, False, 0.1), 0x47: ('volume', 2, False, 0.1), 0x48: ('volume_ml', 2, False, 1),
+    0x49: ('volume_flow_rate', 2, False, 0.001), 0x4A: ('voltage', 2, False, 0.1),
+    0x4B: ('gas', 3, False, 0.001), 0x4C: ('gas', 4, False, 0.001), 0x4D: ('energy', 4, False, 0.001),
+    0x4E: ('volume', 4, False, 0.001), 0x4F: ('water', 4, False, 0.001), 0x50: ('timestamp', 4, False, 1),
+    0x51: ('acceleration', 2, False, 0.001), 0x52: ('gyroscope', 2, False, 0.001),
+    0x53: ('text', None, False, 1), 0x54: ('raw', None, False, 1),
+    0x55: ('volume_storage', 4, False, 0.001), 0x56: ('conductivity', 2, False, 1),
+    0x57: ('temperature', 1, True, 1), 0x58: ('temperature', 1, True, 0.35),
+    0x59: ('count', 1, True, 1), 0x5A: ('count', 2, True, 1), 0x5B: ('count', 4, True, 1),
+    0x5C: ('power', 4, True, 0.01), 0x5D: ('current', 2, True, 0.001),
+    0x5E: ('direction', 2, False, 0.01), 0x5F: ('precipitation', 2, False, 0.1),
+    0x60: ('channel', 1, False, 1), 0x61: ('rotational_speed', 2, False, 1),
+    0x62: ('speed_signed', 4, True, 0.000001), 0x63: ('acceleration_signed', 4, True, 0.000001),
+    0x64: ('light_level', 1, False, 1), 0x65: ('settings_revision', 1, False, 1),
+    0x66: ('frequency', 2, False, 0.01), 0x67: ('progress', 1, False, 1),
+    0xF0: ('device_type_id', 2, False, 1), 0xF1: ('firmware_version', 4, False, 1),
+    0xF2: ('firmware_version', 3, False, 1),
 }
+for _oid, _n in {0x0F: 'generic_boolean', 0x10: 'power_on', 0x11: 'opening', 0x15: 'battery_low',
+                 0x16: 'battery_charging', 0x17: 'carbon_monoxide', 0x18: 'cold', 0x19: 'connectivity',
+                 0x1A: 'door', 0x1B: 'garage_door', 0x1C: 'gas_detected', 0x1D: 'heat', 0x1E: 'light',
+                 0x1F: 'lock', 0x20: 'moisture_wet', 0x21: 'motion', 0x22: 'moving', 0x23: 'occupancy',
+                 0x24: 'plug', 0x25: 'presence', 0x26: 'problem', 0x27: 'running', 0x28: 'safety',
+                 0x29: 'smoke', 0x2A: 'sound', 0x2B: 'tamper', 0x2C: 'vibration', 0x2D: 'window'}.items():
+    OBJECTS[_oid] = (_n, 1, False, 1)
+
+# біти можливостей дескриптора "AS" (ble_sensor_fw/Core/Inc/params.h)
+CAPS = ('battery', 'temperature', 'humidity', 'pressure', 'voltage', 'gas_resistance', 'tvoc', 'co2',
+        'illuminance', 'pm2_5', 'pm10', 'dewpoint', 'battery_low')
+SENSORS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280'}
+
 _log = print
 _thread = None
 
 
 def parse_bthome(data: bytes) -> dict:
-    """Розбирає Service Data BTHome v2 (без шифрування). Невідомі id — зупинка розбору."""
+    """Service Data BTHome v2 (без шифрування) -> {назва: значення}. Повтор одного типу -> назва_2.
+    Невідомий id — зупинка розбору (так вимагає специфікація: id ідуть за зростанням)."""
     if not data or data[0] & 0x01:          # bit0 = encrypted — не підтримуємо
         return {}
     out, i = {}, 1
@@ -38,42 +83,227 @@ def parse_bthome(data: bytes) -> dict:
         if oid not in OBJECTS:
             break
         name, size, signed, mul = OBJECTS[oid]
-        raw = data[i:i + size]; i += size
-        if len(raw) < size:
-            break
-        v = int.from_bytes(raw, 'little', signed=signed)
-        out[name] = round(v * mul, 3)
-    out.pop('packet', None)
+        if size is None:                    # text / raw: байт довжини + дані
+            if i >= len(data):
+                break
+            size = data[i]; i += 1
+            raw = data[i:i + size]; i += size
+            v = raw.decode('utf-8', 'replace') if oid == 0x53 else raw.hex()
+        else:
+            raw = data[i:i + size]; i += size
+            if len(raw) < size:
+                break
+            v = int.from_bytes(raw, 'little', signed=signed)
+            v = round(v * mul, 6) if mul != 1 else v
+        key, n = name, 2
+        while key in out:
+            key = f'{name}_{n}'; n += 1
+        out[key] = v
     return out
 
 
-async def _scan(mac):
+def parse_descriptor(md: bytes) -> dict:
+    """Manufacturer data 0xFFFF від AirSensor: 'AS' ver fw sensor parts period(u16) caps(u16) gas(u32)."""
+    if len(md) < 14 or md[:2] != b'AS' or md[2] != 1:
+        return {}
+    ver, fw, sens, parts, period, caps, gas = struct.unpack('<BBBBHHI', md[2:14])
+    d = {'sensor': SENSORS.get(sens, f'id{sens}'), 'fw': f'{fw >> 4}.{fw & 15}', 'period': period,
+         'parts': parts, 'params': [c for b, c in enumerate(CAPS) if caps >> b & 1]}
+    if caps >> 5 & 1 and gas:
+        d['gas_resistance'] = gas
+    return d
+
+
+def parse_adv(adv) -> dict:
+    """Bleak AdvertisementData -> злиті значення та опис пристрою."""
+    out = {}
+    sd = adv.service_data.get(BTHOME_UUID)
+    if sd:
+        out.update(parse_bthome(bytes(sd)))
+    md = adv.manufacturer_data.get(AS_COMPANY)
+    if md:
+        out.update(parse_descriptor(bytes(md)))
+    return out
+
+
+# ── Налаштування датчика по GATT (AirSensor fw ≥ 1.2, docs/PROTOCOL.md §7) ───────────────
+_BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
+U_CFG, U_LIVE, U_CMD, U_INFO = (_BASE.format(i) for i in (1, 2, 3, 4))
+CFG_FMT = '<BBHHBBBBHHHH12sBB'
+CFG_FIELDS = ('version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
+              'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c',
+              'send_mask', 'name', 'batt_low_pct', 'reserved')
+V1_FMT = '<BBHHBBBBHHH'
+CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4}
+
+
+def unpack_cfg(b: bytes) -> dict:
+    if len(b) >= 32:
+        d = dict(zip(CFG_FIELDS, struct.unpack(CFG_FMT, bytes(b[:32]))))
+        d['name'] = d['name'].split(b'\0')[0].decode('ascii', 'replace')
+    else:                                   # прошивка 1.0/1.1
+        d = dict(zip(CFG_FIELDS[:11], struct.unpack(V1_FMT, bytes(b[:16]))))
+    d.pop('reserved', None)
+    return d
+
+
+def pack_cfg(d: dict) -> bytes:
+    if 'send_mask' not in d:
+        return struct.pack(V1_FMT, *(int(d[f]) for f in CFG_FIELDS[:11]))
+    v = dict(d, reserved=0)
+    v['name'] = str(d.get('name') or '').encode('ascii', 'replace')[:11]
+    return struct.pack(CFG_FMT, *(v[f] if f == 'name' else int(v[f]) for f in CFG_FIELDS))
+
+
+def _live(b: bytes) -> dict:
+    t, fl, tc, hc, p, g, v = struct.unpack('<BBhHIIH', bytes(b[:16]))
+    d = {'sensor': SENSORS.get(t, f'id{t}'), 'valid': bool(fl & 1), 'temperature': tc / 100,
+         'pressure': p / 100, 'voltage': v / 1000}
+    if fl & 2:
+        d['humidity'] = hc / 100
+    if fl & 4:
+        d['gas_resistance'] = g
+    return d
+
+
+# ── Стан модуля ─────────────────────────────────────────────────────────────────────────
+SEEN = {}            # mac -> {'name', 'rssi', 'ts', 'vals'} — усі AirSensor / BTHome поблизу
+_jobs = {}           # id -> {'state': 'queued'|'running'|'done'|'error', 'result'|'err', 'ts'}
+_queue = None        # asyncio.Queue у потоці модуля
+_loop = None
+_scan_until = 0.0    # без ext_mac сканер працює лише після запиту ext_scan
+_log = print
+_thread = None
+_lock = threading.Lock()
+_mac_cache = {'v': '', 'all': [], 't': 0.0}
+CFG_CACHE = {}       # mac -> {'cfg', 'info', 'live', 'ts'} — останнє прочитане по GATT
+CFG_MAX_AGE = 6 * 3600
+MAC_RE = re.compile(r'^[0-9A-F]{2}(:[0-9A-F]{2}){5}$')
+
+
+def _refresh_macs():
+    if time.time() - _mac_cache['t'] > 10:
+        main = (remote_api.get_setting('ext_mac', '') or '').upper()
+        more = [m.strip().upper() for m in (remote_api.get_setting('ext_macs', '') or '').split(',')]
+        allm = [main] if main else []
+        allm += [m for m in more if MAC_RE.match(m) and m not in allm]
+        _mac_cache.update(v=main, all=allm, t=time.time())
+
+
+def _ext_mac():
+    """Датчик «Надворі» (налаштування ext_mac)."""
+    _refresh_macs()
+    return _mac_cache['v']
+
+
+def bound():
+    """Усі прив'язані датчики: ext_mac першим, далі ext_macs."""
+    _refresh_macs()
+    return list(_mac_cache['all'])
+
+
+def reload_macs():
+    _mac_cache['t'] = 0.0
+
+
+def _on_adv(dev, adv, st):
+    vals = parse_adv(adv)
+    md = adv.manufacturer_data.get(AS_COMPANY)
+    is_as = bool(md and bytes(md[:2]) == b'AS')
+    if not vals and not is_as:
+        return
+    mac = dev.address.upper()
+    name = adv.local_name or dev.name or ''
+    pkt = vals.pop('packet', None)
+    e = SEEN.setdefault(mac, {'vals': {}, 'airsensor': False})
+    e.update(name=name or e.get('name', ''), rssi=adv.rssi, ts=time.time())
+    e['airsensor'] = e['airsensor'] or is_as
+    e['vals'].update(vals)
+    if mac not in bound():
+        return
+    e['last'] = time.time()
+    if mac != _ext_mac():
+        return
+    if not vals or (pkt is not None and pkt == st['pkt']):
+        return
+    st['pkt'] = pkt
+    if time.time() - st['t'] < 5:
+        return
+    st['t'] = time.time()
+    merged = dict(e['vals'])                # частини з кількох пакетів зливаються
+    merged['rssi'] = adv.rssi
+    if e.get('name'):
+        merged['name'] = e['name']
+    remote_api.set_outdoor(merged)
+
+
+async def _gatt(job):
+    """Підключитися до датчика і прочитати / записати налаштування."""
+    from bleak import BleakClient, BleakScanner
+    mac = job['mac'].upper()
+    dev = await BleakScanner.find_device_by_address(mac, timeout=15)
+    async with BleakClient(dev or mac, timeout=20) as c:    # BlueZ знає адресу з кешу
+        if job['action'] == 'write':
+            cur = unpack_cfg(await c.read_gatt_char(U_CFG))
+            new = dict(cur)
+            for k, v in (job.get('cfg') or {}).items():
+                if k in cur and k != 'version':
+                    new[k] = v
+            await c.write_gatt_char(U_CFG, pack_cfg(new), response=True)
+            await asyncio.sleep(2.0)            # датчик пише flash і оновлює info
+        elif job['action'] == 'cmd':
+            n = CMDS.get(job.get('cmd'), job.get('cmd'))
+            await c.write_gatt_char(U_CMD, bytes([int(n)]), response=True)
+            return {'cmd': n}
+        out = {'mac': mac, 'cfg': unpack_cfg(await c.read_gatt_char(U_CFG)),
+               'live': _live(await c.read_gatt_char(U_LIVE))}
+        try:
+            import json
+            out['info'] = json.loads(bytes(await c.read_gatt_char(U_INFO)).decode('utf-8', 'replace'))
+        except Exception:
+            out['info'] = None              # прошивка < 1.1
+        return out
+
+
+async def _main():
+    global _queue, _loop
     from bleak import BleakScanner
-    last = {'t': 0.0}
-
-    def cb(dev, adv):
-        if dev.address.upper() != mac:
-            return
-        sd = adv.service_data.get(BTHOME_UUID)
-        if not sd:
-            return
-        vals = parse_bthome(bytes(sd))
-        if not vals or time.time() - last['t'] < 5:
-            return
-        last['t'] = time.time()
-        vals['rssi'] = adv.rssi
-        remote_api.set_outdoor(vals)
-
-    async with BleakScanner(detection_callback=cb):
-        while True:
-            await asyncio.sleep(3600)
+    _queue, _loop = asyncio.Queue(), asyncio.get_running_loop()
+    st = {'t': 0.0, 'pkt': None}
+    scanner = None
+    while True:
+        want = bool(bound()) or time.time() < _scan_until
+        _auto_read()
+        if want and scanner is None:
+            scanner = BleakScanner(detection_callback=lambda d, a: _on_adv(d, a, st), scanning_mode='active')
+            await scanner.start()
+        elif not want and scanner is not None:
+            await scanner.stop(); scanner = None
+        try:
+            jid = await asyncio.wait_for(_queue.get(), timeout=2)
+        except asyncio.TimeoutError:
+            continue
+        job = _jobs[jid]
+        job['state'] = 'running'
+        if scanner is not None:             # BlueZ: не сканувати під час з'єднання
+            await scanner.stop(); scanner = None
+        try:
+            job['result'] = await asyncio.wait_for(_gatt(job), timeout=60)
+            job['state'] = 'done'
+            r = job['result']
+            if isinstance(r, dict) and r.get('cfg'):
+                CFG_CACHE[job['mac']] = {'cfg': r['cfg'], 'info': r.get('info'), 'live': r.get('live'),
+                                         'ts': time.time()}
+        except Exception as e:
+            job['err'] = str(e) or type(e).__name__
+            job['state'] = 'error'
+        job['ts'] = time.time()
 
 
 def _run():
-    mac = remote_api.get_setting('ext_mac', '').upper()
     while True:
         try:
-            asyncio.run(_scan(mac))
+            asyncio.run(_main())
         except ImportError:
             _log('ext_sensor: бібліотека bleak не встановлена')
             return
@@ -85,7 +315,127 @@ def _run():
 def start(log=print):
     global _thread, _log
     _log = log
-    if _thread and _thread.is_alive():
+    with _lock:
+        if _thread and _thread.is_alive():
+            return
+        _thread = threading.Thread(target=_run, name='ext_sensor', daemon=True)
+        _thread.start()
+
+
+# ── API для remote_api (не блокує: з'єднання виконується у потоці модуля) ──────────────
+def scan(secs=20):
+    """Почати / продовжити пошук і повернути знайдені датчики (найсвіжіші першими)."""
+    global _scan_until
+    _scan_until = max(_scan_until, time.time() + max(5, min(int(secs), 120)))
+    start(_log)
+    now = time.time()
+    lst = [dict(mac=m, name=e.get('name', ''), rssi=e.get('rssi'), age=int(now - e['ts']),
+                airsensor=e['airsensor'], vals=e['vals'])
+           for m, e in SEEN.items() if now - e['ts'] < 300]
+    lst.sort(key=lambda x: (not x['airsensor'], x['age']))
+    return {'scanning': True, 'ext_mac': _ext_mac(), 'bound': bound(), 'list': lst}
+
+
+def request(action, mac, **kw):
+    """action: read | write (cfg={поля}) | cmd (cmd=measure|reboot|defaults|end_config). Повертає id завдання."""
+    if action not in ('read', 'write', 'cmd'):
+        raise ValueError('action: read|write|cmd')
+    if not re.match(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$', str(mac or '')):
+        raise ValueError('mac')
+    start(_log)
+    for _ in range(50):                     # потік щойно стартував — чекаємо на чергу
+        if _loop is not None:
+            break
+        time.sleep(0.1)
+    if _loop is None:
+        raise RuntimeError('ext_sensor not running')
+    jid = f'{int(time.time() * 1000) % 10**9:x}'
+    _jobs[jid] = dict(kw, action=action, mac=str(mac).upper(), state='queued', ts=time.time())
+    for k in [k for k, j in _jobs.items() if time.time() - j['ts'] > 600]:
+        _jobs.pop(k, None)
+    _loop.call_soon_threadsafe(_queue.put_nowait, jid)
+    return jid
+
+
+def _auto_read():
+    """Раз на 6 год (і одразу після прив'язки) читаємо налаштування кожного прив'язаного датчика,
+    щоб станція, додаток і сервер бачили режими роботи. По одному, коли черга порожня."""
+    if _queue is None or not _queue.empty() or any(j['state'] in ('queued', 'running') for j in _jobs.values()):
         return
-    _thread = threading.Thread(target=_run, name='ext_sensor', daemon=True)
-    _thread.start()
+    now = time.time()
+    for mac in bound():
+        c = CFG_CACHE.get(mac)
+        tried = _auto_tried.get(mac, 0)
+        if (not c or now - c['ts'] > CFG_MAX_AGE) and now - tried > 600:
+            seen = SEEN.get(mac)
+            if not seen or now - seen.get('ts', 0) > 120:     # не чути — не пробуємо
+                continue
+            _auto_tried[mac] = now
+            jid = f'auto{int(now) % 10**6:x}'
+            _jobs[jid] = dict(action='read', mac=mac, state='queued', ts=now)
+            _queue.put_nowait(jid)
+            return
+
+
+_auto_tried = {}
+
+
+def summary():
+    """Прив'язані датчики для state.ext: дані, сигнал, налаштування (з кешу GATT)."""
+    now = time.time()
+    out = []
+    for mac in bound():
+        e = SEEN.get(mac) or {}
+        v = dict(e.get('vals') or {})
+        c = CFG_CACHE.get(mac) or {}
+        cfg = dict(c.get('cfg') or {})
+        info = c.get('info') or {}
+        d = {'mac': mac, 'name': e.get('name') or cfg.get('name') or '', 'outdoor': mac == _ext_mac(),
+             'sensor': v.pop('sensor', None) or info.get('sensor'), 'fw': v.pop('fw', None) or info.get('fw'),
+             'rssi': e.get('rssi'), 'age': int(now - e['ts']) if e.get('ts') else None,
+             'vals': {k: x for k, x in v.items() if k not in ('params', 'parts', 'period')},
+             'params': v.get('params') or [p[0] for p in info.get('params') or []]}
+        if cfg:
+            d['cfg'] = cfg
+            d['cfg_age'] = int(now - c['ts'])
+        out.append(d)
+    return out
+
+
+def bind(mac, outdoor=False):
+    """Прив'язати датчик. Перший або з outdoor=True — стає «Надворі»."""
+    mac = str(mac or '').upper()
+    if not MAC_RE.match(mac):
+        raise ValueError('mac')
+    cur = bound()
+    main = _ext_mac()
+    if outdoor or not main:
+        main = mac
+    more = [m for m in cur if m != main]
+    if mac != main and mac not in more:
+        more.append(mac)
+    remote_api.set_setting('ext_mac', main)
+    remote_api.set_setting('ext_macs', ','.join(more[:8]))
+    reload_macs()
+    start(_log)
+    return {'ext_mac': main, 'bound': bound()}
+
+
+def unbind(mac):
+    mac = str(mac or '').upper()
+    cur = [m for m in bound() if m != mac]
+    main = _ext_mac()
+    if main == mac:
+        main = cur[0] if cur else ''
+    remote_api.set_setting('ext_mac', main)
+    remote_api.set_setting('ext_macs', ','.join(m for m in cur if m != main))
+    reload_macs()
+    CFG_CACHE.pop(mac, None)
+    return {'ext_mac': main, 'bound': bound()}
+
+
+def job(jid):
+    j = _jobs.get(str(jid))
+    if not j:
+        raise ValueError('unknown_job')
+    return {k: j[k] for k in ('state', 'result', 'err', 'action', 'mac') if k in j}

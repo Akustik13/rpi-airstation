@@ -6898,14 +6898,20 @@ _outdoor = {}
 _OUTDOOR_FRESH = 600
 
 
+_OUTDOOR_META = ('sensor', 'fw', 'period', 'params', 'name')
+
+
 def set_outdoor(d):
-    """Приймає дані зовнішнього сенсора (з BLE-модуля): temperature, humidity,
-    pressure, battery, rssi. Безпечно з будь-якого потоку."""
+    """Приймає дані зовнішнього сенсора (ext_sensor.py, BTHome v2): усі числові
+    параметри (temperature, humidity, pressure, battery, voltage, co2, …, rssi) і
+    самоопис датчика (sensor, fw, period, params). Безпечно з будь-якого потоку."""
     try:
         clean = {}
-        for k in ('temperature', 'humidity', 'pressure', 'battery', 'rssi'):
-            if d.get(k) is not None:
-                clean[k] = float(d[k])
+        for k, v in d.items():
+            if k in _OUTDOOR_META:
+                clean[k] = v
+            elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                clean[k] = float(v)
         clean['ts'] = time.time()
         _outdoor.clear(); _outdoor.update(clean)
         _wake_main()
@@ -6954,6 +6960,8 @@ def _outdoor_block(x, y, cw, hh, big=56):
         bits = [('щойно' if age < 1 else f'{age} хв тому') if _uk() else ('just now' if age < 1 else f'{age} min ago')]
         if _outdoor.get('battery') is not None:
             bits.append(f"🔋{int(_outdoor['battery'])}%" if GUI.has_glyph('🔋') else f"бат. {int(_outdoor['battery'])}%")
+        if _outdoor.get('sensor'):
+            bits.insert(0, str(_outdoor['sensor']))
         _t(' · '.join(bits), FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
     else:
         _t('заглушка — датчик по BLE' if _uk() else 'placeholder — BLE sensor', FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
@@ -12070,6 +12078,184 @@ def _sidebar(active_key):
     except Exception as e:
         print('sidebar pair:', e)
     return left
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Меню → «Датчик»: прив'язка зовнішнього BLE-датчика (AirSensor / BTHome).
+#  «Шукати» → станція слухає ефір 30 с і показує знайдені датчики; тап по датчику
+#  → «Прив'язати» (ext_mac), дані йдуть у картку «Надворі». ext_sensor.py, PROTOCOL.md §7.
+# ══════════════════════════════════════════════════════════════════════════════
+i18n._TR.setdefault('tab_ext', ('Датчик', 'Sensor'))
+if not any(k == 'ext' for k, _l in _ALL_TABS):
+    _ALL_TABS.insert(max(0, len(_ALL_TABS) - 1), ('ext', 'Датчик'))
+    TABS[:] = _ALL_TABS
+_SIMPLE_TABS = tuple(_SIMPLE_TABS) + ('ext',)
+_ext_ui = {'until': 0.0, 'err': ''}
+
+
+def _ext_mod():
+    try:
+        import ext_sensor
+        return ext_sensor
+    except Exception as e:
+        _ext_ui['err'] = str(e)[:80]
+        return None
+
+
+def _ext_scan_start():
+    m = _ext_mod()
+    if not m:
+        return
+    m.scan(30)
+    _ext_ui['until'] = time.time() + 30
+
+    def _tick():                       # перемальовувати список, поки йде пошук
+        while time.time() < _ext_ui['until'] + 1:
+            _wake_main()
+            time.sleep(2)
+    threading.Thread(target=_tick, name='ext_ui', daemon=True).start()
+
+
+def _ext_vals_line(v):
+    uk = _uk()
+    out = []
+    if v.get('temperature') is not None:
+        out.append(f"{v['temperature']:.1f}°")
+    if v.get('humidity') is not None:
+        out.append(f"{v['humidity']:.0f}%")
+    if v.get('pressure') is not None:
+        out.append(f"{v['pressure']:.0f} hPa")
+    if v.get('battery') is not None:
+        out.append((f"бат. {int(v['battery'])}%" if uk else f"batt {int(v['battery'])}%"))
+    if v.get('battery_low') == 1:
+        out.append('розряджена!' if uk else 'low!')
+    return '  '.join(out)
+
+
+def _ext_row(rect, title, sub, fill, border, bw=1):
+    fill_rect(screen, fill, rect, radius=10)
+    stroke_rect(screen, border, rect, bw, radius=10)
+    text_at(screen, title, GUI.fit_font(title, rect.w - 420, 20, True, minsize=11), C.WHITE, rect.x + 16, rect.y + 8, 'tl')
+    text_at(screen, sub, GUI.fit_font(sub, rect.w - 420, 16, False, minsize=10), C.TEXT2, rect.x + 16, rect.y + 36, 'tl')
+
+
+def _draw_menu_ext():
+    uk = _uk()
+    x, y, full = 150, 154, 1100
+    m = _ext_mod()
+    lst = m.summary() if m else []
+    rh = 60
+    # ── прив'язані датчики
+    hb = 52 + max(1, len(lst)) * (rh + 6) + 4
+    title = (f"Прив'язані датчики: {len(lst)}" if uk else f'Bound sensors: {len(lst)}')
+    _v12_card((x, y, full, hb), title, C.GREEN if lst else C.BORDER)
+    yy = y + 48
+    if not lst:
+        text_at(screen, 'Немає. Натисніть «Шукати» і виберіть датчик.' if uk else
+                'None. Press Search and pick a sensor.', FNT_SMALL, C.MUTED, x + 22, yy + 14, 'tl')
+    for d in lst:
+        rect = pygame.Rect(x + 16, yy, full - 32, rh)
+        v = d.get('vals') or {}
+        t1 = ' · '.join(t for t in (d.get('name') or ('датчик' if uk else 'sensor'), d.get('sensor') or '', d['mac']) if t)
+        age = d.get('age')
+        live = age is not None and age < 600
+        sub = (_ext_vals_line(v) if live else ('немає даних' if uk else 'no data')) + \
+            (f"   {d['rssi']} dBm" if live and d.get('rssi') is not None else '')
+        c = d.get('cfg') or {}
+        if c:
+            sub += (f"   · вимір кожні {c.get('meas_period_s')} с" if uk else f"   · every {c.get('meas_period_s')} s")
+        _ext_row(rect, t1, sub, C.ACCENT_D if d.get('outdoor') else C.PANEL2,
+                 C.GREEN if d.get('outdoor') else C.BORDER, 2 if d.get('outdoor') else 1)
+        if d.get('outdoor'):
+            text_at(screen, 'Надворі' if uk else 'Outdoor', FNT_SMALL, C.GREEN, rect.right - 300, rect.centery, 'mc')
+        else:
+            _v14_button('ext:main:' + d['mac'], (rect.right - 380, rect.y + 8, 160, rh - 16), C.CYAN,
+                        '→ Надворі' if uk else '→ Outdoor')
+        _v14_button('ext:unbind:' + d['mac'], (rect.right - 196, rect.y + 8, 180, rh - 16), C.ORANGE,
+                    'Відв\'язати' if uk else 'Unbind')
+        yy += rh + 6
+    # ── пошук
+    y += hb + 14
+    scanning = time.time() < _ext_ui['until']
+    _v12_card((x, y, full, C.H - y - 40), 'Знайдені поруч' if uk else 'Found nearby', C.CYAN)
+    _v14_button('ext:scan', (x + full - 190, y + 8, 170, 40), C.CYAN,
+                ('Шукаю…' if uk else 'Searching…') if scanning else ('Шукати' if uk else 'Search'))
+    if not m:
+        text_at(screen, _ext_ui['err'] or 'ext_sensor', FNT_SMALL, C.RED, x + 22, y + 56, 'tl')
+        return
+    now = time.time()
+    have = {d['mac'] for d in lst}
+    rows = [(k, e) for k, e in list(m.SEEN.items()) if now - e.get('ts', 0) < 300 and k not in have]
+    rows.sort(key=lambda r: (not r[1].get('airsensor'), -(r[1].get('rssi') or -200)))
+    if not rows:
+        msg = ('Шукаю датчики…' if scanning else 'Нових датчиків поруч не видно. Натисніть «Шукати».') if uk else \
+            ('Searching…' if scanning else 'No new sensors nearby. Press Search.')
+        text_at(screen, msg, FNT_SMALL, C.MUTED, x + 22, y + 60, 'tl')
+    yy = y + 54
+    for k, e in rows[:max(0, (C.H - 40 - yy) // (rh + 6))]:
+        rect = pygame.Rect(x + 16, yy, full - 32, rh)
+        v = e.get('vals') or {}
+        t1 = ' · '.join(t for t in (e.get('name') or ('датчик' if uk else 'sensor'), v.get('sensor') or '', k) if t)
+        t2 = _ext_vals_line(v) + (f"   {e.get('rssi')} dBm" if e.get('rssi') is not None else '')
+        _ext_row(rect, t1, t2, C.PANEL2, C.BORDER)
+        _v14_button('ext:bind:' + k, (rect.right - 196, rect.y + 8, 180, rh - 16), C.GREEN,
+                    'Прив\'язати' if uk else 'Bind')
+        yy += rh + 6
+
+
+_draw_menu_v95 = draw_menu
+
+
+def draw_menu():
+    if _menu_tab[0] != 'ext':
+        return _draw_menu_v95()
+    upd = pygame.display.update
+    pygame.display.update = lambda *a, **k: None
+    try:
+        _menu_tab[0] = 'basic'
+        _draw_menu_v95()                      # шапка й вкладки; вміст «Основне» зафарбуємо
+        _menu_tab[0] = 'ext'
+        fill_rect(screen, C.BG, pygame.Rect(140, 146, C.W - 140, C.H - 146))
+        _menu_buttons_v14[:] = [b for b in _menu_buttons_v14 if pygame.Rect(b[1]).top < 146]
+        vis = [t for t in _ALL_TABS if _menu_level() == 'advanced' or t[0] in _SIMPLE_TABS]
+        _redraw_tabs(vis)
+        _draw_menu_ext()
+        if _menu_msg[0]:
+            text_at(screen, _menu_msg[0], FNT_SMALL, C.YELLOW, 150, C.H - 8, 'bl')
+    finally:
+        _menu_tab[0] = 'ext'
+        pygame.display.update = upd
+    upd()
+    return _menu_buttons_v14
+
+
+_menu_hit_v95 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active'] and _menu_tab[0] == 'ext':
+        for label, rect in list(_menu_buttons_v14):
+            if not pygame.Rect(rect).collidepoint(pos):
+                continue
+            if label == 'ext:scan':
+                _ext_scan_start(); return
+            m = _ext_mod()
+            if m and label.startswith('ext:bind:'):
+                was = m._ext_mac()
+                m.bind(label[9:])
+                if not was:
+                    db.set_setting('outdoor_src', 'ble'); _outdoor.clear()
+                _menu_msg[0] = T('saved'); return
+            if m and label.startswith('ext:main:'):
+                m.bind(label[9:], outdoor=True)
+                db.set_setting('outdoor_src', 'ble'); _outdoor.clear()
+                _menu_msg[0] = T('saved'); return
+            if m and label.startswith('ext:unbind:'):
+                if m._ext_mac() == label[11:]:
+                    _outdoor.clear()
+                m.unbind(label[11:])
+                _menu_msg[0] = T('saved'); return
+    _menu_hit_v95(pos, buttons)
 
 
 if __name__ == '__main__':
