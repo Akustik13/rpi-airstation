@@ -296,6 +296,12 @@ class SensorState {
   /// Стан журналу з info: {per, n, cap, clk} або null (прошивка < 1.3).
   Map<String, dynamic>? get log => info?['log'] is Map ? Map<String, dynamic>.from(info!['log'] as Map) : null;
 
+  /// Версія прошивки як число: "1.6" → 106.
+  int get fw {
+    final p = '${info?['fw'] ?? '0.0'}'.split('.');
+    return (int.tryParse(p[0]) ?? 0) * 100 + (p.length > 1 ? int.tryParse(p[1]) ?? 0 : 0);
+  }
+
   /// Живлення: ok / low / crit (прошивка ≥ 1.5).
   String? get pwr => info?['pwr'] as String?;
 
@@ -346,7 +352,9 @@ abstract class AirSensorLink {
   Future<void> close();
 }
 
-const _cmdCodes = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6};
+const _cmdCodes = {
+  'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6, 'identify': 7,
+};
 
 /// Напряму: телефон підключається до датчика по Bluetooth.
 class AirSensorBle implements AirSensorLink {

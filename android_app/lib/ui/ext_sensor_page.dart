@@ -457,9 +457,18 @@ class _SensorDetailState extends State<_SensorDetail> {
                   _drop("З'єднання для налаштувань", c.connMode, const [
                     ('завжди', 1), ('лише після ввімкнення / магніту', 0),
                   ], (v) => c.connMode = v),
-                  _drop('Світлодіод', c.ledMode, const [
-                    ('блимає при передачі', 1), ('лише при ввімкненні', 2), ('вимкнено', 0),
+                  _drop('Світлодіод', c.ledMode, [
+                    ('спалах при кожному вимірі', 1), ('лише при ввімкненні й магніті', 2),
+                    if (s.fw >= 106) ...[('лише попередження (батарея, датчик)', 3), ('пульс кожні 5 с', 4)],
+                    ('вимкнено', 0),
                   ], (v) => c.ledMode = v),
+                  if (s.fw >= 106)
+                    const Text(
+                      'Попередження — подвійний спалах при вимірі, поки щось не так: низька напруга, датчик не '
+                      'відповідає. Пульс показує, що мітка жива, але витрачає найбільше. «Знайти мітку» внизу '
+                      'блимає 10 с у будь-якому режимі.',
+                      style: TextStyle(color: kMuted, fontSize: 12),
+                    ),
                   if (gas) ...[
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -613,6 +622,14 @@ class _SensorDetailState extends State<_SensorDetail> {
             ),
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
+              if (s.fw >= 106)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.flare, size: 18),
+                  onPressed: _busy != null
+                      ? null
+                      : () => _run('Шукаю…', () => widget.link.command('identify'), done: 'Мітка блимає 10 с'),
+                  label: const Text('Знайти мітку'),
+                ),
               OutlinedButton(
                 onPressed: _busy != null
                     ? null
