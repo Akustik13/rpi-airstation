@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
 import '../services/app_mode.dart';
+import '../services/home_layout.dart';
 import '../services/tag_store.dart';
 import '../services/update_check.dart';
 import 'about_page.dart';
@@ -17,9 +18,11 @@ import 'common.dart';
 import 'diag_page.dart';
 import 'frame_overlay_page.dart';
 import 'gauge.dart';
+import 'home_layouts.dart';
 import 'home_page.dart' show ScheduleTab;
 import 'pair_scan_page.dart';
 import 'screens.dart';
+import 'sensor_help_page.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart';
 import 'updates_page.dart';
@@ -46,7 +49,7 @@ class SettingsHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: Listenable.merge([menuAdvanced, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags]),
+      listenable: Listenable.merge([menuAdvanced, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags, HomeLayout.layout]),
       builder: (context, _) => _build(context, menuAdvanced.value));
 
   void _push(BuildContext context, String title, Widget Function() body) => Navigator.of(context).push(
@@ -343,6 +346,12 @@ class SettingsHome extends StatelessWidget {
           '${has ? 'Прив\'язка до станції · ' : ''}як часто міряти, потужність, батарея',
           () => openTagSettings(context, station, null),
         ),
+        (
+          Icons.help_outline,
+          'Які бувають датчики',
+          'Що вимірює кожен сенсор, що вміють мітка і станція, скільки протримає батарея',
+          () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SensorHelpPage())),
+        ),
       ]),
       if (views.isNotEmpty) ...[
         const SectionTitle('Мітки'),
@@ -377,10 +386,16 @@ class SettingsHome extends StatelessWidget {
   Widget _appTab(BuildContext context, bool adv) {
     void go(Widget Function() page) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => page()));
     return _list([
-      ..._section('Режим роботи', [
+      ..._section('Головна і режим роботи', [
+        (
+          HomeLayout.icons[HomeLayout.layout.value] ?? Icons.view_quilt_outlined,
+          'Вигляд Головної: ${HomeLayout.names[HomeLayout.layout.value] ?? 'Огляд'}',
+          'Огляд, плитки, список чи великі цифри — гортайте прев\'ю і вибирайте',
+          () => go(() => HomeLookPage(station: station)),
+        ),
         (
           Icons.dashboard_customize_outlined,
-          AppMode.names[AppMode.mode.value] ?? 'Авто',
+          'Режим: ${AppMode.names[AppMode.mode.value] ?? 'Авто'}',
           'Зараз: ${AppMode.summary(station)}',
           () => go(() => AppModePage(station: station)),
         ),

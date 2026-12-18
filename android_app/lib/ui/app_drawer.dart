@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_mode.dart';
+import '../services/home_layout.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'about_page.dart';
 import 'common.dart';
+import 'home_layouts.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart';
 import 'updates_page.dart';
@@ -88,6 +90,12 @@ class AppDrawer extends StatelessWidget {
               _item(Icons.router_outlined, 'Станція', onTap: () => go(() => nav.push(settingsRoute(st, 'station')))),
             if (tags) _item(Icons.sensors, 'Мітки', onTap: () => go(() => nav.push(settingsRoute(st, 'tags')))),
             _item(Icons.smartphone, 'Додаток', onTap: () => go(() => nav.push(settingsRoute(st, 'app')))),
+            _item(
+              Icons.view_quilt_outlined,
+              'Вигляд Головної',
+              trailing: HomeLayout.names[HomeLayout.layout.value]?.toLowerCase(),
+              onTap: () => page(() => HomeLookPage(station: st)),
+            ),
             _item(
               Icons.dashboard_customize_outlined,
               'Режим роботи',

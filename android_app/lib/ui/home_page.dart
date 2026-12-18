@@ -22,12 +22,14 @@ import 'widgets_page.dart';
 import '../services/connector.dart';
 import '../services/app_mode.dart';
 import '../services/home_cards.dart';
+import '../services/home_layout.dart';
 import '../services/keep_alive.dart';
 import '../services/tag_store.dart';
 import 'app_drawer.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart';
 import 'gauge.dart';
+import 'home_layouts.dart';
 import 'link_map.dart';
 import 'about_page.dart';
 import 'account_page.dart';
@@ -134,7 +136,7 @@ class _HomePageState extends State<HomePage> {
             final macs = orderedMacs();
             if (mounted && macs.length > 1) showTagMenu(context, widget.station, macs[1]);
           }));
-    } else if (pg == 'tag' || pg == 'tags' || pg == 'tagsadd' || pg == 'tagsorder' || pg == 'mode') {
+    } else if (pg == 'tag' || pg == 'tags' || pg == 'tagsadd' || pg == 'tagsorder' || pg == 'mode' || pg == 'homelook') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
             if (!mounted) return;
             final st = widget.station;
@@ -145,6 +147,7 @@ class _HomePageState extends State<HomePage> {
                       'tagsadd' => TagsAddPage(station: st),
                       'tagsorder' => TagsManagePage(station: st),
                       'mode' => AppModePage(station: st),
+                      'homelook' => HomeLookPage(station: st),
                       _ => TagsAllPage(station: st),
                     }));
           }));
@@ -288,6 +291,7 @@ class _HomePageState extends State<HomePage> {
           onOpenChart: _openChart,
           onAll: _openSensors,
           onWell: () => _go('well'),
+          onControl: _openControl,
         ),
     };
     return Scaffold(
@@ -318,7 +322,7 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final st = widget.station;
     return ListenableBuilder(
-      listenable: Listenable.merge([st, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags]),
+      listenable: Listenable.merge([st, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags, HomeLayout.layout, HomeLayout.tiles]),
       builder: (context, _) {
         final tabs = _tabs(st);
         final ids = [for (final t in tabs) t.id];
@@ -523,10 +527,18 @@ class DashboardTab extends StatelessWidget {
     this.full = false,
     this.onAll,
     this.onWell,
+    this.onControl,
+    this.layout,
   });
 
   /// Тап по блоку «Самопочуття» на Головній.
   final VoidCallback? onWell;
+
+  /// Сторінка «Керування» (для кнопок станції на Головній).
+  final VoidCallback? onControl;
+
+  /// Вигляд Головної; null — як вибрала людина (HomeLayout).
+  final String? layout;
   final Station station;
   final ValueChanged<String> onOpenChart;
 
@@ -565,6 +577,10 @@ class DashboardTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = layout ?? HomeLayout.layout.value;
+    if (!full && l != 'overview') {
+      return HomeBody(station: station, layout: l, onOpenChart: onOpenChart, onAll: onAll, onWell: onWell, onControl: onControl);
+    }
     final s = (station.state?['sensors'] as Map?)?.cast<String, dynamic>() ?? {};
     final out = (station.state?['outdoor'] as Map?)?.cast<String, dynamic>();
     return RefreshIndicator(

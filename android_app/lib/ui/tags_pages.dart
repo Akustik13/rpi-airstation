@@ -8,6 +8,7 @@ import '../services/air_sensor.dart';
 import '../services/app_mode.dart';
 import '../services/connector.dart';
 import '../services/diary.dart';
+import '../services/home_layout.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'app_drawer.dart';
@@ -16,6 +17,8 @@ import 'common.dart';
 import 'connect_page.dart';
 import 'diary_page.dart';
 import 'ext_sensor_page.dart';
+import 'home_layouts.dart';
+import 'sensor_help_page.dart';
 import 'settings_home.dart';
 import 'tags_ui.dart';
 
@@ -444,7 +447,22 @@ class _TagBodyState extends State<_TagBody> {
   Widget _about(BuildContext context, TagView v) => Card(
     child: Column(
       children: [
-        _row('Датчик', '${v.info['sensor'] ?? '—'}'),
+        ListTile(
+          dense: true,
+          title: const Text('Датчик', style: TextStyle(color: kMuted)),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${v.info['sensor'] ?? '—'}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(width: 4),
+              const Icon(Icons.help_outline, size: 18, color: kAccent),
+            ],
+          ),
+          // довідка «Сенсори»: що вимірює цей датчик і що вміють інші
+          onTap: () =>
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => SensorHelpPage(current: '${v.info['sensor'] ?? ''}'))),
+        ),
         _row('Прошивка', '${v.info['fw'] ?? '—'}'),
         _row('Адреса', v.mac),
         _row(
@@ -952,7 +970,13 @@ class _TagsHomeState extends State<TagsHome> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 children: [
-                  TagsSection(station: st, page: true),
+                  // вигляд — як вибрано для Головної: «Список» і «Великі цифри» — рядками, решта — картками
+                  ValueListenableBuilder<String>(
+                    valueListenable: HomeLayout.layout,
+                    builder: (context, l, _) => l == 'list' || l == 'big'
+                        ? TagsList(station: st, big: l == 'big', page: true)
+                        : TagsSection(station: st, page: true),
+                  ),
                   const SizedBox(height: 16),
                   // Станція вже на зв'язку (обрано «лише мітки») — одним дотиком назад до повного режиму.
                   if (AppMode.hasStation(st))

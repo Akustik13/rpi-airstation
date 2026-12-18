@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'services/tag_sync.dart';
 import 'services/app_mode.dart';
+import 'services/home_layout.dart';
 import 'services/astro_loc.dart';
 import 'services/tag_store.dart';
 import 'ui/tags_pages.dart';
@@ -39,7 +40,7 @@ Future<void> main() async {
   loadMenuLevel();
   HomeCards.load();
   // режим роботи і список міток — до першого кадру, щоб одразу показати потрібне
-  await Future.wait([AppMode.load(), TagStore.load()]).catchError((_) => <void>[]);
+  await Future.wait([AppMode.load(), TagStore.load(), HomeLayout.load()]).catchError((_) => <void>[]);
   runApp(const AirStationApp());
 }
 
@@ -63,6 +64,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     final q = Uri.base.queryParameters;
     // Веб-перегляд: ?demo=1 одразу відкриває демо-режим, ?offline=1 — архівний режим.
     if (q['mode'] != null) AppMode.mode.value = q['mode']!; // ?mode=tags — для скріншотів
+    if (q['layout'] != null) HomeLayout.layout.value = q['layout']!; // ?layout=tiles|list|big — для скріншотів
     if (q.containsKey('demo')) {
       connector.stop();
       station.connect(DemoTransport()).then((_) async {
