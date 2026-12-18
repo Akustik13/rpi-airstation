@@ -85,12 +85,18 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
 
   Future<void> _useForStation(SensorSeen s) async {
     setState(() => _busy = true);
-    final ok = await st.saveSettings({'ext_mac': s.mac});
+    final ok = await st.saveSettings({'ext_mac': s.mac, 'outdoor_src': 'ble'});
     if (mounted) {
       setState(() => _busy = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok ? 'Станція тепер показує «${s.title}» як «Надворі»' : (st.error ?? 'Не вдалося'))));
+          content: Text(ok ? '«${s.title}» прив\'язано до станції — дані йдуть у «Надворі»' : (st.error ?? 'Не вдалося'))));
     }
+  }
+
+  Future<void> _unbind() async {
+    setState(() => _busy = true);
+    await st.saveSettings({'ext_mac': ''});
+    if (mounted) setState(() => _busy = false);
   }
 
   void _open(SensorSeen s) {
@@ -136,6 +142,19 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
               style: const TextStyle(color: kMuted, fontSize: 12),
             ),
           ),
+          if (st.connected)
+            Card(
+              child: ListTile(
+                leading: Icon(Icons.link, color: _extMac.isEmpty ? kMuted : kGood),
+                title: Text(_extMac.isEmpty ? 'До станції не прив\'язано жодного датчика' : 'Датчик станції: $_extMac'),
+                subtitle: const Text('Знайдіть датчик нижче і натисніть «Прив\'язати» — станція покаже його дані як «Надворі».',
+                    style: TextStyle(color: kMuted, fontSize: 12)),
+                trailing: _extMac.isEmpty
+                    ? null
+                    : TextButton(onPressed: _busy ? null : _unbind, child: const Text('Відв\'язати')),
+              ),
+            ),
+          const SizedBox(height: 10),
           if (_msg != null) Padding(padding: const EdgeInsets.all(8), child: Text(_msg!, style: const TextStyle(color: kWarn))),
           if (list.isEmpty)
             const Padding(
@@ -149,7 +168,7 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
                 child: ListTile(
                   leading: Icon(s.airsensor ? Icons.sensors : Icons.bluetooth,
                       color: s.mac == _extMac ? kGood : kAccent),
-                  title: Text(s.title + (s.mac == _extMac ? ' · датчик станції' : '')),
+                  title: Text(s.title),
                   subtitle: Text(
                     [
                       if (s.vals['sensor'] != null) '${s.vals['sensor']}',
@@ -160,13 +179,14 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
                   ),
                   isThreeLine: true,
                   onTap: s.airsensor && (_viaStation || s.device != null) ? () => _open(s) : null,
-                  trailing: st.connected && s.mac != _extMac
-                      ? IconButton(
-                          tooltip: 'Показувати на станції',
-                          icon: const Icon(Icons.push_pin_outlined),
-                          onPressed: _busy ? null : () => _useForStation(s),
-                        )
-                      : null,
+                  trailing: !st.connected
+                      ? null
+                      : s.mac == _extMac
+                          ? const Text('✓ станції', style: TextStyle(color: kGood))
+                          : TextButton(
+                              onPressed: _busy ? null : () => _useForStation(s),
+                              child: const Text('Прив\'язати'),
+                            ),
                 ),
               ),
             ),
