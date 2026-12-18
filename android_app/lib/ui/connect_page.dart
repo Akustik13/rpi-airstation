@@ -4,6 +4,7 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/app_mode.dart';
 import '../services/connector.dart';
 import '../station.dart';
 import '../transport/ble_transport.dart';
@@ -13,10 +14,13 @@ import 'cloud_link_page.dart';
 import 'common.dart';
 import 'pair_scan_page.dart';
 
-/// Вибір станції: Bluetooth поруч, хмара, або демо.
+/// Вибір станції: Bluetooth поруч, хмара, демо — або лише мітки без станції.
 class ConnectPage extends StatefulWidget {
-  const ConnectPage({super.key, required this.station});
+  const ConnectPage({super.key, required this.station, this.pushed = false});
   final Station station;
+
+  /// Відкрито поверх іншої сторінки (з режиму «лише мітки»): після підключення закривається сама.
+  final bool pushed;
   @override
   State<ConnectPage> createState() => _ConnectPageState();
 }
@@ -33,9 +37,17 @@ class _ConnectPageState extends State<ConnectPage> {
   /// Показувати пошук Bluetooth (на новій установці — лише коли людина обере «Bluetooth»).
   bool _showBle = false;
 
+  bool _popped = false;
+  void _onStation() {
+    if (!widget.pushed || _popped || !widget.station.showHome || !mounted) return;
+    _popped = true;
+    Navigator.of(context).maybePop();
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.station.addListener(_onStation);
     SharedPreferences.getInstance().then((p) {
       _lastBle = p.getString('last_ble');
       // автопідключення робить Connector (сервер → Bluetooth); тут — ручний вибір
@@ -58,6 +70,7 @@ class _ConnectPageState extends State<ConnectPage> {
 
   @override
   void dispose() {
+    widget.station.removeListener(_onStation);
     _scanSub?.cancel();
     _scanState?.cancel();
     FlutterBluePlus.stopScan();
@@ -179,6 +192,7 @@ class _ConnectPageState extends State<ConnectPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: widget.pushed ? AppBar(title: const Text('Підключити станцію')) : null,
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _scan,
@@ -258,6 +272,16 @@ class _ConnectPageState extends State<ConnectPage> {
                     ),
                   ),
               ],
+              if (!widget.pushed)
+                _option(
+                  icon: Icons.sensors,
+                  title: 'Лише мітки, без станції',
+                  sub: 'Телефон сам читає мітки поруч: температура, вологість, повітря',
+                  onTap: () async {
+                    await FlutterBluePlus.stopScan();
+                    await AppMode.setMode('tags');
+                  },
+                ),
               _option(
                 icon: Icons.play_circle_outline,
                 title: 'Демо-режим',

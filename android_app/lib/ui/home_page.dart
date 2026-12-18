@@ -20,8 +20,13 @@ import 'astro_more.dart';
 import 'astro_page.dart';
 import 'widgets_page.dart';
 import '../services/connector.dart';
+import '../services/app_mode.dart';
 import '../services/home_cards.dart';
 import '../services/keep_alive.dart';
+import '../services/tag_store.dart';
+import 'app_drawer.dart';
+import 'tags_pages.dart';
+import 'tags_ui.dart';
 import 'gauge.dart';
 import 'link_map.dart';
 import 'about_page.dart';
@@ -48,7 +53,10 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  int _tab = (int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0).clamp(0, 3);
+  String _tab = _allIds[(int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0).clamp(0, 3)];
+  final _scaffold = GlobalKey<ScaffoldState>();
+  PageController? _pc;
+  String? _ids;
   String _chartKey = 'co2';
   int _chartGen = 0;
 
@@ -117,6 +125,29 @@ class _HomePageState extends State<HomePage> {
                       _ => WidgetsPage(station: widget.station),
                     }));
           }));
+    } else if (pg == 'drawer') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 1), () {
+            if (mounted) _scaffold.currentState?.openDrawer();
+          }));
+    } else if (pg == 'tagmenu') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            final macs = orderedMacs();
+            if (mounted && macs.length > 1) showTagMenu(context, widget.station, macs[1]);
+          }));
+    } else if (pg == 'tag' || pg == 'tags' || pg == 'tagsadd' || pg == 'tagsorder' || pg == 'mode') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (!mounted) return;
+            final st = widget.station;
+            final macs = orderedMacs();
+            Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => switch (pg) {
+                      'tag' => TagPage(station: st, mac: macs.isEmpty ? '' : macs[(int.tryParse(Uri.base.queryParameters['i'] ?? '') ?? 0).clamp(0, macs.length - 1)]),
+                      'tagsadd' => TagsAddPage(station: st),
+                      'tagsorder' => TagsManagePage(station: st),
+                      'mode' => AppModePage(station: st),
+                      _ => TagsAllPage(station: st),
+                    }));
+          }));
     } else if (pg == 'people') {
       WidgetsBinding.instance.addPostFrameCallback(
           (_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AccountPage(station: widget.station))));
@@ -130,7 +161,7 @@ class _HomePageState extends State<HomePage> {
           'look' => ('Вигляд на станції', () => LookPage(station: st)),
           'screens' => ('Екрани станції', () => ScreensPage(station: st)),
           'schedule' => ('Яскравість і розклад', () => ScheduleTab(station: st)),
-          _ => ('Налаштування', () => SettingsHome(station: st)),
+          _ => ('Налаштування', () => SettingsHome(station: st, initial: Uri.base.queryParameters['stab'])),
         };
         Navigator.of(context).push(
           MaterialPageRoute(
@@ -186,97 +217,170 @@ class _HomePageState extends State<HomePage> {
     ),
   );
 
+  static const _allIds = ['home', 'photo', 'astro', 'well'];
+
+  /// Вкладки внизу: «Фото» — лише коли є фоторамка (станція її вміє і людина нею користується).
+  List<DrawerTab> _tabs(Station st) => [
+        const DrawerTab('home', Icons.home_outlined, 'Головна'),
+        if (AppMode.showFrame(st)) const DrawerTab('photo', Icons.photo_library_outlined, 'Фото'),
+        const DrawerTab('astro', Icons.nightlight_outlined, 'Астро'),
+        const DrawerTab('well', Icons.favorite_outline, 'Самопочуття'),
+      ];
+
+  /// Перейти на вкладку (кнопкою внизу, з бокової панелі, з Головної): сусідню — гортанням, дальню — одразу.
+  void _go(String id) {
+    final ids = [for (final t in _tabs(widget.station)) t.id];
+    final i = ids.indexOf(id), cur = ids.indexOf(_tab);
+    if (i < 0) return;
+    setState(() => _tab = id);
+    final pc = _pc;
+    if (pc == null || !pc.hasClients) return;
+    if ((i - cur).abs() == 1) {
+      pc.animateToPage(i, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic);
+    } else {
+      pc.jumpToPage(i);
+    }
+  }
+
+  AppBar _appBar(Station st) => AppBar(
+        leading: IconButton(
+          tooltip: 'Меню',
+          icon: const Icon(Icons.menu),
+          onPressed: () => _scaffold.currentState?.openDrawer(),
+        ),
+        titleSpacing: 0,
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(st.state?['name']?.toString() ?? 'AirStation',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18)),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              LinkBadge(station: st),
+              if (st.state?['ver'] != null)
+                Flexible(
+                  child: Text('  v${st.state!['ver']}',
+                      maxLines: 1, softWrap: false, overflow: TextOverflow.fade,
+                      style: const TextStyle(fontSize: 12, color: kMuted)),
+                ),
+            ]),
+          ],
+        ),
+        actions: [
+          IconButton(tooltip: 'Графіки', onPressed: () => _openChart(_chartKey), icon: const Icon(Icons.show_chart)),
+          IconButton(tooltip: 'Керування станцією', onPressed: _openControl, icon: const Icon(Icons.tune)),
+          IconButton(
+            tooltip: 'Налаштування',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => openSettings(context, st, initial: 'station'),
+          ),
+        ],
+      );
+
+  /// Одна вкладка: своя шапка і плашки зв'язку — гортається разом зі сторінкою.
+  Widget _page(String id, Station st) {
+    if (id == 'well') return const DiaryPage(); // має свою шапку
+    final body = switch (id) {
+      'photo' => PhotosPage(station: st, embedded: true),
+      'astro' => AstroTab(station: st),
+      _ => DashboardTab(
+          station: st,
+          onOpenChart: _openChart,
+          onAll: _openSensors,
+          onWell: () => _go('well'),
+        ),
+    };
+    return Scaffold(
+      appBar: _appBar(st),
+      body: Column(
+        children: [
+          if (st.offline) _OfflineBanner(station: st),
+          if (st.stationOffline) _StationDownBanner(station: st),
+          if (st.error != null && !st.offline)
+            MaterialBanner(
+              backgroundColor: const Color(0xFF3B1D24),
+              content: Text(st.error!),
+              actions: [TextButton(onPressed: st.clearError, child: const Text('OK'))],
+            ),
+          Expanded(child: body),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pc?.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final st = widget.station;
     return ListenableBuilder(
-      listenable: st,
+      listenable: Listenable.merge([st, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags]),
       builder: (context, _) {
-        final pages = [
-          DashboardTab(
-            station: st,
-            onOpenChart: _openChart,
-            onAll: _openSensors,
-            onWell: () => setState(() => _tab = 3),
-          ),
-          PhotosPage(station: st, embedded: true),
-          AstroTab(station: st),
-          const DiaryPage(),
-        ];
+        final tabs = _tabs(st);
+        final ids = [for (final t in tabs) t.id];
+        if (!ids.contains(_tab)) _tab = 'home';
+        final pc = _pc ??= PageController(initialPage: ids.indexOf(_tab));
+        // склад вкладок змінився (сховали «Фото») — лишаємось на тій самій вкладці
+        final sig = ids.join(',');
+        if (_ids != null && _ids != sig) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (pc.hasClients) pc.jumpToPage(ids.indexOf(_tab));
+          });
+        }
+        _ids = sig;
         return PopScope(
           canPop: false,
-          // «Назад» на головному згортає додаток (а не закриває) — Bluetooth не рветься
+          // «Назад»: з іншої вкладки — на Головну; на Головній згортає додаток (Bluetooth не рветься)
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
-            if (_tab != 0) {
-              setState(() => _tab = 0);
+            if (_scaffold.currentState?.isDrawerOpen == true) {
+              _scaffold.currentState?.closeDrawer();
+            } else if (_tab != 'home') {
+              _go('home');
             } else {
               BleKeeper.minimize();
             }
           },
           child: Scaffold(
-            // «Самопочуття» має свою шапку
-            appBar: _tab == 3
-                ? null
-                : AppBar(
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(st.state?['name']?.toString() ?? 'AirStation'),
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    LinkBadge(station: st),
-                    if (st.state?['ver'] != null)
-                      Text('  v${st.state!['ver']}', style: const TextStyle(fontSize: 12, color: kMuted)),
-                  ]),
-                ],
-              ),
-              actions: [
-                if (st.lost || st.offline)
-                  IconButton(
-                    tooltip: 'Підключити зараз',
-                    onPressed: () => connector.run(manual: true),
-                    icon: const Icon(Icons.link_off, color: kBad),
-                  ),
-                IconButton(tooltip: 'Графіки', onPressed: () => _openChart(_chartKey), icon: const Icon(Icons.show_chart)),
-                IconButton(tooltip: 'Керування станцією', onPressed: _openControl, icon: const Icon(Icons.tune)),
-                IconButton(
-                  tooltip: 'Налаштування',
-                  icon: const Icon(Icons.settings_outlined),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => Scaffold(
-                        appBar: AppBar(title: const Text('Налаштування')),
-                        body: ListenableBuilder(
-                          listenable: st,
-                          builder: (_, _) => SettingsHome(station: st),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+            key: _scaffold,
+            drawerEdgeDragWidth: 28,
+            drawer: AppDrawer(
+              station: st,
+              tabs: tabs,
+              current: _tab,
+              onTab: _go,
+              onChart: () => _openChart(_chartKey),
+              onControl: _openControl,
+              onSensors: _openSensors,
             ),
-            body: Column(
-              children: [
-                if (st.offline) _OfflineBanner(station: st),
-                if (st.stationOffline) _StationDownBanner(station: st),
-                if (st.error != null && !st.offline)
-                  MaterialBanner(
-                    backgroundColor: const Color(0xFF3B1D24),
-                    content: Text(st.error!),
-                    actions: [TextButton(onPressed: st.clearError, child: const Text('OK'))],
-                  ),
-                Expanded(child: pages[_tab]),
-              ],
+            // свайп уліво/вправо — сусідня вкладка; управо на Головній — бокова панель
+            body: NotificationListener<OverscrollNotification>(
+              onNotification: (n) {
+                if (n.depth == 0 &&
+                    n.metrics.axis == Axis.horizontal &&
+                    n.overscroll < -6 &&
+                    n.dragDetails != null &&
+                    ids.indexOf(_tab) == 0 &&
+                    _scaffold.currentState?.isDrawerOpen != true) {
+                  _scaffold.currentState?.openDrawer();
+                }
+                return false;
+              },
+              child: PageView(
+                controller: pc,
+                onPageChanged: (i) => setState(() => _tab = ids[i]),
+                children: [for (final id in ids) _page(id, st)],
+              ),
             ),
             bottomNavigationBar: NavigationBar(
-              selectedIndex: _tab,
-              onDestinationSelected: (i) => setState(() => _tab = i),
-              destinations: const [
-                NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Головна'),
-                NavigationDestination(icon: Icon(Icons.photo_library_outlined), label: 'Фото'),
-                NavigationDestination(icon: Icon(Icons.nightlight_outlined), label: 'Астро'),
-                NavigationDestination(icon: Icon(Icons.favorite_outline), label: 'Самопочуття'),
+              selectedIndex: ids.indexOf(_tab),
+              onDestinationSelected: (i) => _go(ids[i]),
+              destinations: [
+                for (final t in tabs) NavigationDestination(icon: Icon(t.icon), label: t.label),
               ],
             ),
           ),
@@ -473,8 +577,12 @@ class DashboardTab extends StatelessWidget {
   }
 
   List<Widget> _home(Map<String, dynamic> s, Map<String, dynamic>? out) {
+    // мітки: окремий розділ по кімнатах (вище чи нижче станції — як вибрано); «Надворі» — теж мітка
+    final tags = AppMode.showTags(station) && TagStore.tags.value.any((t) => !t.hidden);
+    final tagsFirst = tags && AppMode.homeFirst.value == 'tags';
     return [
       CloudLinkBanner(station: station),
+      if (tagsFirst) ...[TagsSection(station: station), const SizedBox(height: 8)],
       _SummaryCard(sensors: s),
       const SizedBox(height: 10),
       if (onWell != null) ...[WellCard(onTap: onWell!), const SizedBox(height: 10)],
@@ -497,7 +605,15 @@ class DashboardTab extends StatelessWidget {
             textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 11)),
       ),
       const SizedBox(height: 12),
-      _OutdoorCard(out: out),
+      if (tags && !tagsFirst)
+        TagsSection(station: station)
+      else if (!tags)
+        Builder(
+          builder: (context) => _OutdoorCard(
+            out: out,
+            onAdd: AppMode.mode.value == 'station' ? null : () => openTagsAdd(context, station),
+          ),
+        ),
       const SizedBox(height: 8),
       if (onAll != null) TextButton.icon(onPressed: onAll, icon: const Icon(Icons.sensors), label: const Text('Усі датчики')),
       Text(
@@ -517,6 +633,7 @@ class DashboardTab extends StatelessWidget {
         else
           _grid([for (final m in metrics.where((m) => m.group == g && s[m.key] != null)) _tile(m, s)]),
       ],
+    if (AppMode.showTags(station) && TagStore.tags.value.isNotEmpty) TagsSection(station: station, all: true),
     const SizedBox(height: 14),
     Text(
       _ago(station.state?['ts']),
@@ -1129,12 +1246,18 @@ class _DustCard extends StatelessWidget {
 }
 
 class _OutdoorCard extends StatelessWidget {
-  const _OutdoorCard({required this.out});
+  const _OutdoorCard({required this.out, this.onAdd});
   final Map<String, dynamic>? out;
+
+  /// Мітки ще немає — торкнутися, щоб знайти.
+  final VoidCallback? onAdd;
   @override
   Widget build(BuildContext context) {
     final o = out;
     return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+      onTap: o == null ? onAdd : null,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
@@ -1143,7 +1266,11 @@ class _OutdoorCard extends StatelessWidget {
             const SizedBox(width: 14),
             Expanded(
               child: o == null
-                  ? const Text('Надворі: зовнішній датчик ще не підключено', style: TextStyle(color: kMuted))
+                  ? Text(
+                      onAdd == null
+                          ? 'Надворі: зовнішній датчик ще не підключено'
+                          : 'Надворі: мітку ще не додано — торкніться, щоб знайти',
+                      style: const TextStyle(color: kMuted))
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1167,6 +1294,7 @@ class _OutdoorCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

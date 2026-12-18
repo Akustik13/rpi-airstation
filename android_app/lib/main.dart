@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'services/tag_sync.dart';
+import 'services/app_mode.dart';
 import 'services/astro_loc.dart';
+import 'services/tag_store.dart';
+import 'ui/tags_pages.dart';
 import 'services/widget_prefs.dart';
 import 'ui/allergy_page.dart';
 import 'ui/diary_page.dart';
@@ -29,12 +32,14 @@ import 'ui/day_album_page.dart';
 import 'ui/connect_page.dart';
 import 'ui/home_page.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Alerts.init();
   PhotoToday.init();
   loadMenuLevel();
   HomeCards.load();
+  // режим роботи і список міток — до першого кадру, щоб одразу показати потрібне
+  await Future.wait([AppMode.load(), TagStore.load()]).catchError((_) => <void>[]);
   runApp(const AirStationApp());
 }
 
@@ -48,12 +53,16 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
   final station = Station();
   final nav = GlobalKey<NavigatorState>();
 
+  /// Поки читаємо збережені дані станції — порожній екран (а не стартовий, що блимне й зникне).
+  bool _booting = !Uri.base.queryParameters.containsKey('demo');
+
   @override
   void initState() {
     super.initState();
     connector = Connector(station);
     final q = Uri.base.queryParameters;
     // Веб-перегляд: ?demo=1 одразу відкриває демо-режим, ?offline=1 — архівний режим.
+    if (q['mode'] != null) AppMode.mode.value = q['mode']!; // ?mode=tags — для скріншотів
     if (q.containsKey('demo')) {
       connector.stop();
       station.connect(DemoTransport()).then((_) async {
@@ -82,9 +91,13 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
               },
           onError: (_) {});
       // Спершу показуємо архів (якщо є), паралельно шукаємо станцію: сервер → Bluetooth.
-      station.loadCache().then((_) => connector.run());
+      station.loadCache().whenComplete(() {
+        if (mounted) setState(() => _booting = false);
+      }).then((_) => connector.run());
+      Future.delayed(const Duration(seconds: 2), () => mounted && _booting ? setState(() => _booting = false) : null);
     }
     AstroLoc.init();
+    TagStore.attach(station);
     ShareIn.init(nav, station);
     // «Що за день»: свято / особлива дата / у цей день — раз на день після підключення
     PhotoToday.onOpen = _openDay;
@@ -148,10 +161,16 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
           ),
         ),
       ]),
+      // що є, те й показуємо: станція → її Головна; лише мітки → мітки; нічого → стартовий екран
       home: ListenableBuilder(
-        listenable: station,
-        builder: (context, _) =>
-            station.showHome ? HomePage(station: station) : ConnectPage(station: station),
+        listenable: Listenable.merge([station, AppMode.mode, TagStore.tags]),
+        builder: (context, _) => _booting
+            ? const ColoredBox(color: kBg)
+            : AppMode.tagsOnly(station)
+                ? TagsHome(station: station)
+                : station.showHome
+                    ? HomePage(station: station)
+                    : ConnectPage(station: station),
       ),
     );
   }

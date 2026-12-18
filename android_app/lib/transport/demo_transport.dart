@@ -66,6 +66,17 @@ class DemoTransport implements Transport {
         },
         'status': {'ble': 'advertising', 'cloud': 'off'},
         'outdoor': {'temperature': -2.4, 'humidity': 81, 'battery': 92, 'rssi': -70, 'age': 14},
+        // прив'язані мітки (PROTOCOL §7): «Надворі», спальня, дитяча (давно не чути, батарея сідає)
+        'ext': [
+          {'mac': 'D4:8A:FC:12:9B:01', 'name': 'AirSensor 9B01', 'outdoor': true, 'sensor': 'BME280', 'fw': '1.4',
+            'rssi': -71, 'age': 12, 'pwr': 'ok', 'vals': {'temperature': -2.4, 'humidity': 81, 'pressure': 1008.6, 'battery': 92}},
+          {'mac': 'D4:8A:FC:12:7C:22', 'name': 'AirSensor 7C22', 'outdoor': false, 'sensor': 'BME688', 'fw': '1.4',
+            'rssi': -64, 'age': 25, 'pwr': 'ok',
+            'vals': {'temperature': double.parse(_wave(19.6, 0.4, 400).toStringAsFixed(1)), 'humidity': 52, 'pressure': 1009.1,
+              'battery': 78, 'gas_resistance': 184000}},
+          {'mac': 'D4:8A:FC:12:3E:5A', 'name': 'AirSensor 3E5A', 'outdoor': false, 'sensor': 'BME280', 'fw': '1.3',
+            'rssi': -88, 'age': 2400, 'pwr': 'low', 'vals': {'temperature': 23.1, 'humidity': 38, 'battery': 9, 'battery_low': 1}},
+        ],
       };
 
   final List<String> _photos = [

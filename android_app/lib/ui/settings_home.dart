@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
+import '../services/app_mode.dart';
+import '../services/tag_store.dart';
 import '../services/update_check.dart';
 import 'about_page.dart';
 import 'account_page.dart';
@@ -13,13 +15,16 @@ import 'chart.dart';
 import 'cloud_link_page.dart';
 import 'common.dart';
 import 'diag_page.dart';
-import 'ext_sensor_page.dart';
 import 'frame_overlay_page.dart';
 import 'gauge.dart';
 import 'home_page.dart' show ScheduleTab;
 import 'pair_scan_page.dart';
 import 'screens.dart';
+import 'tags_pages.dart';
+import 'tags_ui.dart';
+import 'updates_page.dart';
 import 'widgets_page.dart';
+import 'wifi_page.dart';
 
 /// Налаштування: короткий список розділів, у кожному — лише своє.
 /// «Як це виглядатиме на станції» — у розділах «Вигляд» та «Екрани» з мініатюрами.
@@ -33,12 +38,16 @@ Future<void> setMenuLevel(bool adv) async {
 }
 
 class SettingsHome extends StatelessWidget {
-  const SettingsHome({super.key, required this.station});
+  const SettingsHome({super.key, required this.station, this.initial});
   final Station station;
 
+  /// З якої вкладки почати: station | tags | app.
+  final String? initial;
+
   @override
-  Widget build(BuildContext context) =>
-      ValueListenableBuilder<bool>(valueListenable: menuAdvanced, builder: (context, adv, _) => _build(context, adv));
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: Listenable.merge([menuAdvanced, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags]),
+      builder: (context, _) => _build(context, menuAdvanced.value));
 
   void _push(BuildContext context, String title, Widget Function() body) => Navigator.of(context).push(
     MaterialPageRoute(
@@ -57,7 +66,74 @@ class SettingsHome extends StatelessWidget {
         ),
       );
 
+  /// Три окремі вкладки, гортаються свайпом: Станція (що зберігає станція) · Мітки · Додаток (цей телефон).
+  /// Показано лише те, що у вас є: без станції немає «Станції», у режимі «лише станція» — «Міток».
   Widget _build(BuildContext context, bool adv) {
+    final tabs = <(String, String, IconData, Widget Function())>[
+      if (AppMode.hasStation(station) && !AppMode.tagsOnly(station))
+        ('station', 'Станція', Icons.router_outlined, () => _stationTab(context, adv)),
+      if (AppMode.mode.value != 'station') ('tags', 'Мітки', Icons.sensors, () => _tagsTab(context)),
+      ('app', 'Додаток', Icons.smartphone, () => _appTab(context, adv)),
+    ];
+    final i = tabs.indexWhere((t) => t.$1 == initial);
+    return DefaultTabController(
+      key: ValueKey(tabs.map((t) => t.$1).join(',')),
+      length: tabs.length,
+      initialIndex: i < 0 ? 0 : i,
+      child: Column(
+        children: [
+          TabBar(
+            tabs: [
+              for (final t in tabs)
+                Tab(
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(t.$3, size: 18),
+                    const SizedBox(width: 6),
+                    Flexible(child: Text(t.$2, overflow: TextOverflow.ellipsis)),
+                  ]),
+                ),
+            ],
+          ),
+          Expanded(child: TabBarView(children: [for (final t in tabs) t.$4()])),
+        ],
+      ),
+    );
+  }
+
+  Widget _list(List<Widget> children) =>
+      ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: children);
+
+  /// Розділ: заголовок і картка з рядками (іконка, назва, підпис, дія).
+  List<Widget> _section(String title, List<(IconData, String, String, VoidCallback)> items,
+          {List<Widget> top = const []}) =>
+      [
+        SectionTitle(title),
+        Card(
+          child: Column(
+            children: [
+              ...top,
+              for (final (i, t) in items.indexed) ...[
+                if (i > 0 || top.isNotEmpty) const Divider(height: 1, indent: 56),
+                ListTile(
+                  leading: Icon(t.$1, color: kAccent),
+                  title: Text(t.$2),
+                  subtitle: Text(
+                    t.$3,
+                    style: const TextStyle(color: kMuted, fontSize: 12),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: t.$4,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ];
+
+  // ── Станція: усе, що зберігається на станції й змінює її екран ──
+  Widget _stationTab(BuildContext context, bool adv) {
     final s = station.settings;
     final car = station.carousel;
     final hidden = station.allScreenIds.length - car.length;
@@ -67,47 +143,62 @@ class SettingsHome extends StatelessWidget {
       _ => 'скан',
     };
     void go(Widget Function() page) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => page()));
-    // (іконка, назва, підпис, дія, лише в розширеному)
-    final groups = <(String, List<(IconData, String, String, VoidCallback, bool)>)>[
-      (
-        'Станція',
-        [
-          (
-            Icons.palette_outlined,
-            'Вигляд',
-            'Шкали: $styleName · графіки й бокси з попереднім переглядом',
-            () => _push(context, 'Вигляд на станції', () => LookPage(station: station, advanced: adv)),
-            false,
-          ),
+    final start = s['start_mode'];
+    return _list([
+      const SizedBox(height: 8),
+      SegmentedButton<bool>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: false, label: Text('Просте меню')),
+          ButtonSegment(value: true, label: Text('Розширене')),
+        ],
+        selected: {adv},
+        onSelectionChanged: (v) => setMenuLevel(v.first),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+        child: Text(
+          adv ? 'Усі налаштування станції.' : 'Лише головне. Рідкісне — у «Розширене».',
+          style: const TextStyle(color: kMuted, fontSize: 12),
+        ),
+      ),
+      ..._section('Екран і вигляд', [
+        (
+          Icons.palette_outlined,
+          'Вигляд',
+          'Шкали: $styleName · графіки й бокси з попереднім переглядом',
+          () => _push(context, 'Вигляд на станції', () => LookPage(station: station, advanced: adv)),
+        ),
+        if (adv)
           (
             Icons.view_carousel_outlined,
             'Екрани',
             '${car.length} в автопрокрутці${hidden > 0 ? ' · $hidden прихованих' : ''} · увімкнути, порядок',
             () => _push(context, 'Екрани станції', () => ScreensPage(station: station)),
-            true,
           ),
-          (
-            Icons.brightness_6_outlined,
-            'Яскравість і розклад',
-            switch (s['bright_mode']) {
-                  'schedule' => 'за розкладом',
-                  'daynight' => 'день/ніч',
-                  _ => 'постійна',
-                } +
-                (s['screen_off'] == '1' ? ' · вимикається ${s['screen_off_from']}–${s['screen_off_to']}' : ''),
-            () => _push(context, 'Яскравість і розклад', () => ScheduleTab(station: station)),
-            false,
-          ),
-          (
-            Icons.place_outlined,
-            'Місце, погода, одиниці',
-            [
-              s['loc_name'],
-              (s['pressure_unit'] ?? 'hpa').toLowerCase() == 'mmhg' ? 'мм рт. ст.' : 'гПа',
-            ].where((e) => e != null && e.isNotEmpty).join(' · '),
-            () => _group(context, 'Місце, погода, одиниці', ['Головні', 'Погода'], simple: !adv),
-            false,
-          ),
+        (
+          Icons.brightness_6_outlined,
+          'Яскравість і розклад',
+          switch (s['bright_mode']) {
+                'schedule' => 'за розкладом',
+                'daynight' => 'день/ніч',
+                _ => 'постійна',
+              } +
+              (s['screen_off'] == '1' ? ' · вимикається ${s['screen_off_from']}–${s['screen_off_to']}' : ''),
+          () => _push(context, 'Яскравість і розклад', () => ScheduleTab(station: station)),
+        ),
+      ]),
+      ..._section('Дані', [
+        (
+          Icons.place_outlined,
+          'Місце, погода, одиниці',
+          [
+            s['loc_name'],
+            (s['pressure_unit'] ?? 'hpa').toLowerCase() == 'mmhg' ? 'мм рт. ст.' : 'гПа',
+          ].where((e) => e != null && e.isNotEmpty).join(' · '),
+          () => _group(context, 'Місце, погода, одиниці', ['Головні', 'Погода'], simple: !adv),
+        ),
+        if (adv)
           (
             Icons.speed,
             'Барометр',
@@ -117,176 +208,238 @@ class SettingsHome extends StatelessWidget {
               _ => 'добу',
             }}',
             () => _group(context, 'Барометр', ['Барометр']),
-            true,
           ),
-          (
-            Icons.sensors,
-            'Зовнішній датчик',
-            (station.state?['outdoor'] is Map && (station.state!['outdoor'] as Map)['sensor'] != null)
-                ? '${(station.state!['outdoor'] as Map)['name'] ?? ''} ${(station.state!['outdoor'] as Map)['sensor']} · дані, назва, потужність, що передавати'.trim()
-                : 'Знайти мітку, дані, назва, потужність, що передавати',
-            () => go(() => ExtSensorPage(station: station)),
-            false,
-          ),
-          (
-            Icons.system_update_alt,
-            'Оновлення й система',
-            'Оновити станцію, сенсори, перезавантаження',
-            () => _group(context, 'Система', ['Сенсори', 'Система'], simple: !adv),
-            false,
-          ),
-        ],
-      ),
-      (
-        'Фоторамка',
-        [
-          (
-            Icons.photo_outlined,
-            'Що показувати на рамці',
-            frameSummary(s),
-            () => go(() => FrameOverlayPage(station: station)),
-            false,
-          ),
-          (
-            Icons.tune,
-            'Усі налаштування рамки',
-            'Кожен параметр окремо',
-            () => _group(context, 'Фоторамка', ['Фоторамка'], simple: false),
-            true,
-          ),
-        ],
-      ),
-      (
-        'Цей телефон',
-        [
-          (
-            Icons.notifications_outlined,
-            'Сповіщення й фон',
-            'Пороги CO₂ і пилу, автопідключення, Bluetooth у фоні',
-            () => _push(
-              context,
-              'Цей телефон',
-              () => ListView(padding: const EdgeInsets.all(16), children: const [AppSettingsCard()]),
-            ),
-            false,
-          ),
-          (
-            Icons.widgets_outlined,
-            'Віджети',
-            'Як додати на екран, що показувати, графіки',
-            () => go(() => WidgetsPage(station: station)),
-            false,
-          ),
-          (
-            Icons.people_outline,
-            'Люди і акаунт',
-            'Ваш email, хто ще має доступ, запросити людину',
-            () => go(() => AccountPage(station: station)),
-            false,
-          ),
-          (
-            Icons.link,
-            'Підключення',
-            'QR зі станції, через інтернет, відключитися',
-            () => go(() => _ConnectionsPage(station: station, advanced: adv)),
-            false,
-          ),
-          (
-            Icons.info_outline,
-            'Про додаток і довідка',
-            'Версія ${Updater.version.isEmpty ? '' : '${Updater.version} (${Updater.build}) · '}оновлення · як користуватися',
-            () => go(() => const AboutPage()),
-            false,
-          ),
-        ],
-      ),
-      (
-        'Для досвідчених',
-        [
+      ]),
+      if (AppMode.showFrame(station))
+        ..._section(
+          'Фоторамка',
+          [
+            (Icons.photo_outlined, 'Що показувати на рамці', frameSummary(s), () => go(() => FrameOverlayPage(station: station))),
+            if (adv)
+              (
+                Icons.tune,
+                'Усі налаштування рамки',
+                'Кожен параметр окремо',
+                () => _group(context, 'Фоторамка', ['Фоторамка'], simple: false),
+              ),
+          ],
+          top: [
+            if (start != null)
+              SwitchListTile(
+                secondary: const Icon(Icons.play_circle_outline, color: kAccent),
+                title: const Text('Після запуску — фоторамка'),
+                subtitle: const Text(
+                  'Інакше станція стартує з екрана даних',
+                  style: TextStyle(color: kMuted, fontSize: 12),
+                ),
+                value: start == 'photo',
+                onChanged: (v) => station.saveSettings({'start_mode': v ? 'photo' : 'station'}),
+              ),
+          ],
+        ),
+      ..._section('Зв\'язок', [
+        (
+          Icons.wifi,
+          'Wi-Fi станції',
+          'Підключити станцію до нової мережі (по Bluetooth)',
+          () => go(() => WifiPage(station: station)),
+        ),
+        if (adv)
           (
             Icons.bluetooth,
             'Bluetooth, хмара, PIN',
             '${s['ble_name'] ?? 'AirStation'} · хмара ${s['cloud_enabled'] == '1' ? 'увімкнена' : 'вимкнена'}',
             () =>
                 _group(context, 'Bluetooth, хмара, PIN', ['Bluetooth', 'Хмара'], header: [_LocalPin(station: station)]),
-            true,
           ),
+      ]),
+      ..._section('Система', [
+        (
+          Icons.system_update_alt,
+          'Оновлення й система',
+          'Оновити станцію, сенсори, перезавантаження',
+          () => _group(context, 'Система', ['Сенсори', 'Система'], simple: !adv),
+        ),
+        if (adv)
           (
             Icons.health_and_safety_outlined,
             'Діагностика',
             'Самоперевірка Bluetooth і хмари на станції',
             () => go(() => DiagPage(station: station)),
-            true,
           ),
+        if (adv)
           (
             Icons.list_alt,
             'Усі налаштування одним списком',
             'Пошук будь-якого параметра станції',
             () => go(() => AllSettingsPage(station: station)),
-            true,
           ),
-        ],
-      ),
-    ];
-    final start = s['start_mode'];
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      children: [
-        SegmentedButton<bool>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: false, label: Text('Просте меню')),
-            ButtonSegment(value: true, label: Text('Розширене')),
-          ],
-          selected: {adv},
-          onSelectionChanged: (v) => setMenuLevel(v.first),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
-          child: Text(
-            adv ? 'Усі налаштування станції й додатка.' : 'Лише головне. Рідкісне — у «Розширене».',
-            style: const TextStyle(color: kMuted, fontSize: 12),
-          ),
-        ),
-        for (final (title, items) in groups)
-          if (items.any((t) => adv || !t.$5)) ...[
-            SectionTitle(title),
-            Card(
-              child: Column(
-                children: [
-                  if (title == 'Фоторамка' && start != null)
-                    SwitchListTile(
-                      secondary: const Icon(Icons.play_circle_outline, color: kAccent),
-                      title: const Text('Після запуску — фоторамка'),
-                      subtitle: const Text(
-                        'Інакше станція стартує з екрана даних',
-                        style: TextStyle(color: kMuted, fontSize: 12),
-                      ),
-                      value: start == 'photo',
-                      onChanged: (v) => station.saveSettings({'start_mode': v ? 'photo' : 'station'}),
-                    ),
-                  for (final (i, t) in items.where((t) => adv || !t.$5).indexed) ...[
-                    if (i > 0 || (title == 'Фоторамка' && start != null)) const Divider(height: 1, indent: 56),
-                    ListTile(
-                      leading: Icon(t.$1, color: kAccent),
-                      title: Text(t.$2),
-                      subtitle: Text(
-                        t.$3,
-                        style: const TextStyle(color: kMuted, fontSize: 12),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: t.$4,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-      ],
-    );
+      ]),
+    ]);
   }
+
+  // ── Мітки: що на Головній, кімнати, пошук нових, налаштування самих міток ──
+  Widget _tagsTab(BuildContext context) {
+    final views = TagStore.views(station, includeHidden: true);
+    final ext = views.where((v) => v.station).length;
+    final hiddenN = views.where((v) => v.meta.hidden).length;
+    final rooms = TagStore.groups().where((g) => g.isNotEmpty).length;
+    final has = AppMode.hasStation(station) && !AppMode.tagsOnly(station);
+    return _list([
+      const SizedBox(height: 8),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            const Icon(Icons.sensors, size: 30, color: kAccent),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(views.isEmpty ? 'Ще немає міток' : tagsCount(views.length),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                Text(
+                  views.isEmpty
+                      ? 'Мітка — маленький датчик на батарейці: у кімнаті, надворі, в теплиці.'
+                      : [
+                          if (rooms > 0) 'кімнат: $rooms',
+                          if (ext > 0) 'станція збирає: $ext',
+                          if (hiddenN > 0) 'схованих: $hiddenN',
+                        ].join(' · '),
+                  style: const TextStyle(color: kMuted, fontSize: 12),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+      if (views.isNotEmpty)
+        ..._section(
+          'На Головній',
+          [
+            (Icons.swap_vert, 'Порядок і кімнати', 'Перетягнути, кімнати, сховати з Головної', () => openTagsManage(context, station)),
+            (Icons.grid_view, 'Усі мітки', 'Разом зі схованими', () => openTagsAll(context, station)),
+          ],
+          top: [
+            if (has)
+              SwitchListTile(
+                secondary: const Icon(Icons.vertical_align_top, color: kAccent),
+                title: const Text('Мітки вище за станцію'),
+                subtitle: const Text('Першими на Головній', style: TextStyle(color: kMuted, fontSize: 12)),
+                value: AppMode.homeFirst.value == 'tags',
+                onChanged: (v) => AppMode.setHomeFirst(v ? 'tags' : 'station'),
+              ),
+          ],
+        ),
+      ..._section('Додати й налаштувати', [
+        (
+          Icons.bluetooth_searching,
+          'Знайти мітки поруч',
+          'Телефон слухає ефір — додати на Головну',
+          () => openTagsAdd(context, station),
+        ),
+        (
+          Icons.settings_input_antenna,
+          'Датчики міток',
+          '${has ? 'Прив\'язка до станції · ' : ''}як часто міряти, потужність, батарея',
+          () => openTagSettings(context, station, null),
+        ),
+      ]),
+      if (views.isNotEmpty) ...[
+        const SectionTitle('Мітки'),
+        Card(
+          child: Column(children: [
+            for (final (i, v) in views.indexed) ...[
+              if (i > 0) const Divider(height: 1, indent: 56),
+              ListTile(
+                leading: Icon(roomIcon(v.group), color: v.meta.hidden ? kMuted : kAccent),
+                title: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  [
+                    roomName(v.group),
+                    v.shown.map((k) => fmtParam(k, v.values[k])).join(' · '),
+                    if (v.meta.hidden) 'схована',
+                  ].where((e) => e.isNotEmpty).join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: kMuted, fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openTag(context, station, v.mac),
+              ),
+            ],
+          ]),
+        ),
+      ],
+    ]);
+  }
+
+  // ── Додаток: цей телефон — режим, сповіщення, віджети, акаунт, підключення, оновлення ──
+  Widget _appTab(BuildContext context, bool adv) {
+    void go(Widget Function() page) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => page()));
+    return _list([
+      ..._section('Режим роботи', [
+        (
+          Icons.dashboard_customize_outlined,
+          AppMode.names[AppMode.mode.value] ?? 'Авто',
+          'Зараз: ${AppMode.summary(station)}',
+          () => go(() => AppModePage(station: station)),
+        ),
+      ]),
+      ..._section('Цей телефон', [
+        (
+          Icons.notifications_outlined,
+          'Сповіщення й фон',
+          'Пороги CO₂ і пилу, автопідключення, Bluetooth у фоні',
+          () => _push(
+            context,
+            'Цей телефон',
+            () => ListView(padding: const EdgeInsets.all(16), children: const [AppSettingsCard()]),
+          ),
+        ),
+        (
+          Icons.widgets_outlined,
+          'Віджети',
+          'Як додати на екран, що показувати, графіки',
+          () => go(() => WidgetsPage(station: station)),
+        ),
+      ]),
+      ..._section('Акаунт і зв\'язок', [
+        (
+          Icons.people_outline,
+          'Люди і акаунт',
+          'Ваш email, хто ще має доступ, запросити людину',
+          () => go(() => AccountPage(station: station)),
+        ),
+        (
+          Icons.link,
+          'Підключення',
+          'QR зі станції, через інтернет, відключитися',
+          () => go(() => _ConnectionsPage(station: station, advanced: adv)),
+        ),
+      ]),
+      ..._section('Про додаток', [
+        (
+          Icons.system_update_alt,
+          'Оновлення',
+          'Додаток, сервер і станція — перевірити й оновити',
+          () => go(() => UpdatesPage(station: station)),
+        ),
+        (
+          Icons.info_outline,
+          'Про додаток і довідка',
+          'Версія ${Updater.version.isEmpty ? '' : '${Updater.version} (${Updater.build}) · '}як користуватися',
+          () => go(() => const AboutPage()),
+        ),
+      ]),
+    ]);
+  }
+}
+
+/// «1 мітка», «3 мітки», «5 міток».
+String tagsCount(int n) {
+  final d = n % 10, h = n % 100;
+  final w = d == 1 && h != 11 ? 'мітка' : (d >= 2 && d <= 4 && (h < 12 || h > 14) ? 'мітки' : 'міток');
+  return '$n $w';
 }
 
 /// Підключення: QR, інтернет, відключитися (раніше — три кнопки внизу налаштувань).

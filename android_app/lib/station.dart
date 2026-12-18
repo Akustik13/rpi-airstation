@@ -97,6 +97,9 @@ class Station extends ChangeNotifier {
   bool offline = false;
   DateTime? cachedAt;
   bool get showHome => connected || offline;
+
+  /// Демо-режим (без справжньої станції): нічого не зберігаємо на телефон.
+  bool get isDemo => _t is DemoTransport;
   DateTime? _cacheSaved;
 
   /// Зберегти останній знімок (стан, налаштування, графіки) — для показу без зв'язку.
