@@ -266,7 +266,7 @@ class _TagBodyState extends State<_TagBody> {
           children: [
             InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: () => editTagPlace(context, v),
+              onTap: () => editTagPlace(context, widget.station, v),
               child: Row(
                 children: [
                   Icon(v.carry ? Icons.key_outlined : roomIcon(v.group), size: 28, color: kAccent),

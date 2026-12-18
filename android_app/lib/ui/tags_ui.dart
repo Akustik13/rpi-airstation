@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'common.dart';
+import 'ext_sensor_page.dart';
 import 'tags_pages.dart';
 
 /// Значок кімнати / групи за назвою.
@@ -639,7 +640,7 @@ class _TagMenu extends StatelessWidget {
                 subtitle: Text(
                   m.group.isEmpty && m.kind.isEmpty ? 'не вибрано — кімната, надворі чи брелок' : placeText(v),
                 ),
-                onTap: () => editTagPlace(context, v),
+                onTap: () => editTagPlace(context, station, v),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -755,7 +756,14 @@ Future<void> renameTag(BuildContext context, TagView v) async {
 }
 
 /// Змінити, де мітка: кімната, надворі чи брелок (і назву місця).
-Future<void> editTagPlace(BuildContext context, TagView v) async {
+/// Прив'язана до станції, що на зв'язку, — аркуш станції «Де ця мітка?» (той самий, що в «Мітки» → мітка; пише
+/// ext_meta, станція головна). Лише на телефоні, станція офлайн чи демо — вибір тут: зберігається на телефоні
+/// і дійде до станції, щойно вона підключиться.
+Future<void> editTagPlace(BuildContext context, Station st, TagView v) async {
+  if (v.station && st.connected && !st.offline && !st.isDemo) {
+    await ExtSensorPage.editPurpose(context, st, v.mac);
+    return;
+  }
   final r = await pickPlace(context, group: v.group, kind: v.kind);
   final cur = TagStore.byMac(v.mac);
   if (r == null || cur == null) return;
@@ -1090,7 +1098,7 @@ class _TagsSetupState extends State<_TagsSetup> {
         ],
       ),
       trailing: const Icon(Icons.edit_location_alt_outlined, size: 20, color: kMuted),
-      onTap: () => editTagPlace(context, v),
+      onTap: () => editTagPlace(context, st, v),
     );
   }
 }
