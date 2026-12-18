@@ -1436,6 +1436,50 @@ RISKS = [  # (ключ, група факторів, емодзі, f→(ріве
 ]
 LEVEL_UK = {1: 'можливо', 2: 'імовірно', 3: 'дуже імовірно'}
 
+# Що загалом буває причиною симптому — коли зараз жодна умова не «горить», підкажемо, на що звернути увагу.
+SYM_HINTS = {
+    'headache': 'перепад тиску, задуха (CO₂), недосип, мало води, екран',
+    'pressure': 'перепад атмосферного тиску, спека, магнітна буря, кава, стрес',
+    'joints': 'похолодання, сирість, перепад тиску',
+    'sleep': 'задуха й тепло в спальні, сухе повітря, пізня кава чи екран, повня',
+    'fatigue': 'задуха (CO₂), спека, недосип, перепад тиску',
+    'anxiety': 'стрес, кава, недосип, магнітна буря',
+    'dizzy': 'спека, перепад тиску, мало води',
+    'irritable': 'недосип, задуха, стрес',
+    'runny': 'пилок, пил, сухе повітря, застуда',
+    'eyes': 'сухе повітря, пилок, пил, леткі речовини (VOC), довго за екраном',
+    'breath': 'пил, пилок, леткі речовини, сухе повітря',
+}
+
+
+def maybe_causes(e, prof=None):
+    """Людина відмітила симптом — що з того, що ми бачимо зараз, могло його спричинити.
+    Наприклад «сверблять очі» + вологість у кімнаті 28% → «можливо, сухе повітря».
+    Не діагноз: підказка, а чи це справді так — покажуть записи (вкладка «Результати»)."""
+    f = e.get('factors') or {}
+    prof = prof or {}
+    off = set(effective_off(prof))
+    out = []
+    for sym in e.get('tags') or ():
+        if sym not in SYM_NAME:
+            continue
+        causes = []
+        for key, group, emo, fn, syms, _c, _f, tip in RISKS:
+            if sym not in syms or group in off:
+                continue
+            if group == 'planets' and 'retro' not in (prof.get('beliefs') or ()):
+                continue
+            try:
+                lvl, what = fn(f)
+            except (TypeError, ValueError):
+                continue
+            if lvl:
+                causes.append({'key': key, 'emoji': emo, 'level': lvl, 'what': what, 'tip': tip})
+        causes.sort(key=lambda c: -c['level'])
+        out.append({'sym': sym, 'name': SYM_NAME[sym], 'causes': causes[:3],
+                    'hint': '' if causes else 'Часто буває через: ' + SYM_HINTS.get(sym, '') + '.'})
+    return out
+
 
 def outlook(prof, f, ins=None):
     """Прогноз на сьогодні: які ризики зараз, для кого, і що варто відмітити.

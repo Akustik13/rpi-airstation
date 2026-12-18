@@ -335,6 +335,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
         <h3 style="display:flex;align-items:center">Як ви зараз? <span class="sp"></span><button id="dgsetbtn" title="Налаштувати щоденник" style="padding:3px 9px">⚙ Налаштувати</button></h3>
         <div id="dgtoday" class="hide" style="margin-bottom:10px"></div>
         <div id="dgnudge" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)"></div>
+        <div id="dgmaybe" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)"></div>
         <div id="dgsetnote" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)">Налаштуйте щоденник за пів хвилини — тоді тут буде лише те, що важливо саме вам. <a href="#" id="dgsetlink">Налаштувати</a></div>
         <div id="dgscales"></div>
         <div class="muted" style="margin-top:10px">Що турбує (необов'язково)</div><div class="chips" id="dgsym"></div>
@@ -1001,10 +1002,16 @@ async function dgSave(){const scores=dgScores();if(!dgSel.well&&!dgSel.mood&&!Ob
   const name=$('#dgname').value.trim();localStorage.dgname=name;
   const t=$('#dgts').value?new Date($('#dgts').value).getTime()/1000:Date.now()/1000;
   const ed=dgEdit,shown=dgRateKeys(),sc=ed?{...Object.fromEntries(Object.entries(ed.scores||{}).filter(([k])=>!shown.includes(k))),...scores}:scores;
-  await busy($('#dgsave'),async()=>{await api(ed?`/api/${dev}/diary/${ed.id}`:`/api/${dev}/diary`,{method:ed?'PUT':'POST',headers:{'content-type':'application/json'},
+  await busy($('#dgsave'),async()=>{const res=await api(ed?`/api/${dev}/diary/${ed.id}`:`/api/${dev}/diary`,{method:ed?'PUT':'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,scores:sc,tags:[...dgSel.tags],note:$('#dgnote').value,person:ed?ed.person:name,ts:Math.round(t),tz:ed?ed.tz:-new Date().getTimezoneOffset()})});
-    toast(ed?'Змінено':'Записано 💚');if(ed)dgEditDone();dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
+    toast(ed?'Змінено':'Записано 💚');if(!ed)dgMaybe(res?.maybe);if(ed)dgEditDone();dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
     $('#dgnote').value='';$('#dgts').value=dgLocalNow();if(!dgData?.me&&!ed)dgPerson=name;await loadDiary(true)})}
+// «Може бути через…» — після запису симптому: що з поточних умов (станція, погода, пилок) могло його спричинити
+function dgMaybe(m){const b=$('#dgmaybe');if(!m||!m.length){b.classList.add('hide');return}
+  b.innerHTML='<b>Може бути пов\'язано</b> <a href="#" style="float:right" onclick="this.parentNode.classList.add(\'hide\');return false">✕</a>'+m.map(x=>'<div style="margin-top:4px">'+esc(x.name)+': '+
+    (x.causes.length?x.causes.map(c=>esc(c.emoji+' '+c.what)+' <span class="dim">— '+esc(c.tip)+'</span>').join('; '):'<span class="dim">'+esc(x.hint)+'</span>')+'</div>').join('')+
+    '<div class="dim" style="margin-top:4px;font-size:12px">Це підказка, не діагноз. Чи це справді так у вас — покажуть записи в «Результатах».</div>';
+  b.classList.remove('hide')}
 // «Почати заново»: анкета (і, якщо треба, усі власні записи)
 async function dgReset(all){if(!confirm(all?'Видалити ВСІ ваші записи самопочуття й анкету? Цього не повернути.':'Скинути відповіді анкети? Записи залишаться.'))return;
   const who=dgPerson??(localStorage.dgname||'');

@@ -1081,6 +1081,10 @@ async def diary_add(request):
     asyncio.ensure_future(later())
     out = dict(ent[0]) if ent else {'id': rid}
     out.pop('fts', None)
+    # «Може бути через…»: симптом + те, що зараз показують станція й погода (сухе повітря → очі тощо)
+    if out.get('tags'):
+        prof = d.profile(dev, e['person']) or {}
+        out['maybe'] = [m for m in diary_mod.maybe_causes(out, prof) if m['causes'] or m['hint']]
     return web.json_response(out)
 
 
