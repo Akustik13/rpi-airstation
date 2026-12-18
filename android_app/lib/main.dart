@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'services/tag_sync.dart';
 import 'services/app_mode.dart';
 import 'services/home_layout.dart';
+import 'services/home_order.dart';
 import 'services/nav_menu.dart';
 import 'services/astro_loc.dart';
 import 'services/tag_store.dart';
@@ -42,7 +43,7 @@ Future<void> main() async {
   loadMenuLevel();
   HomeCards.load();
   // режим роботи і список міток — до першого кадру, щоб одразу показати потрібне
-  await Future.wait([AppMode.load(), TagStore.load(), HomeLayout.load(), NavMenu.load()]).catchError((_) => <void>[]);
+  await Future.wait([AppMode.load().then((_) => HomeOrder.load()), TagStore.load(), HomeLayout.load(), NavMenu.load()]).catchError((_) => <void>[]);
   runApp(const AirStationApp());
 }
 

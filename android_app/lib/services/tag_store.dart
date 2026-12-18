@@ -233,12 +233,15 @@ class TagView {
       : (fallbackName.isNotEmpty && fallbackName != mac ? fallbackName : 'Мітка $shortMac');
   String get group => meta.group;
 
-  /// Призначення: вибране людиною чи станцією, інакше «надворі» для мітки «Надворі», решта — кімната.
+  /// Призначення: вибране людиною чи станцією; інакше за групою («Надворі», «З собою», кімната), а без групи —
+  /// «надворі» для мітки «Надворі» станції, решта — кімната.
   String get kind {
     if (meta.kind.isNotEmpty) return meta.kind;
-    if (outdoor) return 'outdoor';
     final k = kindOfGroup(meta.group);
-    return k.isNotEmpty ? k : 'room';
+    if (k.isNotEmpty) return k;
+    // людина поставила мітку в кімнату — вона в кімнаті, хоч станція й показує її карткою «Надворі»
+    if (meta.group.isNotEmpty) return 'room';
+    return outdoor ? 'outdoor' : 'room';
   }
 
   /// Брелок: його носять із собою, тож зникнення — не тривога, а «не поруч».
@@ -378,14 +381,17 @@ class TagView {
   };
 
   /// Що показувати на картці: вибране людиною або перші два з типових.
-  List<String> get shown {
+  List<String> get shown => shownUpTo(2);
+
+  /// Те саме для широкої картки: вибране людиною або до [n] типових.
+  List<String> shownUpTo(int n) {
     final v = values;
     if (meta.show.isNotEmpty) {
       final l = meta.show.where(v.containsKey).toList();
       if (l.isNotEmpty) return l;
     }
-    final l = tagPriority.where(v.containsKey).take(2).toList();
-    return l.isNotEmpty ? l : v.keys.take(2).toList();
+    final l = tagPriority.where(v.containsKey).take(n).toList();
+    return l.isNotEmpty ? l : v.keys.take(n).toList();
   }
 }
 
@@ -1020,24 +1026,29 @@ class TagStore {
     heard.value,
     tags.value,
     stateTs: st.state?['ts'] as num?,
+    stateLag: st.stateRx == null ? null : max(0, DateTime.now().difference(st.stateRx!).inSeconds),
     includeHidden: includeHidden,
     phoneListen: listenAge,
   );
 
   /// Те саме без станції під рукою (віджет у фоні): записи state.ext, почуте телефоном, список міток.
   /// [stateTs] — коли станція зібрала стан (для архіву: «вік» даних росте, поки стан лежить).
+  /// [stateLag] — скільки секунд тому телефон отримав стан (тоді вік — з відліку станції, без годинників).
   static List<TagView> viewsFrom(
     Map<String, Map> ext,
     Map<String, SensorSeen> heardNow,
     List<TagMeta> metas, {
     num? stateTs,
+    int? stateLag,
     bool includeHidden = false,
     DateTime? now,
     int? phoneListen,
   }) {
     final t0 = now ?? DateTime.now();
     final nowS = t0.millisecondsSinceEpoch / 1000;
-    final lag = stateTs == null ? 0 : max(0, (nowS - stateTs).round());
+    // скільки секунд стану станції: від часу, коли телефон його отримав (годинники станції й телефона
+    // не мусять збігатися, а state.ts — час останнього виміру, не відправки); без цього — за state.ts
+    final lag = stateLag ?? (stateTs == null ? 0 : max(0, (nowS - stateTs).round()));
     return [
       for (final t in metas)
         if (includeHidden || !t.hidden)
@@ -1045,9 +1056,11 @@ class TagStore {
             final e = ext[t.mac];
             final h = heardNow[t.mac];
             final last = e?['last'];
-            final ea = last is num
-                ? max(0, (nowS - last).round())
-                : ((e?['age'] as num?)?.toInt() == null ? null : (e!['age'] as num).toInt() + lag);
+            final age0 = (e?['age'] as num?)?.toInt();
+            // вік даних станції: її власний відлік + скільки стан їхав до телефона; без нього — за `last`
+            final ea = age0 != null && stateLag != null
+                ? age0 + stateLag
+                : (last is num ? max(0, (nowS - last).round()) : (age0 == null ? null : age0 + lag));
             final ha = h == null ? null : t0.difference(h.seen).inSeconds;
             final useStation = e != null && (ha == null || (ea != null && ea <= ha));
             final hv = h?.vals ?? const <String, dynamic>{};

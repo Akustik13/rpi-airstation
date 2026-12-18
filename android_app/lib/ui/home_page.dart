@@ -23,6 +23,7 @@ import '../services/connector.dart';
 import '../services/app_mode.dart';
 import '../services/home_cards.dart';
 import '../services/home_layout.dart';
+import '../services/home_order.dart';
 import '../services/nav_menu.dart';
 import '../services/keep_alive.dart';
 import '../services/tag_store.dart';
@@ -31,6 +32,7 @@ import 'tags_pages.dart';
 import 'tags_ui.dart';
 import 'gauge.dart';
 import 'home_layouts.dart';
+import 'home_order_page.dart';
 import 'nav_menu_page.dart';
 import 'link_map.dart';
 import 'about_page.dart';
@@ -86,6 +88,12 @@ class _HomePageState extends State<HomePage> {
           }
         }
       });
+    }
+    // &order=tags,norm,air,… — свій порядок карток Головної; &off=well,day — сховані (демо)
+    final order = Uri.base.queryParameters['order'], off = Uri.base.queryParameters['off'];
+    if (order != null) HomeOrder.set(order.split(','));
+    for (final id in off?.split(',') ?? const <String>[]) {
+      HomeOrder.show(id, false);
     }
     if (pg == 'crop') {
       // демо кадрування: згенероване «фото» 4:3
@@ -150,6 +158,11 @@ class _HomePageState extends State<HomePage> {
     } else if (pg == 'navmenu') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
             if (mounted) showNavMenuEditor(context, widget.station);
+          }));
+    } else if (pg == 'homeorder') {
+      // ?demo=1&page=homeorder&focus=air — аркуш «Картки Головної» (як після довгого натискання на картку)
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) showHomeOrderEditor(context, focus: Uri.base.queryParameters['focus']);
           }));
     } else if (pg == 'drawer') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 1), () {
@@ -661,51 +674,72 @@ class DashboardTab extends StatelessWidget {
         await station.refreshAll().catchError((_) {});
         await station.loadSparks();
       },
-      child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: full ? _full(s) : _home(s, out)),
+      // порядок і сховані картки — одразу, ще поки відкритий аркуш «Картки Головної»
+      child: ListenableBuilder(
+        listenable: Listenable.merge([HomeOrder.order, HomeOrder.hidden]),
+        builder: (context, _) =>
+            ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: full ? _full(s) : _home(s, out)),
+      ),
     );
   }
 
   List<Widget> _home(Map<String, dynamic> s, Map<String, dynamic>? out) {
-    // мітки: окремий розділ по кімнатах (вище чи нижче станції — як вибрано); «Надворі» — теж мітка
+    // мітки: окремий розділ по кімнатах; «Надворі» — теж мітка (поки міток немає — картка «Надворі»).
+    // Порядок і що сховано — як налаштувала людина (HomeOrder, аркуш «Картки Головної»).
     final tags = AppMode.showTags(station) && TagStore.tags.value.any((t) => !t.hidden);
-    final tagsFirst = tags && AppMode.homeFirst.value == 'tags';
+    final off = HomeOrder.hidden.value;
+    Widget? card(String id) => switch (id) {
+      'tags' => tags
+          ? TagsSection(station: station)
+          : Builder(
+              builder: (context) => _OutdoorCard(
+                out: out,
+                onAdd: AppMode.mode.value == 'station' ? null : () => openTagsSearch(context, station),
+              ),
+            ),
+      'air' => _SummaryCard(sensors: s),
+      'well' => onWell == null ? null : WellCard(onTap: onWell!),
+      'norm' => _NormStrip(sensors: s, onTap: onOpenChart),
+      'day' => _DayBarsCard(station: station, onTap: onOpenChart),
+      'tiles' => Column(children: [
+          ValueListenableBuilder<List<HomeCard>>(
+            valueListenable: HomeCards.cards,
+            builder: (context, cards, _) => _grid([
+              for (final (i, c) in cards.indexed)
+                if (metricByKey(c.key) != null)
+                  _tile(metricByKey(c.key)!, s, view: c.view, onLongPress: () => _cardMenu(context, i, s)),
+              _AddCard(onTap: () => _addCard(context, s)),
+            ]),
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Затисніть показник, щоб змінити його, вигляд чи порядок',
+                textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 11)),
+          ),
+        ]),
+      _ => null,
+    };
     return [
       CloudLinkBanner(station: station),
-      if (tagsFirst) ...[TagsSection(station: station), const SizedBox(height: 8)],
-      _SummaryCard(sensors: s),
-      const SizedBox(height: 10),
-      if (onWell != null) ...[WellCard(onTap: onWell!), const SizedBox(height: 10)],
-      _NormStrip(sensors: s, onTap: onOpenChart),
-      const SizedBox(height: 12),
-      _DayBarsCard(station: station, onTap: onOpenChart),
-      const SizedBox(height: 12),
-      ValueListenableBuilder<List<HomeCard>>(
-        valueListenable: HomeCards.cards,
-        builder: (context, cards, _) => _grid([
-          for (final (i, c) in cards.indexed)
-            if (metricByKey(c.key) != null)
-              _tile(metricByKey(c.key)!, s, view: c.view, onLongPress: () => _cardMenu(context, i, s)),
-          _AddCard(onTap: () => _addCard(context, s)),
-        ]),
-      ),
-      const Padding(
-        padding: EdgeInsets.only(top: 4),
-        child: Text('Затисніть картку, щоб змінити показник, вигляд чи порядок',
-            textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 11)),
-      ),
-      const SizedBox(height: 12),
-      if (tags && !tagsFirst)
-        TagsSection(station: station)
-      else if (!tags)
-        Builder(
-          builder: (context) => _OutdoorCard(
-            out: out,
-            onAdd: AppMode.mode.value == 'station' ? null : () => openTagsSearch(context, station),
+      for (final id in HomeOrder.order.value)
+        if (!off.contains(id))
+          if (card(id) case final w?) _HomeSlot(key: ValueKey('home/$id'), id: id, child: w),
+      Wrap(
+        key: const ValueKey('home/actions'),
+        alignment: WrapAlignment.center,
+        children: [
+          if (onAll != null) TextButton.icon(onPressed: onAll, icon: const Icon(Icons.sensors), label: const Text('Усі датчики')),
+          Builder(
+            builder: (context) => TextButton.icon(
+              onPressed: () => showHomeOrderEditor(context),
+              icon: const Icon(Icons.swap_vert),
+              label: const Text('Переставити картки'),
+            ),
           ),
-        ),
-      const SizedBox(height: 8),
-      if (onAll != null) TextButton.icon(onPressed: onAll, icon: const Icon(Icons.sensors), label: const Text('Усі датчики')),
+        ],
+      ),
       Text(
+        key: const ValueKey('home/updated'),
         _ago(station.state?['ts']),
         style: const TextStyle(color: kMuted, fontSize: 12),
         textAlign: TextAlign.center,
@@ -789,7 +823,15 @@ class DashboardTab extends StatelessWidget {
                     HomeCards.reset();
                     Navigator.pop(ctx);
                   },
-                  child: const Text('Повернути картки як було спочатку'),
+                  child: const Text('Повернути показники як було спочатку'),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    showHomeOrderEditor(context, focus: 'tiles');
+                  },
+                  icon: const Icon(Icons.swap_vert, size: 18),
+                  label: const Text('Переставити картки Головної'),
                 ),
               ]),
             ),
@@ -900,6 +942,27 @@ class _SummaryCard extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Картка Головної на своєму місці (порядок — HomeOrder; ключ — щоб стан картки їхав разом із нею).
+/// Затиснути — аркуш «Картки Головної».
+/// Мітки й показники мають своє довге натискання (перетягнути мітку, меню показника) — їх не чіпаємо.
+class _HomeSlot extends StatelessWidget {
+  const _HomeSlot({super.key, required this.id, required this.child});
+  final String id;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final w = Padding(padding: const EdgeInsets.only(bottom: 10), child: child);
+    if (id == 'tags' || id == 'tiles') return w;
+    return GestureDetector(
+      onLongPress: () {
+        Feedback.forLongPress(context);
+        showHomeOrderEditor(context, focus: id);
+      },
+      child: w,
     );
   }
 }

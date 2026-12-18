@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/air_sensor.dart';
+import '../services/tag_store.dart';
 import '../station.dart';
 import 'common.dart';
 import 'sensor_help_page.dart';
@@ -65,12 +66,23 @@ String _ago(int s) {
 
 int get _unixNow => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-/// Стан зв'язку станції з міткою (state.ext[].link, станція ≥ 7.01; старіша — за віком даних).
+/// Стан зв'язку станції з міткою (state.ext[].link, станція ≥ 7.01; старіша — за віком даних, так само,
+/// як на картках міток: 3 / 10 пропущених пакетів).
 String _linkOf(Map<String, dynamic> b) {
   final l = b['link'];
   if (l is String) return l;
   final age = (b['age'] as num?)?.toInt();
-  return age == null ? 'none' : (age < 600 ? 'ok' : 'lost');
+  if (age == null) return 'none';
+  final adv = ((b['cfg'] as Map?)?['adv_interval_ms'] as num?)?.toDouble();
+  final p = (b['pkt_s'] as num?)?.toDouble() ?? (adv == null ? null : adv / 1000);
+  return TagView.linkOf(age, TagView.limitsFor(p, station: true));
+}
+
+/// Кімната для групування: зі станції (≥ 7.01); старіша станція кімнат не знає — тоді та, що на телефоні.
+String _roomOf(Map<String, dynamic> b) {
+  if (b.containsKey('kind')) return tagRoomLabel(b);
+  final g = TagStore.byMac('${b['mac']}')?.group ?? '';
+  return g.isNotEmpty ? g : tagRoomLabel(b);
 }
 
 /// (короткий напис, колір) для позначки стану.
@@ -436,11 +448,11 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
             };
         final k = ko(a) - ko(b);
         if (k != 0) return k;
-        return tagRoomLabel(a).toLowerCase().compareTo(tagRoomLabel(b).toLowerCase());
+        return _roomOf(a).toLowerCase().compareTo(_roomOf(b).toLowerCase());
       });
     final groups = <String, List<Map<String, dynamic>>>{};
     for (final b in bound) {
-      groups.putIfAbsent(tagRoomLabel(b), () => []).add(b);
+      groups.putIfAbsent(_roomOf(b), () => []).add(b);
     }
     final near = _nearby;
     final tags = near.where((e) => e.$1.airsensor).toList();

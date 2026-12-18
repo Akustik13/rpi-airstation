@@ -167,7 +167,14 @@ class SignalBars extends StatelessWidget {
 /// Картка мітки: смужка стану ліворуч; значок місця, назва й сигнал; головне значення великим (колір зони
 /// комфорту), ще 1–2 зі значками; хто чує й коли. Давні дані — сірим (видно, але зрозуміло, що старі).
 class TagCard extends StatelessWidget {
-  const TagCard({super.key, required this.view, this.onTap, this.highlight = false, this.showRoom = false});
+  const TagCard({
+    super.key,
+    required this.view,
+    this.onTap,
+    this.highlight = false,
+    this.showRoom = false,
+    this.wide = false,
+  });
   final TagView view;
   final VoidCallback? onTap;
   final bool highlight;
@@ -175,11 +182,14 @@ class TagCard extends StatelessWidget {
   /// Підписати кімнату під назвою (коли кімнати не розділені заголовками).
   final bool showRoom;
 
+  /// На всю ширину (мітка одна в ряду): поруч із головним — ще до трьох значень.
+  final bool wide;
+
   @override
   Widget build(BuildContext context) {
     final v = view;
     final vals = v.values;
-    final keys = v.shown;
+    final keys = wide ? v.shownUpTo(4) : v.shown;
     final main = keys.isEmpty ? null : keys.first;
     final lk = linkLook(v);
     final old = lk.dim;
@@ -336,8 +346,9 @@ class TagsBtOffNote extends StatelessWidget {
   );
 }
 
-/// Поки на екрані (Головна), телефон слухає мітки, яких станція зараз не чує, навіть коли розділ міток
-/// нижче, за краєм екрана: тоді значки в шапці й картки правдиві. Згорнутий додаток не слухає.
+/// Поки Головна на екрані, телефон слухає мітки весь час (навіть коли розділ міток нижче, за краєм екрана):
+/// картки показують і те, що чує телефон, а пошук не вмикається-вимикається щоразу, як станція то чує, то ні
+/// (Android гальмує часті запуски пошуку). Згорнутий додаток не слухає.
 class TagsEar extends StatefulWidget {
   const TagsEar({super.key, required this.station, required this.child});
   final Station station;
@@ -349,7 +360,7 @@ class TagsEar extends StatefulWidget {
 
 class _TagsEarState extends State<TagsEar> {
   bool _on = false;
-  late final Listenable _l = Listenable.merge([widget.station, TagStore.tags, TagStore.heard]);
+  late final Listenable _l = Listenable.merge([widget.station, TagStore.tags]);
 
   @override
   void initState() {
@@ -361,7 +372,7 @@ class _TagsEarState extends State<TagsEar> {
   void _check() {
     if (!mounted) return;
     final st = widget.station;
-    final need = AppMode.showTags(st) && TagStore.phoneNeeded(st);
+    final need = AppMode.showTags(st) && TagStore.tags.value.any((t) => !t.hidden);
     if (need == _on) return;
     _on = need;
     need ? TagStore.listen() : TagStore.unlisten();
@@ -627,27 +638,38 @@ class _TagsSectionState extends State<TagsSection> {
       final w = (c.maxWidth - 10 * (n - 1)) / n;
       // більший шрифт у телефоні — вища картка
       final h = kTagCardH * max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14);
-      return GridView(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        padding: EdgeInsets.zero,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: n,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          mainAxisExtent: h,
-        ),
+      // мітка сама в останньому ряду (чи взагалі одна) — на всю ширину, без порожнього місця поруч
+      final lone = items.length % n == 1 ? items.last : null;
+      final grid = lone == null ? items : items.sublist(0, items.length - 1);
+      Widget tag(TagView v, Size size) => _DragTag(
+        key: ValueKey(v.mac),
+        view: v,
+        showRoom: showRoom,
+        size: size,
+        onTap: () => openTag(context, st, v.mac),
+        onMenu: () => showTagMenu(context, st, v.mac),
+        onDrop: (from) => _moveTo(from, v),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final v in items)
-            _DragTag(
-              key: ValueKey(v.mac),
-              view: v,
-              showRoom: showRoom,
-              size: Size(w, h),
-              onTap: () => openTag(context, st, v.mac),
-              onMenu: () => showTagMenu(context, st, v.mac),
-              onDrop: (from) => _moveTo(from, v),
+          if (grid.isNotEmpty)
+            GridView(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.zero,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: n,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                mainAxisExtent: h,
+              ),
+              children: [for (final v in grid) tag(v, Size(w, h))],
             ),
+          if (lone != null) ...[
+            if (grid.isNotEmpty) const SizedBox(height: 10),
+            SizedBox(height: h, child: tag(lone, Size(c.maxWidth, h))),
+          ],
         ],
       );
     },
@@ -734,6 +756,9 @@ class _DragTag extends StatefulWidget {
   final VoidCallback onTap, onMenu;
   final ValueChanged<String> onDrop;
 
+  /// Картка на всю ширину (одна в ряду) — більше значень.
+  bool get wide => size.width >= 300;
+
   @override
   State<_DragTag> createState() => _DragTagState();
 }
@@ -755,13 +780,13 @@ class _DragTagState extends State<_DragTag> {
             size: widget.size,
             child: Transform.scale(
               scale: 1.05,
-              child: TagCard(view: v, highlight: true, showRoom: widget.showRoom),
+              child: TagCard(view: v, highlight: true, showRoom: widget.showRoom, wide: widget.wide),
             ),
           ),
         ),
         childWhenDragging: Opacity(
           opacity: 0.25,
-          child: TagCard(view: v, showRoom: widget.showRoom),
+          child: TagCard(view: v, showRoom: widget.showRoom, wide: widget.wide),
         ),
         onDragStarted: () {
           final box = context.findRenderObject() as RenderBox?;
@@ -771,7 +796,13 @@ class _DragTagState extends State<_DragTag> {
           final o = _origin;
           if (!d.wasAccepted && o != null && (d.offset - o).distance < 24) widget.onMenu();
         },
-        child: TagCard(view: v, onTap: widget.onTap, highlight: cand.isNotEmpty, showRoom: widget.showRoom),
+        child: TagCard(
+          view: v,
+          onTap: widget.onTap,
+          highlight: cand.isNotEmpty,
+          showRoom: widget.showRoom,
+          wide: widget.wide,
+        ),
       ),
     );
   }

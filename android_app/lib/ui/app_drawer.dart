@@ -7,6 +7,7 @@ import '../station.dart';
 import 'about_page.dart';
 import 'common.dart';
 import 'home_layouts.dart';
+import 'home_order_page.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart';
 import 'updates_page.dart';
@@ -111,6 +112,7 @@ class AppDrawer extends StatelessWidget {
               trailing: HomeLayout.names[HomeLayout.layout.value]?.toLowerCase(),
               onTap: () => page(() => HomeLookPage(station: st)),
             ),
+            _item(Icons.swap_vert, 'Картки Головної', onTap: () => go(() => showHomeOrderEditor(nav.context))),
             _item(
               Icons.dashboard_customize_outlined,
               'Режим роботи',

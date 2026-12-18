@@ -19,6 +19,7 @@ import 'diag_page.dart';
 import 'frame_overlay_page.dart';
 import 'gauge.dart';
 import 'home_layouts.dart';
+import 'home_order_page.dart';
 import 'home_page.dart' show ScheduleTab;
 import 'pair_scan_page.dart';
 import 'screens.dart';
@@ -399,6 +400,12 @@ class SettingsHome extends StatelessWidget {
           'Вигляд Головної: ${HomeLayout.names[HomeLayout.layout.value] ?? 'Огляд'}',
           'Огляд, плитки, список чи великі цифри — гортайте прев\'ю і вибирайте',
           () => go(() => HomeLookPage(station: station)),
+        ),
+        (
+          Icons.swap_vert,
+          'Картки Головної',
+          'Порядок карток і які з них показувати',
+          () => showHomeOrderEditor(context),
         ),
         (
           Icons.dashboard_customize_outlined,

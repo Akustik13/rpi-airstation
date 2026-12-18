@@ -265,6 +265,35 @@ void main() {
     }
   });
 
+  test('свіжість стану — за часом отримання, вік — з відліку станції (годинники можуть розходитись)', () {
+    final now = DateTime(2026, 12, 18, 23, 28);
+    final nowS = now.millisecondsSinceEpoch / 1000;
+    // годинник станції відстає на 9 хв, state.ts — час останнього виміру (2 хв тому за станцією)
+    final ext = {
+      'A': {'mac': 'A', 'age': 4, 'last': nowS - 540 - 4, 'pkt_s': 10, 'link': 'ok', 'rssi': -85},
+    };
+    List<TagView> at(int? rx) =>
+        TagStore.viewsFrom(ext, {}, [TagMeta('A')], stateTs: nowS - 540 - 120, stateLag: rx, now: now);
+    final v = at(20).single; // стан прийшов 20 с тому
+    expect([v.stationAge, v.stationState, v.stationHears, v.whoText], [24, 'ok', true, 'станція · щойно']);
+    expect(v.hearRssi, -85);
+    // стан давно не приходить (станція офлайн) — висновку станції вже не віримо, рахуємо за віком
+    final old = at(400).single;
+    expect([old.stationAge, old.stationState], [404, 'lost']);
+    // без часу отримання (архів, віджет у фоні) — як раніше, за state.ts і last
+    expect(at(null).single.stationAge, 544);
+  });
+
+  test('мітку поставили в кімнату — вона в кімнаті, хоч станція показує її карткою «Надворі»', () {
+    TagView v(String group, {String kind = ''}) => TagView(TagMeta('A', group: group, kind: kind), outdoor: true);
+    expect(v('Дитяча').kind, 'room');
+    expect(v('Дитяча').place, 'Дитяча');
+    expect(v('').kind, 'outdoor');
+    expect(v('Надворі').kind, 'outdoor');
+    expect(v('З собою').kind, 'carry');
+    expect(v('Дитяча', kind: 'outdoor').kind, 'outdoor'); // вибрано явно
+  });
+
   test('телефон щойно почав шукати — «телефон шукає…», а не «ніхто не чує»', () {
     TagView v({int? sa, int? listen}) => TagView(
       TagMeta('A'),

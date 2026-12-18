@@ -36,8 +36,8 @@ Future<void> showNavMenuEditor(BuildContext context, Station st) => showModalBot
   context: context,
   showDragHandle: true,
   isScrollControlled: true,
-  builder: (_) => ConstrainedBox(
-    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.88),
+  builder: (sheet) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.88),
     child: _NavEditor(station: st),
   ),
 );

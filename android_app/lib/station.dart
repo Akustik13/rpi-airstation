@@ -19,6 +19,10 @@ class Station extends ChangeNotifier {
   final Map<int, Completer<Map<String, dynamic>>> _pending = {};
 
   Map<String, dynamic>? state; // останній знімок (docs/PROTOCOL.md §3)
+
+  /// Коли телефон отримав цей знімок (null — архів або ще немає). state.ts — час останнього виміру
+  /// станції за її годинником, тож для «чи свіжий стан» береться цей час.
+  DateTime? stateRx;
   Map<String, String> settings = {};
   List<String> screens = [];
 
@@ -128,6 +132,7 @@ class Station extends ChangeNotifier {
       if (raw == null) return false;
       final j = jsonDecode(raw) as Map<String, dynamic>;
       state = (j['state'] as Map).cast<String, dynamic>();
+      stateRx = null;
       settings = ((j['settings'] as Map?) ?? {}).map((k, v) => MapEntry('$k', '$v'));
       sparks = ((j['sparks'] as Map?) ?? {})
           .map((k, v) => MapEntry('$k', (v as List).map((e) => (e as num).toDouble()).toList()));
@@ -191,6 +196,7 @@ class Station extends ChangeNotifier {
 
   Future<void> refreshAll() async {
     state = await request('state');
+    stateRx = DateTime.now();
     final s = await request('settings_get');
     settings = s.map((k, v) => MapEntry(k, '$v'));
     final sc = await request('screens');
@@ -348,6 +354,7 @@ class Station extends ChangeNotifier {
     _t = null;
     if (!keepData) {
       state = null;
+      stateRx = null;
       sparks = {};
       pressureBand = null;
       day = {};
@@ -366,6 +373,7 @@ class Station extends ChangeNotifier {
   void _onMsg(Map<String, dynamic> m) {
     if (m['ev'] == 'state' && m['data'] is Map) {
       state = (m['data'] as Map).cast<String, dynamic>();
+      stateRx = DateTime.now();
       lost = false;
       Alerts.check((state!['sensors'] as Map?)?.cast<String, dynamic>());
       if (_sparkAt != null && DateTime.now().difference(_sparkAt!).inMinutes >= 5) loadSparks();
