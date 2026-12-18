@@ -1131,11 +1131,18 @@ async function loadDiary(force){if(!dev)return;
 let dgProf={},dgAll=false;
 // прогноз на сьогодні: що зараз може вплинути і на що прислухатися
 const DG_LVL=['','можливо','імовірно','дуже імовірно'],DG_LC=['','var(--text2)','#fbbf24','#f87171'];
+// Шкала норми: кольорові зони (норма / помірно / погано) і маркер «зараз»
+const DG_ZC={good:'#34d399',warn:'#fbbf24',bad:'#f87171'};
+function dgGauge(g){if(!g)return'';const W=v=>Math.max(0,Math.min(100,(v-g.min)/(g.max-g.min)*100)),x=W(g.value);
+  return `<div style="margin:8px 0 2px"><div class="muted" style="font-size:12px;display:flex"><span>${esc(g.label)}</span><span class="sp"></span><b style="color:${DG_ZC[g.zone]}">${esc(g.text)}</b></div>
+  <div style="position:relative;height:10px;margin:14px 0 4px;border-radius:6px;overflow:visible">${g.zones.map(([a,b,z])=>`<i style="position:absolute;top:0;bottom:0;left:${W(a)}%;width:${W(b)-W(a)}%;background:${DG_ZC[z]};opacity:.35"></i>`).join('')}
+  <i style="position:absolute;left:calc(${x}% - 1.5px);top:-6px;width:3px;height:22px;border-radius:2px;background:#fff;box-shadow:0 0 0 2px #0008"></i></div>
+  <div class="muted" style="font-size:12px">${esc(g.norm_text)} · ${esc(g.dev)}</div></div>`}
 async function dgToday(pq){const box=$('#dgtoday');if(dgData?.me&&dgPerson!==dgData.me){box.classList.add('hide');return}
   try{const o=await api(`/api/${dev}/diary/today?${pq.slice(1)}`);
     box.innerHTML=`<div style="display:flex;align-items:center"><b>Сьогодні</b><span class="sp"></span><a href="#help" onclick="setTimeout(()=>{const d=[...document.querySelectorAll('#helpbox details')].find(x=>x.textContent.startsWith('Самопочуття'));if(d){d.open=true;d.scrollIntoView()}},300)" class="muted" style="font-size:12px">як це працює?</a></div>
       <div class="muted" style="margin:4px 0 6px">${esc(o.summary)}</div>`+
-      (o.risks||[]).slice(0,5).map(r=>`<div style="margin:4px 0;padding:6px 8px;border-left:3px solid ${DG_LC[r.level]};background:var(--card2);border-radius:6px">${r.emoji} ${esc(r.text)}
+      (o.risks||[]).slice(0,5).map(r=>`<div style="margin:4px 0;padding:6px 8px;border-left:3px solid ${DG_LC[r.level]};background:var(--card2);border-radius:6px">${r.emoji} ${esc(r.text)}${dgGauge(r.gauge)}
         <div class="muted" style="font-size:12px">${esc(r.why)}${r.sens!=null?' · ваша чутливість '+r.sens+' %':''}${r.tip?' · '+esc(r.tip):''}</div></div>`).join('')+
       ((o.focus||[]).length?`<div style="margin-top:8px"><div class="muted" style="font-size:12px">Що ви відстежуєте — що зараз може це порушити:</div>`+
         o.focus.map(x=>`<div style="font-size:13px;margin:2px 0"><b>${esc(x.name)}</b>: ${x.causes.length?esc(x.causes.join(', ')):'<span class="muted">'+esc(x.hint)+'</span>'}</div>`).join('')+'</div>':'');
