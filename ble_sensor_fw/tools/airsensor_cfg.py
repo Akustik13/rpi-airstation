@@ -18,16 +18,20 @@ from bleak import BleakClient, BleakScanner
 
 BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
 U_CFG, U_LIVE, U_CMD, U_INFO, U_LOG = (BASE.format(i) for i in (1, 2, 3, 4, 5))
-CFG_FMT = '<BBHHBBBBHHHH12sBB'          # firmware >= 1.2 (32 bytes); 1.0/1.1 used the first 16
+CFG_FMT = '<BBHHBBBBHHHH12sBBHHBB2x'    # firmware >= 1.5 (40 bytes); 1.2..1.4 used the first 32, 1.0/1.1 16
 CFG_FIELDS = ['version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
               'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c',
-              'send_mask', 'name', 'batt_low_pct', 'log_period_min']
+              'send_mask', 'name', 'batt_low_pct', 'log_period_min',
+              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv']
+V2_FMT, V2_FIELDS = '<BBHHBBBBHHHH12sBB', CFG_FIELDS[:15]
 V1_FMT, V1_FIELDS = '<BBHHBBBBHHH', CFG_FIELDS[:11]
+LOW_MODE = {1: 'gas off', 2: 'measure 4x slower', 4: 'LED off', 8: 'TX <= 0 dBm'}
 
 
 def unpack_cfg(b):
     if len(b) >= 32:
-        d = dict(zip(CFG_FIELDS, struct.unpack(CFG_FMT, b[:32])))
+        fmt, fields = (CFG_FMT, CFG_FIELDS) if len(b) >= 40 else (V2_FMT, V2_FIELDS)
+        d = dict(zip(fields, struct.unpack(fmt, b[:struct.calcsize(fmt)])))
         d['name'] = d['name'].split(b'\0')[0].decode('ascii', 'replace')
         return d
     return dict(zip(V1_FIELDS, struct.unpack(V1_FMT, b[:16])))
@@ -37,7 +41,8 @@ def pack_cfg(d):
     if 'send_mask' not in d:
         return struct.pack(V1_FMT, *(d[f] for f in V1_FIELDS))
     v = dict(d, name=str(d['name']).encode('ascii', 'replace')[:11])
-    return struct.pack(CFG_FMT, *(v[f] for f in CFG_FIELDS))
+    fmt, fields = (CFG_FMT, CFG_FIELDS) if 'vlow_mv' in d else (V2_FMT, V2_FIELDS)
+    return struct.pack(fmt, *(v[f] for f in fields))
 SENS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280'}
 
 
@@ -50,7 +55,22 @@ def live(b):
 # ── data logger (fw >= 1.3), PROTOCOL.md §7 ──────────────────────────────────
 LOG_HDR = '<IIIBBBBII'          # first, next, start, n, rec_size, period_min, flags, uptime_s, unix_now
 LOG_REC = '<IhH3sBHBB'          # t, T×100, RH×100, P Pa u24, flags, gas/100 Ohm, batt %, (VDD-1500)/10
-F_UNIX, F_TP, F_HUM, F_GAS, F_BOOT = 1, 2, 4, 8, 0x80
+F_UNIX, F_TP, F_HUM, F_GAS, F_EVT, F_BOOT = 1, 2, 4, 8, 0x40, 0x80
+# events (fw >= 1.5): record with F_EVT, T field = code, RH field = detail, P field = extra
+EVENTS = {1: 'reset', 2: 'supply low', 3: 'supply critical', 4: 'supply ok', 5: 'sensor fail', 6: 'sensor ok'}
+RESETS = {1: 'power-on / brown-out', 2: 'watchdog', 3: 'window watchdog', 4: 'low-power', 5: 'command',
+          6: 'fault', 7: 'reset pin', 8: 'BLE did not start', 9: 'sensor', 10: 'option bytes'}
+
+
+def event_text(r):
+    c, d, x = r['event'], r['detail'], r['extra']
+    if c == 1:
+        return 'reset: ' + RESETS.get(d, str(d)) + (f' at 0x{0x08000000 | x:08X}' if d == 6 and x else '')
+    if c in (2, 3, 4):
+        return f'{EVENTS[c]}: {d} mV'
+    if c in (5, 6):
+        return f'{EVENTS[c]} after {x} failed measurements'
+    return f'event {c} ({d}, {x})'
 
 
 def parse_log_page(b):
@@ -68,6 +88,10 @@ def parse_log_page(b):
         r = {'seq': start + i, 't': t, 'flags': f, 'battery': bp}
         if vd:
             r['voltage'] = round((1500 + vd * 10) / 1000, 2)
+        if f & F_EVT:
+            r.update(event=tc, detail=hc, extra=int.from_bytes(p3, 'little'))
+            recs.append(r)
+            continue
         if f & F_TP:
             r['temperature'] = tc / 100
             r['pressure'] = int.from_bytes(p3, 'little') / 100
@@ -166,13 +190,16 @@ async def main(a):
             print(f"log   : {len(recs)} records (seq {hdr['first']}..{hdr['next'] - 1}), "
                   f"every {hdr['period_min']} min, {time.time() - t0:.1f} s")
             cols = ['seq', 'time', 'approx', 'temperature', 'humidity', 'pressure', 'battery', 'voltage',
-                    'gas_resistance']
+                    'gas_resistance', 'event']
             with open(a.log, 'w', newline='') as f:
                 w = csv.writer(f)
                 w.writerow(cols)
                 for r in recs:
                     tm = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(r['ts'])) if r.get('ts') else ''
-                    w.writerow([r['seq'], tm, int(r['approx'])] + [r.get(k, '') for k in cols[3:]])
+                    ev = event_text(r) if 'event' in r else ''
+                    w.writerow([r['seq'], tm, int(r['approx'])] + [r.get(k, '') for k in cols[3:-1]] + [ev])
+                    if ev:
+                        print(f"event : #{r['seq']} {tm} {ev}")
             print('saved :', a.log)
         if a.cmd is not None:
             await c.write_gatt_char(U_CMD, bytes([a.cmd]), response=True)

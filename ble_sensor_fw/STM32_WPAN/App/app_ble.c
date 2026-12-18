@@ -29,6 +29,7 @@
 #include "cfg.h"
 #include "params.h"
 #include "datalog.h"
+#include "health.h"
 #include "main.h"
 #include "stm32wbxx_ll_ipcc.h"
 #include "stm32wbxx_ll_exti.h"
@@ -43,6 +44,7 @@ volatile uint32_t g_ble_cpu2_ready_kind = 0xFFU;
 
 volatile uint8_t  g_ble_cfg_written;
 uint8_t           g_ble_cfg_buf[sizeof(AppCfg_t)];
+uint8_t           g_tx_cap = 0x1FU;
 uint8_t           g_ble_cfg_len;
 volatile uint8_t  g_ble_cmd;
 volatile uint8_t  g_ble_log_req;
@@ -61,7 +63,7 @@ static uint8_t  s_adv_on;
 static uint8_t  s_connectable;
 static uint16_t s_conn_handle = 0xFFFFU;
 static uint16_t s_svc, s_ch_cfg, s_ch_live, s_ch_cmd, s_ch_info, s_ch_log;
-#define INFO_MAX_LEN  448U
+#define INFO_MAX_LEN  512U
 #define AS_DESC_VERSION 1U
 static uint8_t  s_adv[31], s_adv_len;
 static uint8_t  s_srsp[31], s_srsp_len;
@@ -310,7 +312,7 @@ void BLE_SetConnectable(uint8_t on)
 void BLE_ApplyRadioCfg(void)
 {
     if (!s_stack_up) return;
-    aci_hal_set_tx_power_level(1U, g_cfg.tx_power);
+    aci_hal_set_tx_power_level(1U, g_cfg.tx_power < g_tx_cap ? g_cfg.tx_power : g_tx_cap);
     aci_gatt_update_char_value(s_svc, s_ch_cfg, 0U, sizeof(AppCfg_t), (const uint8_t *)&g_cfg);
     _apply_name();
     _adv_start();
@@ -410,11 +412,13 @@ void BLE_UpdateInfo(const MeasList_t *m, uint16_t avail)
     int n = snprintf(j, sizeof(j),
         "{\"dev\":\"AirSensor\",\"fw\":\"%u.%u\",\"fmt\":\"bthome2\",\"name\":\"%s\",\"sensor\":\"%s\","
         "\"i2c\":\"0x%02X\",\"period\":%u,\"adv_ms\":%u,\"tx\":%u,\"avail\":%u,\"mask\":%u,"
-        "\"log\":{\"per\":%u,\"n\":%lu,\"cap\":%lu,\"clk\":%u},\"params\":[",
+        "\"log\":{\"per\":%u,\"n\":%lu,\"cap\":%lu,\"clk\":%u},"
+        "\"pwr\":\"%s\",\"rst\":[\"%s\",%u,%u,%u],\"params\":[",
         FW_VERSION_MAJOR, FW_VERSION_MINOR, s_name, Sensor_Name(), g_sens_addr,
         g_cfg.meas_period_s, g_cfg.adv_interval_ms, g_cfg.tx_power, avail, g_cfg.send_mask,
         g_cfg.log_period_min, (unsigned long)(Log_Next() - Log_First()), (unsigned long)Log_Capacity(),
-        Log_Unix() ? 1U : 0U);
+        Log_Unix() ? 1U : 0U, Health_PowerName(), Health_CauseName(Health_Cause()),
+        Health_Count(0), Health_Count(1), Health_Count(2));
     for (uint8_t i = 0U; i < m->n && n > 0 && n < (int)sizeof(j); i++) {
         const ParamDef_t *p = Param_Find(m->v[i].id);
         n += snprintf(&j[n], sizeof(j) - (size_t)n, "%s[\"%s\",%u,\"%s\"]",
@@ -499,7 +503,8 @@ static void _BleUserEvtRx(void *pPayload)
                     memcpy(&g_ble_cfg_buf[off], am->Attr_Data, am->Attr_Data_Length);
                     if (!(am->Offset & 0x8000U)) {
                         g_ble_cfg_len = (uint8_t)(off + am->Attr_Data_Length);
-                        if (g_ble_cfg_len == CFG_V1_SIZE || g_ble_cfg_len == sizeof(AppCfg_t))
+                        if (g_ble_cfg_len == CFG_V1_SIZE || g_ble_cfg_len == CFG_V2_SIZE ||
+                            g_ble_cfg_len == sizeof(AppCfg_t))
                             g_ble_cfg_written = 1U;
                     }
                 }

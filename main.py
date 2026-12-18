@@ -12334,5 +12334,161 @@ def menu_hit(pos, buttons):
     _menu_hit_v95(pos, buttons)
 
 
+
+# ── v6.98: кілька міток у картці «Надворі» — по черзі або одна вибрана ───────────
+# tag_show: outdoor (як раніше: мітка «Надворі»), rotate (усі мітки зі свіжими даними по черзі
+# кожні tag_rotate_s с), або MAC однієї мітки. Стан для сервера/додатка (state.outdoor) не змінюється.
+_TAG_SHOW_OPTS = ('outdoor', 'rotate')
+
+
+def _tag_view():
+    """(дані мітки як _outdoor, заголовок, позиція, кількість) або None — звичайна картка «Надворі»."""
+    mode = db.get_setting('tag_show', 'outdoor') or 'outdoor'
+    if mode == 'outdoor':
+        return None
+    m = _ext_mod()
+    tags = m.live_tags() if m else []
+    if not tags:
+        return None
+    if mode == 'rotate':
+        try:
+            per = max(3, int(db.get_setting('tag_rotate_s', '8') or 8))
+        except ValueError:
+            per = 8
+        i = int(time.time() // per) % len(tags)
+    else:
+        i = next((k for k, t in enumerate(tags) if t['mac'] == mode.upper()), None)
+        if i is None:
+            return None
+    t = tags[i]
+    d = dict(t['vals'])
+    d['ts'] = t['ts']
+    uk = _uk()
+    nm = t['name'] or (('Мітка ' if uk else 'Tag ') + t['mac'].replace(':', '')[-4:])
+    title = (('Надворі · ' if uk else 'Outdoor · ') + nm) if t['outdoor'] else nm
+    return d, title, i, len(tags)
+
+
+def _view_vals(d):
+    t = d.get('temperature'); hmd = d.get('humidity')
+    t = wx.temp_convert(t, db.get_setting('temp_unit', 'c')) if t is not None else None
+    return (_v12_fmt(t, 1) if t is not None else '—'), (_v12_fmt(hmd, 0) if hmd is not None else '—')
+
+
+_outdoor_block_v98 = _outdoor_block
+
+
+def _outdoor_block(x, y, cw, hh, big=56):
+    v = _tag_view()
+    if not v or db.get_setting('outdoor_src', 'ble') != 'ble':
+        return _outdoor_block_v98(x, y, cw, hh, big)
+    d, title, i, n = v
+    _v12_card((x, y, cw, hh), title, C.GREEN)
+    if n > 1:                                   # крапки: котра мітка з кількох
+        for k in range(n):
+            pygame.draw.circle(screen, C.GREEN if k == i else C.MUTED, (x + cw - 28 - (n - 1 - k) * 16, y + 25),
+                               6 if k == i else 4)
+    else:
+        pygame.draw.circle(screen, C.GREEN, (x + cw - 28, y + 25), 6)
+    cy = y + 48 + (hh - 48) // 2
+    tt, hv = _view_vals(d)
+    _ic_thermo(x + 40, cy, C.CYAN)
+    GUI.draw_num_unit(screen, tt, temp_unit(), x + 70, cy - _wf(big, True).get_height() // 2 - 4, big, 22,
+                      C.GREEN, C.TEXT2, int(cw * 0.50) - 80)
+    hx = x + int(cw * 0.52)
+    if d.get('humidity') is not None:
+        _ic_drop(hx + 16, y + 74, C.BLUE)
+        GUI.draw_num_unit(screen, hv, '%', hx + 44, y + 52, max(28, big - 18), 19, C.WHITE, C.TEXT2,
+                          cw - (hx - x) - 60)
+    elif d.get('pressure') is not None:
+        GUI.draw_num_unit(screen, f"{d['pressure']:.0f}", 'hPa', hx + 10, y + 56, max(24, big - 24), 17,
+                          C.WHITE, C.TEXT2, cw - (hx - x) - 30)
+    age = int((time.time() - d.get('ts', 0)) // 60)
+    uk = _uk()
+    bits = [('щойно' if age < 1 else f'{age} хв тому') if uk else ('just now' if age < 1 else f'{age} min ago')]
+    if d.get('battery') is not None:
+        bits.append(f"🔋{int(d['battery'])}%" if GUI.has_glyph('🔋') else f"бат. {int(d['battery'])}%")
+    if d.get('sensor'):
+        bits.insert(0, str(d['sensor']))
+    _t(' · '.join(bits), FNT_TINY, C.RED if d.get('battery_low') == 1 else C.MUTED, x + cw - 20, y + hh - 14, 'br')
+
+
+_grid_data_v98 = _grid_data
+
+
+def _grid_data():
+    d = _grid_data_v98()
+    v = _tag_view()
+    if v and db.get_setting('outdoor_src', 'ble') == 'ble':
+        tt, hv = _view_vals(v[0])
+        d['out_temp'], d['out_hum'], d['out_live'] = tt, (hv if hv != '—' else None), True
+        d['out_title'] = v[1] + (f'  {v[2] + 1}/{v[3]}' if v[3] > 1 else '')
+        d.pop('out_src', None)
+    return d
+
+
+def _tag_rot_loop():
+    """По черзі: будимо головний цикл, коли настає час наступної мітки."""
+    last = None
+    while True:
+        time.sleep(1.0)
+        try:
+            if db.get_setting('tag_show', 'outdoor') != 'rotate':
+                last = None
+                continue
+            per = max(3, int(db.get_setting('tag_rotate_s', '8') or 8))
+            k = int(time.time() // per)
+            if k != last:
+                last = k
+                _wake_main()
+        except Exception:
+            pass
+
+
+threading.Thread(target=_tag_rot_loop, name='tag_rotate', daemon=True).start()
+
+
+def _tag_show_label(m, lst, uk):
+    mode = db.get_setting('tag_show', 'outdoor') or 'outdoor'
+    if mode == 'outdoor':
+        return 'Показ: Надворі' if uk else 'Show: Outdoor'
+    if mode == 'rotate':
+        return 'Показ: по черзі' if uk else 'Show: rotate'
+    d = next((x for x in lst if x['mac'] == mode), None)
+    nm = (d or {}).get('name') or mode.replace(':', '')[-4:]
+    return (f'Показ: {nm}' if uk else f'Show: {nm}')[:22]
+
+
+def _tag_show_next(lst):
+    opts = list(_TAG_SHOW_OPTS) + [d['mac'] for d in lst if not d.get('outdoor')]
+    cur = db.get_setting('tag_show', 'outdoor') or 'outdoor'
+    nxt = opts[(opts.index(cur) + 1) % len(opts)] if cur in opts else 'outdoor'
+    db.set_setting('tag_show', nxt)
+    _wake_main()
+
+
+_draw_menu_ext_v98 = _draw_menu_ext
+
+
+def _draw_menu_ext():
+    _draw_menu_ext_v98()
+    m = _ext_mod()
+    lst = m.summary() if m else []
+    if len(lst) >= 2:       # кілька міток: що показувати в картці «Надворі» на головному
+        _v14_button('ext:show', (150 + 1100 - 330, 154 + 6, 310, 38), C.CYAN, _tag_show_label(m, lst, _uk()))
+
+
+_menu_hit_v98 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active'] and _menu_tab[0] == 'ext':
+        for label, rect in list(_menu_buttons_v14):
+            if label == 'ext:show' and pygame.Rect(rect).collidepoint(pos):
+                m = _ext_mod()
+                _tag_show_next(m.summary() if m else [])
+                return
+    return _menu_hit_v98(pos, buttons)
+
 if __name__ == '__main__':
     main()

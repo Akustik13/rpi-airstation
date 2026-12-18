@@ -126,6 +126,15 @@ def ext_log_mark_sent(ids):
         _get().commit()
 
 
+def ext_log_events(mac, n=6):
+    """Останні події мітки (перезапуски, напруга, датчик): [[ts, код, деталь, додатково], ...]."""
+    import json
+    with _lock:
+        rows = _get().execute("SELECT ts, data FROM ext_log WHERE mac=? AND data LIKE '%\"_ev\"%' "
+                              "ORDER BY seq DESC LIMIT ?", (mac, n)).fetchall()
+    return [[ts] + list(json.loads(d)['_ev']) for ts, d in rows]
+
+
 def ext_log_query(mac, hours=24 * 7, limit=5000):
     with _lock:
         return [tuple(r) for r in _get().execute(

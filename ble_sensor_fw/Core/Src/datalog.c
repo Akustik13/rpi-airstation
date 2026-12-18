@@ -123,6 +123,8 @@ static uint8_t _new_page(void)
     return 1U;
 }
 
+static uint8_t _put(LogRec_t *rp, uint16_t vdd_mv, uint8_t batt_pct);
+
 uint8_t Log_Append(const SensData_t *d, uint16_t vdd_mv, uint8_t batt_pct)
 {
     LogRec_t r;
@@ -143,6 +145,25 @@ uint8_t Log_Append(const SensData_t *d, uint16_t vdd_mv, uint8_t batt_pct)
             r.flags |= LOG_F_GAS;
         }
     }
+    return _put(&r, vdd_mv, batt_pct);
+}
+
+uint8_t Log_Event(uint8_t code, uint16_t detail, uint32_t extra, uint16_t vdd_mv, uint8_t batt_pct)
+{
+    LogRec_t r;
+    memset(&r, 0, sizeof(r));
+    uint32_t unix = Log_Unix();
+    r.t = unix ? unix : s_up_s;
+    r.flags = (uint8_t)(LOG_F_EVT | (unix ? LOG_F_UNIX : 0U) | (s_boot_pending ? LOG_F_BOOT : 0U));
+    r.temp_c100 = (int16_t)code;
+    r.hum_c100 = detail;
+    r.press_pa[0] = (uint8_t)extra; r.press_pa[1] = (uint8_t)(extra >> 8); r.press_pa[2] = (uint8_t)(extra >> 16);
+    return _put(&r, vdd_mv, batt_pct);
+}
+
+static uint8_t _put(LogRec_t *rp, uint16_t vdd_mv, uint8_t batt_pct)
+{
+    LogRec_t r = *rp;
     r.batt_pct = batt_pct;
     r.vdd = vdd_mv > 1500U ? (uint8_t)(((vdd_mv - 1500U) / 10U) > 255U ? 255U : (vdd_mv - 1500U) / 10U) : 0U;
 

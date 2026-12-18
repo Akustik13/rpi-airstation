@@ -1,11 +1,11 @@
 #pragma once
 #include <stdint.h>
 
-#define CFG_VERSION  2U
+#define CFG_VERSION  3U
 #define CFG_NAME_MAX 11U   /* fits the scan response next to the "AS" descriptor */
 
-/* Persistent settings. Same 32-byte layout is the GATT "config" characteristic
- * (a 16-byte write of the v1 layout is still accepted and keeps the new fields). */
+/* Persistent settings. Same 40-byte layout is the GATT "config" characteristic
+ * (16- and 32-byte writes of the v1 / v2 layouts are still accepted and keep the newer fields). */
 typedef struct __attribute__((packed)) {
     uint8_t  version;          /* CFG_VERSION */
     uint8_t  led_mode;         /* 0 = off, 1 = boot + blink on every new packet, 2 = boot only */
@@ -23,10 +23,22 @@ typedef struct __attribute__((packed)) {
     char     name[CFG_NAME_MAX + 1U];   /* advertised name, "" = default */
     uint8_t  batt_low_pct;     /* battery-low flag (BTHome 0x15) at or below this % */
     uint8_t  log_period_min;   /* data logger: record to flash every N min, 0 = off (fw 1.3) */
+    /* v3 (fw 1.5): supply voltage control */
+    uint16_t vlow_mv;          /* below: economy (low_mode), 0 = off */
+    uint16_t vcrit_mv;         /* below: critical - no flash writes, measure every >= 10 min, 0 = off */
+    uint8_t  low_mode;         /* LOW_* bits: what economy does */
+    uint8_t  vhyst_10mv;       /* back to normal at threshold + this x 10 mV */
+    uint8_t  rsv[2];
 } AppCfg_t;
 
-_Static_assert(sizeof(AppCfg_t) == 32, "AppCfg_t must be 32 bytes");
+#define LOW_GAS_OFF  0x01U     /* no gas heater */
+#define LOW_SLOW     0x02U     /* measure 4x less often */
+#define LOW_LED_OFF  0x04U
+#define LOW_TX_0DBM  0x08U     /* TX power at most 0 dBm */
+
+_Static_assert(sizeof(AppCfg_t) == 40, "AppCfg_t must be 40 bytes");
 #define CFG_V1_SIZE 16U
+#define CFG_V2_SIZE 32U
 
 extern AppCfg_t g_cfg;
 

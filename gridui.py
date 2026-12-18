@@ -769,7 +769,8 @@ def _b_outdoor(surf, rect, p, data):
     live = data.get('out_live', False)
     inet = (not live) and data.get('out_src') == 'inet'
     on = live or inet
-    card(surf, rect, 'Надворі · BLE' if not inet else 'Надворі · інтернет', C.GREEN if live else (C.BLUE if inet else C.BORDER))
+    card(surf, rect, data.get('out_title') or ('Надворі · BLE' if not inet else 'Надворі · інтернет'),
+         C.GREEN if live else (C.BLUE if inet else C.BORDER))
     x, y, w, h = rect
     pygame.draw.circle(surf, C.GREEN if live else (C.BLUE if inet else C.MUTED), (x + w - 28, y + 22), 7)
     ic_thermo(surf, x + 34, y + h // 2 + 4, C.CYAN if on else C.MUTED)

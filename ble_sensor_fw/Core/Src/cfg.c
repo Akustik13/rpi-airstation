@@ -10,7 +10,8 @@
 
 #define CFG_FLASH_ADDR   0x08021800UL           /* page 67, 2 KB */
 #define CFG_FLASH_PAGE   ((CFG_FLASH_ADDR - FLASH_BASE) / FLASH_PAGE_SIZE)
-#define CFG_MAGIC        0x32464341UL           /* "ACF2" */
+#define CFG_MAGIC        0x33464341UL           /* "ACF3" */
+#define CFG_MAGIC_V2     0x32464341UL           /* "ACF2": 32-byte v2 settings */
 #define CFG_MAGIC_V1     0x31464341UL           /* "ACF1": 16-byte v1 settings */
 #define SEM_FLASH        2U                     /* CFG_HW_FLASH_SEMID */
 #define SEM_CPU2_BLOCK   7U                     /* CFG_HW_BLOCK_FLASH_REQ_BY_CPU2_SEMID */
@@ -21,7 +22,7 @@ typedef struct {
     uint32_t magic;
     AppCfg_t cfg;
     uint32_t sum;
-} CfgRec_t;   /* 40 bytes = 5 double-words */
+} CfgRec_t;   /* 48 bytes = 6 double-words */
 
 AppCfg_t g_cfg;
 
@@ -50,6 +51,11 @@ void Cfg_Defaults(AppCfg_t *c)
     memset(c->name, 0, sizeof(c->name));
     c->batt_low_pct    = 10U;
     c->log_period_min  = 10U;
+    c->vlow_mv         = 2300U;
+    c->vcrit_mv        = 2050U;
+    c->low_mode        = LOW_GAS_OFF | LOW_SLOW | LOW_LED_OFF;
+    c->vhyst_10mv      = 10U;
+    c->rsv[0] = c->rsv[1] = 0U;
 }
 
 #define CLAMP(v, lo, hi) do { if ((v) < (lo)) (v) = (lo); if ((v) > (hi)) (v) = (hi); } while (0)
@@ -73,6 +79,12 @@ void Cfg_Clamp(AppCfg_t *c)
         if ((uint8_t)c->name[i] < 0x20U || (uint8_t)c->name[i] > 0x7EU) c->name[i] = '_';
     for (uint8_t i = (uint8_t)strlen(c->name); i <= CFG_NAME_MAX; i++) c->name[i] = '\0';
     if (c->batt_low_pct > 100U) c->batt_low_pct = 10U;
+    if (c->vlow_mv)  CLAMP(c->vlow_mv, 1800U, 4500U);
+    if (c->vcrit_mv) CLAMP(c->vcrit_mv, 1750U, 4400U);
+    if (c->vlow_mv && c->vcrit_mv && c->vcrit_mv >= c->vlow_mv) c->vcrit_mv = (uint16_t)(c->vlow_mv - 50U);
+    c->low_mode &= 0x0FU;
+    CLAMP(c->vhyst_10mv, 2U, 50U);
+    c->rsv[0] = c->rsv[1] = 0U;
 }
 
 void Cfg_Load(void)
@@ -84,6 +96,18 @@ void Cfg_Load(void)
         return;
     }
     Cfg_Defaults(&g_cfg);
+    const uint8_t *q = (const uint8_t *)CFG_FLASH_ADDR;
+    {   /* v2 record: {magic, 32-byte cfg, FNV sum} - keep the old values, new fields default */
+        uint32_t m2, s2, h2 = 2166136261UL;
+        memcpy(&m2, q, 4); memcpy(&s2, q + 4 + CFG_V2_SIZE, 4);
+        for (uint32_t i = 0U; i < 4U + CFG_V2_SIZE; i++) { h2 ^= q[i]; h2 *= 16777619UL; }
+        if (m2 == CFG_MAGIC_V2 && s2 == h2 && q[4] == 2U) {
+            memcpy(&g_cfg, q + 4, CFG_V2_SIZE);
+            g_cfg.version = CFG_VERSION;
+            Cfg_Clamp(&g_cfg);
+            return;
+        }
+    }
     /* v1 record: {magic, 16-byte cfg, FNV sum} — keep the old values */
     const uint8_t *p = (const uint8_t *)CFG_FLASH_ADDR;
     uint32_t magic, sum, h = 2166136261UL;

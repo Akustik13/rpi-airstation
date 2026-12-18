@@ -78,6 +78,9 @@ class DB:
                                                status TEXT, state TEXT);
             CREATE TABLE IF NOT EXISTS tag_seq(dev TEXT, mac TEXT, seq INTEGER, ts INTEGER, via TEXT,
                                                PRIMARY KEY(dev, mac, seq)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS tag_event(dev TEXT, mac TEXT, seq INTEGER, ts INTEGER, code INTEGER,
+                                                 detail INTEGER, extra INTEGER,
+                                                 PRIMARY KEY(dev, mac, seq)) WITHOUT ROWID;
         ''')
         self.c.commit()
 
@@ -141,6 +144,9 @@ class DB:
             if cur.rowcount != 1:
                 continue                                  # уже є від станції чи іншого телефона
             new += 1
+            ev = r[2].get('_ev')
+            if isinstance(ev, list) and len(ev) == 3 and all(isinstance(x, int) for x in ev):
+                self.c.execute('INSERT OR IGNORE INTO tag_event VALUES(?,?,?,?,?,?,?)', (dev, mac, seq, ts, *ev))
             for k, v in r[2].items():
                 if not self.TAG_KEY.match(str(k)) or isinstance(v, bool) or not isinstance(v, (int, float)):
                     continue
@@ -151,6 +157,11 @@ class DB:
                     self.c.execute('INSERT OR REPLACE INTO samples VALUES(?,?,?,?)', (dev, ts, key, float(v)))
         self.c.commit()
         return new
+
+    def tag_events(self, dev, mac=None, limit=50):
+        q = 'SELECT mac, ts, code, detail, extra FROM tag_event WHERE dev=?' + (' AND mac=?' if mac else '')
+        return [list(r) for r in self.c.execute(q + ' ORDER BY ts DESC LIMIT ?',
+                                                (dev, str(mac).upper(), limit) if mac else (dev, limit))]
 
     def set_status(self, dev, status):
         self.c.execute('INSERT INTO devices(dev, status) VALUES(?,?) '
@@ -696,6 +707,13 @@ async def tag_log(request):
     except ValueError as e:
         raise web.HTTPBadRequest(text=str(e))
     return web.json_response({'new': n})
+
+
+@routes.get('/api/{dev}/tag_events')
+async def tag_events(request):
+    """Події BLE-міток (перезапуски, напруга, датчик): [[mac, ts, код, деталь, додатково]]."""
+    return web.json_response(request.app['db'].tag_events(_dev(request), request.query.get('mac'),
+                                                          min(500, int(request.query.get('limit', 50)))))
 
 
 @routes.post('/api/{dev}/cmd')

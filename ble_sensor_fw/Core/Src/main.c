@@ -13,6 +13,7 @@
 #include "led.h"
 #include "power.h"
 #include "datalog.h"
+#include "health.h"
 #include "otp.h"
 #include "stm32wbxx_ll_rcc.h"
 #include <string.h>
@@ -38,6 +39,10 @@ typedef struct {
     uint32_t stop_count;     /* Stop1 entries */
     uint32_t stop_ms;        /* total time in Stop1 */
     uint32_t i2c_scan[4];    /* bitmap of responding 7-bit addresses */
+    uint8_t  pwr_state;      /* health.h PWR_* */
+    uint8_t  rst_cause;      /* health.h RST_* */
+    uint8_t  sens_fail;      /* measurements failed in a row */
+    uint8_t  wdg_resets;
 } Dbg_t;
 volatile Dbg_t g_dbg;
 
@@ -51,6 +56,22 @@ static uint16_t   s_info_caps;
 static uint32_t   s_next_rotate;
 static uint32_t   s_last_log_s;
 static uint8_t    s_logged_once;
+static uint8_t    s_sens_fail;
+
+/* economy at low supply: a LOW_* action is on (critical: all of them) */
+static uint8_t _eco(uint8_t bit)
+{
+    uint8_t st = Health_PowerState();
+    return st == PWR_CRIT || (st == PWR_LOW && (g_cfg.low_mode & bit)) ? 1U : 0U;
+}
+
+static uint32_t _period_ms(void)
+{
+    uint32_t p = (uint32_t)g_cfg.meas_period_s * 1000U;
+    if (_eco(LOW_SLOW)) p *= 4U;
+    if (Health_PowerState() == PWR_CRIT && p < 600000U) p = 600000U;
+    return p;
+}
 
 uint8_t Power_WorkPending(void)
 {
@@ -83,17 +104,62 @@ static void _i2c_scan(void)
 
 static void _publish(void);
 
+/* I2C bus stuck (sensor holds SDA low after a glitch): 9 SCL pulses, then re-init */
+static void _i2c_recover(void)
+{
+    (void)HAL_I2C_DeInit(&hi2c1);
+    GPIO_InitTypeDef g = {0};
+    g.Pin = GPIO_PIN_6; g.Mode = GPIO_MODE_OUTPUT_OD; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &g);
+    for (uint8_t i = 0U; i < 9U; i++) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET); HAL_Delay(1U);
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET);   HAL_Delay(1U);
+    }
+    MX_I2C1_Init();
+}
+
+/* supply voltage: state with hysteresis, an event on every change, economy settings */
+static void _supply(uint16_t mv, uint8_t pct)
+{
+    uint8_t prev = Health_PowerState(), st = Health_Power(mv);
+    g_dbg.pwr_state = st;
+    if (st == prev) return;
+    static const uint8_t ev[3] = { EV_PWR_OK, EV_PWR_LOW, EV_PWR_CRIT };
+    if (mv >= 1850U) (void)Log_Event(ev[st], mv, prev, mv, pct);   /* critical: this is the last write */
+    if (prev == PWR_CRIT && Cfg_Save()) g_dbg.cfg_saves++;          /* changes made while critical */
+    g_tx_cap = _eco(LOW_TX_0DBM) ? 0x19U : 0x1FU;
+    BLE_ApplyRadioCfg();
+    s_info_dirty = 1U;
+}
+
 static void _measure_and_publish(void)
 {
-    if (g_sens_type == SENS_NONE) (void)Sensor_Detect();   /* sensor plugged in later */
-    (void)Sensor_Measure(&s_last, g_cfg.gas_enable, g_cfg.heater_temp_c);
     s_vdd_mv = Vbat_ReadMv();
     uint8_t pct = _batt_pct(s_vdd_mv);
-
     s_batt_pct = pct;
+    _supply(s_vdd_mv, pct);
 
-    /* data logger: every log_period_min (half a measurement period early is fine) */
-    if (g_cfg.log_period_min) {
+    if (g_sens_type == SENS_NONE) (void)Sensor_Detect();   /* sensor plugged in later */
+    (void)Sensor_Measure(&s_last, g_cfg.gas_enable && !_eco(LOW_GAS_OFF), g_cfg.heater_temp_c);
+
+    /* sensor watchdog: 3 failures in a row → event, bus recovery, detect again (then every 10) */
+    if (g_sens_type != SENS_NONE && !s_last.valid) {
+        if (s_sens_fail < 255U) s_sens_fail++;
+        if (s_sens_fail == 3U || (s_sens_fail > 3U && (s_sens_fail - 3U) % 10U == 0U)) {
+            if (s_sens_fail == 3U && Health_PowerState() != PWR_CRIT)
+                (void)Log_Event(EV_SENS_FAIL, g_sens_type, s_sens_fail, s_vdd_mv, pct);
+            _i2c_recover();
+            (void)Sensor_Detect();
+        }
+    } else if (s_last.valid) {
+        if (s_sens_fail >= 3U && Health_PowerState() != PWR_CRIT)
+            (void)Log_Event(EV_SENS_OK, g_sens_type, s_sens_fail, s_vdd_mv, pct);
+        s_sens_fail = 0U;
+    }
+    g_dbg.sens_fail = s_sens_fail;
+
+    /* data logger: every log_period_min (half a measurement period early is fine); none when critical */
+    if (g_cfg.log_period_min && Health_PowerState() != PWR_CRIT) {
         uint32_t up = Log_Uptime(), per = (uint32_t)g_cfg.log_period_min * 60U;
         if (!s_logged_once || up - s_last_log_s + g_cfg.meas_period_s / 2U >= per) {
             if (Log_Append(&s_last, s_vdd_mv, pct)) s_info_dirty = 1U;
@@ -102,7 +168,7 @@ static void _measure_and_publish(void)
         }
     }
     _publish();
-    if (g_cfg.led_mode == 1U) LED_Pulse(30U);
+    if (g_cfg.led_mode == 1U && !_eco(LOW_LED_OFF)) LED_Pulse(30U);
 
     g_dbg.meas_count++;
     g_dbg.meas_ok   = s_last.valid;
@@ -123,7 +189,7 @@ static void _publish(void)
     Meas_Clear(&all);
     Meas_Add(&all, 0x01, s_batt_pct);
     Meas_Add(&all, 0x0C, s_vdd_mv);
-    Meas_Add(&all, 0x15, s_batt_pct <= g_cfg.batt_low_pct ? 1 : 0);
+    Meas_Add(&all, 0x15, (s_batt_pct <= g_cfg.batt_low_pct || Health_PowerState() != PWR_OK) ? 1 : 0);
     if (s_last.valid) {
         Meas_Add(&all, 0x02, s_last.temp_c100);
         if (s_last.has_hum) Meas_Add(&all, 0x03, s_last.hum_c100);
@@ -159,7 +225,8 @@ static void _handle_cfg_write(void)
     memcpy(&c, g_ble_cfg_buf, g_ble_cfg_len <= sizeof(c) ? g_ble_cfg_len : sizeof(c));
     Cfg_Clamp(&c);
     g_cfg = c;
-    if (Cfg_Save()) g_dbg.cfg_saves++;
+    if (Health_PowerState() != PWR_CRIT && Cfg_Save()) g_dbg.cfg_saves++;   /* critical: RAM only */
+    g_tx_cap = _eco(LOW_TX_0DBM) ? 0x19U : 0x1FU;
     BLE_ApplyRadioCfg();
     s_info_dirty = 1U;
     _publish();                           /* name / send_mask / battery range take effect now */
@@ -178,6 +245,7 @@ int main(void)
     MX_GPIO_Init();
     MX_I2C1_Init();
     Power_Init();
+    Health_Init();                       /* reset cause: power, watchdog, fault... */
 
     g_dbg.magic = 0xA15E5E00UL | (FW_VERSION_MAJOR << 4) | FW_VERSION_MINOR;
 
@@ -202,6 +270,14 @@ int main(void)
 
     g_dbg.ble_ok = BLE_Init();
     HAL_IWDG_Refresh(&s_iwdg);
+    if (g_dbg.ble_ok) Health_BleOk();
+    g_dbg.rst_cause  = Health_Cause();
+    g_dbg.wdg_resets = Health_Count(0);
+    {   /* every boot starts the log with a reset event: why, and the fault address if any */
+        uint16_t mv = Vbat_ReadMv();
+        if (!g_cfg.vcrit_mv || mv >= g_cfg.vcrit_mv)
+            (void)Log_Event(EV_RESET, Health_Cause(), Health_CausePc() & 0xFFFFFFUL, mv, _batt_pct(mv));
+    }
 
     _measure_and_publish();
     {
@@ -253,20 +329,23 @@ int main(void)
             uint8_t cmd = g_ble_cmd;
             g_ble_cmd = 0U;
             switch (cmd) {
-            case BLE_CMD_MEASURE_NOW: last_meas = now - (uint32_t)g_cfg.meas_period_s * 1000U; break;
-            case BLE_CMD_REBOOT:      BLE_Disconnect(); HAL_Delay(200U); NVIC_SystemReset(); break;
+            case BLE_CMD_MEASURE_NOW: last_meas = now - _period_ms(); break;
+            case BLE_CMD_REBOOT:      BLE_Disconnect(); HAL_Delay(200U); Health_Reset(RST_CMD); break;
             case BLE_CMD_FACTORY_RESET:
                 Cfg_Defaults(&g_cfg);
-                if (Cfg_Save()) g_dbg.cfg_saves++;
+                if (Health_PowerState() != PWR_CRIT && Cfg_Save()) g_dbg.cfg_saves++;
                 BLE_ApplyRadioCfg();
                 s_info_dirty = 1U;
                 _publish();
                 break;
             case BLE_CMD_LOG_CLEAR:
-                (void)Log_Clear();
+                if (Health_PowerState() != PWR_CRIT) (void)Log_Clear();
                 s_info_dirty = 1U;
                 _publish();
                 break;
+            case BLE_CMD_TEST_WDG:
+                BLE_Disconnect(); HAL_Delay(200U);
+                for (;;) { }                    /* no refresh: IWDG resets, next boot logs "watchdog" */
             case BLE_CMD_END_CONFIG:
                 s_conn_window_end = now;
                 BLE_Disconnect();
@@ -275,7 +354,13 @@ int main(void)
             }
         }
 
-        if ((now - last_meas) >= (uint32_t)g_cfg.meas_period_s * 1000U) {
+        /* BLE watchdog: the stack did not start → reboot, backing off 1, 2, 4 … 64 min */
+        if (!g_dbg.ble_ok) {
+            uint8_t f = Health_BleFails();
+            if (now >= (60000UL << (f < 6U ? f : 6U))) Health_Reset(RST_BLE);
+        }
+
+        if ((now - last_meas) >= _period_ms()) {
             last_meas = now;
             _measure_and_publish();
         }
@@ -295,7 +380,7 @@ int main(void)
 
         /* sleep until the next scheduled job */
         now = HAL_GetTick();
-        uint32_t period = (uint32_t)g_cfg.meas_period_s * 1000U;
+        uint32_t period = _period_ms();
         int32_t  dt = (int32_t)(last_meas + period - now);
         uint32_t sleep_ms = dt > 0 ? (uint32_t)dt : 0U;
         if (s_conn_window_open && g_cfg.conn_mode == 0U) {
@@ -418,6 +503,7 @@ static void IWDG_Init(void)
 void Error_Handler(void)
 {
     __disable_irq();
+    if (!Health_Marked()) Health_FaultPc((uint32_t)__builtin_return_address(0));
     for (uint32_t n = 0; n < 20U; n++) {
         HAL_GPIO_TogglePin(LED_PORT, LED_PIN);
         for (volatile uint32_t i = 0; i < 400000UL; i++) { }

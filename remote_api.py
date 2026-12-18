@@ -110,6 +110,16 @@ def _v_pin(v):
     return s
 
 
+def _v_tag_show(v):
+    """Поле «Надворі» на станції: outdoor — мітка «Надворі», rotate — усі мітки по черзі, MAC — одна."""
+    v = str(v or '').strip()
+    if v in ('outdoor', 'rotate'):
+        return v
+    if re.match(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$', v):
+        return v.upper()
+    raise ValueError('outdoor | rotate | MAC')
+
+
 def _v_macs(v):
     if isinstance(v, (list, tuple)):
         v = ','.join(str(x) for x in v)
@@ -193,6 +203,8 @@ SETTINGS = {
     'ble_name':        _v_text(20),
     'ext_mac':         _v_text(17),
     'ext_macs':        lambda v: _v_macs(v),
+    'tag_show':        lambda v: _v_tag_show(v),
+    'tag_rotate_s':    _v_int(3, 120),
     # v6.45: усе з меню станції
     'lang':            _v_choice('uk', 'en'),
     'temp_unit':       _v_choice('c', 'f'),
@@ -591,6 +603,9 @@ SCHEMA = [
     _S('remote_pin', 'Bluetooth', 'PIN для керування', 'secret', hint='Лише для Bluetooth. 4–8 цифр; порожньо = без PIN (типово)'),
     _S('ext_mac', 'Bluetooth', 'MAC зовнішнього датчика «Надворі»', 'text', max=17, hint='AA:BB:CC:DD:EE:FF'),
     _S('ext_macs', 'Bluetooth', 'Інші прив\'язані датчики (MAC через кому)', 'text', max=160),
+    _S('tag_show', 'Bluetooth', 'Картка «Надворі» на станції: яку мітку показувати', 'text', max=17,
+       hint='outdoor — мітку «Надворі», rotate — усі мітки по черзі, або MAC однієї мітки'),
+    _S('tag_rotate_s', 'Bluetooth', 'Мітки по черзі: кожні', 'int', min=3, max=120, step=1, unit='с'),
     _S('ble_test', 'Bluetooth', 'Самоперевірка BLE', 'action'),
     _S('ble_fix', 'Bluetooth', 'Виправити BLE автоматично', 'action', confirm=True),
     _S('ble_restart', 'Bluetooth', 'Перезапустити BLE', 'action', confirm=True),
