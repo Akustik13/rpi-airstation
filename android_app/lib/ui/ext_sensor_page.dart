@@ -27,6 +27,15 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
   Station get st => widget.station;
   String get _extMac => (st.settings['ext_mac'] ?? '').toUpperCase();
 
+  /// Прив'язані до станції мітки (state.ext): ext_mac — «Надворі», далі інші.
+  List<Map<String, dynamic>> get _bound {
+    final l = st.state?['ext'];
+    if (l is List) return [for (final e in l) if (e is Map) Map<String, dynamic>.from(e)];
+    return _extMac.isEmpty ? [] : [{'mac': _extMac, 'outdoor': true}];
+  }
+
+  Set<String> get _boundMacs => {for (final b in _bound) '${b['mac']}'.toUpperCase()};
+
   @override
   void initState() {
     super.initState();
@@ -83,25 +92,34 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
     return l;
   }
 
-  Future<void> _useForStation(SensorSeen s) async {
+  /// ext_bind / ext_unbind (станція ≥ цієї версії); старіша станція — лише одна мітка через ext_mac.
+  Future<void> _bindOp(String op, String mac, {bool outdoor = false}) async {
     setState(() => _busy = true);
-    final ok = await st.saveSettings({'ext_mac': s.mac, 'outdoor_src': 'ble'});
+    String msg;
+    try {
+      final r = await st.request(op, {'mac': mac, if (outdoor) 'outdoor': true});
+      st.settings['ext_mac'] = '${r['ext_mac'] ?? ''}';
+      if (op == 'ext_bind' && (outdoor || _boundMacs.isEmpty)) await st.saveSettings({'outdoor_src': 'ble'});
+      await st.refreshAll();
+      msg = op == 'ext_unbind' ? 'Відв\'язано' : (outdoor ? 'Ця мітка тепер «Надворі»' : 'Прив\'язано до станції');
+    } catch (e) {
+      if ('$e'.contains('unknown_op')) {
+        final ok = await st.saveSettings(op == 'ext_unbind' ? {'ext_mac': ''} : {'ext_mac': mac, 'outdoor_src': 'ble'});
+        msg = ok ? 'Збережено (станція підтримує лише одну мітку — оновіть її)' : (st.error ?? 'Не вдалося');
+      } else {
+        msg = '$e'.replaceFirst('Exception: ', '');
+      }
+    }
     if (mounted) {
       setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok ? '«${s.title}» прив\'язано до станції — дані йдуть у «Надворі»' : (st.error ?? 'Не вдалося'))));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
-  Future<void> _unbind() async {
-    setState(() => _busy = true);
-    await st.saveSettings({'ext_mac': ''});
-    if (mounted) setState(() => _busy = false);
-  }
-
-  void _open(SensorSeen s) {
-    final AirSensorLink link =
-        _viaStation ? AirSensorViaStation(st, s.mac) : AirSensorBle(s.device!);
+  void _open(SensorSeen s, {bool forceStation = false}) {
+    final AirSensorLink link = (_viaStation || forceStation || s.device == null)
+        ? AirSensorViaStation(st, s.mac)
+        : AirSensorBle(s.device!);
     _poll?.cancel();
     _phone.stop();
     Navigator.of(context)
@@ -142,18 +160,58 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
               style: const TextStyle(color: kMuted, fontSize: 12),
             ),
           ),
-          if (st.connected)
-            Card(
-              child: ListTile(
-                leading: Icon(Icons.link, color: _extMac.isEmpty ? kMuted : kGood),
-                title: Text(_extMac.isEmpty ? 'До станції не прив\'язано жодного датчика' : 'Датчик станції: $_extMac'),
-                subtitle: const Text('Знайдіть датчик нижче і натисніть «Прив\'язати» — станція покаже його дані як «Надворі».',
-                    style: TextStyle(color: kMuted, fontSize: 12)),
-                trailing: _extMac.isEmpty
-                    ? null
-                    : TextButton(onPressed: _busy ? null : _unbind, child: const Text('Відв\'язати')),
-              ),
+          if (st.connected) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+              child: Text('Прив\'язані до станції: ${_bound.length}', style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
+            if (_bound.isEmpty)
+              const Card(
+                child: ListTile(
+                  leading: Icon(Icons.link_off, color: kMuted),
+                  title: Text('Жодної мітки'),
+                  subtitle: Text('Знайдіть мітку нижче і натисніть «Прив\'язати». Перша стає «Надворі».',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                ),
+              ),
+            for (final b in _bound)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: ListTile(
+                    leading: Icon(Icons.sensors, color: b['outdoor'] == true ? kGood : kAccent),
+                    title: Text('${(b['name'] ?? '').toString().isNotEmpty ? b['name'] : b['mac']}'
+                        '${b['outdoor'] == true ? ' · Надворі' : ''}'),
+                    subtitle: Text(
+                      [
+                        [b['sensor'], b['mac']].where((e) => e != null && '$e'.isNotEmpty).join(' · '),
+                        _brief(Map<String, dynamic>.from((b['vals'] as Map?) ?? {})),
+                        if (b['cfg'] is Map)
+                          'вимір кожні ${(b['cfg'] as Map)['meas_period_s']} с · '
+                              '${txPowers.where((t) => t.$2 == (b['cfg'] as Map)['tx_power']).map((t) => t.$1).firstOrNull ?? ''}',
+                      ].where((e) => e.isNotEmpty).join('\n'),
+                      style: const TextStyle(color: kMuted, fontSize: 12),
+                    ),
+                    isThreeLine: true,
+                    onTap: () => _open(_phone.found['${b['mac']}'.toUpperCase()] ??
+                        (SensorSeen('${b['mac']}'.toUpperCase())..airsensor = true),
+                        forceStation: !_phone.found.containsKey('${b['mac']}'.toUpperCase())),
+                    trailing: PopupMenuButton<String>(
+                      enabled: !_busy,
+                      onSelected: (v) => _bindOp(v == 'main' ? 'ext_bind' : 'ext_unbind', '${b['mac']}', outdoor: v == 'main'),
+                      itemBuilder: (_) => [
+                        if (b['outdoor'] != true) const PopupMenuItem(value: 'main', child: Text('Зробити «Надворі»')),
+                        const PopupMenuItem(value: 'unbind', child: Text('Відв\'язати')),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 10, 4, 6),
+              child: Text('Знайдені поруч', style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          ],
           const SizedBox(height: 10),
           if (_msg != null) Padding(padding: const EdgeInsets.all(8), child: Text(_msg!, style: const TextStyle(color: kWarn))),
           if (list.isEmpty)
@@ -161,7 +219,7 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
               padding: EdgeInsets.all(24),
               child: Center(child: Text('Шукаю датчики…', style: TextStyle(color: kMuted))),
             ),
-          for (final s in list)
+          for (final s in list.where((x) => !_boundMacs.contains(x.mac)))
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Card(
@@ -181,12 +239,10 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
                   onTap: s.airsensor && (_viaStation || s.device != null) ? () => _open(s) : null,
                   trailing: !st.connected
                       ? null
-                      : s.mac == _extMac
-                          ? const Text('✓ станції', style: TextStyle(color: kGood))
-                          : TextButton(
-                              onPressed: _busy ? null : () => _useForStation(s),
-                              child: const Text('Прив\'язати'),
-                            ),
+                      : TextButton(
+                          onPressed: _busy ? null : () => _bindOp('ext_bind', s.mac),
+                          child: const Text('Прив\'язати'),
+                        ),
                 ),
               ),
             ),
