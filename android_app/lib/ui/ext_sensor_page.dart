@@ -394,7 +394,12 @@ class _SensorDetailState extends State<_SensorDetail> {
           if (!has) DropdownMenuItem(value: value, child: Text('$value')),
           for (final o in opts) DropdownMenuItem(value: o.$2, child: Text(o.$1)),
         ],
-        onChanged: (v) => v == null ? null : setState(() => on(v)),
+        onChanged: (v) => v == null
+            ? null
+            : setState(() {
+                on(v);
+                _edit?.syncProfile();
+              }),
       ),
     );
   }
@@ -451,7 +456,32 @@ class _SensorDetailState extends State<_SensorDetail> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (c!.v2)
+                  if (c!.v2) ...[
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8, bottom: 6),
+                      child: Text('Режим роботи', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final p in tagProfiles)
+                        ChoiceChip(
+                          label: Text(p.name),
+                          selected: c.profile == p.id,
+                          onSelected: (_) => setState(() => c.applyProfile(p)),
+                        ),
+                    ]),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 4),
+                      child: Text(
+                        c.profile == 0
+                            ? 'Свої налаштування (задані вручну нижче). Для довшої роботи від батареї виберіть '
+                                '«Економний» або «Макс. автономність».'
+                            : '${tagProfiles.firstWhere((p) => p.id == c.profile).about}. '
+                                'Щоб застосувати, натисніть «Зберегти в датчик».',
+                        style: const TextStyle(color: kMuted, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                  if (c.v2)
                     TextField(
                       controller: _name,
                       maxLength: 11,
@@ -488,7 +518,10 @@ class _SensorDetailState extends State<_SensorDetail> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Газовий сенсор (нагрівач)'),
                       value: c.gasEnable == 1,
-                      onChanged: (v) => setState(() => c.gasEnable = v ? 1 : 0),
+                      onChanged: (v) => setState(() {
+                        c.gasEnable = v ? 1 : 0;
+                        c.syncProfile();
+                      }),
                     ),
                     _drop('Температура нагрівача', c.heaterTempC, const [
                       ('200 °C', 200), ('250 °C', 250), ('300 °C', 300), ('350 °C', 350), ('400 °C', 400),

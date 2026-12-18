@@ -181,6 +181,26 @@ class AirSensorScanner {
   }
 }
 
+/// Режим роботи мітки: вибір ставить одразу період виміру й пакета, потужність, світлодіод, газ і журнал.
+/// Та сама таблиця — у прошивці (cfg.c), станції (ext_sensor.py) і docs/PROTOCOL.md §7. Прошивка ≥ 1.8
+/// запам'ятовує режим (байт 38) і сама скидає його в 0 «свої», якщо якесь поле змінили вручну.
+class TagProfile {
+  const TagProfile(this.id, this.name, this.about, this.measS, this.advMs, this.tx, this.led, this.gas, this.logMin);
+  final int id, measS, advMs, tx, led, gas, logMin;
+  final String name, about;
+}
+
+const tagProfiles = [
+  TagProfile(1, 'Швидкий', 'вимір кожні 10 с, пакет щосекунди, повна потужність: дані майже наживо, батарея сідає найшвидше',
+      10, 1000, 0x1F, 1, 1, 10),
+  TagProfile(2, 'Звичайний', 'вимір щохвилини, пакет кожні 2 с, світлодіод лише попереджає', 60, 2000, 0x1F, 3, 1, 10),
+  TagProfile(3, 'Економний', 'вимір кожні 5 хв, пакет кожні 5 с, потужність 0 дБм, газ вимкнено, журнал кожні 15 хв',
+      300, 5000, 0x19, 3, 0, 15),
+  TagProfile(4, 'Макс. автономність',
+      'вимір кожні 10 хв, пакет кожні 10 с, 0 дБм, світлодіод і газ вимкнено, журнал кожні 30 хв: найдовша робота від батареї',
+      600, 10000, 0x19, 0, 0, 30),
+];
+
 /// Налаштування (40 байт, cfg.h прошивки ≥ 1.5; 32 — 1.2–1.4; 16 — 1.0/1.1).
 class SensorCfg {
   SensorCfg.fromBytes(List<int> b) : v2 = b.length >= 32, v3 = b.length >= 40 {
@@ -209,6 +229,7 @@ class SensorCfg {
       vcritMv = d.getUint16(34, Endian.little);
       lowMode = b[36];
       vhyst10mv = b[37];
+      profile = b[38];
     }
   }
 
@@ -234,6 +255,7 @@ class SensorCfg {
     vcritMv = _i(j['vcrit_mv'], 2050);
     lowMode = _i(j['low_mode'], 7);
     vhyst10mv = _i(j['vhyst_10mv'], 10);
+    profile = _i(j['profile']);
   }
 
   static int _i(Object? v, [int d = 0]) => v is num ? v.toInt() : int.tryParse('$v') ?? d;
@@ -246,7 +268,32 @@ class SensorCfg {
   int logPeriodMin = 0;
   /// Контроль напруги (прошивка ≥ 1.5): нижче vlowMv — економія (lowMode), нижче vcritMv — критично; 0 = вимкнено.
   int vlowMv = 2300, vcritMv = 2050, lowMode = 7, vhyst10mv = 10;
+  /// Режим роботи (tagProfiles), 0 = свої налаштування.
+  int profile = 0;
   String name = '';
+
+  void applyProfile(TagProfile p) {
+    profile = p.id;
+    measPeriodS = p.measS;
+    advIntervalMs = p.advMs;
+    txPower = p.tx;
+    ledMode = p.led;
+    gasEnable = p.gas;
+    if (v2) logPeriodMin = p.logMin;
+  }
+
+  /// Після ручної зміни: якщо поля вже не збігаються з режимом — «свої».
+  void syncProfile() {
+    final p = tagProfiles.where((p) => p.id == profile).firstOrNull;
+    if (p == null) {
+      profile = 0;
+      return;
+    }
+    if (measPeriodS != p.measS || advIntervalMs != p.advMs || txPower != p.tx || ledMode != p.led ||
+        gasEnable != p.gas || (v2 && logPeriodMin != p.logMin)) {
+      profile = 0;
+    }
+  }
 
   Map<String, dynamic> toJson() => {
         'led_mode': ledMode, 'adv_interval_ms': advIntervalMs, 'meas_period_s': measPeriodS,
@@ -254,6 +301,7 @@ class SensorCfg {
         'batt_min_mv': battMinMv, 'batt_max_mv': battMaxMv, 'heater_temp_c': heaterTempC,
         if (v2) ...{'send_mask': sendMask, 'name': name, 'batt_low_pct': battLowPct, 'log_period_min': logPeriodMin},
         if (v3) ...{'vlow_mv': vlowMv, 'vcrit_mv': vcritMv, 'low_mode': lowMode, 'vhyst_10mv': vhyst10mv},
+        if (v3) 'profile': profile,
       };
 
   Uint8List toBytes() {
@@ -282,6 +330,7 @@ class SensorCfg {
       d.setUint16(34, vcritMv, Endian.little);
       b[36] = lowMode;
       b[37] = vhyst10mv;
+      b[38] = profile;
     }
     return b;
   }
