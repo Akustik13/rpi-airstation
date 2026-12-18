@@ -11,6 +11,7 @@ import '../services/widget_prefs.dart';
 import '../station.dart';
 import 'common.dart';
 import 'location_picker.dart';
+import 'tags_pages.dart';
 
 /// «Віджети»: як додати на домашній екран і що в кожному показувати.
 class WidgetsPage extends StatefulWidget {
@@ -211,6 +212,18 @@ class _WidgetsPageState extends State<WidgetsPage> {
                   const Text('Гортати саме', style: TextStyle(color: kMuted, fontSize: 12)),
                   const SizedBox(height: 6),
                   _chips(WidgetPrefs.rotations, p.memRotate, (v) => _set(p.copyWith(memRotate: v))),
+                ]),
+                _card('🏷', 'Мітки', 'До 6 міток: значення, де стоїть і чи на зв\'язку. Тап — сторінка мітки', [
+                  const Text(
+                    'Крапка: зелена — на зв\'язку, жовта — пропуски, помаранчева — немає зв\'язку (значення сірі), '
+                    'сіра — брелок не поруч. Порядок — як у додатку; сховані з Головної мітки віджет не показує.',
+                    style: TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => openTagsManage(context, widget.station),
+                    icon: const Icon(Icons.swap_vert),
+                    label: const Text('Порядок міток'),
+                  ),
                 ]),
                 const SizedBox(height: 8),
                 const Text(

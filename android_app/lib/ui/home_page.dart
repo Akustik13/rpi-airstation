@@ -136,6 +136,14 @@ class _HomePageState extends State<HomePage> {
             final macs = orderedMacs();
             if (mounted && macs.length > 1) showTagMenu(context, widget.station, macs[1]);
           }));
+    } else if (pg == 'tagsetup' || pg == 'place') {
+      // ?demo=1&page=tagsetup — тап по «Мітки» на Головній; &page=place&kind=room|outdoor|carry — вибір місця
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (!mounted) return;
+            pg == 'tagsetup'
+                ? showTagsSetup(context, widget.station)
+                : pickPlace(context, group: 'Спальня', kind: Uri.base.queryParameters['kind'] ?? 'room');
+          }));
     } else if (pg == 'tag' || pg == 'tags' || pg == 'tagsadd' || pg == 'tagsorder' || pg == 'mode' || pg == 'homelook') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
             if (!mounted) return;
@@ -627,7 +635,7 @@ class DashboardTab extends StatelessWidget {
         Builder(
           builder: (context) => _OutdoorCard(
             out: out,
-            onAdd: AppMode.mode.value == 'station' ? null : () => openTagsAdd(context, station),
+            onAdd: AppMode.mode.value == 'station' ? null : () => openTagsSearch(context, station),
           ),
         ),
       const SizedBox(height: 8),

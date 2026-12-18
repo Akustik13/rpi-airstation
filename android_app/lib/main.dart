@@ -7,6 +7,7 @@ import 'services/app_mode.dart';
 import 'services/home_layout.dart';
 import 'services/astro_loc.dart';
 import 'services/tag_store.dart';
+import 'services/tags_widget.dart';
 import 'ui/tags_pages.dart';
 import 'services/widget_prefs.dart';
 import 'ui/allergy_page.dart';
@@ -79,6 +80,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       BleKeeper(station);
       HomeWidgetSync.attach(station);
       TagSync.attach(station); // журнали BLE-міток, коли телефон поруч, а станція їх не чує
+      TagsWidgetSync.attach(station); // віджет «Мітки»: дані й чи на зв'язку
       HomeWidgetSync.schedule().then((_) => PhotoToday.schedule());
       SendQueue.init(station); // недосланих з минулого разу — дошле
       Diary.flush().then((_) => DiaryWidgetSync.push()).catchError((_) {}); // записи віджета без мережі
@@ -89,6 +91,8 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
                 'allergy' => nav.currentState
                     ?.push(MaterialPageRoute(builder: (_) => AllergyPage(station: station))),
                 'diary' => nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage())),
+                'tag' => _openTagFromWidget(l.index),
+                'tags' => nav.currentState?.push(MaterialPageRoute(builder: (_) => TagsAllPage(station: station))),
                 _ => _openDay(index: l.index),
               },
           onError: (_) {});
@@ -120,6 +124,13 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       ?.push(MaterialPageRoute(builder: (_) => DayAlbumPage(station: station, initialIndex: index)));
 
   void _openAstro() => nav.currentState?.push(MaterialPageRoute(builder: (_) => AstroPage(station: station)));
+
+  /// Тап по рядку віджета «Мітки» → сторінка цієї мітки (MAC — з даних віджета, як він її показав).
+  Future<void> _openTagFromWidget(int i) async {
+    final mac = await HomeWidget.getWidgetData<String>('t_mac_$i');
+    if (mac == null || mac.isEmpty) return;
+    nav.currentState?.push(MaterialPageRoute(builder: (_) => TagPage(station: station, mac: mac)));
+  }
 
   void _photoToday() {
     if (station.connected && !station.offline) PhotoToday.check(station);

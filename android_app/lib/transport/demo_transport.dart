@@ -65,19 +65,49 @@ class DemoTransport implements Transport {
           'aqi': _wave(38, 10, 400, 2).round(),
         },
         'status': {'ble': 'advertising', 'cloud': 'off'},
-        'outdoor': {'temperature': -2.4, 'humidity': 81, 'battery': 92, 'rssi': -70, 'age': 14},
-        // прив'язані мітки (PROTOCOL §7): «Надворі», спальня, дитяча (давно не чути, батарея сідає)
+        'outdoor': {'temperature': -2.4, 'humidity': 81, 'battery': 92, 'rssi': -70, 'age': 2, 'link': 'ok',
+          'last': DateTime.now().millisecondsSinceEpoch ~/ 1000 - 2},
+        // прив'язані мітки (PROTOCOL §7): «Надворі», спальня (пропуски), дитяча (немає зв'язку, батарея сідає),
+        // брелок (не поруч — для брелока це норма)
         'ext': [
-          {'mac': 'D4:8A:FC:12:9B:01', 'name': 'AirSensor 9B01', 'outdoor': true, 'sensor': 'BME280', 'fw': '1.4',
-            'rssi': -71, 'age': 12, 'pwr': 'ok', 'vals': {'temperature': -2.4, 'humidity': 81, 'pressure': 1008.6, 'battery': 92}},
-          {'mac': 'D4:8A:FC:12:7C:22', 'name': 'AirSensor 7C22', 'outdoor': false, 'sensor': 'BME688', 'fw': '1.4',
-            'rssi': -64, 'age': 25, 'pwr': 'ok',
-            'vals': {'temperature': double.parse(_wave(19.6, 0.4, 400).toStringAsFixed(1)), 'humidity': 52, 'pressure': 1009.1,
-              'battery': 78, 'gas_resistance': 184000}},
-          {'mac': 'D4:8A:FC:12:3E:5A', 'name': 'AirSensor 3E5A', 'outdoor': false, 'sensor': 'BME280', 'fw': '1.3',
-            'rssi': -88, 'age': 2400, 'pwr': 'low', 'vals': {'temperature': 23.1, 'humidity': 38, 'battery': 9, 'battery_low': 1}},
+          for (final e in [
+            {'mac': 'D4:8A:FC:12:9B:01', 'name': 'AirSensor 9B01', 'outdoor': true, 'sensor': 'BME280', 'fw': '1.4',
+              'rssi': -71, 'age': 2, 'pwr': 'ok', 'vals': {'temperature': -2.4, 'humidity': 81, 'pressure': 1008.6, 'battery': 92}},
+            {'mac': 'D4:8A:FC:12:7C:22', 'name': 'AirSensor 7C22', 'outdoor': false, 'sensor': 'BME688', 'fw': '1.4',
+              'rssi': -86, 'age': 9, 'pwr': 'ok',
+              'vals': {'temperature': double.parse(_wave(19.6, 0.4, 400).toStringAsFixed(1)), 'humidity': 52, 'pressure': 1009.1,
+                'battery': 78, 'gas_resistance': 184000}},
+            {'mac': 'D4:8A:FC:12:3E:5A', 'name': 'AirSensor 3E5A', 'outdoor': false, 'sensor': 'BME280', 'fw': '1.3',
+              'rssi': -88, 'age': 2400, 'pwr': 'low', 'vals': {'temperature': 23.1, 'humidity': 38, 'battery': 9, 'battery_low': 1}},
+            {'mac': 'D4:8A:FC:12:B4:0C', 'name': 'AirSensor B40C', 'outdoor': false, 'sensor': 'BME280', 'fw': '1.9',
+              'rssi': -90, 'age': 5400, 'pwr': 'ok', 'vals': {'temperature': 24.1, 'humidity': 45, 'battery': 71}},
+          ])
+            _x(e),
         ],
       };
+
+  /// Кімната й тип міток (op ext_meta, станція 7.01).
+  final Map<String, Map<String, String>> _extMeta = {
+    'D4:8A:FC:12:9B:01': {'room': 'Надворі', 'kind': 'outdoor'},
+    'D4:8A:FC:12:7C:22': {'room': 'Спальня', 'kind': 'room'},
+    'D4:8A:FC:12:3E:5A': {'room': 'Дитяча', 'kind': 'room'},
+    'D4:8A:FC:12:B4:0C': {'room': '', 'kind': 'carry'},
+  };
+
+  /// Поля зв'язку, як їх рахує станція: last, pkt_s, miss, link (ok · gaps ≥ 3 · lost ≥ 10 пропущених пакетів).
+  Map<String, dynamic> _x(Map<String, dynamic> e) {
+    const pkt = 2;
+    final age = e['age'] as int;
+    final miss = age ~/ pkt;
+    return {
+      ...e,
+      ...?_extMeta[e['mac']],
+      'last': DateTime.now().millisecondsSinceEpoch ~/ 1000 - age,
+      'pkt_s': pkt,
+      'miss': miss,
+      'link': miss >= 10 ? 'lost' : (miss >= 3 ? 'gaps' : 'ok'),
+    };
+  }
 
   final List<String> _photos = [
     '01_mountains_Rubihorn.jpg', '02_poppies_Edonia.jpg', '03_sunset_Halifax.jpg',
@@ -419,6 +449,16 @@ class DemoTransport implements Transport {
         data = {'started': true};
       case 'wifi_forget':
         data = {};
+      case 'ext_meta':
+        final mac = '${a['mac']}'.toUpperCase();
+        final cur = _extMeta[mac];
+        if (cur == null) {
+          _msgs.add({'id': m['id'], 'ok': false, 'err': 'not_bound'});
+          return;
+        }
+        if (a['room'] != null) cur['room'] = '${a['room']}';
+        if (a['kind'] != null) cur['kind'] = '${a['kind']}';
+        data = {'mac': mac, ...cur, 'ext_mac': 'D4:8A:FC:12:9B:01'};
       case 'subscribe':
         _sub?.cancel();
         final iv = (a['interval'] as num?)?.toInt() ?? 5;

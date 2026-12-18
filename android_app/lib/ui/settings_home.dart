@@ -335,10 +335,16 @@ class SettingsHome extends StatelessWidget {
         ),
       ..._section('Додати й налаштувати', [
         (
+          Icons.place_outlined,
+          'Де стоять мітки',
+          'Кімната, надворі чи брелок · чи на зв\'язку',
+          () => showTagsSetup(context, station),
+        ),
+        (
           Icons.bluetooth_searching,
-          'Знайти мітки поруч',
-          'Телефон слухає ефір — додати на Головну',
-          () => openTagsAdd(context, station),
+          'Шукати нові мітки',
+          has ? 'Станція знайде мітку поруч і прив\'яже її' : 'Телефон слухає ефір — додати на Головну',
+          () => openTagsSearch(context, station),
         ),
         (
           Icons.settings_input_antenna,
@@ -360,11 +366,12 @@ class SettingsHome extends StatelessWidget {
             for (final (i, v) in views.indexed) ...[
               if (i > 0) const Divider(height: 1, indent: 56),
               ListTile(
-                leading: Icon(roomIcon(v.group), color: v.meta.hidden ? kMuted : kAccent),
+                leading: Icon(v.carry ? Icons.key_outlined : roomIcon(v.group), color: v.meta.hidden ? kMuted : kAccent),
                 title: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(
                   [
-                    roomName(v.group),
+                    placeText(v),
+                    if (v.link != 'ok' || v.stationLost) v.linkText,
                     v.shown.map((k) => fmtParam(k, v.values[k])).join(' · '),
                     if (v.meta.hidden) 'схована',
                   ].where((e) => e.isNotEmpty).join(' · '),

@@ -14,8 +14,6 @@ import 'screens.dart' show screenName;
 import 'tags_pages.dart';
 import 'tags_ui.dart';
 
-const _titleStyle = TextStyle(color: kMuted, fontSize: 12, letterSpacing: 1.2, fontWeight: FontWeight.w600);
-
 typedef AirVerdict = ({String title, String hint, Color color, IconData icon});
 
 /// Загальна оцінка повітря станції — за найгіршим показником (як «Повітря чисте» на Огляді).
@@ -629,7 +627,7 @@ class _StationTiles extends StatelessWidget {
                 label: const Text('Знайти мітки поруч'),
                 onPressed: () {
                   nav.pop();
-                  openTagsAdd(context, station);
+                  openTagsSearch(context, station);
                 },
               ),
             ],
@@ -1150,28 +1148,32 @@ class _TagsListState extends State<TagsList> {
   );
 
   Widget _header(BuildContext context, int n) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 14, 0, 0),
+    padding: const EdgeInsets.fromLTRB(0, 14, 0, 0),
     child: Row(
       children: [
-        Text(widget.page ? 'УСІ МІТКИ' : 'МІТКИ', style: _titleStyle),
-        Text('  $n', style: const TextStyle(color: kMuted, fontSize: 12)),
+        TagsTitle(title: widget.page ? 'УСІ МІТКИ' : 'МІТКИ', n: n, onTap: () => showTagsSetup(context, st)),
         const Spacer(),
         if (!widget.page)
           IconButton(
             visualDensity: VisualDensity.compact,
-            tooltip: 'Додати мітку',
+            tooltip: 'Шукати нові мітки',
             icon: const Icon(Icons.add, size: 22),
-            onPressed: () => openTagsAdd(context, st),
+            onPressed: () => openTagsSearch(context, st),
           ),
         PopupMenuButton<String>(
           tooltip: 'Ще',
           icon: const Icon(Icons.more_vert, size: 20),
           onSelected: (v) => switch (v) {
+            'setup' => showTagsSetup(context, st),
             'order' => openTagsManage(context, st),
             'all' => openTagsAll(context, st),
             _ => openSettings(context, st, initial: 'tags'),
           },
           itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: 'setup',
+              child: ListTile(leading: Icon(Icons.place_outlined), title: Text('Де стоять мітки')),
+            ),
             PopupMenuItem(
               value: 'order',
               child: ListTile(leading: Icon(Icons.swap_vert), title: Text('Порядок і кімнати')),
@@ -1205,16 +1207,35 @@ class _TagRow extends StatelessWidget {
     final v = view;
     final keys = v.shown;
     final main = keys.isEmpty ? null : keys.first;
-    final lvl = main == null || v.outdoor || v.group == 'Надворі' ? null : normLevel(main, v.values[main]);
+    final lvl = main == null || v.kind != 'room' ? null : normLevel(main, v.values[main]);
     final color = lvl == null || lvl == 0 ? null : normColors[lvl];
     final rest = keys.skip(1).map((k) => fmtParam(k, v.values[k])).join(' · ');
     final value = main == null ? '—' : fmtParam(main, v.values[main]);
     final room = showRoom && v.group.isNotEmpty && v.group != v.title;
-    final age = Text(
-      [if (room) v.group, ageText(v.age)].join(' · '),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(fontSize: big ? 13 : 11.5, color: v.stale ? kWarn : kMuted),
+    final lk = linkLook(v);
+    final fs = big ? 13.0 : 11.5;
+    // де мітка (сірим) · зв'язок (кольором стану), зі значком того, хто її чує
+    final age = Row(
+      children: [
+        Icon(lk.icon, size: fs + 1, color: lk.color),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text.rich(
+            TextSpan(
+              children: [
+                if (room) TextSpan(text: '${v.group} · '),
+                TextSpan(
+                  text: lk.text,
+                  style: TextStyle(color: lk.color),
+                ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: fs, color: kMuted),
+          ),
+        ),
+      ],
     );
     final title = Row(
       children: [
@@ -1237,7 +1258,7 @@ class _TagRow extends StatelessWidget {
       onTap: onTap,
       onLongPress: onLongPress,
       child: Opacity(
-        opacity: v.stale ? 0.6 : 1,
+        opacity: lk.dim ? 0.6 : 1,
         child: Padding(
           padding: big ? const EdgeInsets.fromLTRB(16, 14, 16, 14) : const EdgeInsets.fromLTRB(14, 10, 14, 10),
           child: Row(

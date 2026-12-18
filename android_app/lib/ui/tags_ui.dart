@@ -23,10 +23,46 @@ IconData roomIcon(String g) => switch (g.toLowerCase()) {
   'підвал' || 'погріб' => Icons.stairs_outlined,
   'дача' => Icons.cottage_outlined,
   'двір' || 'сад' => Icons.yard_outlined,
+  'з собою' => Icons.key_outlined,
   _ => Icons.meeting_room_outlined,
 };
 
 String roomName(String g) => g.isEmpty ? 'Без кімнати' : g;
+
+/// Значок призначення мітки.
+IconData kindIcon(String kind) => switch (kind) {
+  'outdoor' => Icons.park_outlined,
+  'carry' => Icons.key_outlined,
+  _ => Icons.meeting_room_outlined,
+};
+
+/// Де мітка, словами: «Спальня», «Балкон · надворі», «Брелок, з собою», «Без кімнати».
+String placeText(TagView v) => v.place.isEmpty ? roomName('') : v.place;
+
+/// Як показати зв'язок мітки: значок (хто її чує — станція чи телефон), колір, текст і чи пригасити дані.
+/// Брелок, якого немає поруч, — спокійно сірим; мітка в кімнаті, що пропала, — помаранчевим.
+({IconData icon, Color color, String text, bool dim}) linkLook(TagView v) {
+  final src = v.fromStation ? Icons.router_outlined : (v.via.isEmpty ? Icons.bluetooth_disabled : Icons.smartphone);
+  if (v.age == null) return (icon: Icons.bluetooth_disabled, color: kMuted, text: v.linkText, dim: true);
+  return switch (v.link) {
+    'lost' when v.carry => (icon: Icons.directions_walk, color: kMuted, text: v.linkText, dim: true),
+    'lost' => (icon: Icons.link_off, color: kLost, text: v.linkText, dim: true),
+    'gaps' => (icon: src, color: kWarn, text: v.linkText, dim: false),
+    _ when v.stationLost && !v.carry => (icon: Icons.smartphone, color: kWarn, text: v.linkText, dim: false),
+    _ => (icon: src, color: kMuted, text: v.linkText, dim: false),
+  };
+}
+
+/// Колір «немає зв'язку» — помаранчевий, як на екрані станції (жовтий — пропуски).
+const kLost = Color(0xFFFB923C);
+
+/// Кольорова крапка стану зв'язку.
+Color linkColor(String? state, {bool carry = false}) => switch (state) {
+  'ok' => kGood,
+  'gaps' => kWarn,
+  'lost' => carry ? kMuted : kLost,
+  _ => kMuted,
+};
 
 const _titleStyle = TextStyle(color: kMuted, fontSize: 12, letterSpacing: 1.2, fontWeight: FontWeight.w600);
 
@@ -50,9 +86,10 @@ class TagCard extends StatelessWidget {
     final keys = v.shown;
     final main = keys.isEmpty ? null : keys.first;
     // зони комфорту — лише для приміщень
-    final lvl = main == null || v.outdoor || v.group == 'Надворі' ? null : normLevel(main, vals[main]);
+    final lvl = main == null || v.kind != 'room' ? null : normLevel(main, vals[main]);
     final rest = keys.skip(1).map((k) => fmtParam(k, vals[k])).join(' · ');
     final room = showRoom && v.group.isNotEmpty && v.group != v.title;
+    final lk = linkLook(v);
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -63,7 +100,7 @@ class TagCard extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Opacity(
-          opacity: v.stale ? 0.6 : 1,
+          opacity: lk.dim ? 0.6 : 1,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
             child: Column(
@@ -125,18 +162,14 @@ class TagCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    Icon(
-                      v.station ? Icons.router_outlined : (v.via.isEmpty ? Icons.bluetooth_disabled : Icons.smartphone),
-                      size: 12,
-                      color: kMuted,
-                    ),
+                    Icon(lk.icon, size: 12, color: lk.color),
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                        ageText(v.age),
+                        lk.text,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, height: 1.3, color: v.stale ? kWarn : kMuted),
+                        style: TextStyle(fontSize: 11, height: 1.3, color: lk.color),
                       ),
                     ),
                   ],
@@ -269,11 +302,11 @@ class _TagsSectionState extends State<TagsSection> {
   }
 
   Widget _header(BuildContext context, int n) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 8, 0, 2),
+    padding: const EdgeInsets.fromLTRB(0, 8, 0, 2),
     child: Row(
       children: [
-        Text(widget.page ? 'УСІ МІТКИ' : 'МІТКИ', style: _titleStyle),
-        if (n > 0) Text('  $n', style: const TextStyle(color: kMuted, fontSize: 12)),
+        // тап по заголовку — де стоять мітки (кімнати) і швидкий пошук нових
+        TagsTitle(title: widget.page ? 'УСІ МІТКИ' : 'МІТКИ', n: n, onTap: () => showTagsSetup(context, st)),
         const Spacer(),
         if (n > 6)
           IconButton(
@@ -289,25 +322,30 @@ class _TagsSectionState extends State<TagsSection> {
         if (!widget.page)
           IconButton(
             visualDensity: VisualDensity.compact,
-            tooltip: 'Додати мітку',
+            tooltip: 'Шукати нові мітки',
             icon: const Icon(Icons.add, size: 22),
-            onPressed: () => openTagsAdd(context, st),
+            onPressed: () => openTagsSearch(context, st),
           ),
         PopupMenuButton<String>(
           tooltip: 'Ще',
           icon: const Icon(Icons.more_vert, size: 20),
           onSelected: (v) => switch (v) {
+            'setup' => showTagsSetup(context, st),
             'order' => openTagsManage(context, st),
             'all' => openTagsAll(context, st),
-            'add' => openTagsAdd(context, st),
+            'add' => openTagsSearch(context, st),
             _ => openSettings(context, st, initial: 'tags'),
           },
           itemBuilder: (_) => [
             if (widget.page)
               const PopupMenuItem(
                 value: 'add',
-                child: ListTile(leading: Icon(Icons.add), title: Text('Додати мітку')),
+                child: ListTile(leading: Icon(Icons.add), title: Text('Шукати нові мітки')),
               ),
+            const PopupMenuItem(
+              value: 'setup',
+              child: ListTile(leading: Icon(Icons.place_outlined), title: Text('Де стоять мітки')),
+            ),
             const PopupMenuItem(
               value: 'order',
               child: ListTile(leading: Icon(Icons.swap_vert), title: Text('Порядок і кімнати')),
@@ -449,7 +487,7 @@ class _TagsSectionState extends State<TagsSection> {
           ),
           const SizedBox(height: 12),
           FilledButton.icon(
-            onPressed: () => openTagsAdd(context, st),
+            onPressed: () => openTagsSearch(context, st),
             icon: const Icon(Icons.bluetooth_searching),
             label: const Text('Знайти мітки поруч'),
           ),
@@ -579,7 +617,7 @@ class _TagMenu extends StatelessWidget {
             children: [
               Text(v.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
               Text(
-                [roomName(v.group), if (v.via.isNotEmpty) v.via, ageText(v.age)].join(' · '),
+                [placeText(v), if (v.via.isNotEmpty) v.via, v.linkText].join(' · '),
                 style: const TextStyle(color: kMuted, fontSize: 12),
               ),
               const SizedBox(height: 6),
@@ -596,14 +634,12 @@ class _TagMenu extends StatelessWidget {
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(roomIcon(m.group), color: kAccent),
-                title: const Text('Кімната / група'),
-                subtitle: Text(m.group.isEmpty ? 'не вибрано' : m.group),
-                onTap: () async {
-                  final g = await pickGroup(context, m.group);
-                  final cur = TagStore.byMac(mac);
-                  if (g != null && cur != null) await TagStore.update(cur.copy()..group = g);
-                },
+                leading: Icon(v.carry ? Icons.key_outlined : roomIcon(m.group), color: kAccent),
+                title: const Text('Де мітка'),
+                subtitle: Text(
+                  m.group.isEmpty && m.kind.isEmpty ? 'не вибрано — кімната, надворі чи брелок' : placeText(v),
+                ),
+                onTap: () => editTagPlace(context, v),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -718,23 +754,41 @@ Future<void> renameTag(BuildContext context, TagView v) async {
   if (s != null && cur != null) await TagStore.update(cur.copy()..name = s.trim());
 }
 
-/// Вибір кімнати / групи: ваші, підказки, своя назва або «без кімнати». null — скасовано.
-Future<String?> pickGroup(BuildContext context, String current) => showModalBottomSheet<String>(
-  context: context,
-  showDragHandle: true,
-  isScrollControlled: true,
-  builder: (_) => _GroupPicker(current: current),
-);
-
-class _GroupPicker extends StatefulWidget {
-  const _GroupPicker({required this.current});
-  final String current;
-  @override
-  State<_GroupPicker> createState() => _GroupPickerState();
+/// Змінити, де мітка: кімната, надворі чи брелок (і назву місця).
+Future<void> editTagPlace(BuildContext context, TagView v) async {
+  final r = await pickPlace(context, group: v.group, kind: v.kind);
+  final cur = TagStore.byMac(v.mac);
+  if (r == null || cur == null) return;
+  await TagStore.update(
+    cur.copy()
+      ..group = r.$1
+      ..kind = r.$2,
+  );
 }
 
-class _GroupPickerState extends State<_GroupPicker> {
+/// Підказки місць надворі.
+const kOutdoorSuggestions = ['Надворі', 'Балкон', 'Теплиця', 'Двір', 'Дача'];
+
+/// Вибір місця мітки: спершу що це — у кімнаті, надворі чи брелок, — потім кімната / місце
+/// (ваші, підказки, своя назва). Повертає (кімната, призначення) або null — скасовано.
+Future<(String, String)?> pickPlace(BuildContext context, {required String group, required String kind}) =>
+    showModalBottomSheet<(String, String)>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => _PlacePicker(group: group, kind: kind),
+    );
+
+class _PlacePicker extends StatefulWidget {
+  const _PlacePicker({required this.group, required this.kind});
+  final String group, kind;
+  @override
+  State<_PlacePicker> createState() => _PlacePickerState();
+}
+
+class _PlacePickerState extends State<_PlacePicker> {
   final _c = TextEditingController();
+  late String _kind = widget.kind == 'outdoor' || widget.kind == 'carry' ? widget.kind : 'room';
 
   @override
   void dispose() {
@@ -742,17 +796,35 @@ class _GroupPickerState extends State<_GroupPicker> {
     super.dispose();
   }
 
+  void _done(String g) => Navigator.pop(context, (g.trim(), _kind));
+
   Widget _chip(String g) => ChoiceChip(
     avatar: Icon(roomIcon(g), size: 16),
     label: Text(g),
-    selected: g == widget.current,
-    onSelected: (_) => Navigator.pop(context, g),
+    selected: g == widget.group && _kind == widget.kind,
+    onSelected: (_) => _done(g),
+  );
+
+  Widget _kindChip(String k, String label) => ChoiceChip(
+    avatar: Icon(kindIcon(k), size: 18),
+    label: Text(label),
+    selected: _kind == k,
+    onSelected: (_) => setState(() => _kind = k),
   );
 
   @override
   Widget build(BuildContext context) {
-    final mine = TagStore.groups(withEmpty: true).where((g) => g.isNotEmpty).toList();
-    final hints = kRoomSuggestions.where((g) => !mine.contains(g)).toList();
+    final metas = TagStore.tags.value;
+    // ваші місця цього типу: кімнати — де мітки в кімнатах, надворі — де мітки надворі
+    bool isOutdoor(String g) =>
+        g == kOutdoorGroup || metas.any((t) => t.group == g && (t.kind == 'outdoor' || g == kOutdoorGroup));
+    final mine = TagStore.groups(withEmpty: true)
+        .where((g) => g.isNotEmpty && g != kCarryGroup && (_kind == 'outdoor') == isOutdoor(g))
+        .toList();
+    final hints =
+        (_kind == 'outdoor' ? kOutdoorSuggestions : kRoomSuggestions.where((g) => !kOutdoorSuggestions.contains(g)))
+            .where((g) => !mine.contains(g))
+            .toList();
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
@@ -760,49 +832,265 @@ class _GroupPickerState extends State<_GroupPicker> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Кімната або група', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            const Text('Де мітка', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             const Text(
-              'Де стоїть мітка. Мітки однієї кімнати на Головній — разом.',
+              'Від цього залежить, як її показувати: мітки однієї кімнати — разом, '
+              'а брелок не тривожить, коли його немає поруч.',
               style: TextStyle(color: kMuted, fontSize: 12),
             ),
-            if (mine.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              const Text('Ваші', style: TextStyle(color: kMuted, fontSize: 12)),
-              const SizedBox(height: 6),
-              Wrap(spacing: 6, runSpacing: 6, children: [for (final g in mine) _chip(g)]),
-            ],
-            const SizedBox(height: 12),
-            const Text('Підказки', style: TextStyle(color: kMuted, fontSize: 12)),
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 6, children: [for (final g in hints) _chip(g)]),
-            const SizedBox(height: 12),
-            Row(
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _c,
-                    textCapitalization: TextCapitalization.sentences,
-                    decoration: const InputDecoration(hintText: 'Своя назва', isDense: true),
-                    onSubmitted: (s) => s.trim().isEmpty ? null : Navigator.pop(context, s.trim()),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: () => _c.text.trim().isEmpty ? null : Navigator.pop(context, _c.text.trim()),
-                  child: const Text('OK'),
-                ),
+                _kindChip('room', 'У кімнаті'),
+                _kindChip('outdoor', 'Надворі'),
+                _kindChip('carry', 'Брелок, з собою'),
               ],
             ),
-            if (widget.current.isNotEmpty)
-              TextButton.icon(
-                onPressed: () => Navigator.pop(context, ''),
-                icon: const Icon(Icons.clear),
-                label: const Text('Без кімнати'),
+            const Divider(height: 24),
+            if (_kind == 'carry') ...[
+              const Text(
+                'Брелок носять із собою: на прогулянку, в машину, на дачу. Він увесь час пише виміри у свою пам\'ять, '
+                'а станція чи телефон забирають їх, щойно він поруч. Коли брелока немає поруч — це не тривога, '
+                'на картці буде спокійне «не поруч».',
+                style: TextStyle(fontSize: 13),
               ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(onPressed: () => _done(kCarryGroup), child: const Text('Готово')),
+              ),
+            ] else ...[
+              if (mine.isNotEmpty) ...[
+                const Text('Ваші', style: TextStyle(color: kMuted, fontSize: 12)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [for (final g in mine) _chip(g)]),
+                const SizedBox(height: 12),
+              ],
+              const Text('Підказки', style: TextStyle(color: kMuted, fontSize: 12)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [for (final g in hints) _chip(g)]),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _c,
+                      maxLength: 24,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: InputDecoration(
+                        hintText: _kind == 'outdoor' ? 'Своє місце, напр. Город' : 'Своя назва, напр. Комора',
+                        isDense: true,
+                        counterText: '',
+                      ),
+                      onSubmitted: (s) => s.trim().isEmpty ? null : _done(s),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => _c.text.trim().isEmpty ? null : _done(_c.text),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+              if (_kind == 'room' && widget.group.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () => _done(''),
+                  icon: const Icon(Icons.clear),
+                  label: const Text('Без кімнати'),
+                ),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Заголовок «МІТКИ 4 ›» — тап відкриває, де стоять мітки, і пошук нових.
+class TagsTitle extends StatelessWidget {
+  const TagsTitle({super.key, required this.title, required this.n, required this.onTap});
+  final String title;
+  final int n;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: BorderRadius.circular(8),
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 2, 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(title, style: _titleStyle),
+          if (n > 0) Text('  $n', style: const TextStyle(color: kMuted, fontSize: 12)),
+          const Icon(Icons.chevron_right, size: 18, color: kMuted),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Тап по «Мітки» на Головній: де стоїть кожна мітка (тап — змінити), чи на зв'язку, і швидкий пошук нових.
+Future<void> showTagsSetup(BuildContext context, Station st) => showModalBottomSheet(
+  context: context,
+  showDragHandle: true,
+  isScrollControlled: true,
+  builder: (_) => DraggableScrollableSheet(
+    expand: false,
+    initialChildSize: 0.75,
+    minChildSize: 0.4,
+    maxChildSize: 0.95,
+    builder: (context, sc) => _TagsSetup(station: st, controller: sc),
+  ),
+);
+
+class _TagsSetup extends StatefulWidget {
+  const _TagsSetup({required this.station, required this.controller});
+  final Station station;
+  final ScrollController controller;
+  @override
+  State<_TagsSetup> createState() => _TagsSetupState();
+}
+
+class _TagsSetupState extends State<_TagsSetup> {
+  Station get st => widget.station;
+
+  @override
+  void initState() {
+    super.initState();
+    TagStore.listen(); // поки відкрито — телефон теж слухає мітки поруч
+  }
+
+  @override
+  void dispose() {
+    TagStore.unlisten();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([TagStore.tags, TagStore.heard, TagStore.groupOrder, st]),
+    builder: (context, _) {
+      final all = TagStore.views(st, includeHidden: true);
+      final nav = Navigator.of(context);
+      final hasStation = st.connected && !st.offline;
+      // за кімнатами, у тому ж порядку, що й на Головній
+      final rooms = TagStore.groups().where((g) => all.any((v) => v.group == g)).toList();
+      return ListView(
+        controller: widget.controller,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          const Text('Мітки', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(
+            all.isEmpty
+                ? 'Мітка — маленький датчик на батарейці: у кімнаті, надворі чи як брелок.'
+                : 'Торкніться мітки, щоб вибрати, де вона: кімната, надворі чи брелок.',
+            style: const TextStyle(color: kMuted, fontSize: 12.5),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () {
+              nav.pop();
+              openTagsSearch(nav.context, st);
+            },
+            icon: const Icon(Icons.bluetooth_searching),
+            label: Text(hasStation ? 'Шукати нові мітки' : 'Шукати мітки поруч'),
+          ),
+          if (hasStation)
+            TextButton.icon(
+              onPressed: () {
+                nav.pop();
+                openTagsAdd(nav.context, st);
+              },
+              icon: const Icon(Icons.smartphone, size: 18),
+              label: const Text('Додати лише на телефон, без станції'),
+            ),
+          for (final g in rooms) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 14, 4, 4),
+              child: Row(
+                children: [
+                  Icon(roomIcon(g), size: 16, color: kMuted),
+                  const SizedBox(width: 8),
+                  Text(
+                    roomName(g),
+                    style: const TextStyle(color: kMuted, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+            Card(
+              margin: EdgeInsets.zero,
+              child: Column(children: [for (final v in all.where((v) => v.group == g)) _row(context, v)]),
+            ),
+          ],
+          const SizedBox(height: 12),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.swap_vert, color: kAccent),
+            title: const Text('Порядок і кімнати'),
+            subtitle: const Text('Перетягнути, перейменувати кімнату, сховати з Головної'),
+            onTap: () {
+              nav.pop();
+              openTagsManage(nav.context, st);
+            },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.settings_outlined, color: kAccent),
+            title: const Text('Налаштування міток'),
+            subtitle: const Text('Що на картках, сповіщення, довідка про датчики'),
+            onTap: () {
+              nav.pop();
+              openSettings(nav.context, st, initial: 'tags');
+            },
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _row(BuildContext context, TagView v) {
+    final lk = linkLook(v);
+    // кімната вже в заголовку групи — у рядку лише тип (коли не кімната) і зв'язок
+    final kind = v.carry && v.group != kCarryGroup
+        ? 'брелок'
+        : (v.kind == 'outdoor' && v.group != kOutdoorGroup ? 'надворі' : '');
+    return ListTile(
+      leading: Icon(
+        v.carry ? Icons.key_outlined : (v.kind == 'outdoor' ? Icons.park_outlined : roomIcon(v.group)),
+        color: v.meta.hidden ? kMuted : kAccent,
+      ),
+      title: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Row(
+        children: [
+          Icon(lk.icon, size: 13, color: lk.color),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  if (kind.isNotEmpty) TextSpan(text: '$kind · '),
+                  TextSpan(
+                    text: lk.text,
+                    style: TextStyle(color: lk.color),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: kMuted),
+            ),
+          ),
+        ],
+      ),
+      trailing: const Icon(Icons.edit_location_alt_outlined, size: 20, color: kMuted),
+      onTap: () => editTagPlace(context, v),
     );
   }
 }

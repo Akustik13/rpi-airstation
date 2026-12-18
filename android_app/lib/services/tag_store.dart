@@ -15,24 +15,77 @@ import 'photo_send.dart' show hubBase;
 /// Як мітка показується в додатку (зберігається на телефоні): назва, кімната/група, порядок,
 /// які значення на картці, чи схована з Головної.
 class TagMeta {
-  TagMeta(this.mac, {this.name = '', this.group = '', this.hidden = false, List<String>? show}) : show = show ?? [];
+  TagMeta(this.mac, {this.name = '', this.group = '', this.kind = '', this.hidden = false, List<String>? show})
+    : show = show ?? [];
   final String mac;
   String name, group;
+
+  /// Призначення: room — у кімнаті, outdoor — надворі, carry — брелок (носять із собою); '' — само
+  /// (надворі, якщо це мітка «Надворі» станції).
+  String kind;
   bool hidden;
 
   /// Ключі значень на картці в порядку важливості (порожньо — автоматично).
   List<String> show;
 
-  TagMeta copy() => TagMeta(mac, name: name, group: group, hidden: hidden, show: List.of(show));
+  TagMeta copy() => TagMeta(mac, name: name, group: group, kind: kind, hidden: hidden, show: List.of(show));
 
-  Map<String, dynamic> toJson() => {'mac': mac, 'name': name, 'group': group, 'hidden': hidden, 'show': show};
+  Map<String, dynamic> toJson() => {
+    'mac': mac,
+    'name': name,
+    'group': group,
+    if (kind.isNotEmpty) 'kind': kind,
+    'hidden': hidden,
+    'show': show,
+  };
   static TagMeta fromJson(Map<String, dynamic> j) => TagMeta(
     '${j['mac']}'.toUpperCase(),
     name: '${j['name'] ?? ''}',
     group: '${j['group'] ?? ''}',
+    kind: '${j['kind'] ?? ''}',
     hidden: j['hidden'] == true,
     show: [for (final e in (j['show'] as List?) ?? const []) '$e'],
   );
+}
+
+/// Групи для призначень, коли кімнату не вибрано.
+const kOutdoorGroup = 'Надворі';
+const kCarryGroup = 'З собою';
+
+String groupForKind(String kind) => switch (kind) {
+  'outdoor' => kOutdoorGroup,
+  'carry' => kCarryGroup,
+  _ => '',
+};
+
+/// Групи, що самі кажуть призначення: «Надворі» → outdoor, «З собою» → carry.
+String kindOfGroup(String g) => switch (g) {
+  kOutdoorGroup => 'outdoor',
+  kCarryGroup => 'carry',
+  _ => '',
+};
+
+/// Призначення після перенесення в групу [g]: «Надворі» / «З собою» кажуть самі, брелок у кімнаті — вже не брелок.
+String kindAfterMove(String g, String kind) {
+  final k = kindOfGroup(g);
+  if (k.isNotEmpty) return k;
+  return kind == 'carry' ? 'room' : kind;
+}
+
+/// Призначення мітки словами.
+String kindName(String kind) => switch (kind) {
+  'outdoor' => 'Надворі',
+  'carry' => 'Брелок, з собою',
+  _ => 'У кімнаті',
+};
+
+/// «14:32» сьогодні, «вчора 14:32», далі — дата.
+String sinceText(DateTime t, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  String two(int v) => v.toString().padLeft(2, '0');
+  final hm = '${two(t.hour)}:${two(t.minute)}';
+  final d = DateTime(n.year, n.month, n.day).difference(DateTime(t.year, t.month, t.day)).inDays;
+  return d <= 0 ? hm : (d == 1 ? 'вчора $hm' : '${two(t.day)}.${two(t.month)}');
 }
 
 /// Службові поля в даних мітки — не показуємо як значення.
@@ -54,7 +107,11 @@ const tagPriority = [
   'voltage',
 ];
 
-/// Поточний стан мітки: значення, коли востаннє чули, звідки дані.
+/// «40 с», «5 хв», «3 год», «2 дн».
+String durText(int s) =>
+    s < 60 ? '$s с' : (s < 3600 ? '${s ~/ 60} хв' : (s < 86400 ? '${s ~/ 3600} год' : '${s ~/ 86400} дн'));
+
+/// Поточний стан мітки: значення, коли востаннє чули, звідки дані, чи на зв'язку зі станцією і телефоном.
 class TagView {
   TagView(
     this.meta, {
@@ -66,11 +123,18 @@ class TagView {
     this.outdoor = false,
     this.fallbackName = '',
     this.info = const {},
+    this.fromStation = false,
+    this.stationAge,
+    this.stationPeriod,
+    this.stationLink,
+    this.stationMiss,
+    this.phoneAge,
+    this.phonePeriod,
   });
   final TagMeta meta;
   final Map<String, dynamic> vals;
 
-  /// Скільки секунд тому були дані (null — ще не чули).
+  /// Скільки секунд тому були показані дані (null — ще не чули).
   final int? age;
   final int? rssi;
   final String via;
@@ -85,6 +149,20 @@ class TagView {
   /// Датчик, прошивка, живлення — з опису мітки.
   final Map<String, dynamic> info;
 
+  /// Показані дані прийшли зі станції (а не з телефона).
+  final bool fromStation;
+
+  /// Що знає станція: вік її даних, як часто мітка шле пакет (pkt_s), її власний висновок про зв'язок
+  /// (ok | gaps | lost | none — лише коли стан станції свіжий) і скільки пакетів поспіль пропущено.
+  final int? stationAge;
+  final double? stationPeriod;
+  final String? stationLink;
+  final int? stationMiss;
+
+  /// Що чує сам телефон: вік даних з ефіру і період пакетів з опису мітки (null — телефон її не чув).
+  final int? phoneAge;
+  final double? phonePeriod;
+
   String get mac => meta.mac;
   String get shortMac {
     final m = mac.replaceAll(':', '');
@@ -96,8 +174,111 @@ class TagView {
       : (fallbackName.isNotEmpty && fallbackName != mac ? fallbackName : 'Мітка $shortMac');
   String get group => meta.group;
 
-  /// Дані давні: понад 15 хв (мітка вимкнена, розрядилась чи далеко).
-  bool get stale => age == null || age! > 900;
+  /// Призначення: вибране людиною чи станцією, інакше «надворі» для мітки «Надворі», решта — кімната.
+  String get kind {
+    if (meta.kind.isNotEmpty) return meta.kind;
+    if (outdoor) return 'outdoor';
+    final k = kindOfGroup(meta.group);
+    return k.isNotEmpty ? k : 'room';
+  }
+
+  /// Брелок: його носять із собою, тож зникнення — не тривога, а «не поруч».
+  bool get carry => kind == 'carry';
+
+  /// Де мітка, словами: «Спальня», «Балкон · надворі», «Брелок, з собою»; '' — кімнату не вибрано.
+  String get place {
+    final g = group;
+    return switch (kind) {
+      'carry' => g.isEmpty || g == kCarryGroup ? 'Брелок, з собою' : '$g · брелок',
+      'outdoor' => g.isEmpty || g == kOutdoorGroup ? 'Надворі' : '$g · надворі',
+      _ => g,
+    };
+  }
+
+  /// Після скількох секунд тиші «пропуски» і «немає зв'язку»: 3 і 10 пропущених пакетів.
+  /// Телефон слухає ефір уривками (Android приглушує пошук) — йому більший запас.
+  static (int, int) limitsFor(double? period, {required bool station}) {
+    final p = max(period ?? 20.0, 1.0);
+    return ((max(3 * p, station ? 15.0 : 90.0)).round(), (max(10 * p, station ? 60.0 : 300.0)).round());
+  }
+
+  /// ok | gaps | lost за віком даних; висновок станції (коли є) головніший — так само, як на її екрані.
+  static String linkOf(int? age, (int, int) limits, [String? given]) {
+    if (given == 'ok' || given == 'gaps' || given == 'lost') return given!;
+    if (age == null || given == 'none') return 'lost';
+    return age > limits.$2 ? 'lost' : (age > limits.$1 ? 'gaps' : 'ok');
+  }
+
+  /// Зв'язок станції з міткою (null — мітка не прив'язана до станції).
+  String? get stationState => station ? linkOf(stationAge, limitsFor(stationPeriod, station: true), stationLink) : null;
+
+  /// Зв'язок телефона з міткою (null — телефон її не чув).
+  String? get phoneState => phoneAge == null ? null : linkOf(phoneAge, limitsFor(phonePeriod, station: false));
+
+  /// Зв'язок для показаних даних: ok — пакети йдуть; gaps — пропущено ≥ 3 поспіль; lost — ≥ 10: дані застарілі.
+  String get link => (fromStation ? stationState : phoneState) ?? 'lost';
+
+  /// Пороги (с) для показаних даних — для віджета, що сам старіє між оновленнями.
+  (int, int) get limits => limitsFor(fromStation ? stationPeriod : phonePeriod, station: fromStation);
+
+  /// Дані давні: зв'язок із міткою втрачено.
+  bool get stale => link == 'lost';
+
+  /// Станція загубила прив'язану мітку, хоча телефон поруч її чує (показані дані — з телефона).
+  bool get stationLost => station && !fromStation && stationState == 'lost';
+
+  /// Коли востаннє були дані.
+  DateTime? get lastSeen => age == null ? null : DateTime.now().subtract(Duration(seconds: age!));
+
+  /// Коротко для картки: «щойно», «пропуски · 40 с тому», «немає зв'язку 5 хв», брелок — «не поруч · 2 год».
+  String get linkText {
+    final a = age;
+    if (a == null) return 'ще немає даних';
+    return switch (link) {
+      'gaps' => 'пропуски · ${a < 90 ? '$a с тому' : ageText(a)}',
+      'lost' => carry ? 'не поруч · ${durText(a)}' : 'немає зв\'язку ${durText(a)}',
+      _ => stationLost && !carry ? 'станція не чує' : ageText(a),
+    };
+  }
+
+  /// Один рядок «хто як чує» для сторінки мітки: «Станція: немає зв'язку з 14:32 (5 хв)».
+  static String stateLine(String state, int? age, {required bool carry, int? miss}) {
+    if (age == null) return 'ще не чула';
+    final since = sinceText(DateTime.now().subtract(Duration(seconds: age)));
+    return switch (state) {
+      'gaps' => 'пропуски${miss != null && miss > 0 ? ': $miss пак.' : ''} · ${ageText(age)}',
+      'lost' => '${carry ? 'не поруч' : 'немає зв\'язку'} з $since (${durText(age)})',
+      _ => 'на зв\'язку · ${ageText(age)}',
+    };
+  }
+
+  /// Що це означає і що робити — для сторінки мітки; порожньо, коли все гаразд.
+  String get linkAdvice {
+    if (age == null) {
+      return station
+          ? 'Станція ще не чула цю мітку. Перевірте батарейку і чи мітка не задалеко від станції.'
+          : 'Мітку ще не чути. Піднесіть телефон ближче або перевірте батарейку.';
+    }
+    if (carry) {
+      return link == 'lost' || stationState == 'lost'
+          ? 'Брелок не поруч — це нормально. Він пише дані в пам\'ять, і їх заберуть станція чи телефон, '
+                'щойно він повернеться.'
+          : '';
+    }
+    if (stationLost) {
+      return 'Станція не чує мітку, а телефон чує: мітка поруч із вами, але далеко від станції '
+          '(або між ними стіни). Дані зараз — з телефона.';
+    }
+    return switch (link) {
+      'gaps' =>
+        '${fromStation ? 'Станція' : 'Телефон'} пропускає пакети від мітки: вона далеко або заважають стіни. '
+            'Дані ще свіжі.',
+      'lost' =>
+        '${fromStation ? 'Станція' : 'Телефон'} не чує мітку з ${sinceText(lastSeen!)}: показані дані застарілі. '
+            'Мітка далеко, вимкнена або сіла батарейка.',
+      _ => '',
+    };
+  }
 
   /// Батарея сідає: прапорець мітки, мало відсотків або стан живлення зі станції.
   bool get lowBattery =>
@@ -201,13 +382,63 @@ class TagStore {
     }
     groupOrder.value = p.getStringList('tags_groups') ?? [];
     collapsed.value = (p.getStringList('tags_collapsed') ?? []).toSet();
+    _synced = (p.getStringList('tags_synced') ?? []).toSet();
+    _dirty = (p.getStringList('tags_dirty') ?? []).toSet();
   }
 
-  static Future<void> _save(List<TagMeta> l) async {
+  static Future<void> _save(List<TagMeta> l, {bool push = true}) async {
+    final old = {for (final t in tags.value) t.mac: (t.group, t.kind)};
     tags.value = List.of(l);
+    if (push) _pushMeta(old, l);
     if (inDemo) return; // демо нічого не записує на телефон
     await (await SharedPreferences.getInstance()).setString(_key, jsonEncode([for (final t in l) t.toJson()]));
   }
+
+  /// Станція, до якої приєднано список (для ext_meta).
+  static Station? _st;
+
+  /// Кімната й призначення, як їх зберігає станція (v7.01, op ext_meta): кімната до 24 знаків, тип завжди є.
+  static (String, String) _metaFor(TagMeta t, Map e) {
+    final k = t.kind.isNotEmpty
+        ? t.kind
+        : (kindOfGroup(t.group).isNotEmpty ? kindOfGroup(t.group) : (e['outdoor'] == true ? 'outdoor' : 'room'));
+    var g = t.group.trim();
+    if (k == 'carry' && g == kCarryGroup) g = ''; // брелок без кімнати — на станції «не вказано»
+    return (g.length > 24 ? g.substring(0, 24) : g, k);
+  }
+
+  /// Людина змінила кімнату чи призначення прив'язаної мітки — сказати станції (op ext_meta), щоб те саме
+  /// бачили всі телефони, сайт і екран станції. Станції до v7.01 (без поля kind у state.ext) — лише на телефоні.
+  /// Назва мітки лишається на телефоні: станція показує ту, що на самій мітці.
+  /// Станція зараз не на зв'язку — запам'ятовуємо (tags_dirty) і дошлемо, щойно підключиться.
+  static void _pushMeta(Map<String, (String, String)> old, List<TagMeta> l) {
+    final st = _st;
+    if (st == null) return;
+    final ext = stationExt(st);
+    var marked = false;
+    for (final t in l) {
+      final o = old[t.mac], e = ext[t.mac];
+      if (o == null || e == null || !e.containsKey('kind') || (o.$1 == t.group && o.$2 == t.kind)) continue;
+      marked |= _dirty.add(t.mac);
+      if (st.connected) _deliver(st, t.mac, _metaFor(t, e));
+    }
+    if (marked) _saveSets();
+  }
+
+  /// Надіслати кімнату й тип на станцію; вийшло — станція знову головна для цієї мітки.
+  static void _deliver(Station st, String mac, (String, String) m) {
+    if (!_sending.add(mac)) return;
+    _send(st, mac, m).then((ok) {
+      _sending.remove(mac);
+      if (!ok) return; // лишається в tags_dirty — спробуємо при наступному підключенні
+      _dirty.remove(mac);
+      _synced.add(mac);
+      _saveSets();
+    });
+  }
+
+  static Future<bool> _send(Station st, String mac, (String, String) m) =>
+      st.command('ext_meta', {'mac': mac, 'room': m.$1, 'kind': m.$2});
 
   /// Замінити весь список (порядок, кімнати) — для сторінки «Порядок і кімнати» і «Скасувати».
   static Future<void> setAll(List<TagMeta> l) => _save(l);
@@ -245,7 +476,13 @@ class TagStore {
     final from = l.indexWhere((t) => t.mac == mac);
     final to = l.indexWhere((t) => t.mac == target);
     if (from < 0 || to < 0 || from == to) return;
-    final t = l.removeAt(from)..group = l[to > from ? to - 1 : to].group;
+    final t = l.removeAt(from);
+    final g = l[to > from ? to - 1 : to].group;
+    if (g != t.group) {
+      t
+        ..group = g
+        ..kind = kindAfterMove(g, t.kind);
+    }
     final ti = l.indexWhere((x) => x.mac == target);
     l.insert(from < to ? ti + 1 : ti, t);
     await _save(l);
@@ -256,7 +493,12 @@ class TagStore {
     final l = snapshot();
     final i = l.indexWhere((t) => t.mac == mac);
     if (i < 0) return;
-    final t = l.removeAt(i)..group = group;
+    final t = l.removeAt(i);
+    if (t.group != group) {
+      t
+        ..group = group
+        ..kind = kindAfterMove(group, t.kind);
+    }
     final last = l.lastIndexWhere((x) => x.group == group);
     l.insert(last < 0 ? l.length : last + 1, t);
     await _save(l);
@@ -307,13 +549,30 @@ class TagStore {
     final n = to.trim();
     if (from.isEmpty || n.isEmpty || n == from) return;
     await setGroupOrder([for (final g in groups(withEmpty: true)) g == from ? n : g]);
-    await _save([for (final t in snapshot()) t..group = (t.group == from ? n : t.group)]);
+    await _save([
+      for (final t in snapshot())
+        if (t.group != from)
+          t
+        else
+          // «Надворі» перейменували на «Двір» — мітки лишаються «надворі»
+          t
+            ..group = n
+            ..kind = kindOfGroup(n).isNotEmpty ? kindOfGroup(n) : (t.kind.isNotEmpty ? t.kind : kindOfGroup(from)),
+    ]);
   }
 
   /// Видалити кімнату: її мітки стають «без кімнати».
   static Future<void> removeGroup(String g) async {
     await setGroupOrder(groups(withEmpty: true).where((x) => x != g).toList());
-    await _save([for (final t in snapshot()) t..group = (t.group == g ? '' : t.group)]);
+    await _save([
+      for (final t in snapshot())
+        if (t.group != g)
+          t
+        else
+          t
+            ..group = ''
+            ..kind = t.kind.isNotEmpty ? t.kind : kindOfGroup(g),
+    ]);
   }
 
   static Future<void> toggleCollapsed(String g) async {
@@ -324,21 +583,74 @@ class TagStore {
     await (await SharedPreferences.getInstance()).setStringList('tags_collapsed', s.toList());
   }
 
-  /// Мітки станції потрапляють у список самі (з назвою зі станції), щоб їх можна було назвати й згрупувати.
-  static Future<void> syncFromStation(Station st) async {
-    final ext = st.state?['ext'];
+  /// Мітки станції потрапляють у список самі, щоб їх можна було назвати й згрупувати.
+  /// Станція v7.01+ зберігає кімнату й призначення (room / kind у state.ext) — тоді вона головна: так однаково
+  /// на всіх телефонах, на сайті й на її екрані. Один раз, коли станція вперше показала ці поля, вибране раніше
+  /// на телефоні переїжджає на станцію (якщо там ще типове «без кімнати»).
+  static Future<void> syncFromStation(Station st) => syncFromExt(st.state?['ext'], station: st);
+
+  /// Мітки, для яких уже звели кімнату телефона й станції (MAC).
+  static Set<String> _synced = {};
+
+  /// Мітки, змінені на телефоні, поки станція не чула (офлайн, помилка): своє головніше, доки не дійде.
+  static Set<String> _dirty = {};
+  static final Set<String> _sending = {};
+
+  static Future<void> _saveSets() async {
+    if (inDemo) return;
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('tags_synced', _synced.toList());
+    await p.setStringList('tags_dirty', _dirty.toList());
+  }
+
+  static Future<void> syncFromExt(Object? ext, {Station? station}) async {
     if (ext is! List) return;
-    var changed = false;
-    final l = List.of(tags.value);
+    var changed = false, sets = false;
+    final live = station != null && station.connected;
+    final l = snapshot();
     for (final e in ext) {
       if (e is! Map || e['mac'] == null) continue;
       final mac = '${e['mac']}'.toUpperCase();
-      if (l.any((t) => t.mac == mac)) continue;
-      // назву не копіюємо: показуємо ту, що на самій мітці, доки людина не дасть свою
-      l.add(TagMeta(mac, group: e['outdoor'] == true ? 'Надворі' : ''));
-      changed = true;
+      final knows = e.containsKey('kind');
+      final kind = '${e['kind'] ?? ''}';
+      final room = '${e['room'] ?? ''}';
+      // кімната на телефоні: порожня кімната станції — група за типом («Надворі», «З собою»)
+      final g = room.isNotEmpty ? room : groupForKind(kind.isNotEmpty ? kind : (e['outdoor'] == true ? 'outdoor' : ''));
+      final i = l.indexWhere((t) => t.mac == mac);
+      if (i < 0) {
+        // назву не копіюємо: показуємо ту, що на самій мітці, доки людина не дасть свою
+        l.add(TagMeta(mac, group: g, kind: kind));
+        changed = true;
+        if (knows && _synced.add(mac)) sets = true;
+        continue;
+      }
+      final t = l[i];
+      if (!knows) continue; // стара станція: кімнати лише на телефоні
+      if (!_dirty.contains(mac) && !_synced.contains(mac)) {
+        // уперше бачимо станцію 7.01: на ній ще типове, а на телефоні вибрано — переносимо на станцію
+        final typical =
+            (kind == 'room' && room.isEmpty) || (e['outdoor'] == true && kind == 'outdoor' && room == kOutdoorGroup);
+        final mine = _metaFor(t, e);
+        if (typical && (mine.$1 != room || mine.$2 != kind) && (t.group.isNotEmpty || t.kind.isNotEmpty)) {
+          _dirty.add(mac);
+        } else {
+          _synced.add(mac);
+        }
+        sets = true;
+      }
+      if (_dirty.contains(mac)) {
+        if (live) _deliver(station, mac, _metaFor(t, e));
+        continue; // своє, доки не дійде до станції
+      }
+      if (t.kind != kind || t.group != g) {
+        t
+          ..kind = kind
+          ..group = g;
+        changed = true;
+      }
     }
-    if (changed) await _save(l);
+    if (sets) await _saveSets();
+    if (changed) await _save(l, push: false);
   }
 
   static String _extSig = '';
@@ -346,7 +658,7 @@ class TagStore {
   /// Справжній список на час демо-режиму (демо показує свої мітки, а ваші — не чіпає).
   static List<TagMeta>? _real;
   static List<String> _realOrder = [];
-  static Set<String> _realCollapsed = {};
+  static Set<String> _realCollapsed = {}, _realSynced = {}, _realDirty = {};
   static bool _demoFilled = false;
   static bool get inDemo => _real != null;
 
@@ -355,10 +667,14 @@ class TagStore {
       _real = tags.value;
       _realOrder = groupOrder.value;
       _realCollapsed = collapsed.value;
+      _realSynced = _synced;
+      _realDirty = _dirty;
       _demoFilled = false;
       tags.value = [];
       groupOrder.value = [];
       collapsed.value = {};
+      _synced = {};
+      _dirty = {};
     }
     // Заповнюємо, коли демо вже віддало свій стан: під час підключення state ще може бути старий, справжній.
     if (!_demoFilled && st.connected) {
@@ -375,11 +691,14 @@ class TagStore {
     tags.value = r;
     groupOrder.value = _realOrder;
     collapsed.value = _realCollapsed;
+    _synced = _realSynced;
+    _dirty = _realDirty;
     heard.value = {};
   }
 
   /// Стежити за станцією: нові прив'язані мітки одразу з'являються в списку.
   static void attach(Station st) {
+    _st = st;
     void check() {
       if (st.isDemo) {
         _enterDemo(st);
@@ -390,11 +709,10 @@ class TagStore {
         _extSig = '';
       }
       final ext = st.state?['ext'];
+      // і коли станція щойно підключилась: тоді вже можна переносити на неї кімнати з телефона
       final sig = ext is List
-          ? [
-              for (final e in ext)
-                if (e is Map) '${e['mac']}',
-            ].join(',')
+          ? '${st.connected}:${[for (final e in ext)
+              if (e is Map) '${e['mac']}|${e['room'] ?? ''}|${e['kind'] ?? ''}'].join(',')}'
           : '';
       if (sig == _extSig) return;
       _extSig = sig;
@@ -414,17 +732,38 @@ class TagStore {
   };
 
   /// Усі мітки для показу: порядок як у списку, дані зі станції або з ефіру (свіжіші).
-  static List<TagView> views(Station st, {bool includeHidden = false}) {
-    final ext = stationExt(st);
-    final now = DateTime.now();
+  static List<TagView> views(Station st, {bool includeHidden = false}) => viewsFrom(
+    stationExt(st),
+    heard.value,
+    tags.value,
+    stateTs: st.state?['ts'] as num?,
+    includeHidden: includeHidden,
+  );
+
+  /// Те саме без станції під рукою (віджет у фоні): записи state.ext, почуте телефоном, список міток.
+  /// [stateTs] — коли станція зібрала стан (для архіву: «вік» даних росте, поки стан лежить).
+  static List<TagView> viewsFrom(
+    Map<String, Map> ext,
+    Map<String, SensorSeen> heardNow,
+    List<TagMeta> metas, {
+    num? stateTs,
+    bool includeHidden = false,
+    DateTime? now,
+  }) {
+    final t0 = now ?? DateTime.now();
+    final nowS = t0.millisecondsSinceEpoch / 1000;
+    final lag = stateTs == null ? 0 : max(0, (nowS - stateTs).round());
     return [
-      for (final t in tags.value)
+      for (final t in metas)
         if (includeHidden || !t.hidden)
           () {
             final e = ext[t.mac];
-            final h = heard.value[t.mac];
-            final ea = (e?['age'] as num?)?.toInt();
-            final ha = h == null ? null : now.difference(h.seen).inSeconds;
+            final h = heardNow[t.mac];
+            final last = e?['last'];
+            final ea = last is num
+                ? max(0, (nowS - last).round())
+                : ((e?['age'] as num?)?.toInt() == null ? null : (e!['age'] as num).toInt() + lag);
+            final ha = h == null ? null : t0.difference(h.seen).inSeconds;
             final useStation = e != null && (ha == null || (ea != null && ea <= ha));
             final hv = h?.vals ?? const <String, dynamic>{};
             return TagView(
@@ -441,9 +780,26 @@ class TagStore {
                 if ((e?['fw'] ?? hv['fw']) != null) 'fw': e?['fw'] ?? hv['fw'],
                 if (e?['pwr'] != null) 'pwr': e!['pwr'],
               },
+              fromStation: useStation,
+              stationAge: ea,
+              stationPeriod: e == null ? null : _stationPeriod(e),
+              // стан станції давній (вона офлайн) — її «на зв'язку» вже нічого не каже, рахуємо за віком
+              stationLink: lag > 90 ? null : e?['link']?.toString(),
+              stationMiss: lag > 90 ? null : (e?['miss'] as num?)?.toInt(),
+              phoneAge: ha,
+              phonePeriod: (hv['period'] as num?)?.toDouble(),
             );
           }(),
     ];
+  }
+
+  /// Як часто мітка шле пакет, с — за даними станції.
+  static double? _stationPeriod(Map e) {
+    final p = e['pkt_s'];
+    if (p is num && p > 0) return p.toDouble();
+    final adv = (e['cfg'] as Map?)?['adv_interval_ms'];
+    if (adv is num && adv > 0) return adv / 1000;
+    return null;
   }
 
   static TagView? view(Station st, String mac) {
@@ -521,13 +877,13 @@ class TagStore {
   static Future<void> demo(Station st) async {
     await syncFromStation(st);
     if (tags.value.any((t) => t.name.isNotEmpty)) return;
-    const names = {'01': 'Надворі', '22': 'Спальня', '5A': 'Дитяча'};
+    const names = {'01': 'Надворі', '22': 'Спальня', '5A': 'Дитяча', '0C': 'Брелок'};
     final l = snapshot();
     for (final t in l) {
       final n = names[t.mac.substring(t.mac.length - 2)];
       if (n != null) {
         t.name = n;
-        t.group = n;
+        if (t.group.isEmpty) t.group = n;
       }
     }
     final phone = SensorSeen('D4:8A:FC:12:44:B7')
@@ -537,9 +893,9 @@ class TagStore {
       ..seen = DateTime.now().subtract(const Duration(seconds: 20));
     phone.vals.addAll({'temperature': 27.8, 'humidity': 71, 'battery': 64, 'sensor': 'BME280', 'fw': '1.4'});
     heard.value = {phone.mac: phone};
-    l.add(TagMeta(phone.mac, name: 'Теплиця', group: 'Двір'));
+    l.add(TagMeta(phone.mac, name: 'Теплиця', group: 'Двір', kind: 'outdoor'));
     await setGroupOrder(['Спальня', 'Дитяча', 'Надворі', 'Двір']);
-    await _save(l);
+    await _save(l, push: false);
   }
 }
 

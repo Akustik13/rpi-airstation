@@ -104,6 +104,13 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/diary_widget_info" />
         </receiver>
+        <!-- Віджет «Мітки» (BLE-мітки: дані й чи на зв'язку) -->
+        <receiver android:name=".TagsWidget" android:exported="true" android:label="Мітки">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/tags_widget_info" />
+        </receiver>
         <!-- Віджет «Спогад дня» (ранковий альбом) -->
         <receiver android:name=".MemoryWidget" android:exported="true" android:label="Спогад дня">
             <intent-filter>

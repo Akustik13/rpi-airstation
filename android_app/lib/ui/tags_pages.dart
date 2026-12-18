@@ -31,6 +31,16 @@ void openTag(BuildContext context, Station st, String mac) => Navigator.of(conte
 void openTagsAdd(BuildContext context, Station st) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => TagsAddPage(station: st)));
 
+/// «Шукати нові мітки»: є станція — її пошук і прив'язка (мітку слухатиме станція цілодобово),
+/// без станції — телефон сам шукає мітки поруч.
+void openTagsSearch(BuildContext context, Station st) {
+  if (st.connected && !st.offline && !st.isDemo) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ExtSensorPage(station: st)));
+  } else {
+    openTagsAdd(context, st);
+  }
+}
+
 void openTagsManage(BuildContext context, Station st) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => TagsManagePage(station: st)));
 
@@ -235,7 +245,8 @@ class _TagBodyState extends State<_TagBody> {
       children: [
         _status(v),
         const SectionTitle('Зараз'),
-        _values(v),
+        // немає зв'язку — значення давні: пригашені, як сірі значення на екрані станції
+        Opacity(opacity: v.stale ? 0.55 : 1, child: _values(v)),
         const SectionTitle('Історія'),
         _history(v),
         const SectionTitle('Про мітку'),
@@ -244,46 +255,110 @@ class _TagBodyState extends State<_TagBody> {
     );
   }
 
-  Widget _status(TagView v) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(roomIcon(v.group), size: 28, color: kAccent),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(roomName(v.group), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    Text(
-                      [if (v.via.isNotEmpty) v.via, ageText(v.age), if (v.rssi != null) _signal(v.rssi!)].join(' · '),
-                      style: const TextStyle(color: kMuted, fontSize: 12),
+  Widget _status(TagView v) {
+    final st = v.stationState, ph = v.phoneState;
+    final advice = v.linkAdvice;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => editTagPlace(context, v),
+              child: Row(
+                children: [
+                  Icon(v.carry ? Icons.key_outlined : roomIcon(v.group), size: 28, color: kAccent),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(placeText(v), style: const TextStyle(fontWeight: FontWeight.w600)),
+                        Text(
+                          [
+                            if (v.via.isNotEmpty) v.via,
+                            ageText(v.age),
+                            if (v.rssi != null) _signal(v.rssi!),
+                          ].join(' · '),
+                          style: const TextStyle(color: kMuted, fontSize: 12),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
+                  const Icon(Icons.edit_location_alt_outlined, size: 20, color: kMuted),
+                ],
+              ),
+            ),
+            // хто як чує мітку: станція рахує свій зв'язок, телефон — свій
+            if (st != null || ph != null) ...[
+              const SizedBox(height: 10),
+              if (st != null)
+                _linkRow(
+                  Icons.router_outlined,
+                  'Станція',
+                  st,
+                  TagView.stateLine(st, v.stationAge, carry: v.carry, miss: v.stationMiss),
+                  v.carry,
                 ),
+              if (ph != null)
+                _linkRow(
+                  Icons.smartphone,
+                  'Телефон',
+                  ph,
+                  ph == 'ok' ? 'поруч · ${ageText(v.phoneAge)}' : TagView.stateLine(ph, v.phoneAge, carry: v.carry),
+                  v.carry,
+                ),
+            ],
+            if (advice.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _note(
+                v.carry ? Icons.directions_walk : (v.stale ? Icons.link_off : Icons.info_outline),
+                v.carry ? kMuted : (v.stale ? kLost : kWarn),
+                advice,
               ),
             ],
-          ),
-          if (v.stale) ...[
-            const SizedBox(height: 10),
-            _note(
-              Icons.history_toggle_off,
-              kWarn,
-              v.age == null
-                  ? 'Мітку ще не чути. Піднесіть телефон ближче або перевірте батарейку.'
-                  : 'Нових даних немає ${ageText(v.age)}: мітка далеко, вимкнена або сіла батарейка.',
-            ),
+            if (v.lowBattery) ...[
+              const SizedBox(height: 8),
+              _note(Icons.battery_alert, kBad, 'Батарея сідає — варто замінити батарейку.'),
+            ],
           ],
-          if (v.lowBattery) ...[
-            const SizedBox(height: 8),
-            _note(Icons.battery_alert, kBad, 'Батарея сідає — варто замінити батарейку.'),
-          ],
-        ],
+        ),
       ),
+    );
+  }
+
+  Widget _linkRow(IconData icon, String who, String state, String text, bool carry) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: linkColor(state, carry: carry),
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Icon(icon, size: 15, color: kMuted),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: '$who: ',
+                  style: const TextStyle(color: kMuted),
+                ),
+                TextSpan(text: text),
+              ],
+            ),
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+      ],
     ),
   );
 
@@ -309,7 +384,7 @@ class _TagBodyState extends State<_TagBody> {
         ),
       );
     }
-    final indoor = !(v.outdoor || v.group == 'Надворі');
+    final indoor = v.kind == 'room'; // зони комфорту — лише для кімнат
     return LayoutBuilder(
       builder: (context, c) {
         final w = (c.maxWidth - 10) / 2;
@@ -631,7 +706,8 @@ class TagsManagePage extends StatelessWidget {
       subtitle: Text(
         [
           v.shown.map((k) => fmtParam(k, v.values[k])).join(' · '),
-          if (v.stale) ageText(v.age),
+          if (v.link != 'ok' || v.stationLost) v.linkText,
+          if (v.carry) 'брелок',
           if (v.station) 'станція',
         ].where((e) => e.isNotEmpty).join(' · '),
         maxLines: 1,
@@ -881,9 +957,9 @@ class TagsAllPage extends StatelessWidget {
       title: Text(room == null ? 'Мітки' : roomName(room!)),
       actions: [
         IconButton(
-          tooltip: 'Додати мітку',
+          tooltip: 'Шукати нові мітки',
           icon: const Icon(Icons.add),
-          onPressed: () => openTagsAdd(context, station),
+          onPressed: () => openTagsSearch(context, station),
         ),
         IconButton(
           tooltip: 'Порядок і кімнати',
@@ -952,9 +1028,9 @@ class _TagsHomeState extends State<TagsHome> {
               title: const Text('Мої мітки'),
               actions: [
                 IconButton(
-                  tooltip: 'Додати мітку',
+                  tooltip: 'Шукати нові мітки',
                   icon: const Icon(Icons.add),
-                  onPressed: () => openTagsAdd(context, st),
+                  onPressed: () => openTagsSearch(context, st),
                 ),
                 IconButton(
                   tooltip: 'Налаштування',

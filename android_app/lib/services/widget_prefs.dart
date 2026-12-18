@@ -121,7 +121,7 @@ class WidgetPrefs {
 }
 
 /// Тап по віджету: що відкрити в додатку. airstation://morning?i=3 → альбом дня з 4-го фото,
-/// airstation://astro → сторінка «Астро».
+/// airstation://astro → сторінка «Астро», airstation://tag?i=2 → мітка з 3-го рядка віджета «Мітки».
 typedef WidgetLaunch = ({String page, int index});
 
 WidgetLaunch? decodeWidgetLaunch(Uri u) {
@@ -131,6 +131,8 @@ WidgetLaunch? decodeWidgetLaunch(Uri u) {
     'astro' => (page: 'astro', index: 0),
     'allergy' => (page: 'allergy', index: 0),
     'diary' => (page: 'diary', index: 0),
+    'tag' => (page: 'tag', index: int.tryParse(u.queryParameters['i'] ?? '') ?? 0),
+    'tags' => (page: 'tags', index: 0),
     _ => null,
   };
 }
