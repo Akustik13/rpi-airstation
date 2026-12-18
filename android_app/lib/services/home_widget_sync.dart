@@ -82,7 +82,7 @@ class HomeWidgetSync {
       'w_t': f('temperature', 1),
       'w_h': f('humidity', 0),
       'w_note': stale
-          ? '⚠ ${LinkDiag(LinkProblem.stationOffline, since: dataAt).title}'
+          ? '⚠ ${LinkDiag(LinkProblem.stationOffline, since: dataAt, now: now).title}'
           : bad.isEmpty
           ? 'Усе в нормі'
           : worst >= 2 && culprit != null

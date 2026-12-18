@@ -3,12 +3,15 @@
 enum LinkProblem { noInternet, server, stationOffline }
 
 class LinkDiag {
-  const LinkDiag(this.problem, {this.since, this.host = ''});
+  const LinkDiag(this.problem, {this.since, this.host = '', this.now});
   final LinkProblem problem;
 
   /// Коли станція востаннє дала дані (state.ts), якщо відомо.
   final DateTime? since;
   final String host;
+
+  /// «Зараз» для тексту «з …» (у тестах фіксоване; інакше годинник телефона).
+  final DateTime? now;
 
   /// Станція вважається офлайн, якщо її останні дані старші за це.
   static const staleAfter = Duration(minutes: 3);
@@ -28,7 +31,7 @@ class LinkDiag {
         : DateTime.fromMillisecondsSinceEpoch((stateTs * 1000).round());
     if (brokerUp) {
       final stale = since != null && (now ?? DateTime.now()).difference(since) > staleAfter;
-      if (peerStatus == 'offline' || stale) return LinkDiag(LinkProblem.stationOffline, since: since, host: host);
+      if (peerStatus == 'offline' || stale) return LinkDiag(LinkProblem.stationOffline, since: since, host: host, now: now);
       return null;
     }
     return LinkDiag(dnsOk ? LinkProblem.server : LinkProblem.noInternet, host: host);
@@ -44,7 +47,7 @@ class LinkDiag {
   }
 
   String get title => switch (problem) {
-    LinkProblem.stationOffline => 'Станція офлайн ${sinceText(since)}'.trim(),
+    LinkProblem.stationOffline => 'Станція офлайн ${sinceText(since, now: now)}'.trim(),
     LinkProblem.server => 'Сервер недоступний',
     LinkProblem.noInternet => 'Немає інтернету на телефоні',
   };
