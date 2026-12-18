@@ -101,6 +101,17 @@ class DB:
         self.c.commit()
         return len(rows)
 
+    def add_samples(self, dev, rows):
+        key_re = re.compile(r'^(out|x[0-9a-f]{4})_[a-z0-9_]{1,30}$')
+        now = time.time()
+        ok = [(dev, int(r[0]), str(r[1]), float(r[2])) for r in rows[:5000]
+              if isinstance(r, (list, tuple)) and len(r) == 3 and key_re.match(str(r[1]))
+              and isinstance(r[2], (int, float)) and not isinstance(r[2], bool)
+              and isinstance(r[0], (int, float)) and 1.5e9 < r[0] < now + 3600]
+        self.c.executemany('INSERT OR REPLACE INTO samples VALUES(?,?,?,?)', ok)
+        self.c.commit()
+        return len(ok)
+
     def set_status(self, dev, status):
         self.c.execute('INSERT INTO devices(dev, status) VALUES(?,?) '
                        'ON CONFLICT(dev) DO UPDATE SET status=excluded.status', (dev, status))
@@ -217,7 +228,7 @@ class Bus:
                                           identifier=f'hub-{random.randrange(1 << 30)}') as c:
                     self.client, self.connected = c, True
                     log.info('MQTT connected %s:%s', MQTT_HOST, MQTT_PORT)
-                    for t in ('state', 'status', 'resp'):
+                    for t in ('state', 'status', 'resp', 'samples'):
                         await c.subscribe(f'airstation/+/{t}', qos=1)
                     self.phones.clear()
                     await c.subscribe('airstation/+/app/+', qos=1)
@@ -253,6 +264,10 @@ class Bus:
                 self.db.add_state(dev, st)
                 self._emit(dev, {'ev': 'state', 'data': st})
                 self.emit_links(dev)
+        elif kind == 'samples':           # журнал BLE-міток: [[ts, key, v], ...] (PROTOCOL.md §5)
+            msg = json.loads(text)
+            n = self.db.add_samples(dev, (msg or {}).get('rows') or [])
+            log.info('%s: %d samples from tag logs', dev, n)
         elif kind == 'resp':
             msg = json.loads(text)
             fut = self.pending.pop((dev, msg.get('id')), None)

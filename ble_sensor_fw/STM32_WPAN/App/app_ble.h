@@ -18,14 +18,18 @@ uint8_t BLE_EventsPending(void);
 uint8_t BLE_IsConnectable(void);
 void    BLE_Disconnect(void);
 const char *BLE_Name(void);
+void    BLE_LogRespond(const uint8_t *page, uint16_t len);   /* answer a log-cursor write */
 
 /* set by GATT writes, consumed by main loop */
 extern volatile uint8_t g_ble_cfg_written;
 extern uint8_t          g_ble_cfg_buf[32];
 extern uint8_t          g_ble_cfg_len;
 extern volatile uint8_t g_ble_cmd;      /* 0 = none */
+extern volatile uint8_t g_ble_log_req;  /* log cursor written, waiting for BLE_LogRespond */
+extern uint32_t         g_ble_log_from, g_ble_log_unix;
 
 #define BLE_CMD_MEASURE_NOW   0x01
 #define BLE_CMD_REBOOT        0x02
 #define BLE_CMD_FACTORY_RESET 0x03
 #define BLE_CMD_END_CONFIG    0x04
+#define BLE_CMD_LOG_CLEAR     0x05

@@ -831,6 +831,12 @@ def _dispatch(op, a, session, pin):
             return ext_sensor.unbind(a['mac'])
         if op == 'ext_list':
             return {'list': ext_sensor.summary()}
+        if op == 'ext_log':           # забрати журнал з мітки зараз (завдання, як ext_read)
+            return {'job': ext_sensor.request('log', a.get('mac') or get_setting('ext_mac', ''))}
+        if op == 'ext_log_get':       # записи журналу, вже збережені на станції
+            mac = a.get('mac') or get_setting('ext_mac', '')
+            return {'mac': mac.upper(), 'rows': ext_sensor.log_rows(mac, float(a.get('hours', 24 * 7)),
+                                                                     int(a.get('limit', 5000)))}
     if op == 'diag':
         import ble_diag
         if a.get('run'):

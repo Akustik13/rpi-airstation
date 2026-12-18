@@ -128,13 +128,97 @@ def parse_adv(adv) -> dict:
 
 # ── Налаштування датчика по GATT (AirSensor fw ≥ 1.2, docs/PROTOCOL.md §7) ───────────────
 _BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
-U_CFG, U_LIVE, U_CMD, U_INFO = (_BASE.format(i) for i in (1, 2, 3, 4))
+U_CFG, U_LIVE, U_CMD, U_INFO, U_LOG = (_BASE.format(i) for i in (1, 2, 3, 4, 5))
 CFG_FMT = '<BBHHBBBBHHHH12sBB'
 CFG_FIELDS = ('version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
               'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c',
-              'send_mask', 'name', 'batt_low_pct', 'reserved')
+              'send_mask', 'name', 'batt_low_pct', 'log_period_min')
 V1_FMT = '<BBHHBBBBHHH'
-CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4}
+CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5}
+
+# ── журнал (логер) мітки, прошивка ≥ 1.3, PROTOCOL.md §7 ─────────────────────
+LOG_HDR = '<IIIBBBBII'          # first, next, start, n, rec_size, period_min, flags, uptime_s, unix_now
+LOG_REC = '<IhH3sBHBB'          # t, T×100, RH×100, P Pa u24, flags, gas/100 Ом, батарея %, (VDD-1500)/10
+F_UNIX, F_TP, F_HUM, F_GAS, F_BOOT = 1, 2, 4, 8, 0x80
+LOG_KEYS = ('temperature', 'humidity', 'pressure', 'battery', 'voltage', 'gas_resistance')
+
+
+def parse_log_page(b):
+    first, nxt, start, n, rs, per, fl, up, unix = struct.unpack_from(LOG_HDR, bytes(b))
+    hdr = dict(first=first, next=nxt, start=start, n=n, period_min=per, clock=bool(fl & 1),
+               uptime=up, unix=unix)
+    recs = []
+    for i in range(n):
+        o = 24 + i * rs
+        if o + 16 > len(b):
+            break
+        t, tc, hc, p3, f, g, bp, vd = struct.unpack_from(LOG_REC, bytes(b), o)
+        if f == 0xFF:
+            continue
+        r = {'seq': start + i, 't': t, 'flags': f, 'battery': bp}
+        if vd:
+            r['voltage'] = round((1500 + vd * 10) / 1000, 2)
+        if f & F_TP:
+            r['temperature'] = tc / 100
+            r['pressure'] = int.from_bytes(p3, 'little') / 100
+        if f & F_HUM:
+            r['humidity'] = hc / 100
+        if f & F_GAS:
+            r['gas_resistance'] = g * 100
+        recs.append(r)
+    return hdr, recs
+
+
+def log_times(recs, hdr):
+    """Час кожного запису: 'ts' (unix) і 'approx'. Без годинника мітка рахує секунди від
+    увімкнення: поточне увімкнення ставимо за заголовком (uptime, unix), попередні — за першим
+    записом із годинником або впритул перед наступним відомим записом (приблизно)."""
+    per = max(1, hdr.get('period_min') or 10) * 60
+    segs, cur = [], []
+    for r in recs:
+        if r['flags'] & F_BOOT and cur:
+            segs.append(cur); cur = []
+        cur.append(r)
+    if cur:
+        segs.append(cur)
+    nxt_ts = None
+    for si in range(len(segs) - 1, -1, -1):
+        seg = segs[si]
+        off, approx = None, False
+        if si == len(segs) - 1 and hdr.get('unix'):
+            off = hdr['unix'] - hdr['uptime']
+        else:
+            for k, r in enumerate(seg):
+                if r['flags'] & F_UNIX and k:
+                    off, approx = r['t'] - (seg[k - 1]['t'] + per), True
+                    break
+        if off is None and nxt_ts is not None:
+            unc = [r for r in seg if not r['flags'] & F_UNIX]
+            if unc:
+                off, approx = nxt_ts - per - unc[-1]['t'], True
+        for r in seg:
+            if r['flags'] & F_UNIX:
+                r['ts'], r['approx'] = r['t'], False
+            elif off is not None:
+                r['ts'], r['approx'] = r['t'] + off, approx
+            else:
+                r['ts'], r['approx'] = None, True
+        known = [r['ts'] for r in seg if r.get('ts')]
+        if known:
+            nxt_ts = known[0]
+    return recs
+
+
+async def read_log(c, since=0, sync=True, limit=4000):
+    """Записи журналу від seq `since` (і заодно виставляє годинник мітки). → (заголовок, записи)."""
+    seq, out = since, []
+    while True:
+        await c.write_gatt_char(U_LOG, struct.pack('<II', seq, int(time.time()) if sync else 0), response=True)
+        hdr, recs = parse_log_page(await c.read_gatt_char(U_LOG))
+        out += recs
+        seq = hdr['start'] + hdr['n']
+        if hdr['n'] == 0 or seq >= hdr['next'] or len(out) >= limit:
+            return hdr, log_times(out, hdr)
 
 
 def unpack_cfg(b: bytes) -> dict:
@@ -221,6 +305,8 @@ def _on_adv(dev, adv, st):
     e['vals'].update(vals)
     if mac not in bound():
         return
+    if e.get('last') and time.time() - e['last'] > 1200:
+        e['gap_from'], e['gap'] = e['last'], time.time() - e['last']    # → завантажити журнал
     e['last'] = time.time()
     if mac != _ext_mac():
         return
@@ -257,6 +343,13 @@ async def _gatt(job):
             return {'cmd': n}
         out = {'mac': mac, 'cfg': unpack_cfg(await c.read_gatt_char(U_CFG)),
                'live': _live(await c.read_gatt_char(U_LIVE))}
+        has_log = any(ch.uuid == U_LOG for s in c.services for ch in s.characteristics)
+        if has_log:
+            if job['action'] in ('log', 'sync'):
+                out['log'] = await _download_log(c, mac)
+            else:                               # годинник мітки + стан журналу
+                hdr, _ = await read_log(c, since=0xFFFFFFFF)
+                out['log'] = _log_state(mac, hdr)
         try:
             import json
             out['info'] = json.loads(bytes(await c.read_gatt_char(U_INFO)).decode('utf-8', 'replace'))
@@ -274,6 +367,7 @@ async def _main():
     while True:
         want = bool(bound()) or time.time() < _scan_until
         _auto_read()
+        _push_unsent()
         if want and scanner is None:
             scanner = BleakScanner(detection_callback=lambda d, a: _on_adv(d, a, st), scanning_mode='active')
             await scanner.start()
@@ -288,12 +382,13 @@ async def _main():
         if scanner is not None:             # BlueZ: не сканувати під час з'єднання
             await scanner.stop(); scanner = None
         try:
-            job['result'] = await asyncio.wait_for(_gatt(job), timeout=60)
+            job['result'] = await asyncio.wait_for(
+                _gatt(job), timeout=300 if job['action'] in ('log', 'sync') else 60)
             job['state'] = 'done'
             r = job['result']
             if isinstance(r, dict) and r.get('cfg'):
                 CFG_CACHE[job['mac']] = {'cfg': r['cfg'], 'info': r.get('info'), 'live': r.get('live'),
-                                         'ts': time.time()}
+                                         'log': r.get('log'), 'ts': time.time()}
         except Exception as e:
             job['err'] = str(e) or type(e).__name__
             job['state'] = 'error'
@@ -337,9 +432,10 @@ def scan(secs=20):
 
 
 def request(action, mac, **kw):
-    """action: read | write (cfg={поля}) | cmd (cmd=measure|reboot|defaults|end_config). Повертає id завдання."""
-    if action not in ('read', 'write', 'cmd'):
-        raise ValueError('action: read|write|cmd')
+    """action: read | write (cfg={поля}) | cmd (cmd=measure|reboot|defaults|end_config|log_clear)
+    | log (забрати журнал). Повертає id завдання."""
+    if action not in ('read', 'write', 'cmd', 'log'):
+        raise ValueError('action: read|write|cmd|log')
     if not re.match(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$', str(mac or '')):
         raise ValueError('mac')
     start(_log)
@@ -366,13 +462,18 @@ def _auto_read():
     for mac in bound():
         c = CFG_CACHE.get(mac)
         tried = _auto_tried.get(mac, 0)
-        if (not c or now - c['ts'] > CFG_MAX_AGE) and now - tried > 600:
-            seen = SEEN.get(mac)
-            if not seen or now - seen.get('ts', 0) > 120:     # не чути — не пробуємо
-                continue
+        seen = SEEN.get(mac)
+        if not seen or now - seen.get('ts', 0) > 120 or now - tried < 600:   # не чути — не пробуємо
+            continue
+        # журнал: мітка мала перерву у зв'язку (> 20 хв) або минуло 6 год від останнього
+        lg = (c or {}).get('log') or {}
+        gap = seen.get('gap_from') and seen.get('gap', 0) > 1200
+        log_due = lg.get('period_min') and now - lg.get('ts', 0) > CFG_MAX_AGE
+        if not c or now - c['ts'] > CFG_MAX_AGE or gap or log_due:
             _auto_tried[mac] = now
+            seen.pop('gap_from', None)
             jid = f'auto{int(now) % 10**6:x}'
-            _jobs[jid] = dict(action='read', mac=mac, state='queued', ts=now)
+            _jobs[jid] = dict(action='sync', mac=mac, state='queued', ts=now)
             _queue.put_nowait(jid)
             return
 
@@ -398,6 +499,8 @@ def summary():
         if cfg:
             d['cfg'] = cfg
             d['cfg_age'] = int(now - c['ts'])
+        if c.get('log'):
+            d['log'] = {k: c['log'].get(k) for k in ('n', 'cap', 'period_min', 'clock', 'got', 'ts', 'new')}
         out.append(d)
     return out
 
@@ -432,6 +535,77 @@ def unbind(mac):
     reload_macs()
     CFG_CACHE.pop(mac, None)
     return {'ext_mac': main, 'bound': bound()}
+
+
+# ── журнал: зберігання на станції і досилання на сервер ─────────────────────
+def _cursors():
+    import json
+    try:
+        return json.loads(remote_api.get_setting('ext_log_cur', '') or '{}')
+    except Exception:
+        return {}
+
+
+def _log_state(mac, hdr, new=0):
+    return {'n': hdr['next'] - hdr['first'], 'cap': 3302, 'period_min': hdr['period_min'],
+            'clock': hdr['clock'], 'first': hdr['first'], 'next': hdr['next'],
+            'got': _cursors().get(mac, 0), 'new': new, 'ts': time.time()}
+
+
+async def _download_log(c, mac):
+    """Забрати з мітки записи, яких станція ще не має, і зберегти їх (ext_log у data.db)."""
+    import json
+    import db
+    cur = _cursors()
+    since = int(cur.get(mac, 0))
+    hdr, _ = await read_log(c, since=0xFFFFFFFF)          # годинник + межі журналу
+    if since > hdr['next'] or since < hdr['first']:
+        since = hdr['first'] if since > hdr['next'] else since   # мітку стерли / перепрошили
+    hdr, recs = await read_log(c, since=since)
+    # «старі» записи без часу, які не прив'язати до годинника, пропускаємо
+    rows = [(mac, int(r['ts']), r['seq'], json.dumps({k: r[k] for k in LOG_KEYS if k in r}),
+             int(r['approx'])) for r in recs if r.get('ts')]
+    db.ext_log_add(rows)
+    cur = _cursors()
+    cur[mac] = hdr['next']
+    remote_api.set_setting('ext_log_cur', json.dumps(cur))
+    _log(f'ext_sensor: {mac} журнал: +{len(rows)} записів (seq {since}..{hdr["next"] - 1})')
+    return _log_state(mac, hdr, new=len(rows))
+
+
+_push = {'t': 0.0}
+
+
+def _push_unsent():
+    """Раз на 2 хв: недосланні записи журналу → сервер (cloud_link, топік samples)."""
+    if time.time() - _push['t'] < 120:
+        return
+    _push['t'] = time.time()
+    try:
+        import db
+        import cloud_link
+        rows = db.ext_log_unsent(500)
+        if not rows:
+            return
+        main = _ext_mac()
+        out = []
+        import json
+        for rid, mac, ts, data, approx in rows:
+            p = 'out_' if mac == main else 'x' + mac.replace(':', '')[-4:].lower() + '_'
+            for k, v in json.loads(data).items():
+                out.append([ts, p + k, v])
+        if cloud_link.publish_samples(out):
+            db.ext_log_mark_sent([r[0] for r in rows])
+            _push['t'] = 0.0 if len(rows) == 500 else _push['t']
+    except Exception as e:
+        _log(f'ext_sensor: push log: {e}')
+
+
+def log_rows(mac, hours=24 * 7, limit=5000):
+    """Записи журналу мітки зі станції: [[ts, {параметри}, approx], ...]."""
+    import json
+    import db
+    return [[ts, json.loads(d), bool(a)] for ts, d, a in db.ext_log_query(str(mac).upper(), hours, limit)]
 
 
 def job(jid):

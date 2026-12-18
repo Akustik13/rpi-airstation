@@ -34,7 +34,7 @@ LDFLAGS  = $(CPU) -TSTM32WB1MMCHX_FLASH.ld --specs=nosys.specs --specs=nano.spec
 LDFLAGS += -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map=$(BUILD)/$(TARGET).map -lc -lm
 
 APP_SRCS = Core/Src/main.c Core/Src/stm32wbxx_it.c Core/Src/syscalls.c Core/Src/cfg.c \
-           Core/Src/led.c Core/Src/vbat.c Core/Src/sensor.c Core/Src/power.c Core/Src/params.c \
+           Core/Src/led.c Core/Src/vbat.c Core/Src/sensor.c Core/Src/power.c Core/Src/params.c Core/Src/datalog.c \
            Core/Src/sens_bme68x.c Core/Src/sens_bme69x.c Core/Src/sens_bme280.c \
            STM32_WPAN/App/app_ble.c
 

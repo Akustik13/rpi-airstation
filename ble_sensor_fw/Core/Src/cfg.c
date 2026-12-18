@@ -49,7 +49,7 @@ void Cfg_Defaults(AppCfg_t *c)
     c->send_mask       = 0xFFFFU;
     memset(c->name, 0, sizeof(c->name));
     c->batt_low_pct    = 10U;
-    c->reserved        = 0U;
+    c->log_period_min  = 10U;
 }
 
 #define CLAMP(v, lo, hi) do { if ((v) < (lo)) (v) = (lo); if ((v) > (hi)) (v) = (hi); } while (0)
@@ -73,7 +73,6 @@ void Cfg_Clamp(AppCfg_t *c)
         if ((uint8_t)c->name[i] < 0x20U || (uint8_t)c->name[i] > 0x7EU) c->name[i] = '_';
     for (uint8_t i = (uint8_t)strlen(c->name); i <= CFG_NAME_MAX; i++) c->name[i] = '\0';
     if (c->batt_low_pct > 100U) c->batt_low_pct = 10U;
-    c->reserved = 0U;
 }
 
 void Cfg_Load(void)
@@ -110,6 +109,57 @@ static uint8_t _wait_cpu2_allows(void)
     }
 }
 
+/* Flash access while CPU2 may run (AN5289 §4.7). Flash_Begin returns 0 on HSEM timeout. */
+static uint8_t s_fl_stack;
+
+uint8_t Flash_Begin(void)
+{
+    __HAL_RCC_HSEM_CLK_ENABLE();
+    uint32_t t0 = HAL_GetTick();
+    while (LL_HSEM_1StepLock(HSEM, SEM_FLASH)) {
+        if ((HAL_GetTick() - t0) > 3000U) return 0U;
+    }
+    s_fl_stack = BLE_StackRunning();
+    if (s_fl_stack) (void)SHCI_C2_FLASH_EraseActivity(ERASE_ACTIVITY_ON);
+    HAL_FLASH_Unlock();
+    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
+    return 1U;
+}
+
+void Flash_End(void)
+{
+    HAL_FLASH_Lock();
+    if (s_fl_stack) (void)SHCI_C2_FLASH_EraseActivity(ERASE_ACTIVITY_OFF);
+    LL_HSEM_ReleaseLock(HSEM, SEM_FLASH, 0U);
+}
+
+uint8_t Flash_ErasePage(uint32_t page)
+{
+    FLASH_EraseInitTypeDef er = {0};
+    uint32_t page_err = 0U;
+    er.TypeErase = FLASH_TYPEERASE_PAGES;
+    er.Page      = page;
+    er.NbPages   = 1U;
+    if (!_wait_cpu2_allows()) return 0U;
+    HAL_StatusTypeDef st = HAL_FLASHEx_Erase(&er, &page_err);
+    __enable_irq();
+    return st == HAL_OK;
+}
+
+uint8_t Flash_Write(uint32_t addr, const void *data, uint32_t n_dw)
+{
+    const uint8_t *b = (const uint8_t *)data;
+    for (uint32_t i = 0U; i < n_dw; i++) {
+        uint64_t dw;
+        memcpy(&dw, &b[i * 8U], 8U);
+        if (!_wait_cpu2_allows()) return 0U;
+        HAL_StatusTypeDef st = HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, addr + i * 8U, dw);
+        __enable_irq();
+        if (st != HAL_OK) return 0U;
+    }
+    return memcmp((const void *)addr, data, n_dw * 8U) == 0;
+}
+
 uint8_t Cfg_Save(void)
 {
     CfgRec_t rec;
@@ -119,44 +169,10 @@ uint8_t Cfg_Save(void)
     rec.sum   = _sum(&rec);
 
     if (memcmp((const void *)CFG_FLASH_ADDR, &rec, sizeof(rec)) == 0) return 1U;
-
-    __HAL_RCC_HSEM_CLK_ENABLE();
-    uint32_t t0 = HAL_GetTick();
-    while (LL_HSEM_1StepLock(HSEM, SEM_FLASH)) {
-        if ((HAL_GetTick() - t0) > 3000U) return 0U;
-    }
-
-    uint8_t stack = BLE_StackRunning();
-    if (stack) (void)SHCI_C2_FLASH_EraseActivity(ERASE_ACTIVITY_ON);
-
+    if (!Flash_Begin()) return 0U;
     uint8_t ok = 0U;
-    HAL_FLASH_Unlock();
-    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
-
-    for (uint8_t attempt = 0U; attempt < 3U && !ok; attempt++) {
-        FLASH_EraseInitTypeDef er = {0};
-        uint32_t page_err = 0U;
-        er.TypeErase = FLASH_TYPEERASE_PAGES;
-        er.Page      = CFG_FLASH_PAGE;
-        er.NbPages   = 1U;
-        if (!_wait_cpu2_allows()) continue;
-        HAL_StatusTypeDef st = HAL_FLASHEx_Erase(&er, &page_err);
-        __enable_irq();
-        if (st != HAL_OK) continue;
-
-        const uint64_t *dw = (const uint64_t *)&rec;
-        uint8_t wr_ok = 1U;
-        for (uint32_t i = 0U; i < sizeof(rec) / 8U; i++) {
-            if (!_wait_cpu2_allows()) { wr_ok = 0U; break; }
-            st = HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, CFG_FLASH_ADDR + i * 8U, dw[i]);
-            __enable_irq();
-            if (st != HAL_OK) { wr_ok = 0U; break; }
-        }
-        ok = wr_ok && (memcmp((const void *)CFG_FLASH_ADDR, &rec, sizeof(rec)) == 0);
-    }
-
-    HAL_FLASH_Lock();
-    if (stack) (void)SHCI_C2_FLASH_EraseActivity(ERASE_ACTIVITY_OFF);
-    LL_HSEM_ReleaseLock(HSEM, SEM_FLASH, 0U);
+    for (uint8_t attempt = 0U; attempt < 3U && !ok; attempt++)
+        ok = Flash_ErasePage(CFG_FLASH_PAGE) && Flash_Write(CFG_FLASH_ADDR, &rec, sizeof(rec) / 8U);
+    Flash_End();
     return ok;
 }

@@ -22,7 +22,7 @@ typedef struct __attribute__((packed)) {
     uint16_t send_mask;        /* CAP_* bits (params.h) of the values to transmit */
     char     name[CFG_NAME_MAX + 1U];   /* advertised name, "" = default */
     uint8_t  batt_low_pct;     /* battery-low flag (BTHome 0x15) at or below this % */
-    uint8_t  reserved;
+    uint8_t  log_period_min;   /* data logger: record to flash every N min, 0 = off (fw 1.3) */
 } AppCfg_t;
 
 _Static_assert(sizeof(AppCfg_t) == 32, "AppCfg_t must be 32 bytes");
@@ -34,3 +34,9 @@ void    Cfg_Defaults(AppCfg_t *c);
 void    Cfg_Clamp(AppCfg_t *c);
 void    Cfg_Load(void);
 uint8_t Cfg_Save(void);   /* main-loop context only (uses SHCI) */
+
+/* flash helpers shared with the data logger (main-loop context only) */
+uint8_t Flash_Begin(void);
+void    Flash_End(void);
+uint8_t Flash_ErasePage(uint32_t page);
+uint8_t Flash_Write(uint32_t addr, const void *data, uint32_t n_dw);
