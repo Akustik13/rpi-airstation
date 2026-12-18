@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
 
@@ -209,6 +210,7 @@ class AirSensorScanner {
         s.airsensor |= isAs;
         if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
         if (isAs) s.vals.addAll(parseDescriptor(md));
+        PhoneSeen.note(mac, r.rssi);
         changed = true;
       }
       if (changed) onChange();
@@ -221,6 +223,68 @@ class AirSensorScanner {
     _sub = null;
     try {
       await FlutterBluePlus.stopScan();
+    } catch (_) {}
+  }
+}
+
+/// Призначення мітки (PROTOCOL.md §7, станція ≥ 7.01): тип і підказки кімнат — однакові на станції,
+/// у веб-панелі й додатку. Зберігає станція (op `ext_meta`), тож усі бачать однакове.
+const tagRooms = [
+  'Вітальня', 'Спальня', 'Дитяча', 'Кухня', 'Кабінет', 'Ванна', //
+  'Надворі', 'Балкон', 'Теплиця', 'Гараж', 'Підвал', 'Дача',
+];
+
+/// (kind, назва, пояснення).
+const tagKinds = [
+  ('room', 'У кімнаті', 'Мікроклімат кімнати. Зникла зі зв\'язку — щось не так (батарея, далеко).'),
+  ('outdoor', 'Надворі', 'Вулиця, балкон. Перша така мітка — картка «Надворі» на станції.'),
+  ('carry', 'Брелок, з собою', 'Мітку носять із собою: пише дані в пам\'ять, а станція й телефон забирають їх, '
+      'коли поруч. Зникнення — норма.'),
+];
+
+/// Назва групи мітки: кімната, або за типом, якщо кімнату не вказано.
+String tagRoomLabel(Map<String, dynamic> t) {
+  final r = '${t['room'] ?? ''}'.trim();
+  if (r.isNotEmpty) return r;
+  return switch (t['kind']) { 'outdoor' => 'Надворі', 'carry' => 'З собою', _ => 'Без кімнати' };
+}
+
+/// Коли телефон востаннє чув кожну мітку (на телефоні, і після перезапуску додатка): поряд зі зв'язком
+/// станції (`state.ext[].last`) видно, де мітка пропала. Пише пошук міток і фонове забирання журналів.
+class PhoneSeen {
+  static const _key = 'tag_phone_seen';
+  static final Map<String, (int, int?)> _m = {}; // MAC -> (unix-час, RSSI)
+  static bool _loaded = false;
+  static int _saved = 0;
+
+  static int get _now => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final j = jsonDecode((await SharedPreferences.getInstance()).getString(_key) ?? '{}') as Map;
+      j.forEach((k, v) {
+        if (v is List && v.isNotEmpty && v[0] is num) {
+          _m.putIfAbsent('$k', () => ((v[0] as num).toInt(), v.length > 1 ? (v[1] as num?)?.toInt() : null));
+        }
+      });
+    } catch (_) {}
+  }
+
+  static void note(String mac, int? rssi) {
+    _m[mac.toUpperCase()] = (_now, rssi);
+    if (_now - _saved >= 60) save();
+  }
+
+  /// (коли востаннє чув, RSSI) або null.
+  static (int, int?)? of(String mac) => _m[mac.toUpperCase()];
+
+  static Future<void> save() async {
+    _saved = _now;
+    try {
+      await (await SharedPreferences.getInstance())
+          .setString(_key, jsonEncode({for (final e in _m.entries) e.key: [e.value.$1, e.value.$2]}));
     } catch (_) {}
   }
 }

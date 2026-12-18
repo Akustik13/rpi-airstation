@@ -69,6 +69,7 @@ class TagSync {
     if (!force && now - last < minGap.inSeconds) return 0;
     final tags = _tags(p);
     if (tags.isEmpty || await Diary.ctx() == null) return 0;
+    await PhoneSeen.load();
     // станція чує мітку сама (дані свіжі) — нехай вона й забирає; телефон — коли станція не чує
     final want = tags.where((t) {
       final age = (t['age'] as num?)?.toInt();
@@ -113,7 +114,10 @@ class TagSync {
     final sub = FlutterBluePlus.onScanResults.listen((rs) {
       for (final r in rs) {
         final m = r.device.remoteId.str.toUpperCase();
-        if (macs.contains(m)) out[m] = r.device;
+        if (macs.contains(m)) {
+          out[m] = r.device;
+          PhoneSeen.note(m, r.rssi);
+        }
       }
     });
     try {
@@ -122,6 +126,7 @@ class TagSync {
     } catch (_) {
     } finally {
       await sub.cancel();
+      await PhoneSeen.save();
     }
     return out;
   }

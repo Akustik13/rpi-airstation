@@ -7,31 +7,108 @@ import '../station.dart';
 import 'common.dart';
 import 'sensor_help_page.dart';
 
-/// «Зовнішній датчик»: пошук датчиків AirSensor / BTHome, їхні дані, налаштування.
-/// Шукати й налаштовувати може телефон (напряму) або станція (через неї — коли телефон далеко).
+/// «Мітки»: прив'язані до станції мітки (згруповані за кімнатами, зі станом зв'язку станції і телефона),
+/// нові мітки поруч і пошук, прив'язка з вибором кімнати й типу. Шукають телефон і станція разом.
+/// Концепція — docs/TAGS.md, протокол — docs/PROTOCOL.md §7.
 class ExtSensorPage extends StatefulWidget {
-  const ExtSensorPage({super.key, required this.station});
+  const ExtSensorPage({super.key, required this.station, this.scanner});
   final Station station;
+
+  /// Пошук телефоном (у тестах — свій).
+  final AirSensorScanner? scanner;
 
   /// Сторінка однієї прив'язаної мітки (дані, сигнал, налаштування, журнал) — через станцію.
   /// Для карток міток на Головній: `ExtSensorPage.openTag(context, station, mac)`.
   static Future<void> openTag(BuildContext context, Station station, String mac) {
     final m = mac.toUpperCase();
     return Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => _SensorDetail(seen: SensorSeen(m)..airsensor = true, link: AirSensorViaStation(station, m))));
+        builder: (_) => _SensorDetail(
+            seen: SensorSeen(m)..airsensor = true, link: AirSensorViaStation(station, m), station: station)));
+  }
+
+  /// «Де ця мітка?» — кімната й тип прив'язаної мітки (зберігає станція, op `ext_meta`).
+  /// true — збережено. Для Головної / списку міток.
+  static Future<bool> editPurpose(BuildContext context, Station station, String mac) async {
+    final t = _extOf(station, mac) ?? {'mac': mac.toUpperCase()};
+    final r = await showModalBottomSheet<(String, String)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _PurposeSheet(tag: t),
+    );
+    if (r == null || !context.mounted) return false;
+    try {
+      await station.request('ext_meta', {'mac': mac.toUpperCase(), 'kind': r.$1, 'room': r.$2});
+      await station.refreshAll();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Збережено: ${r.$2.isEmpty ? _kindName(r.$1) : r.$2}')));
+      }
+      return true;
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('$e'.contains('unknown_op')
+                ? 'Станцію треба оновити до 7.01, щоб задавати кімнату мітки'
+                : '$e'.replaceFirst('Exception: ', ''))));
+      }
+      return false;
+    }
   }
 
   @override
   State<ExtSensorPage> createState() => _ExtSensorPageState();
 }
 
+Map<String, dynamic>? _extOf(Station st, String mac) {
+  final l = st.state?['ext'];
+  if (l is! List) return null;
+  final m = mac.toUpperCase();
+  for (final e in l) {
+    if (e is Map && '${e['mac']}'.toUpperCase() == m) return Map<String, dynamic>.from(e);
+  }
+  return null;
+}
+
+String _kindName(String? k) => tagKinds.where((e) => e.$1 == k).map((e) => e.$2).firstOrNull ?? 'У кімнаті';
+
+IconData _kindIcon(String? k) => switch (k) {
+      'outdoor' => Icons.park_outlined,
+      'carry' => Icons.key_outlined,
+      _ => Icons.meeting_room_outlined,
+    };
+
+String _ago(int s) {
+  if (s < 90) return '$s с';
+  if (s < 3600) return '${s ~/ 60} хв';
+  if (s < 86400) return '${s ~/ 3600} год';
+  return '${s ~/ 86400} дн';
+}
+
+int get _unixNow => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+/// Стан зв'язку станції з міткою (state.ext[].link, станція ≥ 7.01; старіша — за віком даних).
+String _linkOf(Map<String, dynamic> b) {
+  final l = b['link'];
+  if (l is String) return l;
+  final age = (b['age'] as num?)?.toInt();
+  return age == null ? 'none' : (age < 600 ? 'ok' : 'lost');
+}
+
+/// (короткий напис, колір) для позначки стану.
+(String, Color) _linkChip(String link, String? kind) => switch (link) {
+      'ok' => ('на зв\'язку', kGood),
+      'gaps' => ('пропуски', kWarn),
+      'lost' => kind == 'carry' ? ('не поруч', kMuted) : ('немає зв\'язку', kBad),
+      _ => ('ще не чула', kMuted),
+    };
+
 class _ExtSensorPageState extends State<ExtSensorPage> {
-  bool _viaStation = false;
-  final _phone = AirSensorScanner();
-  List<SensorSeen> _stationList = [];
-  Timer? _poll;
-  String? _msg;
-  bool _busy = false;
+  late final AirSensorScanner _phone = widget.scanner ?? AirSensorScanner();
+  List<SensorSeen> _stationFound = [];
+  Timer? _poll, _tick;
+  String? _msg, _stMsg;
+  bool _busy = false, _phoneOn = false;
+  DateTime _phoneSince = DateTime.now();
 
   Station get st => widget.station;
   String get _extMac => (st.settings['ext_mac'] ?? '').toUpperCase();
@@ -45,90 +122,95 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
 
   Set<String> get _boundMacs => {for (final b in _bound) '${b['mac']}'.toUpperCase()};
 
-  /// Сигнал до станції — лише якщо станція чула мітку за останні 10 хв.
-  int? _stationRssi(Map<String, dynamic> b) {
-    final age = (b['age'] as num?)?.toInt();
-    return age != null && age < 600 ? (b['rssi'] as num?)?.toInt() : null;
-  }
-
-  /// «Сигнал: до станції −64 дБм (добрий) · до телефона −71 дБм (середній)».
-  String _signalLine(Map<String, dynamic> b) {
-    final st = _stationRssi(b);
-    final ph = _phone.found['${b['mac']}'.toUpperCase()];
-    final phr = ph != null && DateTime.now().difference(ph.seen).inSeconds < 60 ? ph.rssi : null;
-    final parts = [
-      if (st != null) 'до станції $st дБм (${rssiWord(st)})',
-      if (phr != null) 'до телефона $phr дБм (${rssiWord(phr)})',
-    ];
-    return parts.isEmpty ? 'Сигнал: станція зараз не чує мітку' : 'Сигнал: ${parts.join(' · ')}';
-  }
-
   @override
   void initState() {
     super.initState();
+    PhoneSeen.load().then((_) => mounted ? setState(() {}) : null);
     _start();
+    _tick = Timer.periodic(const Duration(seconds: 2), (_) => mounted ? setState(() {}) : null);
+    st.addListener(_onStation);
   }
+
+  void _onStation() => mounted ? setState(() {}) : null;
 
   @override
   void dispose() {
+    st.removeListener(_onStation);
     _poll?.cancel();
+    _tick?.cancel();
     _phone.stop();
+    PhoneSeen.save();
     super.dispose();
   }
 
+  /// Шукають обидва: телефон (поруч з ним) і станція (поруч з нею, коли на зв'язку).
   Future<void> _start() async {
     _poll?.cancel();
-    setState(() => _msg = null);
-    if (_viaStation) {
-      await _phone.stop();
-      Future<void> tick() async {
-        try {
-          final l = await stationScan(st);
-          if (mounted) setState(() => _stationList = l);
-        } catch (e) {
-          if (mounted) {
-            setState(() => _msg = '$e'.contains('unknown_op')
-                ? 'Станцію треба оновити — ця версія не вміє шукати датчики'
-                : 'Станція: ${'$e'.replaceFirst('Exception: ', '')}');
-          }
-          _poll?.cancel();
-        }
-      }
-
-      await tick();
-      _poll = Timer.periodic(const Duration(seconds: 3), (_) => tick());
-    } else {
+    setState(() => _msg = _stMsg = null);
+    try {
+      _phoneSince = DateTime.now();
+      await _phone.start(() {
+        if (mounted) setState(() {});
+      });
+      _phoneOn = true;
+    } catch (e) {
+      _phoneOn = false;
+      if (mounted) setState(() => _msg = 'Телефон не може шукати: увімкніть Bluetooth і дозвіл «Пристрої поблизу»');
+    }
+    if (!st.connected) return;
+    Future<void> tick() async {
       try {
-        await _phone.start(() {
-          if (mounted) setState(() {});
-        });
+        final l = await stationScan(st);
+        if (mounted) setState(() => _stationFound = l);
       } catch (e) {
-        setState(() => _msg = 'Не вдалося почати пошук: $e');
+        if (mounted) {
+          setState(() => _stMsg = '$e'.contains('unknown_op')
+              ? 'Станцію треба оновити — ця версія не вміє шукати мітки'
+              : 'Станція: ${'$e'.replaceFirst('Exception: ', '')}');
+        }
+        _poll?.cancel();
       }
     }
+
+    await tick();
+    _poll = Timer.periodic(const Duration(seconds: 3), (_) => tick());
   }
 
-  List<SensorSeen> get _list {
-    final l = _viaStation ? _stationList : _phone.found.values.toList();
-    l.sort((a, b) {
-      final ma = a.mac == _extMac ? 0 : 1, mb = b.mac == _extMac ? 0 : 1;
-      if (ma != mb) return ma - mb;
-      if (a.airsensor != b.airsensor) return a.airsensor ? -1 : 1;
-      return (b.rssi ?? -200) - (a.rssi ?? -200);
-    });
+  /// Нові мітки й датчики поруч (не прив'язані): що чує телефон і що чує станція, разом.
+  List<(SensorSeen, bool, bool)> get _nearby {
+    final out = <String, (SensorSeen, bool, bool)>{};
+    final now = DateTime.now();
+    for (final s in _phone.found.values) {
+      if (now.difference(s.seen).inSeconds < 120) out[s.mac] = (s, true, false);
+    }
+    for (final s in _stationFound) {
+      final p = out[s.mac];
+      out[s.mac] = p == null ? (s, false, true) : (p.$1, true, true);
+    }
+    final l = out.values.where((e) => !_boundMacs.contains(e.$1.mac)).toList()
+      ..sort((a, b) => (b.$1.rssi ?? -200) - (a.$1.rssi ?? -200));
     return l;
   }
 
   /// ext_bind / ext_unbind (станція ≥ цієї версії); старіша станція — лише одна мітка через ext_mac.
   Future<void> _bindOp(String op, String mac, {bool outdoor = false}) async {
     setState(() => _busy = true);
-    String msg;
+    String? msg;
+    var askPurpose = false;
     try {
+      final first = _boundMacs.isEmpty;
       final r = await st.request(op, {'mac': mac, if (outdoor) 'outdoor': true});
       st.settings['ext_mac'] = '${r['ext_mac'] ?? ''}';
-      if (op == 'ext_bind' && (outdoor || _boundMacs.isEmpty)) await st.saveSettings({'outdoor_src': 'ble'});
+      if (op == 'ext_bind' && (outdoor || first)) await st.saveSettings({'outdoor_src': 'ble'});
       await st.refreshAll();
-      msg = op == 'ext_unbind' ? 'Відв\'язано' : (outdoor ? 'Ця мітка тепер «Надворі»' : 'Прив\'язано до станції');
+      if (op == 'ext_unbind') {
+        msg = 'Відв\'язано';
+      } else if (outdoor) {
+        msg = 'Ця мітка тепер «Надворі»';
+      } else {
+        askPurpose = _extOf(st, mac)?.containsKey('kind') == true; // станція ≥ 7.01
+        msg = askPurpose ? null : 'Прив\'язано до станції';
+      }
     } catch (e) {
       if ('$e'.contains('unknown_op')) {
         final ok = await st.saveSettings(op == 'ext_unbind' ? {'ext_mac': ''} : {'ext_mac': mac, 'outdoor_src': 'ble'});
@@ -137,28 +219,261 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
         msg = '$e'.replaceFirst('Exception: ', '');
       }
     }
-    if (mounted) {
-      setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (msg != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    if (askPurpose) await ExtSensorPage.editPurpose(context, st, mac);
   }
 
   void _open(SensorSeen s, {bool forceStation = false}) {
-    final AirSensorLink link = (_viaStation || forceStation || s.device == null)
-        ? AirSensorViaStation(st, s.mac)
-        : AirSensorBle(s.device!);
+    final AirSensorLink link =
+        (forceStation || s.device == null) ? AirSensorViaStation(st, s.mac) : AirSensorBle(s.device!);
     _poll?.cancel();
     _phone.stop();
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => _SensorDetail(seen: s, link: link)))
+        .push(MaterialPageRoute(builder: (_) => _SensorDetail(seen: s, link: link, station: st.connected ? st : null)))
         .then((_) => mounted ? _start() : null);
+  }
+
+  void _openBound(Map<String, dynamic> b) {
+    final mac = '${b['mac']}'.toUpperCase();
+    final ph = _phone.found[mac];
+    final near = ph != null && ph.device != null && DateTime.now().difference(ph.seen).inSeconds < 30;
+    // станція чує — через неї (налаштування не переривають її збір даних), інакше напряму телефоном
+    final viaStation = _linkOf(b) == 'ok' || _linkOf(b) == 'gaps' || !near;
+    _open(ph ?? (SensorSeen(mac)..airsensor = true), forceStation: viaStation);
+  }
+
+  /// «Телефон: поруч · −66 дБм» / «чув 3 год тому» / «не чує».
+  (String, Color)? _phoneLine(String mac) {
+    final ph = _phone.found[mac];
+    final now = DateTime.now();
+    if (ph != null && now.difference(ph.seen).inSeconds < 20) {
+      return ('поруч${ph.rssi != null ? ' · ${ph.rssi} дБм' : ''}', kGood);
+    }
+    final last = PhoneSeen.of(mac);
+    if (last != null) return ('чув ${_ago(_unixNow - last.$1)} тому', kMuted);
+    if (!_phoneOn) return null;
+    return now.difference(_phoneSince).inSeconds < 15 ? ('шукає…', kMuted) : ('не чує', kMuted);
+  }
+
+  (String, Color) _stationLine(Map<String, dynamic> b) {
+    final link = _linkOf(b);
+    final age = (b['age'] as num?)?.toInt();
+    final rssi = (b['rssi'] as num?)?.toInt();
+    final sig = rssi != null && (link == 'ok' || link == 'gaps') ? ' · $rssi дБм' : '';
+    return switch (link) {
+      'ok' => ('на зв\'язку$sig', kGood),
+      'gaps' => ('пропуски: ${b['miss'] ?? '?'} пак.$sig', kWarn),
+      'lost' => b['kind'] == 'carry'
+          ? ('не поруч, була ${_ago(age ?? 0)} тому', kMuted)
+          : ('немає зв\'язку ${_ago(age ?? 0)}', kBad),
+      _ => ('ще не чула', kMuted),
+    };
+  }
+
+  Widget _section(String text, {Widget? trailing, IconData? icon}) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+        child: Row(children: [
+          if (icon != null) ...[Icon(icon, size: 18, color: kMuted), const SizedBox(width: 6)],
+          Expanded(child: Text(text, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15))),
+          ?trailing,
+        ]),
+      );
+
+  Widget _valueChips(Map<String, dynamic> v, {bool stale = false}) {
+    final items = [
+      for (final k in ['temperature', 'humidity', 'pressure', 'co2', 'gas_resistance', 'battery'])
+        if (v[k] != null) _fmt(k, v[k]),
+      if (v['battery_low'] == 1) '⚠ батарея',
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Wrap(spacing: 6, runSpacing: 6, children: [
+      for (final t in items)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: (stale ? kMuted : kAccent).withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(t,
+              style: TextStyle(
+                  fontSize: 13,
+                  color: t.startsWith('⚠') ? kBad : (stale ? kMuted : null),
+                  fontWeight: FontWeight.w500)),
+        ),
+    ]);
+  }
+
+  Widget _src(IconData icon, String who, (String, Color) l) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 14, color: kMuted),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text.rich(
+            TextSpan(children: [
+              TextSpan(text: '$who: ', style: const TextStyle(color: kMuted)),
+              TextSpan(text: l.$1, style: TextStyle(color: l.$2)),
+            ]),
+            style: const TextStyle(fontSize: 12),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ]);
+
+  Widget _boundCard(Map<String, dynamic> b) {
+    final mac = '${b['mac']}'.toUpperCase();
+    final link = _linkOf(b);
+    final kind = b['kind'] as String? ?? (b['outdoor'] == true ? 'outdoor' : 'room');
+    final stale = link == 'lost' || link == 'none';
+    final chip = _linkChip(link, kind);
+    final name = '${b['name'] ?? ''}'.isNotEmpty ? '${b['name']}' : 'Мітка ${mac.replaceAll(':', '').substring(8)}';
+    final sub = [
+      if (b['outdoor'] == true) 'картка «Надворі»',
+      if (b['sensor'] != null) '${b['sensor']}',
+      mac.substring(12),
+    ].join(' · ');
+    final ph = _phoneLine(mac);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openBound(b),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: chip.$2.withValues(alpha: 0.15),
+                child: Icon(_kindIcon(kind), size: 20, color: chip.$2),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                  Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 12)),
+                ]),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  border: Border.all(color: chip.$2.withValues(alpha: 0.7)),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(chip.$1, style: TextStyle(color: chip.$2, fontSize: 11)),
+              ),
+              PopupMenuButton<String>(
+                enabled: !_busy,
+                tooltip: 'Дії',
+                onSelected: (v) => switch (v) {
+                  'meta' => ExtSensorPage.editPurpose(context, st, mac),
+                  'main' => _bindOp('ext_bind', mac, outdoor: true),
+                  _ => _bindOp('ext_unbind', mac),
+                },
+                itemBuilder: (_) => [
+                  if (b.containsKey('kind')) const PopupMenuItem(value: 'meta', child: Text('Кімната і тип…')),
+                  if (b['outdoor'] != true) const PopupMenuItem(value: 'main', child: Text('Показувати в картці «Надворі»')),
+                  const PopupMenuItem(value: 'unbind', child: Text('Відв\'язати від станції')),
+                ],
+              ),
+            ]),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 8, 8, 0),
+              child: _valueChips(Map<String, dynamic>.from((b['vals'] as Map?) ?? {}), stale: stale),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 8, 8, 0),
+              child: Wrap(spacing: 14, runSpacing: 4, children: [
+                _src(Icons.router_outlined, 'Станція', _stationLine(b)),
+                if (ph != null) _src(Icons.smartphone, 'Телефон', ph),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _nearCard((SensorSeen, bool, bool) e) {
+    final (s, byPhone, byStation) = e;
+    final who = [if (byPhone) 'телефон', if (byStation) 'станція'].join(' і ');
+    final sensor = s.vals['sensor'];
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: s.airsensor && (s.device != null || st.connected) ? () => _open(s, forceStation: s.device == null) : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: kAccent.withValues(alpha: 0.12),
+                child: Icon(s.airsensor ? Icons.sensors : Icons.bluetooth, size: 20, color: kAccent),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(s.name.isNotEmpty ? s.name : s.mac,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text([if (sensor != null) '$sensor', s.mac.substring(12)].join(' · '),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 12)),
+                ]),
+              ),
+              SignalBars(s.rssi),
+              if (st.connected && s.airsensor) ...[
+                const SizedBox(width: 6),
+                FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 12)),
+                  onPressed: _busy ? null : () => _bindOp('ext_bind', s.mac),
+                  child: const Text('Прив\'язати'),
+                ),
+              ],
+            ]),
+            if (s.vals.isNotEmpty)
+              Padding(padding: const EdgeInsets.only(top: 8), child: _valueChips(s.vals)),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Чує $who${s.rssi != null ? ' · ${s.rssi} дБм, ${rssiWord(s.rssi!)}' : ''}',
+                  style: const TextStyle(color: kMuted, fontSize: 12)),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final list = _list;
+    final bound = _bound
+      ..sort((a, b) {
+        int ko(Map t) => switch (t['kind'] ?? (t['outdoor'] == true ? 'outdoor' : 'room')) {
+              'outdoor' => 0,
+              'carry' => 2,
+              _ => 1,
+            };
+        final k = ko(a) - ko(b);
+        if (k != 0) return k;
+        return tagRoomLabel(a).toLowerCase().compareTo(tagRoomLabel(b).toLowerCase());
+      });
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final b in bound) {
+      groups.putIfAbsent(tagRoomLabel(b), () => []).add(b);
+    }
+    final near = _nearby;
+    final tags = near.where((e) => e.$1.airsensor).toList();
+    final other = near.where((e) => !e.$1.airsensor).toList();
+    final searching = [if (_phoneOn) 'телефон', if (st.connected && _stMsg == null) 'станція'];
     return Scaffold(
-      appBar: AppBar(title: const Text('Зовнішній датчик'), actions: [
+      appBar: AppBar(title: const Text('Мітки'), actions: [
+        IconButton(
+          tooltip: 'Шукати знову',
+          icon: const Icon(Icons.refresh),
+          onPressed: _start,
+        ),
         IconButton(
           tooltip: 'Які бувають сенсори',
           icon: const Icon(Icons.help_outline),
@@ -166,127 +481,148 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
         ),
       ]),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
         children: [
-          SegmentedButton<bool>(
-            showSelectedIcon: false,
-            segments: [
-              const ButtonSegment(value: false, label: Text('Телефон шукає'), icon: Icon(Icons.smartphone)),
-              ButtonSegment(
-                  value: true,
-                  label: const Text('Станція шукає'),
-                  icon: const Icon(Icons.router_outlined),
-                  enabled: st.connected),
-            ],
-            selected: {_viaStation},
-            onSelectionChanged: (v) {
-              setState(() => _viaStation = v.first);
-              _start();
-            },
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-            child: Text(
-              _viaStation
-                  ? 'Станція слухає ефір і сама підключається до датчика — так можна налаштувати його здалеку.'
-                  : 'Телефон слухає ефір поруч. Торкніться датчика, щоб побачити дані й змінити налаштування.',
-              style: const TextStyle(color: kMuted, fontSize: 12),
-            ),
-          ),
+          if (_msg != null) _note(Icons.bluetooth_disabled, _msg!, kWarn),
+          if (_stMsg != null) _note(Icons.router_outlined, _stMsg!, kWarn),
           if (st.connected) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-              child: Text('Прив\'язані до станції: ${_bound.length}', style: const TextStyle(fontWeight: FontWeight.w600)),
-            ),
-            if (_bound.isEmpty)
-              const Card(
-                child: ListTile(
-                  leading: Icon(Icons.link_off, color: kMuted),
-                  title: Text('Жодної мітки'),
-                  subtitle: Text('Знайдіть мітку нижче і натисніть «Прив\'язати». Перша стає «Надворі».',
-                      style: TextStyle(color: kMuted, fontSize: 12)),
-                ),
-              ),
-            for (final b in _bound)
+            _section('На станції · ${bound.length}', icon: Icons.router_outlined),
+            if (bound.isEmpty)
+              _note(Icons.link_off, 'Жодної мітки. Знайдіть нову нижче і натисніть «Прив\'язати»: перша стає «Надворі».',
+                  kMuted),
+            for (final g in groups.entries) ...[
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Card(
-                  child: ListTile(
-                    leading: Icon(Icons.sensors, color: b['outdoor'] == true ? kGood : kAccent),
-                    title: Row(children: [
-                      Expanded(
-                        child: Text('${(b['name'] ?? '').toString().isNotEmpty ? b['name'] : b['mac']}'
-                            '${b['outdoor'] == true ? ' · Надворі' : ''}'),
-                      ),
-                      SignalBars(_stationRssi(b)),
-                    ]),
-                    subtitle: Text(
-                      [
-                        [b['sensor'], b['mac']].where((e) => e != null && '$e'.isNotEmpty).join(' · '),
-                        _brief(Map<String, dynamic>.from((b['vals'] as Map?) ?? {})),
-                        _signalLine(b),
-                        if (b['cfg'] is Map)
-                          'вимір кожні ${(b['cfg'] as Map)['meas_period_s']} с · '
-                              '${txPowers.where((t) => t.$2 == (b['cfg'] as Map)['tx_power']).map((t) => t.$1).firstOrNull ?? ''}',
-                      ].where((e) => e.isNotEmpty).join('\n'),
-                      style: const TextStyle(color: kMuted, fontSize: 12),
-                    ),
-                    isThreeLine: true,
-                    onTap: () => _open(_phone.found['${b['mac']}'.toUpperCase()] ??
-                        (SensorSeen('${b['mac']}'.toUpperCase())..airsensor = true),
-                        forceStation: !_phone.found.containsKey('${b['mac']}'.toUpperCase())),
-                    trailing: PopupMenuButton<String>(
-                      enabled: !_busy,
-                      onSelected: (v) => _bindOp(v == 'main' ? 'ext_bind' : 'ext_unbind', '${b['mac']}', outdoor: v == 'main'),
-                      itemBuilder: (_) => [
-                        if (b['outdoor'] != true) const PopupMenuItem(value: 'main', child: Text('Зробити «Надворі»')),
-                        const PopupMenuItem(value: 'unbind', child: Text('Відв\'язати')),
-                      ],
-                    ),
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+                child: Row(children: [
+                  Icon(_kindIcon(g.value.first['kind'] as String?), size: 16, color: kAccent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(g.key, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: kAccent, fontWeight: FontWeight.w600)),
                   ),
-                ),
+                  if (g.value.length > 1) Text('${g.value.length}', style: const TextStyle(color: kMuted, fontSize: 12)),
+                ]),
               ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(4, 10, 4, 6),
-              child: Text('Знайдені поруч', style: TextStyle(fontWeight: FontWeight.w600)),
-            ),
+              for (final b in g.value) _boundCard(b),
+            ],
           ],
-          const SizedBox(height: 10),
-          if (_msg != null) Padding(padding: const EdgeInsets.all(8), child: Text(_msg!, style: const TextStyle(color: kWarn))),
-          if (list.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('Шукаю датчики…', style: TextStyle(color: kMuted))),
-            ),
-          for (final s in list.where((x) => !_boundMacs.contains(x.mac)))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Card(
-                child: ListTile(
-                  leading: Icon(s.airsensor ? Icons.sensors : Icons.bluetooth,
-                      color: s.mac == _extMac ? kGood : kAccent),
-                  title: Row(children: [Expanded(child: Text(s.title)), SignalBars(s.rssi)]),
-                  subtitle: Text(
-                    [
-                      if (s.vals['sensor'] != null) '${s.vals['sensor']}',
-                      _brief(s.vals),
-                      '${s.mac}${s.rssi != null ? ' · ${_viaStation ? 'до станції' : 'до телефона'} '
-                          '${s.rssi} дБм, ${rssiWord(s.rssi!)}' : ''}',
-                    ].where((e) => e.isNotEmpty).join('\n'),
-                    style: const TextStyle(color: kMuted, fontSize: 12),
-                  ),
-                  isThreeLine: true,
-                  onTap: s.airsensor && (_viaStation || s.device != null) ? () => _open(s) : null,
-                  trailing: !st.connected
-                      ? null
-                      : TextButton(
-                          onPressed: _busy ? null : () => _bindOp('ext_bind', s.mac),
-                          child: const Text('Прив\'язати'),
-                        ),
-                ),
+          _section(st.connected ? 'Нові поруч' : 'Мітки поруч',
+              icon: Icons.radar,
+              trailing: searching.isEmpty
+                  ? null
+                  : Row(mainAxisSize: MainAxisSize.min, children: [
+                      const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.6)),
+                      const SizedBox(width: 6),
+                      Text('шукає ${searching.join(' і ')}', style: const TextStyle(color: kMuted, fontSize: 12)),
+                    ])),
+          if (tags.isEmpty)
+            _note(Icons.sensors, 'Нових міток поруч не видно. Піднесіть мітку ближче до телефона або станції; '
+                'якщо вона спить у режимі «Макс. автономність», пакет приходить раз на 10 с.', kMuted),
+          for (final e in tags) _nearCard(e),
+          if (other.isNotEmpty)
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+                title: Text('Інші Bluetooth-датчики · ${other.length}', style: const TextStyle(fontSize: 14)),
+                subtitle: const Text('BTHome-датчики інших виробників: лише показ даних',
+                    style: TextStyle(color: kMuted, fontSize: 12)),
+                children: [for (final e in other) _nearCard(e)],
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _note(IconData icon, String text, Color c) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 18, color: c),
+            const SizedBox(width: 10),
+            Expanded(child: Text(text, style: TextStyle(color: c == kMuted ? kMuted : null, fontSize: 13))),
+          ]),
+        ),
+      );
+}
+
+/// «Де ця мітка?»: тип (у кімнаті / надворі / брелок) і кімната з підказок або своя.
+class _PurposeSheet extends StatefulWidget {
+  const _PurposeSheet({required this.tag});
+  final Map<String, dynamic> tag;
+
+  @override
+  State<_PurposeSheet> createState() => _PurposeSheetState();
+}
+
+class _PurposeSheetState extends State<_PurposeSheet> {
+  late String _kind = widget.tag['kind'] as String? ?? (widget.tag['outdoor'] == true ? 'outdoor' : 'room');
+  late final _room = TextEditingController(text: '${widget.tag['room'] ?? ''}');
+
+  @override
+  void dispose() {
+    _room.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tag;
+    final name = '${t['name'] ?? ''}'.isNotEmpty ? '${t['name']}' : '${t['mac']}';
+    final cur = _room.text.trim();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          const Text('Де ця мітка?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+          Text(name, style: const TextStyle(color: kMuted, fontSize: 12)),
+          const SizedBox(height: 14),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final k in tagKinds)
+              ChoiceChip(
+                avatar: Icon(_kindIcon(k.$1), size: 18),
+                label: Text(k.$2),
+                selected: _kind == k.$1,
+                onSelected: (_) => setState(() {
+                  _kind = k.$1;
+                  if (k.$1 == 'outdoor' && _room.text.trim().isEmpty) _room.text = 'Надворі';
+                }),
+              ),
+          ]),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(tagKinds.firstWhere((k) => k.$1 == _kind).$3, style: const TextStyle(color: kMuted, fontSize: 12)),
+          ),
+          const SizedBox(height: 16),
+          Text(_kind == 'carry' ? 'Де зазвичай (необов\'язково)' : 'Кімната / місце',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final r in tagRooms)
+              ChoiceChip(
+                label: Text(r),
+                selected: cur == r,
+                onSelected: (on) => setState(() => _room.text = on ? r : ''),
+              ),
+          ]),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _room,
+            maxLength: 24,
+            decoration: const InputDecoration(labelText: 'Або своя назва', hintText: 'Напр. «Майстерня»'),
+            onChanged: (_) => setState(() {}),
+          ),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Скасувати')),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, (_kind, _room.text.trim())),
+              child: const Text('Зберегти'),
+            ),
+          ]),
+        ]),
       ),
     );
   }
@@ -313,9 +649,12 @@ String _brief(Map<String, dynamic> v) => [
     ].join(' · ');
 
 class _SensorDetail extends StatefulWidget {
-  const _SensorDetail({required this.seen, required this.link});
+  const _SensorDetail({required this.seen, required this.link, this.station});
   final SensorSeen seen;
   final AirSensorLink link;
+
+  /// Станція, до якої мітка може бути прив'язана: зв'язок станції, кімната й тип.
+  final Station? station;
 
   @override
   State<_SensorDetail> createState() => _SensorDetailState();
@@ -445,23 +784,85 @@ class _SensorDetailState extends State<_SensorDetail> {
     return '${p(d.day)}.${p(d.month)} ${p(d.hour)}:${p(d.minute)}';
   }
 
+  /// Назва зліва, вибір справа; довгі варіанти обрізаються «…», а не вилазять за екран.
   Widget _drop<T>(String title, T value, List<(String, T)> opts, void Function(T) on) {
     final has = opts.any((o) => o.$2 == value);
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Text(title),
-      trailing: DropdownButton<T>(
-        value: value,
-        items: [
-          if (!has) DropdownMenuItem(value: value, child: Text('$value')),
-          for (final o in opts) DropdownMenuItem(value: o.$2, child: Text(o.$1)),
-        ],
-        onChanged: (v) => v == null
-            ? null
-            : setState(() {
-                on(v);
-                _edit?.syncProfile();
-              }),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(children: [
+        Expanded(flex: 5, child: Text(title)),
+        const SizedBox(width: 10),
+        Expanded(
+          flex: 6,
+          child: DropdownButton<T>(
+            value: value,
+            isExpanded: true,
+            items: [
+              if (!has) DropdownMenuItem(value: value, child: Text('$value', overflow: TextOverflow.ellipsis)),
+              for (final o in opts)
+                DropdownMenuItem(value: o.$2, child: Text(o.$1, maxLines: 2, overflow: TextOverflow.ellipsis)),
+            ],
+            selectedItemBuilder: (_) => [
+              if (!has) Align(alignment: Alignment.centerLeft, child: Text('$value', overflow: TextOverflow.ellipsis)),
+              for (final o in opts)
+                Align(alignment: Alignment.centerLeft, child: Text(o.$1, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => v == null
+                ? null
+                : setState(() {
+                    on(v);
+                    _edit?.syncProfile();
+                  }),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// Зв'язок станції й телефона з міткою, кімната і тип (коли мітка прив'язана до станції).
+  Widget? _purposeCard() {
+    final st = widget.station;
+    if (st == null) return null;
+    final b = _extOf(st, widget.seen.mac);
+    if (b == null) return null;
+    final link = _linkOf(b), age = (b['age'] as num?)?.toInt() ?? 0;
+    final kind = b['kind'] as String?;
+    final stLine = switch (link) {
+      'ok' => 'на зв\'язку${b['rssi'] != null ? ' · ${b['rssi']} дБм' : ''}',
+      'gaps' => 'пропуски: ${b['miss'] ?? '?'} пакетів поспіль',
+      'lost' => kind == 'carry' ? 'не поруч, була ${_ago(age)} тому' : 'немає зв\'язку ${_ago(age)}, дані застарілі',
+      _ => 'ще не чула',
+    };
+    final ph = PhoneSeen.of(widget.seen.mac);
+    final phLine = ph == null ? 'ще не чув' : (_unixNow - ph.$1 < 20 ? 'поруч' : 'чув ${_ago(_unixNow - ph.$1)} тому');
+    final chip = _linkChip(link, kind);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(_kindIcon(kind), color: chip.$2),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(b.containsKey('kind') ? '${tagRoomLabel(b)} · ${_kindName(kind).toLowerCase()}' : 'Прив\'язана до станції',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            if (b.containsKey('kind'))
+              TextButton(
+                onPressed: () async {
+                  if (await ExtSensorPage.editPurpose(context, st, widget.seen.mac) && mounted) setState(() {});
+                },
+                child: const Text('Змінити'),
+              ),
+          ]),
+          const SizedBox(height: 4),
+          Text('Станція: $stLine', style: TextStyle(color: chip.$2 == kGood ? null : chip.$2, fontSize: 13)),
+          Text('Телефон: $phLine', style: const TextStyle(color: kMuted, fontSize: 13)),
+          if (b['pkt_s'] != null)
+            Text('Мітка шле пакет приблизно раз на ${b['pkt_s']} с; «пропуски» — 3 пропущені поспіль, '
+                '«немає зв\'язку» — 10.', style: const TextStyle(color: kMuted, fontSize: 12)),
+        ]),
       ),
     );
   }
@@ -499,6 +900,7 @@ class _SensorDetailState extends State<_SensorDetail> {
                     child: const Text('Ще раз')),
               ),
             ),
+          ?_purposeCard(),
           if (s != null) ...[
             Card(
               child: Padding(
