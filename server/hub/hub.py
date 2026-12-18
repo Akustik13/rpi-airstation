@@ -1081,6 +1081,10 @@ async def diary_add(request):
     asyncio.ensure_future(later())
     out = dict(ent[0]) if ent else {'id': rid}
     out.pop('fts', None)
+    # «Може бути через…»: симптом + те, що зараз показують станція й погода (сухе повітря → очі тощо)
+    if out.get('tags'):
+        prof = d.profile(dev, e['person']) or {}
+        out['maybe'] = [m for m in diary_mod.maybe_causes(out, prof) if m['causes'] or m['hint']]
     return web.json_response(out)
 
 
@@ -1104,6 +1108,70 @@ async def diary_delete(request):
     if not request.app['diary'].delete(dev, int(request.match_info['rid']), _diary_person(request)):
         raise web.HTTPNotFound(text='no such entry')
     return web.json_response({'ok': True})
+
+
+@routes.post('/api/{dev}/diary/reset')
+async def diary_reset(request):
+    """Почати заново: {entries: bool, profile: bool} — лише власні записи й анкета."""
+    dev = _dev(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest(text='object expected')
+    person = _diary_person(request, str(body.get('person') or '')[:30])
+    n = request.app['diary'].reset(dev, person, bool(body.get('entries')), bool(body.get('profile')))
+    return web.json_response({'ok': True, 'deleted': n})
+
+
+async def _diary_now(request, dev, person, prof):
+    """Поточні фактори (тиск, буря, Місяць, повітря, пилок…) і аналіз записів людини — для прогнозу й питань."""
+    d = request.app['diary']
+    now = time.time()
+    ents = d.entries(dev, now - 365 * 86400, now + 600, person if person is not None else '')
+    loc = await _diary_loc(request, dev)
+    http = request.app['http']
+    try:
+        await d.refresh(http, dev, ents, loc)
+        if http is not None:
+            await d.ensure_kp(http, now, now)
+            await d.ensure_wx(http, loc, now, now)
+            await d.ensure_aq(http, loc, now, now)
+    except Exception as ex:
+        log.warning('diary now: %s', ex)
+    f_now = d.compute_factors(dev, {'ts': now, 'tz': 0}, loc)
+    ins = diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
+                             track_off=diary_mod.effective_off(prof))
+    return now, ents, f_now, ins
+
+
+@routes.get('/api/{dev}/diary/today')
+async def diary_today(request):
+    """Прогноз самопочуття на сьогодні: ризики за погодою, бурею, Місяцем, повітрям і пилком —
+    загальні й персональні (анкета, підтвердження в записах). Для картки «Сьогодні» і сповіщень."""
+    dev = _dev(request)
+    person = _diary_person(request, request.query.get('person'))
+    prof = request.app['diary'].profile(dev, person) or {}
+    now, ents, f_now, ins = await _diary_now(request, dev, person, prof)
+    out = diary_mod.outlook(prof, f_now, ins)
+    out['now'] = {k: v for k, v in f_now.items() if isinstance(v, (int, float, str))}
+    return web.json_response(out)
+
+
+@routes.get('/api/{dev}/diary/nudge')
+async def diary_nudge(request):
+    """Розумне питання (для фонової перевірки додатка й картки у вебі): чи зараз варто спитати людину,
+    бо є підозра з її записів, імовірний ризик саме для неї чи особлива погода, а записів таких мало."""
+    dev = _dev(request)
+    person = _diary_person(request, request.query.get('person'))
+    prof = request.app['diary'].profile(dev, person) or {}
+    if not prof.get('smart'):
+        return web.json_response({'ask': False, 'reason': 'off'})
+    now, ents, f_now, ins = await _diary_now(request, dev, person, prof)
+    out = diary_mod.nudge(prof, f_now, ents, ins, now)
+    out['now'] = {k: v for k, v in f_now.items() if isinstance(v, (int, float, str))}
+    return web.json_response(out)
 
 
 @routes.get('/api/{dev}/diary/insights')

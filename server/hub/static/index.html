@@ -161,6 +161,12 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
 .ppl .devs{font-size:13px;color:var(--text2)}.ppl .devs b{color:var(--ok)}.badge{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);margin-left:6px}
 .badge.own{border-color:var(--acc)}.badge.pend{border-color:var(--warn);color:var(--warn)}
 #invqr svg{width:180px;height:180px;border-radius:8px}
+#dgsetup .dgst{display:flex;flex-direction:column;gap:8px}
+#dgsetup .dgwhy{display:none}
+#dgsetup.wiz .dgplain,#dgsetup.wiz .dgst:not(.cur){display:none}
+#dgsetup.wiz .dgst.cur::before{content:attr(data-t);font-size:20px;font-weight:700}
+#dgsetup.wiz .dgwhy{display:block;padding:10px 12px;border-radius:10px;background:var(--accd);font-size:14px;line-height:1.4}
+#dgsetup.wiz .dgst.cur{min-height:220px}
 </style>
 </head>
 <body>
@@ -209,21 +215,54 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
 <div id="dgsetup" class="hide" style="position:fixed;inset:0;z-index:85;background:#0b1120cc;display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;overflow:auto">
   <div class="card" style="width:min(640px,100%);display:flex;flex-direction:column;gap:10px">
     <h3 style="margin:0;display:flex">Налаштування щоденника <span class="sp"></span><button id="dgsetx" style="padding:2px 9px">✕</button></h3>
-    <div class="muted">Усе необов'язково й видно лише вам. Від цього залежить, що показувати й про що питати.</div>
+    <div class="muted dgplain">Усе необов'язково й видно лише вам. Від цього залежить, що показувати й про що питати.</div>
+    <div id="dgintro" class="hide" style="text-align:center"><div style="font-size:44px">💚</div><h2 style="margin:4px 0 8px">Щоденник самопочуття</h2>
+      <p style="text-align:left">Допоможе з'ясувати, що саме впливає на ваше самопочуття: перепади тиску, магнітні бурі, Місяць, спека, сухе чи задушливе повітря, пил, пилок — чи, може, звички й недосип.</p>
+      <div style="text-align:left;line-height:1.9">✍️ Ви відмічаєте, як почуваєтесь — кілька секунд, 1–2 рази на день<br>📡 Погоду, тиск, бурі й повітря система додає сама<br>🧮 Після ~2 тижнів покаже, що на вас справді впливає, а що ні<br>💡 Щодня — короткий прогноз і на що звернути увагу</div>
+      <p class="muted" style="text-align:left">Далі — кілька коротких кроків, близько хвилини. Усе необов'язково й видно лише вам; змінити можна будь-коли.</p></div>
+    <div class="dgst" data-t="Режим роботи"><div class="dgwhy">💡 Це головне: наскільки активно щоденник стежить за погодою, бурями й повітрям і чи питає вас сам. Не знаєте — оберіть проактивний.</div>
+    <div><div class="muted">Режим роботи</div>
+      <select id="dgmode" style="margin-top:4px"><option value="active">Активний — стежить за всім і питає детально</option><option value="proactive">Проактивний — питає лише про те, що ви обрали відстежувати</option><option value="passive">Пасивний — нічого не питає, лише аналізує ваші записи</option><option value="off">Вимкнено — нічого не відстежує, лише поради на день</option></select>
+      <div class="muted" style="font-size:12px;margin-top:2px">Активний і проактивний самі питають у потрібний момент (буря, падає тиск, повня, пилок) і перевіряють підозри з ваших записів. Що вже з'ясовано (впливає чи ні) — більше не питають.</div></div>
+    </div>
+    <div class="dgst" data-t="Про вас"><div class="dgwhy">💡 Вік і стать впливають на те, як ми реагуємо на погоду (напр. перепади тиску). Можна не вказувати.</div>
     <div><div class="muted">Вік</div><span class="seg" id="dgage"></span></div>
     <div><div class="muted">Стать</div><span class="seg" id="dgsex"></span></div>
+    </div>
+    <div class="dgst" data-t="Спосіб життя"><div class="dgwhy">💡 Щоб відрізнити вплив погоди від звичок: після вечора з алкоголем чи без сну голова болить і без магнітної бурі. Звички враховуються в аналізі, а не оцінюються.</div>
     <div><div class="muted">Спосіб життя</div><div id="dglife" style="display:flex;flex-direction:column;gap:6px;margin-top:4px"></div></div>
+    </div>
+    <div class="dgst" data-t="Що вас стосується?"><div class="dgwhy">💡 Мігрені, тиск, суглоби, алергія… Від цього залежить, що підказати відстежувати і про які ризики попереджати першими.</div>
     <div><div class="muted">Що вас стосується?</div><div class="chips" id="dgcond"></div></div>
+    </div>
+    <div class="dgst" data-t="Що оцінювати щоразу"><div class="dgwhy">💡 Ваші шкали 1–5 — головне для пошуку закономірностей. Саме їх покаже віджет на телефоні.</div>
     <div><div class="muted">Що оцінювати щоразу (до 4 шкал — саме їх покаже віджет на телефоні). Загальне самопочуття — завжди.</div><div class="chips" id="dgrate"></div></div>
+    </div>
+    <div class="dgst" data-t="Що ще можна відмітити"><div class="dgwhy">💡 Симптоми, які відмічаєте лише коли є. Покажу їх першими у формі запису.</div>
     <div><div class="muted">Що відстежувати (показуватиму першими)</div><div class="chips" id="dgpsym"></div></div>
+    </div>
+    <div class="dgst" data-t="Ваші здогадки"><div class="dgwhy">💡 Щоденник перевірить кожну на ваших записах і чесно скаже: впливає, ні, чи ще не ясно.</div>
     <div><div class="muted">Що, на вашу думку, на вас впливає? (перевірю за записами)</div><div class="chips" id="dgbel"></div></div>
+    </div>
+    <div class="dgst" data-t="Що система враховує сама"><div class="dgwhy">💡 Погода, тиск, бурі, Місяць, повітря в кімнаті додаються автоматично — вам нічого вводити не треба. Зніміть те, що не цікаво.</div>
     <div><div class="muted">Що система враховує сама (зніміть, щоб не аналізувати)</div><div id="dgtrack" style="display:flex;flex-direction:column;gap:4px;margin-top:4px"></div></div>
+    </div>
+    <div class="dgst" data-t="Коли погано"><div class="dgwhy">💡 Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу. Можна пропускати.</div>
     <label class="row"><input type="checkbox" id="dgaskwhy"> Коли погано — питати, з чим пов'язуєте</label>
     <label class="row"><input type="checkbox" id="dgaskplace"> Коли погано — питати, де були</label>
+    </div>
+    <div class="dgst" data-t="Сповіщення"><div class="dgwhy">💡 Що й коли повідомляти на телефоні. Усе лише вдень і не частіше, ніж раз на день на подію.</div>
+    <label class="row"><input type="checkbox" id="dgwarn"> Попередження в додатку: магнітна буря чи інший імовірний ризик для вас сьогодні (раз на день)</label>
     <div><div class="muted">Нагадування й звіти (у додатку на телефоні)</div>
       <label class="row"><input type="checkbox" id="dgremind"> Нагадати відмітитись, якщо записів не було <select id="dgremh"><option value="12">12 год</option><option value="24">доби</option><option value="48">2 діб</option><option value="72">3 діб</option></select></label>
-      <label class="row">Звіт про самопочуття <select id="dgreport"><option value="off">не надсилати</option><option value="week">щотижня</option><option value="month">щомісяця</option></select></label></div>
-    <div class="row"><span class="sp"></span><button class="pri" id="dgsetsave">Зберегти</button></div>
+      <label class="row">Звіт про самопочуття <select id="dgreport"><option value="off">не надсилати</option><option value="day">щовечора</option><option value="week">щотижня</option><option value="month">щомісяця</option></select></label></div>
+    </div>
+    <div id="dgwiz" class="row hide"><button id="dgwback">Назад</button><span class="sp"></span><span class="muted" id="dgwstep"></span><span class="sp"></span><button class="pri" id="dgwnext">Далі</button></div>
+    <div class="row dgplain"><span class="sp"></span><button class="pri" id="dgsetsave">Зберегти</button></div>
+    <details class="dgplain" style="margin-top:6px"><summary class="muted" style="cursor:pointer">Почати заново</summary>
+      <div class="muted" style="margin:6px 0">Стосується лише вашого щоденника. Видалене не повернути — спершу можна зберегти записи в CSV.</div>
+      <div class="row"><button id="dgresetprof">Скинути анкету й пройти заново</button><button id="dgresetall" style="color:var(--bad)">Видалити всі мої записи й анкету</button></div>
+    </details>
   </div>
 </div>
 <main>
@@ -327,6 +366,9 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div class="two">
       <div class="card">
         <h3 style="display:flex;align-items:center">Як ви зараз? <span class="sp"></span><button id="dgsetbtn" title="Налаштувати щоденник" style="padding:3px 9px">⚙ Налаштувати</button></h3>
+        <div id="dgtoday" class="hide" style="margin-bottom:10px"></div>
+        <div id="dgnudge" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)"></div>
+        <div id="dgmaybe" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)"></div>
         <div id="dgsetnote" class="hide" style="margin-bottom:8px;padding:8px 10px;border-radius:10px;background:var(--accd)">Налаштуйте щоденник за пів хвилини — тоді тут буде лише те, що важливо саме вам. <a href="#" id="dgsetlink">Налаштувати</a></div>
         <div id="dgscales"></div>
         <div class="muted" style="margin-top:10px">Що турбує (необов'язково)</div><div class="chips" id="dgsym"></div>
@@ -339,7 +381,7 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
         <div class="row" style="margin-top:10px">
           <label class="row muted" id="dgwho">Хто <input id="dgname" placeholder="ім'я" maxlength="30" style="width:110px"></label>
           <label class="row muted">Коли <input type="datetime-local" id="dgts"></label>
-          <span class="sp"></span><button class="pri" id="dgsave">Зберегти</button>
+          <span class="sp"></span><button id="dgcancel" class="hide" onclick="dgEditDone()">Скасувати</button><button class="pri" id="dgsave">Зберегти</button>
         </div>
         <div class="muted" id="dgmsg" style="margin-top:6px"></div>
       </div>
@@ -926,11 +968,14 @@ async function loadDiary(force){if(!dev)return;
     $$('#dgsym .chip,#dgcause .chip,#dgplace .chip,#dgextra .chip').forEach(c=>c.onclick=()=>{const k=c.dataset.k;dgSel.tags.has(k)?dgSel.tags.delete(k):dgSel.tags.add(k);c.classList.toggle('on',dgSel.tags.has(k))});
     $('#dgname').value=localStorage.dgname||'';$('#dgsave').onclick=dgSave;$('#dgre').onclick=()=>loadDiary(true);
     $('#dgperson').onchange=()=>{dgPerson=$('#dgperson').value;loadDiary(true)};
-    $('#dgsetbtn').onclick=dgSetup;$('#dgsetlink').onclick=e=>{e.preventDefault();dgSetup()};$('#dgsetx').onclick=()=>$('#dgsetup').classList.add('hide');$('#dgsetsave').onclick=dgSetSave}
+    $('#dgsetbtn').onclick=dgSetup;$('#dgsetlink').onclick=e=>{e.preventDefault();dgSetup()};$('#dgsetx').onclick=()=>$('#dgsetup').classList.add('hide');$('#dgsetsave').onclick=dgSetSave;
+    $('#dgwnext').onclick=()=>{const n=$$('#dgsetup .dgst').length;if(dgWizI>=n){dgSetSave();return}dgWizI++;dgWizShow()};
+    $('#dgwback').onclick=()=>{if(dgWizI===0){dgWiz(false);return}dgWizI--;dgWizShow()};
+    $('#dgresetprof').onclick=()=>dgReset(false);$('#dgresetall').onclick=()=>dgReset(true)}
   if(!$('#dgts').value)$('#dgts').value=dgLocalNow();
   if(dgData&&!force){dgDraw();return}
   const who=dgPerson??(localStorage.dgname||'');const pq=who!==''||dgData?.me?`&person=${encodeURIComponent(who)}`:'';
-  try{const [l,ins,prof]=await Promise.all([api(`/api/${dev}/diary?days=60${pq}`),api(`/api/${dev}/diary/insights?days=365${pq}`),api(`/api/${dev}/diary/profile?${pq.slice(1)}`).catch(()=>({}))]);dgData={...l,ins};dgProf=prof||{};dgApplyProf();
+  try{const [l,ins,prof]=await Promise.all([api(`/api/${dev}/diary?days=60${pq}`),api(`/api/${dev}/diary/insights?days=365${pq}`),api(`/api/${dev}/diary/profile?${pq.slice(1)}`).catch(()=>({}))]);dgData={...l,ins};dgProf=prof||{};dgApplyProf();dgToday(pq);dgNudge(pq);
     if(l.me){$('#dgwho').classList.add('hide');if(dgPerson==null)dgPerson=l.me}
     const ps=l.persons||[];$('#dgperson').classList.toggle('hide',ps.length<2);
     $('#dgperson').innerHTML=ps.map(p=>`<option value="${esc(p)}">${p===l.me?'Мій щоденник':esc(p||'(без імені)')}</option>`).join('');
@@ -938,13 +983,37 @@ async function loadDiary(force){if(!dev)return;
     $('#dgcsv').href=`/api/${dev}/diary.csv?${pq.slice(1)}`;dgDraw()}catch(e){$('#dgins').textContent=e.message}}
 // ── профіль (одноразове налаштування): показувати лише важливе ──
 let dgProf={},dgAll=false;
+// прогноз на сьогодні: що зараз може вплинути і на що прислухатися
+const DG_LVL=['','можливо','імовірно','дуже імовірно'],DG_LC=['','var(--text2)','#fbbf24','#f87171'];
+async function dgToday(pq){const box=$('#dgtoday');if(dgData?.me&&dgPerson!==dgData.me){box.classList.add('hide');return}
+  try{const o=await api(`/api/${dev}/diary/today?${pq.slice(1)}`);
+    box.innerHTML=`<div style="display:flex;align-items:center"><b>Сьогодні</b><span class="sp"></span><a href="#help" onclick="setTimeout(()=>{const d=[...document.querySelectorAll('#helpbox details')].find(x=>x.textContent.startsWith('Самопочуття'));if(d){d.open=true;d.scrollIntoView()}},300)" class="muted" style="font-size:12px">як це працює?</a></div>
+      <div class="muted" style="margin:4px 0 6px">${esc(o.summary)}</div>`+
+      (o.risks||[]).slice(0,5).map(r=>`<div style="margin:4px 0;padding:6px 8px;border-left:3px solid ${DG_LC[r.level]};background:var(--card2);border-radius:6px">${r.emoji} ${esc(r.text)}
+        <div class="muted" style="font-size:12px">${esc(r.why)}${r.sens!=null?' · ваша чутливість '+r.sens+' %':''}${r.tip?' · '+esc(r.tip):''}</div></div>`).join('')+
+      ((o.focus||[]).length?`<div style="margin-top:8px"><div class="muted" style="font-size:12px">Що ви відстежуєте — що зараз може це порушити:</div>`+
+        o.focus.map(x=>`<div style="font-size:13px;margin:2px 0"><b>${esc(x.name)}</b>: ${x.causes.length?esc(x.causes.join(', ')):'<span class="muted">'+esc(x.hint)+'</span>'}</div>`).join('')+'</div>':'');
+    box.classList.remove('hide')}catch(e){box.classList.add('hide')}}
+// розумне питання: зараз особлива ситуація або підозра з записів → картка над формою
+async function dgNudge(pq){const box=$('#dgnudge');box.classList.add('hide');if(!dgProf.smart||(dgData?.me&&dgPerson!==dgData.me))return;
+  try{const n=await api(`/api/${dev}/diary/nudge?${pq.slice(1)}`);if(!n.ask)return;
+    box.innerHTML=`<b>${esc(n.title)}</b><div class="muted" style="margin-top:3px">${esc(n.body)}</div>`;box.classList.remove('hide')}catch(e){}}
 function dgApplyProf(){const P=dgProf,syms=P.symptoms||[],rated=dgRateKeys();$('#dgsetnote').classList.toggle('hide',!!P.done);dgBuildScales();
   // те, що оцінюється шкалою, не дублюємо відміткою
   $$('#dgsym .chip').forEach(c=>c.classList.toggle('hide',rated.includes(c.dataset.k)||(!dgAll&&syms.length>0&&!syms.includes(c.dataset.k)&&!dgSel.tags.has(c.dataset.k))));
   let more=$('#dgsym .more');if(syms.length&&syms.length<(dgMeta?.symptoms||[]).length){if(!more){more=document.createElement('span');more.className='chip more';more.onclick=()=>{dgAll=!dgAll;dgApplyProf()};$('#dgsym').appendChild(more)}more.textContent=dgAll?'менше':'ще…'}else more?.remove();
   $('#dgcausebox').classList.toggle('hide',P.ask_why===false);$('#dgplacebox').classList.toggle('hide',P.ask_place===false);
   const ex=P.extras||[];$$('#dgextra .chip').forEach(c=>c.style.order=ex.includes(c.dataset.k)?-1:0)}
-function dgSetup(){const M=dgMeta,P=dgProf;if(!M)return;
+// Помічник налаштування: вступ, потім розділи анкети по одному з поясненням «навіщо».
+// Відкривається сам, коли анкети ще немає (і після «Почати заново»); «✕» або «Пропустити» — у будь-який момент.
+let dgWizI=0;
+function dgWizShow(){const st=$$('#dgsetup .dgst'),n=st.length;$('#dgintro').classList.toggle('hide',dgWizI>0);
+  st.forEach((x,i)=>x.classList.toggle('cur',i===dgWizI-1));$('#dgwback').textContent=dgWizI?'Назад':'Усе на одній сторінці';
+  $('#dgwstep').textContent=dgWizI?`Крок ${dgWizI} з ${n}`:'';$('#dgwnext').textContent=dgWizI===0?'Почнімо':dgWizI===n?'Готово':'Далі';
+  $('#dgsetup').scrollTop=0}
+function dgWiz(on){const m=$('#dgsetup');m.classList.toggle('wiz',on);$('#dgwiz').classList.toggle('hide',!on);$('#dgintro').classList.add('hide');
+  $$('#dgsetup .dgst').forEach(x=>x.classList.remove('cur'));if(on){dgWizI=0;dgWizShow()}}
+function dgSetup(wiz){const M=dgMeta,P=dgProf;if(!M)return;dgWiz(wiz===true||(wiz!==false&&!P.done));
   const seg=(id,list,cur)=>{$(id).innerHTML=list.map(x=>`<button data-v="${x.key}" class="${x.key===cur?'act':''}">${esc(x.name)}</button>`).join('')+`<button data-v="" class="${!cur?'act':''}">не вказувати</button>`;
     $$(id+' button').forEach(b=>b.onclick=()=>$$(id+' button').forEach(x=>x.classList.toggle('act',x===b)))};
   seg('#dgage',M.ages,P.age);seg('#dgsex',M.sexes,P.sex);
@@ -961,9 +1030,9 @@ function dgSetup(){const M=dgMeta,P=dgProf;if(!M)return;
     k.symptoms.slice(0,1).forEach(s=>{if($$('#dgrate .chip.on').length<(M.rate_max||4))$(`#dgrate .chip[data-k="${s}"]`)?.classList.add('on')});k.beliefs.forEach(b=>$(`#dgbel .chip[data-k="${b}"]`)?.classList.add('on'));
     if(k.beliefs.some(b=>b==='pollen'||b==='dust')){const x=$('#dgtrack input[data-k="allergy"]');if(x)x.checked=true}}));
   $('#dgtrack').innerHTML=(M.track||[]).map(t=>`<label style="display:block;line-height:1.5"><input type="checkbox" style="vertical-align:middle;margin-right:6px" data-k="${t.key}" data-opt="${t.opt_in?1:''}" ${(P.off_eff||P.track_off||(t.opt_in?[t.key]:[])).includes(t.key)?'':'checked'}> ${t.emoji} <b>${esc(t.name)}</b> <span class="muted">— ${esc(t.desc)}</span></label>`).join('');
-  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
+  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgmode').value=P.mode||(P.done&&!P.smart?'passive':'proactive');$('#dgwarn').checked=P.warn!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
 async function dgSetSave(){const on=id=>$$(id+' .chip.on').map(c=>c.dataset.k),seg=id=>$(id+' button.act')?.dataset.v||'';
-  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),track_on:$$('#dgtrack input').filter(i=>i.checked&&i.dataset.opt).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
+  const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,mode:$('#dgmode').value,warn:$('#dgwarn').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),track_on:$$('#dgtrack input').filter(i=>i.checked&&i.dataset.opt).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
     extras:body0Extras()};
   (dgMeta.lifestyle||[]).forEach(q=>{const v=seg('#dgl-'+q.key);body[q.key]=v;if(q.extra&&v&&v!==q.options[0].key)body.extras.push(q.extra)});
   const who=dgPerson??(localStorage.dgname||'');
@@ -978,11 +1047,41 @@ function dgAsk(){const lim=dgMeta?.ask_below||3,low=(dgSel.well&&dgSel.well<lim)
 async function dgSave(){const scores=dgScores();if(!dgSel.well&&!dgSel.mood&&!Object.keys(scores).length){toast('Оберіть, як ви почуваєтесь');return}
   const name=$('#dgname').value.trim();localStorage.dgname=name;
   const t=$('#dgts').value?new Date($('#dgts').value).getTime()/1000:Date.now()/1000;
-  await busy($('#dgsave'),async()=>{await api(`/api/${dev}/diary`,{method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,scores,tags:[...dgSel.tags],note:$('#dgnote').value,person:name,ts:Math.round(t),tz:-new Date().getTimezoneOffset()})});
-    toast('Записано 💚');dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
-    $('#dgnote').value='';$('#dgts').value=dgLocalNow();if(!dgData?.me)dgPerson=name;await loadDiary(true)})}
+  const ed=dgEdit,shown=dgRateKeys(),sc=ed?{...Object.fromEntries(Object.entries(ed.scores||{}).filter(([k])=>!shown.includes(k))),...scores}:scores;
+  await busy($('#dgsave'),async()=>{const res=await api(ed?`/api/${dev}/diary/${ed.id}`:`/api/${dev}/diary`,{method:ed?'PUT':'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({well:dgSel.well,mood:dgSel.mood,scores:sc,tags:[...dgSel.tags],note:$('#dgnote').value,person:ed?ed.person:name,ts:Math.round(t),tz:ed?ed.tz:-new Date().getTimezoneOffset()})});
+    toast(ed?'Змінено':'Записано 💚');if(!ed)dgMaybe(res?.maybe);if(ed)dgEditDone();dgSel={well:null,mood:null,tags:new Set()};$$('#t-diary .dg-scale button,#t-diary .chip').forEach(x=>x.classList.remove('act','on'));dgAsk();
+    $('#dgnote').value='';$('#dgts').value=dgLocalNow();if(!dgData?.me&&!ed)dgPerson=name;await loadDiary(true)})}
+// «Може бути через…» — після запису симптому: що з поточних умов (станція, погода, пилок) могло його спричинити
+function dgMaybe(m){const b=$('#dgmaybe');if(!m||!m.length){b.classList.add('hide');return}
+  b.innerHTML='<b>Може бути пов\'язано</b> <a href="#" style="float:right" onclick="this.parentNode.classList.add(\'hide\');return false">✕</a>'+m.map(x=>'<div style="margin-top:4px">'+esc(x.name)+': '+
+    (x.causes.length?x.causes.map(c=>esc(c.emoji+' '+c.what)+' <span class="dim">— '+esc(c.tip)+'</span>').join('; '):'<span class="dim">'+esc(x.hint)+'</span>')+'</div>').join('')+
+    '<div class="dim" style="margin-top:4px;font-size:12px">Це підказка, не діагноз. Чи це справді так у вас — покажуть записи в «Результатах».</div>';
+  b.classList.remove('hide')}
+// «Почати заново»: анкета (і, якщо треба, усі власні записи)
+async function dgReset(all){if(!confirm(all?'Видалити ВСІ ваші записи самопочуття й анкету? Цього не повернути.':'Скинути відповіді анкети? Записи залишаться.'))return;
+  const who=dgPerson??(localStorage.dgname||'');
+  try{const r=await api(`/api/${dev}/diary/reset`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({person:dgData?.me?'':who,profile:true,entries:all})});
+    toast(all?`Видалено записів: ${r.deleted}`:'Анкету скинуто');dgProf={};$('#dgsetup').classList.add('hide');await loadDiary(true);dgSetup(true)}catch(e){toast(e.message)}}
+// редагування свого запису: заповнює форму, «Зберегти» робить PUT
+let dgEdit=null;
+function dgEditEnt(id){const e=(dgData?.entries||[]).find(x=>x.id===id);if(!e)return;dgEdit=e;
+  dgSel={well:e.well,mood:e.mood,tags:new Set(e.tags.filter(t=>!(t in (e.scores||{}))))};Object.entries(e.scores||{}).forEach(([k,v])=>dgSel[k]=v);
+  dgBuildScales();$$('#t-diary .chip').forEach(c=>c.classList.toggle('on',dgSel.tags.has(c.dataset.k)));dgAsk();
+  $('#dgnote').value=e.note||'';const d=new Date(e.ts*1000);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());$('#dgts').value=d.toISOString().slice(0,16);
+  $('#dgsave').textContent='Зберегти зміни';$('#dgcancel').classList.remove('hide');$('#t-diary').scrollIntoView({behavior:'smooth'})}
+function dgEditDone(){dgEdit=null;dgSel={well:null,mood:null,tags:new Set()};dgBuildScales();$$('#t-diary .chip').forEach(x=>x.classList.remove('on'));dgAsk();
+  $('#dgnote').value='';$('#dgts').value=dgLocalNow();$('#dgsave').textContent='Зберегти';$('#dgcancel').classList.add('hide')}
 async function dgDel(id){if(!confirm('Видалити запис?'))return;try{await api(`/api/${dev}/diary/${id}`,{method:'DELETE'});loadDiary(true)}catch(e){toast(e.message)}}
+// Розширений звіт: чутливість до кожної умови — повзунок 0–100 % і висновок (впливає / не впливає / ще з'ясовуємо)
+function dgSens(sv){if(!sv.length)return;const C={yes:'var(--bad,#e66)',maybe:'var(--warn,#e9b949)',no:'var(--muted,#889)',unknown:'transparent'};
+  const L={yes:'впливає',maybe:'ще не ясно',no:'не впливає',unknown:'мало даних'};
+  const known=sv.filter(x=>x.verdict!=='unknown'),unk=sv.filter(x=>x.verdict==='unknown');
+  $('#dgins').insertAdjacentHTML('beforeend',`<details style="margin-top:12px"${known.length?' open':''}><summary><b>Розширений звіт: ваша чутливість</b></summary>
+    <p class="muted" style="margin:4px 0">Наскільки частіше вам погано під час кожної умови, ніж зазвичай (0 % — не впливає, 100 % — щоразу). Що «не впливає» — прибрано з прогнозу; про «ще не ясно» і «мало даних» система питатиме далі.</p>`+
+    known.map(x=>`<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(x.emoji+' '+x.name)}</span><span class="muted">${esc(L[x.verdict])} · ${x.sens??0} %</span></div>
+      <div class="bar" style="margin:3px 0"><i style="width:${Math.max(2,x.sens||0)}%;background:${C[x.verdict]}"></i></div><div class="muted" style="font-size:12px">${esc(x.text)}</div></div>`).join('')+
+    (unk.length?`<p class="muted" style="font-size:12px">Ще з'ясовуємо: ${unk.map(x=>esc(x.emoji+' '+x.name.toLowerCase()+' ('+x.n_in+'/'+x.need+')')).join(', ')}</p>`:'')+'</details>')}
 function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
   if(!ins.ready){const n=ins.n||0,need=ins.need||14;$('#dgins').innerHTML=`<p>Записів: <b>${n}</b> з ${need} потрібних для перших висновків.</p><div class="bar"><i style="width:${Math.min(100,n/need*100)}%"></i></div><p class="muted">Відмічайте самопочуття щодня, а краще двічі (вранці й увечері). Погоду, тиск, магнітні бурі й Місяць система додасть сама.</p>`}
   else if(!(ins.findings||[]).length)$('#dgins').innerHTML=`<p>Записів: <b>${ins.n}</b>. Поки нічого помітного: ваше самопочуття не залежить від погоди, бур чи Місяця більше, ніж це буває випадково. Це теж результат 🙂</p>`;
@@ -991,13 +1090,14 @@ function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
   if(ins.causes_text)$('#dgins').insertAdjacentHTML('beforeend',`<p class="muted">${esc(ins.causes_text)}</p>`);
   const VI={yes:'✅',maybe:'🤔',no:'➖',no_data:'❔',wait:'⏳'};
   if((ins.beliefs||[]).length)$('#dgins').insertAdjacentHTML('beforeend',`<h3 style="margin-top:12px">Ваші здогадки</h3>`+ins.beliefs.map(b=>`<div style="margin:4px 0">${VI[b.verdict]||''} ${esc(b.text)}</div>`).join(''));
+  dgSens(ins.sens||[]);
   const es=d.entries||[];
   $('#dglist').innerHTML='<tr><th>Коли</th><th>Сам.</th><th>Настр.</th><th style="text-align:left">Симптоми / нотатка</th><th>Тиск Δдоба</th><th>Kp</th><th>Місяць</th><th></th></tr>'+
     es.slice().reverse().map(e=>{const f=e.factors||{},sy=[...(dgMeta?.symptoms||[]),...(dgMeta?.causes||[]),...(dgMeta?.places||[]),...(dgMeta?.extras||[])];const scs=Object.entries(e.scores||{}).map(([k,v])=>{const s=(dgMeta?.scores||[]).find(x=>x.key===k);return s?`${s.emoji} ${s.name}: ${s.words[v-1]}`:''}).filter(Boolean);
       const tg=[...scs,...e.tags.filter(t=>!(t in (e.scores||{}))).map(t=>{const s=sy.find(x=>x.key===t);return s?s.emoji+' '+s.name:t})].join(', ');
       return `<tr class="dg-row"><td>${new Date(e.ts*1000).toLocaleString('uk-UA',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td class="em" title="${DG_TXT[e.well]||''}">${DG_FACE[e.well]||'—'}</td><td class="em" title="${DG_TXT[e.mood]||''}">${DG_FACE[e.mood]||'—'}</td>
       <td style="text-align:left">${esc(tg)}${e.note?`<div class="muted">${esc(e.note)}</div>`:''}</td><td>${f.dp24!=null?(f.dp24>0?'+':'')+fmt(f.dp24,1):'—'}</td><td>${f.kp!=null?fmt(f.kp,1):'—'}</td><td>${MOON_IC[f.moon_phase]||''} ${f.moon_ill!=null?Math.round(f.moon_ill)+'%':''}</td>
-      <td><button onclick="dgDel(${e.id})" title="Видалити" style="padding:2px 8px">✕</button></td></tr>`}).join('');
+      <td style="white-space:nowrap">${!d.me||dgPerson===d.me||!dgPerson?`<button onclick="dgEditEnt(${e.id})" title="Змінити" style="padding:2px 8px">✎</button> `:''}<button onclick="dgDel(${e.id})" title="Видалити" style="padding:2px 8px">✕</button></td></tr>`}).join('');
   dgChart(es)}
 function dgChart(es){const c=$('#dgchart'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;if(!W)return;c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);
   const L=34,R=10,T=10,B=44,day=86400,now=Date.now()/1000,t0=Math.floor((now-60*day)/day)*day;const X=t=>L+(t-t0)/(now-t0)*(W-L-R),Y=v=>T+(5-v)/4*(H-T-B);
@@ -1018,7 +1118,7 @@ const HELP=[
  ['Архів і маркери','<ul><li>Виберіть до 4 показників — кожен має свою шкалу (ліва — перший, права — другий).</li><li>Період: кнопки або дати «з… по…». «мін–макс» — смуга розкиду в кожній точці.</li><li><b>Клік</b> — поставити маркер; він прив\'язується до найближчої точки графіка (вимикається «прив\'язка»).</li><li><b>Shift + клік</b> — горизонтальна лінія-рівень.</li><li><b>Правий клік</b> біля маркера чи лінії — прибрати; «Очистити маркери» — прибрати всі.</li><li>Таблиця під графіком показує час, значення й різницю між маркерами (і швидкість зміни за годину). Маркери зберігаються в браузері.</li><li>«CSV за період» — завантажити всі виміри для Excel.</li></ul>'],
  ['Аналіз','<p>Середнє, мінімум і максимум з часом, найбільший перепад за день, тенденція (друга половина періоду проти першої), діапазон по днях, таблиця й розподіл значень. Для CO₂, VOC, PM і вологості — частка часу в кожній зоні якості.</p>'],
  ['Астро','<p>Дані рахує станція: фаза Місяця, схід і захід Сонця, магнітні бурі (Kp, з прогнозом на 3 дні й порадами), ретроградні планети, положення планет у справжніх сузір\'ях. Перемикач «астрологія» вмикає знаки, аспекти й пораду за гороскопом (для настрою, не наука).</p>'],
- ['Самопочуття','<p>Відмічайте, як почуваєтесь (смайл 1–5) і настрій, за бажанням — симптоми й нотатку. До кожного запису сервер сам додає погоду й тиск (і як він змінився за 3 год і добу), повітря в кімнаті, магнітні бурі Kp, фазу Місяця й ретроградні планети. Після 14 записів з’являються «Закономірності» — лише те, що виділяється сильніше за випадковий збіг. «Впевнено» — зв’язок стійкий, «помітно» — ймовірний, «можливо» — варто перевірити ще кількома тижнями записів.</p>'],
+ ['Самопочуття','<p><b>Як користуватися.</b> 1) Один раз заповніть анкету (⚙ Налаштувати): що вас турбує, що оцінювати щоразу (загальне самопочуття + ваші шкали, напр. головний біль і сон), що, на вашу думку, на вас впливає. 2) Відмічайтесь 1–2 рази на день — у додатку, віджетом «Як ви?» чи тут. 3) Решту система робить сама.</p><p><b>«Сьогодні»</b> — прогноз: що зараз може вплинути (тиск, магнітна буря, Місяць, спека чи похолодання, сухе чи задушливе повітря, пил, пилок) і на які відчуття прислухатися. «Можливо / імовірно / дуже імовірно» — загальні знання плюс ваша анкета й ваші ж записи. Комбінації (напр. падіння тиску + буря) підсилюють ризик.</p><p><b>Режими</b> (в анкеті): <b>активний</b> — стежить за всім і питає детально; <b>проактивний</b> — питає лише про те, що ви обрали відстежувати, решту аналізує мовчки; <b>пасивний</b> — нічого не питає, лише аналізує ваші записи; <b>вимкнено</b> — лише загальні поради на день.</p><p><b>Може бути пов\'язано</b>: відмітили симптом (напр. сверблять очі) — одразу підкажу, що з поточних умов могло вплинути (сухе повітря в кімнаті, пилок…).</p><p><b>Розширений звіт</b> — ваша чутливість до кожної умови у % (наскільки частіше вам погано під час неї). Що «не впливає» — зникає з прогнозу й питань; про те, що ще не з\'ясовано, система питатиме далі.</p><p><b>Розумні питання</b>: система питає лише тоді, коли є що перевірити — зараз буря, падає тиск, повня чи ваші записи натякають на зв\'язок — і лише про найімовірніше (напр. «як спали?»), а не всю анкету.</p><p><b>Результати</b> («Закономірності», «Ваші здогадки»): після 14 записів — що у вас справді пов\'язано і наскільки впевнено. Це статистика ваших записів, а не діагноз.</p><p>Відмічайте, як почуваєтесь (смайл 1–5) і настрій, за бажанням — симптоми й нотатку. До кожного запису сервер сам додає погоду й тиск (і як він змінився за 3 год і добу), повітря в кімнаті, магнітні бурі Kp, фазу Місяця й ретроградні планети. Після 14 записів з’являються «Закономірності» — лише те, що виділяється сильніше за випадковий збіг. «Впевнено» — зв’язок стійкий, «помітно» — ймовірний, «можливо» — варто перевірити ще кількома тижнями записів.</p>'],
  ['Галерея','<ul><li>Перетягніть фото в рамку зверху — станція забере їх сама.</li><li>Клік — перегляд (стрілки ← → на клавіатурі), «Показати на рамці».</li><li>Галочки або Ctrl/Shift+клік — вибрати кілька, далі «В альбом…» чи «Видалити».</li><li>«Що показувати» — вибір альбому, категорії чи спогадів для фоторамки.</li></ul>'],
  ['Налаштування','<p>Усі налаштування станції з пошуком. Зміна зберігається одразу. «розширені» — показати й технічні. Позначка ↻ — застосується після перезапуску програми станції.</p>'],
  ['Система й оновлення','<p>«Перевірити оновлення» порівнює версію з GitHub. «Оновити і перезапустити» — станція завантажить нову версію й перезапуститься (~1 хв); нова версія з\'явиться тут сама. Тут же — стан зв\'язку, Wi-Fi, діагностика Bluetooth.</p>'],
