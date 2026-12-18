@@ -6,8 +6,8 @@
 #include "main.h"
 #include <string.h>
 
-#define LOG_BASE      0x08014000UL
-#define LOG_PAGES     27U
+#define LOG_BASE      0x08015000UL   /* fw 1.9: after the BLE_Ota loader + app (pages 42..66) */
+#define LOG_PAGES     25U
 #define PAGE_SIZE     2048U
 #define RECS_PER_PAGE 127U
 #define LOG_MAGIC     0x31474C41UL    /* "ALG1" */

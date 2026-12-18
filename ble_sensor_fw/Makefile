@@ -65,8 +65,12 @@ vpath %.c $(sort $(dir $(APP_SRCS) $(LIB_SRCS)))
 
 .PHONY: all clean flash start-stack
 
-all: $(BUILD)/$(TARGET).hex
+all: $(BUILD)/$(TARGET).hex $(BUILD)/$(TARGET).bin
 	@$(SZ) $(BUILD)/$(TARGET).elf
+
+# image for the BLE_Ota loader (from 0x08007000; magic word last)
+$(BUILD)/$(TARGET).bin: $(BUILD)/$(TARGET).elf
+	$(CP) -O binary $< $@
 
 $(BUILD)/$(TARGET).hex: $(BUILD)/$(TARGET).elf
 	$(CP) -O ihex $< $@

@@ -59,7 +59,7 @@ void     Health_BleOk(void) { RTC->BKP4R &= 0x00FFFFFFUL; }
 
 const char *Health_CauseName(uint8_t c)
 {
-    static const char *const n[] = { "?", "power", "wdg", "wwdg", "lowpwr", "cmd", "fault", "pin", "ble", "sensor", "ob" };
+    static const char *const n[] = { "?", "power", "wdg", "wwdg", "lowpwr", "cmd", "fault", "pin", "ble", "sensor", "ob", "ota" };
     return c < sizeof(n) / sizeof(n[0]) ? n[c] : "?";
 }
 

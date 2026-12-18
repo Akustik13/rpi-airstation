@@ -44,7 +44,7 @@ _Min_Stack_Size = 0x800;   /* required amount of stack */
 /* Specify the memory areas */
 MEMORY
 {
-FLASH (rx)                 : ORIGIN = 0x08000000, LENGTH = 80K   /* 0x08014000.. = data logger, 0x08021800 = settings */
+FLASH (rx)                 : ORIGIN = 0x08007000, LENGTH = 56K   /* 0x08000000..0x08006FFF = ST BLE_Ota loader, 0x08015000.. = data logger, 0x08021800 = settings */
 RAM1 (xrw)                 : ORIGIN = 0x20000008, LENGTH = 0x2FF8
 RAM_SHARED (xrw)           : ORIGIN = 0x20030000, LENGTH = 10K
 }
@@ -57,6 +57,13 @@ SECTIONS
   {
     . = ALIGN(4);
     KEEP(*(.isr_vector)) /* Startup code */
+    . = ALIGN(4);
+  } >FLASH
+
+  /* BLE_Ota loader: at app start + 0x140 the address of the magic word that ends the image */
+  .ota_region 0x08007140 :
+  {
+    KEEP(*(TAG_OTA_START))
     . = ALIGN(4);
   } >FLASH
 
@@ -134,6 +141,14 @@ SECTIONS
     . = ALIGN(4);
     _edata = .;        /* define a global symbol at data end */
   } >RAM1 AT> FLASH
+
+  /* magic word last in the image (after the .data load copy): an interrupted upload has none */
+  .ota_region_end :
+  {
+    . = ALIGN(4);
+    KEEP(*(TAG_OTA_END))
+    . = ALIGN(8);
+  } >FLASH
 
   /* Uninitialized data section */
   . = ALIGN(4);

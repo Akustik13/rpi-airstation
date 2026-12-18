@@ -4,6 +4,7 @@ first 2 minutes after power-on, or after the reed switch is closed).
     python airsensor_cfg.py                      # find sensor, print config + live data
     python airsensor_cfg.py meas_period_s=60 led_mode=1 name=Balkon tx_power=0x19
     python airsensor_cfg.py --cmd 3              # 1 measure, 2 reboot, 3 defaults, 4 end config, 5 clear log
+                                                 # 6 test watchdog, 7 find (LED), 8 firmware update: see airsensor_ota.py
     python airsensor_cfg.py log_period_min=10    # data logger every 10 min (0 = off), fw >= 1.3
     python airsensor_cfg.py --log log.csv        # download the data logger (also sets the tag clock)
     python airsensor_cfg.py --addr E2:00:E1:16:E7:EB ...
