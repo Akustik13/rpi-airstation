@@ -606,6 +606,156 @@ def read_sgp41(env=None):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+#  v7.02 — продувка (fan cleaning) SPS30 і позначення вимірів
+# ══════════════════════════════════════════════════════════════════════════════
+# Під час продувки (вентилятор на максимумі ~10 с) і деякий час після неї, а також
+# одразу після старту датчика, PM-дані мають стрибок. Такі виміри позначаються:
+# у read_all() вони переносяться з pm1_0…pm10 у data['pm_raw'], а data['pm_clean']
+# каже фазу ('start' | 'clean' | 'settle'). Тож у БД, історію, хмару й тривоги вони
+# не потрапляють; екран показує останні нормальні значення (PM_CLEAN['hold']).
+PM_KEYS = ('pm1_0', 'pm2_5', 'pm4_0', 'pm10',
+           'pm0_5_n', 'pm1_0_n', 'pm2_5_n', 'pm4_0_n', 'pm10_n', 'typ_ps')
+SPS30_CLEAN_SEC = 10          # тривалість продувки за даташитом SPS30
+PM_START_SEC = 30             # «прогрів» після старту вимірювання
+PM_CLEAN = {'phase': '', 'started': 0.0, 'clean_end': 0.0, 'until': 0.0, 'last': 0.0,
+            'reason': '', 'hold': {}}
+# Налаштування від main.py: PM_SETTINGS['get'](key, default) / ['set'](key, value)
+PM_SETTINGS = {'get': None, 'set': None}
+
+
+def _pm_cfg(key, default):
+    g = PM_SETTINGS.get('get')
+    try:
+        return g(key, default) if g else default
+    except Exception:
+        return default
+
+
+def pm_settle_sec():
+    try:
+        return max(10, min(600, int(_pm_cfg('pm_clean_settle', '60'))))
+    except (TypeError, ValueError):
+        return 60
+
+
+def _pm_mark(kind, reason=''):
+    now = time.time()
+    if kind == 'clean':
+        PM_CLEAN.update(phase='clean', started=now, clean_end=now + SPS30_CLEAN_SEC,
+                        until=now + SPS30_CLEAN_SEC + pm_settle_sec(), reason=reason)
+    else:                                       # 'start'
+        until = now + max(PM_START_SEC, min(pm_settle_sec(), 60))
+        if PM_CLEAN['until'] < until:
+            PM_CLEAN.update(phase='start', started=now, clean_end=now, until=until, reason=reason or 'start')
+
+
+def pm_clean_state():
+    """{'phase', 'left', 'reason', 'last'} поки виміри позначені, інакше None."""
+    now = time.time()
+    if now >= PM_CLEAN['until']:
+        return None
+    ph = PM_CLEAN['phase']
+    if ph == 'clean' and now >= PM_CLEAN['clean_end']:
+        ph = 'settle'
+    return {'phase': ph, 'left': int(PM_CLEAN['until'] - now + 0.99),
+            'reason': PM_CLEAN['reason'], 'last': int(PM_CLEAN['last'] or 0)}
+
+
+def _pm_filter(data):
+    """Позначити PM-виміри під час продувки/стабілізації (викликається з read_all)."""
+    st = pm_clean_state()
+    if st is None:
+        good = {k: data[k] for k in PM_KEYS if data.get(k) is not None}
+        if good:
+            PM_CLEAN['hold'] = good
+        return data
+    raw = {k: data.pop(k) for k in PM_KEYS if k in data}
+    if raw:
+        data['pm_raw'] = raw
+    data['pm_clean'] = st['phase']
+    data['pm_clean_left'] = st['left']
+    return data
+
+
+def _sps30_set_auto_interval(sec):
+    """Інтервал власної автопродувки SPS30 (0x8004), с; 0 = вимкнено. Пише лише якщо інше
+    значення (параметр у енергонезалежній пам'яті датчика). Викликати під _i2c_lock."""
+    try:
+        cur = _sensirion_read(SPS30, [0x80, 0x04], 2, delay=0.05)
+        if cur is not None and struct.unpack('>I', cur)[0] == sec:
+            return True
+        b = struct.pack('>I', int(sec))
+        _write(SPS30, [0x80, 0x04, b[0], b[1], _crc8(b[0:2]), b[2], b[3], _crc8(b[2:4])])
+        time.sleep(0.05)
+        log.info(f"SPS30 auto-clean interval -> {sec} s (was {struct.unpack('>I', cur)[0] if cur else '?'})")
+        return True
+    except Exception as e:
+        log.warning(f"SPS30 auto-clean interval: {e}")
+        return False
+
+
+def sps30_fan_clean(reason='manual'):
+    """Запустити продувку SPS30 (0x5607). Повертає (ok, повідомлення)."""
+    if pm_clean_state() and PM_CLEAN['phase'] == 'clean' and time.time() < PM_CLEAN['clean_end']:
+        return False, 'busy'
+    if STUB_MODE:
+        _pm_mark('clean', reason)
+    else:
+        if not (REGISTRY['sps30'].online and _sps30_started):
+            return False, 'sps30_offline'
+        with _i2c_lock:
+            try:
+                _pm_mark('clean', reason)        # позначити ще ДО команди: стрибок не потрапить у дані
+                _write(SPS30, [0x56, 0x07])
+                time.sleep(0.02)
+            except Exception as e:
+                PM_CLEAN['until'] = 0.0
+                log.error(f"SPS30 fan cleaning: {e}")
+                return False, str(e)
+    PM_CLEAN['last'] = time.time()
+    s = PM_SETTINGS.get('set')
+    if s:
+        try:
+            s('pm_clean_last', str(int(PM_CLEAN['last'])))
+        except Exception:
+            pass
+    log.info(f"SPS30 fan cleaning started ({reason}), data marked for {int(PM_CLEAN['until'] - time.time())} s")
+    return True, 'started'
+
+
+def _pm_auto_tick():
+    """Продувка за розкладом: кожні pm_clean_days діб, о годині pm_clean_hour (-1 = будь-коли)."""
+    try:
+        days = float(_pm_cfg('pm_clean_days', '7'))
+        hour = int(_pm_cfg('pm_clean_hour', '3'))
+    except (TypeError, ValueError):
+        return
+    if days <= 0 or (not STUB_MODE and not REGISTRY['sps30'].online):
+        return
+    now = time.time()
+    if not PM_CLEAN['last']:
+        try:
+            PM_CLEAN['last'] = float(_pm_cfg('pm_clean_last', '0') or 0)
+        except (TypeError, ValueError):
+            PM_CLEAN['last'] = 0.0
+        if not PM_CLEAN['last']:                # ще не було: відлік від сьогодні, не продувати одразу
+            PM_CLEAN['last'] = now
+            s = PM_SETTINGS.get('set')
+            if s:
+                try: s('pm_clean_last', str(int(now)))
+                except Exception: pass
+            return
+    if now - PM_CLEAN['last'] < days * 86400 - 1800:
+        return
+    if 0 <= hour <= 23 and time.localtime(now).tm_hour != hour:
+        # не чекати вічно, якщо станція в цю годину вимкнена: через добу після строку — будь-коли
+        if now - PM_CLEAN['last'] < days * 86400 + 86400:
+            return
+    if pm_clean_state() is None:
+        sps30_fan_clean('auto')
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 #  SPS30  (0x69) — PM1.0 PM2.5 PM4.0 PM10
 # ══════════════════════════════════════════════════════════════════════════════
 SPS30 = 0x69
@@ -637,6 +787,12 @@ def _init_sps30(bus_num=1) -> bool:
         _sps30_started = True
         REGISTRY['sps30'].online = True
         log.info("SPS30 OK")
+        # v7.02: перші десятки секунд після старту вентилятора дані неточні — не зберігати
+        _pm_mark('start')
+        # v7.02: вимкнути «приховану» автопродувку самого датчика (типово раз на 168 год),
+        # бо станція не знала, коли вона була, і стрибок PM потрапляв у дані й тривоги.
+        # Продувку тепер запускає станція (за розкладом або вручну) і позначає виміри.
+        _sps30_set_auto_interval(0)
         return True
     except Exception as e:
         REGISTRY['sps30'].error_msg = str(e)
@@ -1005,6 +1161,7 @@ def read_all():
         data.update(read_sps30());  time.sleep(0.03)
         data.update(read_bmp280())
         apply_source_map(data)
+        _pm_filter(data)
         return data
 
 
@@ -1028,6 +1185,10 @@ class Poller:
                 set_gas_sampling_interval(self.interval)
             except Exception as e:
                 log.warning(f"gas interval: {e}")
+            try:
+                _pm_auto_tick()
+            except Exception as e:
+                log.warning(f"pm auto clean: {e}")
             try:
                 data = read_all()
                 if self._cb: self._cb(data)
