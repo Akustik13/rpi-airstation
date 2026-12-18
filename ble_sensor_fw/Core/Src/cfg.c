@@ -56,7 +56,35 @@ void Cfg_Defaults(AppCfg_t *c)
     c->vcrit_mv        = 2050U;
     c->low_mode        = LOW_GAS_OFF | LOW_SLOW | LOW_LED_OFF;
     c->vhyst_10mv      = 10U;
-    c->rsv[0] = c->rsv[1] = 0U;
+    c->profile         = CFG_PROF_OWN;
+    c->rsv             = 0U;
+}
+
+/* what each operating mode sets */
+static const struct { uint16_t meas_s, adv_ms; uint8_t tx, led, gas, log_min; } k_prof[CFG_PROF_MAX + 1U] = {
+    [CFG_PROF_FAST]    = {  10U,  1000U, 0x1FU, LED_MODE_MEAS, 1U, 10U },
+    [CFG_PROF_NORMAL]  = {  60U,  2000U, 0x1FU, LED_MODE_WARN, 1U, 10U },
+    [CFG_PROF_ECO]     = { 300U,  5000U, 0x19U, LED_MODE_WARN, 0U, 15U },
+    [CFG_PROF_MAXLIFE] = { 600U, 10000U, 0x19U, LED_MODE_OFF,  0U, 30U },
+};
+
+void Cfg_ApplyProfile(AppCfg_t *c)
+{
+    if (c->profile == CFG_PROF_OWN || c->profile > CFG_PROF_MAX) return;
+    c->meas_period_s   = k_prof[c->profile].meas_s;
+    c->adv_interval_ms = k_prof[c->profile].adv_ms;
+    c->tx_power        = k_prof[c->profile].tx;
+    c->led_mode        = k_prof[c->profile].led;
+    c->gas_enable      = k_prof[c->profile].gas;
+    c->log_period_min  = k_prof[c->profile].log_min;
+}
+
+uint8_t Cfg_ProfileMatches(const AppCfg_t *c)
+{
+    if (c->profile == CFG_PROF_OWN || c->profile > CFG_PROF_MAX) return 0U;
+    return c->meas_period_s == k_prof[c->profile].meas_s && c->adv_interval_ms == k_prof[c->profile].adv_ms &&
+           c->tx_power == k_prof[c->profile].tx && c->led_mode == k_prof[c->profile].led &&
+           c->gas_enable == k_prof[c->profile].gas && c->log_period_min == k_prof[c->profile].log_min;
 }
 
 #define CLAMP(v, lo, hi) do { if ((v) < (lo)) (v) = (lo); if ((v) > (hi)) (v) = (hi); } while (0)
@@ -85,7 +113,8 @@ void Cfg_Clamp(AppCfg_t *c)
     if (c->vlow_mv && c->vcrit_mv && c->vcrit_mv >= c->vlow_mv) c->vcrit_mv = (uint16_t)(c->vlow_mv - 50U);
     c->low_mode &= 0x0FU;
     CLAMP(c->vhyst_10mv, 2U, 50U);
-    c->rsv[0] = c->rsv[1] = 0U;
+    if (c->profile > CFG_PROF_MAX) c->profile = CFG_PROF_OWN;
+    c->rsv = 0U;
 }
 
 void Cfg_Load(void)

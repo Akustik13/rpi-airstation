@@ -12503,7 +12503,7 @@ def _draw_menu_ext():
     x, y, full = 150, 154, 1100
     m = _ext_mod()
     lst = m.summary() if m else []
-    rh, ex = 60, 50                                   # рядок мітки; розгорнута — ще ex
+    rh, ex = 60, 100                                  # рядок мітки; розгорнута — ще ex (2 рядки)
     sel = _ext_ui.get('sel')
     if sel not in {d['mac'] for d in lst}:
         sel = _ext_ui['sel'] = None
@@ -12549,10 +12549,25 @@ def _draw_menu_ext():
                     'Відв\'язати' if uk else 'Unbind')
         if opened:
             by = rect.bottom + 4
+            if c:                                       # режим роботи: 4 кнопки, поточний підсвічено
+                pend = _ext_pending(m, d['mac'], 'prof')
+                cur = c.get('profile', 0) if pend is None else pend
+                text_at(screen, ('Режим' if uk else 'Mode') if cur else ('Свої' if uk else 'Custom'),
+                        FNT_SMALL, C.TEXT2 if cur else C.YELLOW, rect.x + 4, by + 21, 'ml')
+                for i in range(1, 5):
+                    br = (rect.x + 90 + (i - 1) * 244, by, 236, 42)
+                    on = i == cur
+                    nm = m.PROFILE_NAMES[i][0 if uk else 1] + ('…' if on and pend is not None else '')
+                    _menu_buttons_v14.append(('ext:prof:%d:%s' % (i, d['mac']), pygame.Rect(br)))
+                    fill_rect(screen, C.ACCENT_D if on else C.PANEL2, br, radius=9)
+                    stroke_rect(screen, C.CYAN if on else C.BORDER, br, 2 if on else 1, radius=9)
+                    text_at(screen, nm, GUI.fit_font(nm, br[2] - 12, 21, on), C.WHITE if on else C.TEXT2,
+                            br[0] + br[2] // 2, br[1] + br[3] // 2, 'mc')
+            by += 50
             if c:
-                _v14_button('ext:led:' + d['mac'], (rect.x, by, 300, ex - 8), C.YELLOW, _ext_led_label(m, d, uk))
+                _v14_button('ext:led:' + d['mac'], (rect.x, by, 300, 42), C.YELLOW, _ext_led_label(m, d, uk))
             finding = _ext_pending(m, d['mac'], 'find') is not None
-            _v14_button('ext:find:' + d['mac'], (rect.x + 312, by, 200, ex - 8), C.GREEN,
+            _v14_button('ext:find:' + d['mac'], (rect.x + 312, by, 200, 42), C.GREEN,
                         ('Шукаю…' if uk else 'Finding…') if finding else ('Знайти мітку' if uk else 'Find tag'))
             info = []
             if d.get('pwr'):
@@ -12564,7 +12579,7 @@ def _draw_menu_ext():
             if not c:
                 info.append('налаштування ще не прочитані' if uk else 'settings not read yet')
             text_at(screen, '  ·  '.join(info), FNT_SMALL, C.RED if d.get('pwr') in ('low', 'crit') else C.TEXT2,
-                    rect.x + 528, by + (ex - 8) // 2, 'ml')
+                    rect.x + 528, by + 21, 'ml')
         # увесь рядок — розгорнути / згорнути (після кнопок, щоб вони мали першість)
         _menu_buttons_v14.append(('ext:sel:' + d['mac'], pygame.Rect(rect.x, rect.y, rect.w, rh + (ex if opened else 0))))
         yy += rh + 6 + (ex if opened else 0)
@@ -12627,6 +12642,15 @@ def menu_hit(pos, buttons):
                 try:
                     jid = m.request('write', mac, cfg={'led_mode': nxt})
                     _ext_ui.setdefault('pend', {})[(mac, 'led')] = (nxt, jid)
+                    _ext_job_watch(jid)
+                except Exception as e:
+                    _menu_msg[0] = str(e)
+                return
+            if m and label.startswith('ext:prof:'):
+                _, _, n, mac = label.split(':', 3)
+                try:
+                    jid = m.request('write', mac, cfg={'profile': int(n)})
+                    _ext_ui.setdefault('pend', {})[(mac, 'prof')] = (int(n), jid)
                     _ext_job_watch(jid)
                 except Exception as e:
                     _menu_msg[0] = str(e)

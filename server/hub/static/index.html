@@ -504,7 +504,10 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
   const kv=[['MAC',t.mac],['Сенсор',(t.sensor||'—')+(t.fw?' · прошивка '+t.fw:'')],
     ['Сигнал до станції',t.rssi!=null&&live?t.rssi+' дБм · '+(t.rssi>=-60?'відмінний':t.rssi>=-70?'добрий':t.rssi>=-80?'середній':t.rssi>=-90?'слабкий':'дуже слабкий'):'—'],['Дані',live?(t.age<60?'щойно':fmtDt(t.age)+' тому'):'немає (понад 10 хв)'],
     ['Передає',(t.params||[]).map(p=>PNAME[p]||p).join(', ')||'—']];
-  if(c){kv.push(['Вимір',`кожні ${c.meas_period_s} с`],['Пакет',`кожні ${(c.adv_interval_ms/1000).toFixed(c.adv_interval_ms%1000?2:0)} с`],
+  if(c){const PR=[[1,'Швидкий — вимір 10 с, пакет 1 с'],[2,'Звичайний — вимір 1 хв, пакет 2 с'],[3,'Економний — вимір 5 хв, пакет 5 с, газ вимк.'],[4,'Макс. автономність — вимір 10 хв, пакет 10 с']];
+    kv.push(['Режим роботи',`<select data-extcfg="${esc(t.mac)}" data-k="profile">${(c.profile?[]:[[0,'свої налаштування']]).concat(PR)
+      .map(([v,n])=>`<option value="${v}"${v==(c.profile||0)?' selected':''}>${n}</option>`).join('')}</select>`,1]);
+    kv.push(['Вимір',`кожні ${c.meas_period_s} с`],['Пакет',`кожні ${(c.adv_interval_ms/1000).toFixed(c.adv_interval_ms%1000?2:0)} с`],
     ['Потужність',(TXDBM[c.tx_power]!=null?(TXDBM[c.tx_power]>0?'+':'')+TXDBM[c.tx_power]:'код '+c.tx_power)+' дБм'],
     ["З'єднання",c.conn_mode==1?'завжди':'лише після ввімкнення / магніту'],
     ['Світлодіод',`<select data-extcfg="${esc(t.mac)}" data-k="led_mode">${[[1,'спалах при кожному вимірі'],[2,'лише при ввімкненні й магніті'],[3,'лише попередження (батарея, датчик)',1],[4,'пульс кожні 5 с',1],[0,'вимкнено']]

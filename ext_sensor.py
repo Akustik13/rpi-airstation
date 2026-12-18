@@ -130,11 +130,23 @@ def parse_adv(adv) -> dict:
 # ── Налаштування датчика по GATT (AirSensor fw ≥ 1.2, docs/PROTOCOL.md §7) ───────────────
 _BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
 U_CFG, U_LIVE, U_CMD, U_INFO, U_LOG = (_BASE.format(i) for i in (1, 2, 3, 4, 5))
-CFG_FMT = '<BBHHBBBBHHHH12sBBHHBB2x'     # прошивка ≥ 1.5 (40 байт); 1.2–1.4 — перші 32
+CFG_FMT = '<BBHHBBBBHHHH12sBBHHBBBx'     # прошивка ≥ 1.5 (40 байт; profile — з 1.8); 1.2–1.4 — перші 32
 CFG_FIELDS = ('version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
               'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c',
               'send_mask', 'name', 'batt_low_pct', 'log_period_min',
-              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv')
+              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv', 'profile')
+
+# Режими роботи мітки: вибір режиму ставить одразу ці поля (прошивка ≥ 1.8 ще й запам'ятовує режим
+# у байті 38 і сама скидає його в 0 «свої», якщо якесь із полів змінили вручну). Та сама таблиця —
+# у прошивці (cfg.c), додатку (air_sensor.dart) і docs/PROTOCOL.md §7.
+PROFILES = {
+    1: {'meas_period_s': 10, 'adv_interval_ms': 1000, 'tx_power': 0x1F, 'led_mode': 1, 'gas_enable': 1, 'log_period_min': 10},
+    2: {'meas_period_s': 60, 'adv_interval_ms': 2000, 'tx_power': 0x1F, 'led_mode': 3, 'gas_enable': 1, 'log_period_min': 10},
+    3: {'meas_period_s': 300, 'adv_interval_ms': 5000, 'tx_power': 0x19, 'led_mode': 3, 'gas_enable': 0, 'log_period_min': 15},
+    4: {'meas_period_s': 600, 'adv_interval_ms': 10000, 'tx_power': 0x19, 'led_mode': 0, 'gas_enable': 0, 'log_period_min': 30},
+}
+PROFILE_NAMES = {0: ('Свої', 'Custom'), 1: ('Швидкий', 'Fast'), 2: ('Звичайний', 'Normal'),
+                 3: ('Економний', 'Economy'), 4: ('Макс. автономність', 'Max battery')}
 V2_FMT = '<BBHHBBBBHHHH12sBB'
 V1_FMT = '<BBHHBBBBHHH'
 CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6,
@@ -342,7 +354,12 @@ async def _gatt(job):
         if job['action'] == 'write':
             cur = unpack_cfg(await c.read_gatt_char(U_CFG))
             new = dict(cur)
-            for k, v in (job.get('cfg') or {}).items():
+            want = dict(job.get('cfg') or {})
+            p = want.get('profile')
+            if isinstance(p, int) and p in PROFILES:       # режим: його поля (якщо їх не задали явно)
+                for k, v in PROFILES[p].items():
+                    want.setdefault(k, v)
+            for k, v in want.items():
                 if k in cur and k != 'version':
                     new[k] = v
             await c.write_gatt_char(U_CFG, pack_cfg(new), response=True)

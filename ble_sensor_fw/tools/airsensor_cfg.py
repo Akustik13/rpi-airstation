@@ -18,11 +18,12 @@ from bleak import BleakClient, BleakScanner
 
 BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
 U_CFG, U_LIVE, U_CMD, U_INFO, U_LOG = (BASE.format(i) for i in (1, 2, 3, 4, 5))
-CFG_FMT = '<BBHHBBBBHHHH12sBBHHBB2x'    # firmware >= 1.5 (40 bytes); 1.2..1.4 used the first 32, 1.0/1.1 16
+CFG_FMT = '<BBHHBBBBHHHH12sBBHHBBBx'    # firmware >= 1.5 (40 bytes; profile byte from 1.8); 1.2..1.4 used the first 32, 1.0/1.1 16
 CFG_FIELDS = ['version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
               'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c',
               'send_mask', 'name', 'batt_low_pct', 'log_period_min',
-              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv']
+              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv', 'profile']
+PROFILES = {0: 'own settings', 1: 'fast', 2: 'normal', 3: 'economy', 4: 'max autonomy'}
 V2_FMT, V2_FIELDS = '<BBHHBBBBHHHH12sBB', CFG_FIELDS[:15]
 V1_FMT, V1_FIELDS = '<BBHHBBBBHHH', CFG_FIELDS[:11]
 LOW_MODE = {1: 'gas off', 2: 'measure 4x slower', 4: 'LED off', 8: 'TX <= 0 dBm'}
