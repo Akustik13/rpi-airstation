@@ -117,7 +117,8 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
   void initState() {
     super.initState();
     PhoneSeen.load().then((_) => mounted ? setState(() {}) : null);
-    _start();
+    // спільний пошук телефона: що чує сторінка, те саме бачать картки й сторінка мітки
+    TagStore.listen().whenComplete(() => mounted ? _start() : null);
     _tick = Timer.periodic(const Duration(seconds: 2), (_) => mounted ? setState(() {}) : null);
     st.addListener(_onStation);
   }
@@ -129,7 +130,7 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
     st.removeListener(_onStation);
     _poll?.cancel();
     _tick?.cancel();
-    _phone.stop();
+    _phone.stop().whenComplete(TagStore.unlisten);
     PhoneSeen.save();
     super.dispose();
   }
@@ -142,7 +143,7 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
       _phoneSince = DateTime.now();
       await _phone.start(() {
         if (mounted) setState(() {});
-      });
+      }, join: true);
       _phoneOn = true;
     } catch (e) {
       _phoneOn = false;
@@ -228,19 +229,21 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
 
   void _openBound(Map<String, dynamic> b) {
     final mac = '${b['mac']}'.toUpperCase();
-    final ph = _phone.found[mac];
+    final ph = _phone.found[mac] ?? TagStore.heard.value[mac];
     // прив'язана мітка — налаштування через станцію: вона сама з'єднується з міткою (телефон поруч не потрібен,
     // її збір даних не переривається); напряму телефоном — лише коли станції немає на зв'язку
     final viaStation = st.connected && !st.offline && !st.stationOffline;
     _open(ph ?? (SensorSeen(mac)..airsensor = true), forceStation: viaStation);
   }
 
-  /// «Телефон: поруч · −66 дБм» / «чув 3 год тому» / «не чує».
+  /// «Телефон: поруч · −66 дБм» / «пропуски · чув 2 хв тому» / «чув 3 год тому» / «не чує» —
+  /// за тими самими правилами, що й картки міток і сторінка мітки.
   (String, Color)? _phoneLine(String mac) {
-    final ph = _phone.found[mac];
     final now = DateTime.now();
-    if (ph != null && now.difference(ph.seen).inSeconds < 20) {
-      return ('поруч${ph.rssi != null ? ' · ${ph.rssi} дБм' : ''}', kGood);
+    final h = TagStore.phoneHearing(mac) ?? TagStore.hearingOf(_phone.found[mac]);
+    if (h != null) {
+      final sig = h.$3 != null ? ' · ${h.$3} дБм' : '';
+      return h.$1 == 'ok' ? ('поруч$sig', kGood) : ('пропуски · чув ${_ago(h.$2)} тому$sig', kWarn);
     }
     final last = PhoneSeen.of(mac);
     if (last != null) return ('чув ${_ago(_unixNow - last.$1)} тому', kMuted);

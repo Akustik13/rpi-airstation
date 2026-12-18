@@ -454,10 +454,10 @@ class TagStore {
 
   /// Дані, почуті телефоном (режим «лише мітки» або поруч зі станцією).
   static final heard = ValueNotifier<Map<String, SensorSeen>>({});
-  static AirSensorScanner? _scan;
   static int _listeners = 0;
-  static Timer? _rescan;
-  static bool _paused = false;
+  static Timer? _dog, _kickT;
+  static bool _paused = false, _starting = false;
+  static _Life? _life;
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -1010,7 +1010,7 @@ class TagStore {
     st.addListener(check);
     check();
     _hookScans();
-    WidgetsBinding.instance.addObserver(_Life());
+    if (_life == null) WidgetsBinding.instance.addObserver(_life = _Life());
   }
 
   /// Прив'язані до станції мітки (state.ext): MAC → запис.
@@ -1112,28 +1112,88 @@ class TagStore {
   }
 
   /// Слухати мітки телефоном, поки відкрита сторінка з ними (кілька сторінок — один пошук).
-  /// Пошук сам перезапускається (Android зупиняє його через хвилину) і стоїть, поки додаток згорнуто.
+  /// Пошук тримається сам: зупинився (за хвилину, як задано, чи його зупинили сторінка, з'єднання, станція) —
+  /// за кілька секунд іде знову. Поки додаток згорнуто — стоїть.
   static Future<void> listen() async {
     _listeners++;
-    if (_scan != null || kIsWeb) return;
+    if (_listeners > 1 || kIsWeb) return;
     _hookScans();
-    _scan = AirSensorScanner();
-    _rescan = Timer.periodic(const Duration(seconds: 65), (_) => _start());
+    _dog ??= Timer.periodic(const Duration(seconds: 15), (_) => _keep());
+    await _keep();
+  }
+
+  static bool get _wanted => _listeners > 0 && !_paused && !kIsWeb;
+
+  /// За скільки почати пошук знову, коли його зупинили (дати іншому пошуку чи з'єднанню почати своє).
+  @visibleForTesting
+  static Duration restartAfter = const Duration(seconds: 4);
+
+  /// Коли починався кожен пошук за останні 30 с (чий завгодно). Android дає застосунку 5 стартів за 30 с,
+  /// а шостий мовчки не починає: пошук наче йде, а телефон нічого не чує. Собі беремо не більше 4.
+  static final List<DateTime> _starts = [];
+  static DateTime? _scanFrom, _lastAny, _failAt;
+
+  /// Скільки ще чекати, щоб не перебрати стартів пошуку (null — можна зараз).
+  @visibleForTesting
+  static Duration? startWait(List<DateTime> starts, DateTime now) {
+    starts.removeWhere((t) => now.difference(t) >= const Duration(seconds: 30));
+    if (starts.length < 4) return null;
+    return starts.first.add(const Duration(seconds: 31)).difference(now);
+  }
+
+  /// Пошук наче йде, а за 20 с не почув жодного пристрою: Android міг його мовчки не почати.
+  static bool get _deaf {
+    final s = _scanFrom, a = _lastAny;
+    return s != null && DateTime.now().difference(s).inSeconds >= 20 && (a == null || a.isBefore(s));
+  }
+
+  /// Пошук має йти: не йде (чи глухий) — почати, щойно можна.
+  static Future<void> _keep() async {
+    if (!_wanted || _starting) return;
+    if (FlutterBluePlus.isScanningNow && !_deaf) {
+      _listenSince ??= DateTime.now();
+      return;
+    }
+    final f = _failAt;
+    if (f != null && DateTime.now().difference(f).inSeconds < 30) return; // не вдалось — спробуємо згодом
+    // телефон саме з'єднується з міткою — новий пошук цьому заважає
+    final wait = AirSensorScanner.busy > 0 ? restartAfter : startWait(_starts, DateTime.now());
+    if (wait != null) {
+      _kick(wait);
+      return;
+    }
     await _start();
   }
 
+  static void _kick(Duration d) {
+    if (!_wanted) return;
+    _kickT?.cancel();
+    _kickT = Timer(d, () {
+      _kickT = null;
+      _keep();
+    });
+  }
+
   static Future<void> _start() async {
-    if (_scan == null || _paused) return;
+    if (!_wanted || _starting) return;
+    _starting = true;
     try {
       // Bluetooth вимкнено — не просимо ввімкнути щохвилини (це не дія людини), лише показуємо підказку
       final bt = await FlutterBluePlus.adapterState.first.timeout(const Duration(seconds: 3));
       btOff.value = bt == BluetoothAdapterState.off;
-      if (bt != BluetoothAdapterState.on) return;
-      // почуте йде в [heard] через [noteScan] — разом із тим, що чують інші пошуки
-      await _scan!.start(() {});
+      if (bt != BluetoothAdapterState.on || !_wanted) return;
+      // тим часом почала сторінка пошуку — слухаємо її пошук, без зайвого старту
+      if (!(FlutterBluePlus.isScanningNow && AirSensorScanner.wide && !_deaf)) {
+        // почуте йде в [heard] через [noteScan] — разом із тим, що чують інші пошуки
+        await AirSensorScanner.scanWide();
+      }
       _listenSince ??= DateTime.now();
+      _failAt = null;
     } catch (e) {
+      _failAt = DateTime.now();
       debugPrint('[tags] scan: $e');
+    } finally {
+      _starting = false;
     }
   }
 
@@ -1147,13 +1207,13 @@ class TagStore {
     } catch (e) {
       debugPrint('[tags] bt on: $e');
     }
-    await _start();
+    await _keep();
   }
 
   /// Скільки секунд телефон уже слухає ефір для міток (null — не слухає).
   static int? get listenAge {
     final t = _listenSince;
-    return t == null || _scan == null || _paused ? null : DateTime.now().difference(t).inSeconds;
+    return t == null || _listeners == 0 || _paused ? null : DateTime.now().difference(t).inSeconds;
   }
 
   /// Чи слухати телефоном, поки мітки на екрані: станції немає на зв'язку або вона якоїсь мітки зараз
@@ -1167,22 +1227,59 @@ class TagStore {
   // теж іде в [heard]: інакше картки казали б «ніхто не чує», хоча пошук мітку бачить.
   static final Map<String, SensorSeen> _found = {};
   static StreamSubscription<List<ScanResult>>? _ear;
+  static StreamSubscription<bool>? _scanWatch;
   static Timer? _earTick;
   static DateTime? _listenSince;
   static const _bthomeUuid = '0000fcd2-0000-1000-8000-00805f9b34fb';
 
   static void _hookScans() {
-    if (kIsWeb || _ear != null) return;
+    if (kIsWeb || (_ear != null && _scanWatch != null)) return;
+    // сторінка пошуку, що закривається, не гасить пошук, поки мітки на екрані
+    AirSensorScanner.keepScan = () => _wanted;
     try {
-      _ear = FlutterBluePlus.onScanResults.listen(noteScan, onError: (Object e) => debugPrint('[tags] scan: $e'));
+      _ear ??= FlutterBluePlus.onScanResults.listen(noteScan, onError: (Object e) => debugPrint('[tags] scan: $e'));
+      var first = true;
+      _scanWatch ??= FlutterBluePlus.isScanning.listen((on) {
+        if (first) {
+          first = false; // спершу — поточний стан, це не подія
+          return;
+        }
+        scanChanged(on);
+      });
     } catch (e) {
       debugPrint('[tags] scan hook: $e');
     }
   }
 
+  /// Пошук (будь-чий) почався чи зупинився: рахуємо старти; зупинився — за кілька секунд почати свій знову.
+  @visibleForTesting
+  static void scanChanged(bool on, {DateTime? now}) {
+    final t = now ?? DateTime.now();
+    if (on) {
+      _starts.add(t);
+      _scanFrom = t;
+    } else {
+      _scanFrom = null;
+      _kick(restartAfter);
+    }
+  }
+
+  /// Як телефон чує мітку зараз — за тими самими правилами, що й картки (до 3 пропущених пакетів — «поруч»):
+  /// (ok | gaps, вік даних с, дБм); null — не чує.
+  static (String, int, int?)? phoneHearing(String mac, {DateTime? now}) =>
+      hearingOf(heard.value[mac.toUpperCase()], now: now);
+
+  static (String, int, int?)? hearingOf(SensorSeen? h, {DateTime? now}) {
+    if (h == null) return null;
+    final age = max(0, (now ?? DateTime.now()).difference(h.seen).inSeconds);
+    final l = TagView.linkOf(age, TagView.limitsFor((h.vals['period'] as num?)?.toDouble(), station: false));
+    return l == 'lost' ? null : (l, age, h.rssi);
+  }
+
   /// Результати пошуку телефона → [heard]: лише мітки (BTHome чи опис AirSensor), час — коли пакет прийшов.
   @visibleForTesting
   static void noteScan(List<ScanResult> results) {
+    if (results.isNotEmpty) _lastAny = DateTime.now();
     var changed = false;
     for (final r in results) {
       final mac = r.device.remoteId.str.toUpperCase();
@@ -1215,20 +1312,45 @@ class TagStore {
     }
   }
 
-  /// Пошукати ще раз (потягнути список вниз).
-  static Future<void> rescan() => _start();
+  /// Пошукати ще раз (потягнути список вниз): пошук не йде чи глухий — почати знову.
+  static Future<void> rescan() => _keep();
 
   static Future<void> unlisten() async {
     _listeners = max(0, _listeners - 1);
     if (_listeners > 0) return;
-    _rescan?.cancel();
-    _rescan = null;
+    _dog?.cancel();
+    _dog = null;
+    _kickT?.cancel();
+    _kickT = null;
     _listenSince = null;
     btOff.value = false;
-    final s = _scan;
-    _scan = null;
-    await s?.stop();
+    // широкий пошук міток зупиняємо; чужий (підключення до станції чи мітки) хай іде
+    if (!kIsWeb && AirSensorScanner.wide) {
+      try {
+        await FlutterBluePlus.stopScan();
+      } catch (_) {}
+    }
   }
+
+  /// Додаток згорнули — пошук стоїть; повернулись — іде знову (якщо ще не йде).
+  /// inactive — лише втратили фокус (шторка, знімок екрана, діалог Android): додаток видно, пошук іде далі.
+  @visibleForTesting
+  static void lifecycle(AppLifecycleState s) {
+    if (s == AppLifecycleState.inactive) return;
+    final bg = s != AppLifecycleState.resumed;
+    if (bg == _paused) return;
+    _paused = bg;
+    if (bg) {
+      _listenSince = null; // повернемось — «телефон шукає…» знову з нуля
+      _kickT?.cancel();
+      _kickT = null;
+    } else {
+      _keep();
+    }
+  }
+
+  @visibleForTesting
+  static bool get paused => _paused;
 
   /// Історія значення мітки з сервера (станція шле дані прив'язаних міток: out_<param> / x<4 hex>_<param>).
   /// Порожньо — сервер не налаштовано або даних немає.
@@ -1289,10 +1411,5 @@ class TagStore {
 
 class _Life with WidgetsBindingObserver {
   @override
-  void didChangeAppLifecycleState(AppLifecycleState s) {
-    TagStore._paused = s != AppLifecycleState.resumed;
-    // згорнули — пошук стоїть; повернулись — «телефон шукає…» знову з нуля
-    if (TagStore._paused) TagStore._listenSince = null;
-    if (!TagStore._paused) TagStore._start();
-  }
+  void didChangeAppLifecycleState(AppLifecycleState s) => TagStore.lifecycle(s);
 }

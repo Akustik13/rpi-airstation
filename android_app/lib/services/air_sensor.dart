@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'dart:math' show min;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -185,42 +186,85 @@ class AirSensorScanner {
   final Map<String, SensorSeen> found = {};
   StreamSubscription? _sub;
 
-  Future<void> start(void Function() onChange) async {
+  /// Чи потрібен зараз спільний пошук міток (його тримає TagStore, поки мітки на екрані):
+  /// тоді сторінка, що закривається, пошук не зупиняє.
+  static bool Function() keepScan = () => false;
+
+  /// Зараз іде широкий пошук (без фільтрів, кожен пакет); будь-яка зупинка пошуку це скидає.
+  static bool wide = false;
+  static StreamSubscription<bool>? _watch;
+
+  /// Скільки дій зараз з'єднуються з міткою чи оновлюють її: поки так, пошук міток не перезапускається.
+  static int busy = 0;
+
+  static Future<T> hold<T>(Future<T> Function() f) async {
+    busy++;
+    try {
+      return await f();
+    } finally {
+      busy--;
+    }
+  }
+
+  /// Широкий пошук на хвилину: кожен пакет кожного пристрою — почуте бачать усі, хто слухає.
+  static Future<void> scanWide() async {
+    _watch ??= FlutterBluePlus.isScanning.listen((on) {
+      if (!on) wide = false;
+    });
+    await FlutterBluePlus.startScan(timeout: const Duration(seconds: 60), continuousUpdates: true);
+    wide = true;
+  }
+
+  /// [join] — широкий пошук уже йде (мітки на екрані): лише слухати його. Зайвий старт шкодить:
+  /// Android дає 5 стартів за 30 с, а далі мовчки нічого не чує.
+  Future<void> start(void Function() onChange, {bool join = false}) async {
     if (FlutterBluePlus.adapterStateNow != BluetoothAdapterState.on) {
       try {
         await FlutterBluePlus.turnOn();
       } catch (_) {}
     }
     _sub ??= FlutterBluePlus.onScanResults.listen((results) {
-      var changed = false;
-      for (final r in results) {
-        final ad = r.advertisementData;
-        List<int>? sd;
-        for (final e in ad.serviceData.entries) {
-          if (e.key.str128.toLowerCase() == _bthome128) sd = e.value;
-        }
-        final md = ad.manufacturerData[0xFFFF];
-        final isAs = md != null && md.length >= 2 && md[0] == 0x41 && md[1] == 0x53;
-        if (sd == null && !isAs) continue;
-        final mac = r.device.remoteId.str.toUpperCase();
-        final s = found.putIfAbsent(mac, () => SensorSeen(mac, device: r.device));
-        if (ad.advName.isNotEmpty) s.name = ad.advName;
-        s.rssi = r.rssi;
-        s.seen = DateTime.now();
-        s.airsensor |= isAs;
-        if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
-        if (isAs) s.vals.addAll(parseDescriptor(md));
-        PhoneSeen.note(mac, r.rssi);
-        changed = true;
-      }
-      if (changed) onChange();
+      if (note(results)) onChange();
     });
-    await FlutterBluePlus.startScan(timeout: const Duration(seconds: 60), continuousUpdates: true);
+    if (join && wide && FlutterBluePlus.isScanningNow) return;
+    await scanWide();
   }
 
+  /// Результати пошуку → [found]. Пошук віддає весь список на кожен пакет будь-якого пристрою,
+  /// тож беремо лише нові пакети і час — коли пакет прийшов (інакше мітка, почута раз, «поруч» до кінця пошуку).
+  @visibleForTesting
+  bool note(List<ScanResult> results) {
+    var changed = false;
+    for (final r in results) {
+      final mac = r.device.remoteId.str.toUpperCase();
+      final old = found[mac];
+      if (old != null && !r.timeStamp.isAfter(old.seen)) continue;
+      final ad = r.advertisementData;
+      List<int>? sd;
+      for (final e in ad.serviceData.entries) {
+        if (e.key.str128.toLowerCase() == _bthome128) sd = e.value;
+      }
+      final md = ad.manufacturerData[0xFFFF];
+      final isAs = md != null && md.length >= 2 && md[0] == 0x41 && md[1] == 0x53;
+      if (sd == null && !isAs) continue;
+      final s = old ?? (found[mac] = SensorSeen(mac, device: r.device));
+      if (ad.advName.isNotEmpty) s.name = ad.advName;
+      s.rssi = r.rssi;
+      s.seen = r.timeStamp;
+      s.airsensor |= isAs;
+      if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
+      if (isAs) s.vals.addAll(parseDescriptor(md));
+      PhoneSeen.note(mac, r.rssi);
+      changed = true;
+    }
+    return changed;
+  }
+
+  /// Перестати слухати. Сам пошук зупиняється, лише коли спільний пошук міток не потрібен.
   Future<void> stop() async {
     await _sub?.cancel();
     _sub = null;
+    if (keepScan()) return;
     try {
       await FlutterBluePlus.stopScan();
     } catch (_) {}
@@ -530,6 +574,10 @@ class AirSensorBle implements AirSensorLink {
 
   Future<void> _open() async {
     if (_cfg != null && device.isConnected) return;
+    await AirSensorScanner.hold(_connect);
+  }
+
+  Future<void> _connect() async {
     await FlutterBluePlus.stopScan();
     await device.connect(license: License.nonprofit, timeout: const Duration(seconds: 15));
     final svc = (await device.discoverServices()).where((s) => s.uuid == asService).firstOrNull;
@@ -604,7 +652,10 @@ class AirSensorBle implements AirSensorLink {
   }
 
   @override
-  Future<SensorState> updateFirmware(void Function(String phase, double part) on) async {
+  Future<SensorState> updateFirmware(void Function(String phase, double part) on) =>
+      AirSensorScanner.hold(() => _updateFirmware(on)); // поки оновлюється, пошук міток не заважає
+
+  Future<SensorState> _updateFirmware(void Function(String phase, double part) on) async {
     final img = otaImage((await rootBundle.load(tagFwAsset)).buffer.asUint8List());
     final la = loaderAddr(device.remoteId.str);
     on('Мітка переходить в оновлення…', 0);
