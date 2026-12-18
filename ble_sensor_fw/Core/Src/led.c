@@ -26,6 +26,13 @@ void LED_Pulse(uint16_t ms)
     s_pulse  = 1U;
 }
 
+uint32_t LED_MsToNextEvent(void)
+{
+    if (!s_pulse) return 0xFFFFFFFFUL;
+    int32_t d = (int32_t)(s_off_at - HAL_GetTick());
+    return d > 0 ? (uint32_t)d : 0U;
+}
+
 void LED_Tick(void)
 {
     if (s_pulse && (int32_t)(HAL_GetTick() - s_off_at) >= 0) {

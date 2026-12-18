@@ -11,6 +11,7 @@
 #include "sensor.h"
 #include "vbat.h"
 #include "led.h"
+#include "power.h"
 #include "otp.h"
 #include "stm32wbxx_ll_rcc.h"
 #include <string.h>
@@ -32,6 +33,8 @@ typedef struct {
     uint8_t  batt_pct;
     uint8_t  cfg_saves;
     uint32_t meas_count;
+    uint32_t stop_count;     /* Stop1 entries */
+    uint32_t stop_ms;        /* total time in Stop1 */
     uint32_t i2c_scan[4];    /* bitmap of responding 7-bit addresses */
 } Dbg_t;
 volatile Dbg_t g_dbg;
@@ -40,6 +43,17 @@ static SensData_t s_last;
 static uint16_t   s_vdd_mv;
 static uint32_t   s_conn_window_end;
 static uint8_t    s_conn_window_open;
+static volatile uint8_t s_reed_irq;
+
+uint8_t Power_WorkPending(void)
+{
+    return (BLE_EventsPending() || s_reed_irq || g_ble_cmd || g_ble_cfg_written) ? 1U : 0U;
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t pin)
+{
+    if (pin == REED_PIN) s_reed_irq = 1U;
+}
 
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
@@ -110,6 +124,7 @@ int main(void)
     SystemClock_Config();
     MX_GPIO_Init();
     MX_I2C1_Init();
+    Power_Init();
 
     g_dbg.magic = 0xA15E5E00UL | (FW_VERSION_MAJOR << 4) | FW_VERSION_MINOR;
 
@@ -139,25 +154,22 @@ int main(void)
     else _open_conn_window();
 
     uint32_t last_meas = HAL_GetTick();
-    uint8_t  reed_prev = 1U;
-    uint32_t reed_low_since = 0U;
 
     for (;;) {
         HAL_IWDG_Refresh(&s_iwdg);
         BLE_Process();
         uint32_t now = HAL_GetTick();
 
-        /* reed switch: held ≥100 ms → open config window */
-        uint8_t reed = (HAL_GPIO_ReadPin(REED_PORT, REED_PIN) == GPIO_PIN_SET) ? 1U : 0U;
-        if (!reed) {
-            if (reed_prev) reed_low_since = now;
-            else if (reed_low_since && (now - reed_low_since) >= 100U) {
-                reed_low_since = 0U;
+        /* reed switch (EXTI falling edge, wakes from Stop): still closed after 50 ms → config window */
+        if (s_reed_irq) {
+            s_reed_irq = 0U;
+            HAL_Delay(50U);
+            if (HAL_GPIO_ReadPin(REED_PORT, REED_PIN) == GPIO_PIN_RESET) {
                 _open_conn_window();
                 if (g_cfg.led_mode != 0U) LED_Pulse(300U);
             }
+            now = HAL_GetTick();
         }
-        reed_prev = reed;
 
         /* config window expiry */
         if (s_conn_window_open && g_cfg.conn_mode == 0U && !BLE_IsConnected() &&
@@ -200,7 +212,25 @@ int main(void)
         g_dbg.uptime_s    = now / 1000U;
         g_dbg.connectable = BLE_IsConnectable();
         g_dbg.connected   = BLE_IsConnected();
-        __WFI();
+        g_dbg.stop_count  = g_pwr_stop_count;
+        g_dbg.stop_ms     = g_pwr_stop_ms;
+
+        /* sleep until the next scheduled job */
+        now = HAL_GetTick();
+        uint32_t period = (uint32_t)g_cfg.meas_period_s * 1000U;
+        int32_t  dt = (int32_t)(last_meas + period - now);
+        uint32_t sleep_ms = dt > 0 ? (uint32_t)dt : 0U;
+        if (s_conn_window_open && g_cfg.conn_mode == 0U) {
+            int32_t w = (int32_t)(s_conn_window_end - now);
+            uint32_t wm = w > 0 ? (uint32_t)w : 0U;
+            if (wm < sleep_ms) sleep_ms = wm;
+        }
+        uint32_t lm = LED_MsToNextEvent();
+        if (lm < sleep_ms) sleep_ms = lm;
+
+        if (Power_WorkPending() || sleep_ms == 0U) continue;
+        if (BLE_IsConnected()) __WFI();          /* short config sessions: plain Sleep */
+        else Power_Sleep(sleep_ms);
     }
 }
 
@@ -265,9 +295,11 @@ static void MX_GPIO_Init(void)
     g.Pin = GPIO_PIN_2; g.Mode = GPIO_MODE_INPUT; g.Pull = GPIO_PULLDOWN;
     HAL_GPIO_Init(GPIOA, &g);
 
-    /* PA0 reed switch: input pull-up, active LOW */
-    g.Pin = REED_PIN; g.Mode = GPIO_MODE_INPUT; g.Pull = GPIO_PULLUP;
+    /* PA0 reed switch: pull-up, active LOW, EXTI falling edge (wakes from Stop) */
+    g.Pin = REED_PIN; g.Mode = GPIO_MODE_IT_FALLING; g.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(REED_PORT, &g);
+    HAL_NVIC_SetPriority(EXTI0_IRQn, 3, 0);
+    HAL_NVIC_EnableIRQ(EXTI0_IRQn);
     /* PA1/PA4/PA6/PA8/PB8 (RF stage) stay in reset state = analog / Hi-Z */
 }
 

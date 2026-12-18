@@ -34,14 +34,14 @@ LDFLAGS  = $(CPU) -TSTM32WB1MMCHX_FLASH.ld --specs=nosys.specs --specs=nano.spec
 LDFLAGS += -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,-Map=$(BUILD)/$(TARGET).map -lc -lm
 
 APP_SRCS = Core/Src/main.c Core/Src/stm32wbxx_it.c Core/Src/syscalls.c Core/Src/cfg.c \
-           Core/Src/led.c Core/Src/vbat.c Core/Src/sensor.c \
+           Core/Src/led.c Core/Src/vbat.c Core/Src/sensor.c Core/Src/power.c \
            Core/Src/sens_bme68x.c Core/Src/sens_bme69x.c Core/Src/sens_bme280.c \
            STM32_WPAN/App/app_ble.c
 
 LIB_SRCS = Drivers/BME68x/bme68x.c Drivers/BME69x/bme69x.c STM32_WPAN/Target/hw_ipcc.c \
   $(addprefix $(HAL)/Src/stm32wbxx_, hal.c hal_cortex.c hal_flash.c hal_flash_ex.c hal_gpio.c \
       hal_pwr.c hal_pwr_ex.c hal_rcc.c hal_rcc_ex.c hal_adc.c hal_adc_ex.c hal_dma.c hal_hsem.c \
-      hal_i2c.c hal_i2c_ex.c hal_iwdg.c) \
+      hal_i2c.c hal_i2c_ex.c hal_iwdg.c hal_rtc.c hal_rtc_ex.c) \
   $(CMSIS)/Device/ST/STM32WBxx/Source/Templates/system_stm32wbxx.c \
   $(WPAN)/interface/patterns/ble_thread/tl/tl_mbox.c \
   $(WPAN)/interface/patterns/ble_thread/tl/hci_tl.c \

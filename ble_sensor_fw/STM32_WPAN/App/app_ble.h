@@ -9,6 +9,7 @@ void    BLE_SetConnectable(uint8_t on); /* switch ADV_IND / ADV_SCAN_IND */
 void    BLE_ApplyRadioCfg(void);        /* re-read tx power / interval from g_cfg */
 void    BLE_UpdateData(const SensData_t *d, uint16_t vdd_mv, uint8_t batt_pct);
 uint8_t BLE_IsConnected(void);
+uint8_t BLE_EventsPending(void);
 uint8_t BLE_IsConnectable(void);
 void    BLE_Disconnect(void);
 const char *BLE_Name(void);

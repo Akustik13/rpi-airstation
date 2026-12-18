@@ -88,6 +88,11 @@ static void _err(uint8_t step, tBleStatus st)
 
 uint8_t BLE_StackRunning(void) { return s_stack_up; }
 uint8_t BLE_IsConnected(void)  { return s_connected; }
+uint8_t BLE_EventsPending(void)
+{
+    return (s_hci_evt_pending || s_shci_evt_pending || s_restart_adv ||
+            (IPCC->C2TOC1SR & ~IPCC->C1MR & 0x3FU)) ? 1U : 0U;
+}
 uint8_t BLE_IsConnectable(void){ return s_connectable; }
 const char *BLE_Name(void)     { return s_name; }
 
