@@ -44,6 +44,10 @@ static uint16_t   s_vdd_mv;
 static uint32_t   s_conn_window_end;
 static uint8_t    s_conn_window_open;
 static volatile uint8_t s_reed_irq;
+static uint8_t    s_info_sent;
+static uint16_t   s_info_caps;
+static MeasList_t s_last_meas_list;
+static uint32_t   s_next_rotate;
 
 uint8_t Power_WorkPending(void)
 {
@@ -81,7 +85,23 @@ static void _measure_and_publish(void)
     s_vdd_mv = Vbat_ReadMv();
     uint8_t pct = _batt_pct(s_vdd_mv);
 
-    BLE_UpdateData(&s_last, s_vdd_mv, pct);
+    MeasList_t m;
+    Meas_Clear(&m);
+    Meas_Add(&m, 0x01, pct);
+    Meas_Add(&m, 0x0C, s_vdd_mv);
+    if (s_last.valid) {
+        Meas_Add(&m, 0x02, s_last.temp_c100);
+        if (s_last.has_hum) Meas_Add(&m, 0x03, s_last.hum_c100);
+        Meas_Add(&m, 0x04, (int32_t)s_last.press_pa);    /* hPa x0.01 == Pa */
+        if (s_last.gas_valid) m.gas_ohm = s_last.gas_ohm;
+    }
+    BLE_UpdateData(&m);
+    BLE_UpdateLive(&s_last, s_vdd_mv);
+    if (!s_info_sent || s_info_caps != Meas_Caps(&m)) {   /* sensor set changed */
+        BLE_UpdateInfo(&m);
+        s_info_sent = 1U; s_info_caps = Meas_Caps(&m);
+    }
+    s_last_meas_list = m;
     if (g_cfg.led_mode == 1U) LED_Pulse(30U);
 
     g_dbg.meas_count++;
@@ -110,6 +130,7 @@ static void _handle_cfg_write(void)
     g_cfg = c;
     if (Cfg_Save()) g_dbg.cfg_saves++;
     BLE_ApplyRadioCfg();
+    BLE_UpdateInfo(&s_last_meas_list);
 }
 
 int main(void)
@@ -208,6 +229,12 @@ int main(void)
             _measure_and_publish();
         }
 
+        /* more objects than one advert holds: rotate the parts every 2 s */
+        if (BLE_AdvParts() > 1U && (int32_t)(now - s_next_rotate) >= 0) {
+            BLE_RotateAdv();
+            s_next_rotate = now + 2000U;
+        }
+
         LED_Tick();
         g_dbg.uptime_s    = now / 1000U;
         g_dbg.connectable = BLE_IsConnectable();
@@ -224,6 +251,11 @@ int main(void)
             int32_t w = (int32_t)(s_conn_window_end - now);
             uint32_t wm = w > 0 ? (uint32_t)w : 0U;
             if (wm < sleep_ms) sleep_ms = wm;
+        }
+        if (BLE_AdvParts() > 1U) {
+            int32_t r = (int32_t)(s_next_rotate - now);
+            uint32_t rm = r > 0 ? (uint32_t)r : 0U;
+            if (rm < sleep_ms) sleep_ms = rm;
         }
         uint32_t lm = LED_MsToNextEvent();
         if (lm < sleep_ms) sleep_ms = lm;

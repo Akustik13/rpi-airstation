@@ -1,16 +1,13 @@
 /* BLE layer: CPU2 bring-up, BTHome v2 advertising, GATT config service.
  *
- * Advertising (legacy, 31 B):
- *   ADV  : Flags + Service Data 0xFCD2 (BTHome v2: packet id, battery %, temperature,
- *          humidity, pressure, voltage)
- *   SCAN : Complete Local Name "AirSens-XXXX" + Manufacturer data 0xFFFF
- *          ("AS", sensor type, flags, gas resistance Ohm u32 LE)
+ * Advertising (legacy, 31 B): see BLE_UpdateData().
  *   Type : ADV_IND (connectable) during the config window, ADV_SCAN_IND otherwise.
  *
  * GATT service 6e5a0000-7b1c-4f3a-9a52-415253454e53:
  *   ...0001 config  R/W  16 B  (AppCfg_t, see cfg.h) — written value is saved to flash
  *   ...0002 live    R/N  16 B  type, flags, T×100, RH×100, P Pa, gas Ohm, VDD mV
  *   ...0003 command W    1 B   1 measure now, 2 reboot, 3 factory defaults, 4 end config
+ *   ...0004 info    R    JSON  self-description: fw, sensor, parameters (BTHome id, unit), period
  */
 #include "app_ble.h"
 #include "app_common.h"
@@ -28,6 +25,7 @@
 #include "stm32_seq.h"
 #include "hw.h"
 #include "cfg.h"
+#include "params.h"
 #include "main.h"
 #include "stm32wbxx_ll_ipcc.h"
 #include "stm32wbxx_ll_exti.h"
@@ -54,7 +52,9 @@ static volatile uint8_t s_restart_adv;
 static uint8_t  s_adv_on;
 static uint8_t  s_connectable;
 static uint16_t s_conn_handle = 0xFFFFU;
-static uint16_t s_svc, s_ch_cfg, s_ch_live, s_ch_cmd;
+static uint16_t s_svc, s_ch_cfg, s_ch_live, s_ch_cmd, s_ch_info;
+#define INFO_MAX_LEN  240U
+#define AS_DESC_VERSION 1U
 static uint8_t  s_adv[31], s_adv_len;
 static uint8_t  s_srsp[31], s_srsp_len;
 static uint8_t  s_packet_id;
@@ -66,6 +66,7 @@ static const uint8_t k_uuid_svc[16]  = UUID128(0x00);
 static const uint8_t k_uuid_cfg[16]  = UUID128(0x01);
 static const uint8_t k_uuid_live[16] = UUID128(0x02);
 static const uint8_t k_uuid_cmd[16]  = UUID128(0x03);
+static const uint8_t k_uuid_info[16] = UUID128(0x04);
 
 /* ── shared memory (RAM_SHARED) ─────────────────────────────────────────── */
 #define POOL_SIZE  (CFG_TLBLE_EVT_QUEUE_LENGTH * 4U * \
@@ -137,7 +138,7 @@ static void _gatt_service_init(void)
 {
     Service_UUID_t su; Char_UUID_t cu;
     memcpy(su.Service_UUID_128, k_uuid_svc, 16);
-    _err(20, aci_gatt_add_service(UUID_TYPE_128, &su, PRIMARY_SERVICE, 9U, &s_svc));
+    _err(20, aci_gatt_add_service(UUID_TYPE_128, &su, PRIMARY_SERVICE, 11U, &s_svc));
 
     memcpy(cu.Char_UUID_128, k_uuid_cfg, 16);
     _err(21, aci_gatt_add_char(s_svc, UUID_TYPE_128, &cu, sizeof(AppCfg_t),
@@ -151,6 +152,11 @@ static void _gatt_service_init(void)
     _err(23, aci_gatt_add_char(s_svc, UUID_TYPE_128, &cu, 1U,
                                CHAR_PROP_WRITE | CHAR_PROP_WRITE_WITHOUT_RESP, ATTR_PERMISSION_NONE,
                                GATT_NOTIFY_ATTRIBUTE_WRITE, 16U, CHAR_VALUE_LEN_CONSTANT, &s_ch_cmd));
+
+    memcpy(cu.Char_UUID_128, k_uuid_info, 16);
+    _err(25, aci_gatt_add_char(s_svc, UUID_TYPE_128, &cu, INFO_MAX_LEN,
+                               CHAR_PROP_READ, ATTR_PERMISSION_NONE,
+                               GATT_DONT_NOTIFY_EVENTS, 16U, CHAR_VALUE_LEN_VARIABLE, &s_ch_info));
 
     _err(24, aci_gatt_update_char_value(s_svc, s_ch_cfg, 0U, sizeof(AppCfg_t), (const uint8_t *)&g_cfg));
 }
@@ -287,56 +293,107 @@ void BLE_ApplyRadioCfg(void)
 
 static inline void _put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 
-void BLE_UpdateData(const SensData_t *d, uint16_t vdd_mv, uint8_t batt_pct)
+/* Build adverts from the measurement list.
+ * ADV  : Flags + BTHome v2 service data. If the objects do not fit in one 31-byte
+ *        advert they are split over up to ADV_PARTS_MAX adverts (each with its own
+ *        packet id), rotated by BLE_RotateAdv().
+ * SCAN : shortened name "AirSens" + manufacturer data 0xFFFF "AS" descriptor:
+ *        ver, fw, sensor model, parts, period s (u16), capability bits (u16), gas Ohm (u32). */
+#define ADV_PARTS_MAX  3
+static uint8_t s_part_buf[ADV_PARTS_MAX][31], s_part_len[ADV_PARTS_MAX];
+static uint8_t s_parts, s_part_cur;
+
+uint8_t BLE_AdvParts(void) { return s_parts; }
+
+static void _select_part(uint8_t i)
 {
-    /* ADV: Flags + BTHome v2 service data (object ids in ascending order) */
-    uint8_t *a = s_adv, n = 0U;
-    a[n++] = 2U; a[n++] = AD_TYPE_FLAGS;
-    a[n++] = FLAG_BIT_LE_GENERAL_DISCOVERABLE_MODE | FLAG_BIT_BR_EDR_NOT_SUPPORTED;
-    uint8_t len_at = n++;
-    a[n++] = AD_TYPE_SERVICE_DATA;
-    a[n++] = 0xD2U; a[n++] = 0xFCU;          /* UUID 0xFCD2 */
-    a[n++] = 0x40U;                          /* BTHome v2, unencrypted, regular interval */
-    a[n++] = 0x00U; a[n++] = ++s_packet_id;  /* packet id */
-    a[n++] = 0x01U; a[n++] = batt_pct;       /* battery % */
-    if (d->valid) {
-        a[n++] = 0x02U; _put16(&a[n], (uint16_t)d->temp_c100); n += 2U;          /* °C ×0.01 */
-        if (d->has_hum) { a[n++] = 0x03U; _put16(&a[n], d->hum_c100); n += 2U; }  /* % ×0.01 */
-        uint32_t p = d->press_pa;                                                 /* hPa ×0.01 = Pa */
-        a[n++] = 0x04U; a[n++] = (uint8_t)p; a[n++] = (uint8_t)(p >> 8); a[n++] = (uint8_t)(p >> 16);
-    }
-    a[n++] = 0x0CU; _put16(&a[n], vdd_mv); n += 2U;                               /* V ×0.001 */
-    a[len_at] = (uint8_t)(n - len_at - 1U);
-    s_adv_len = n;
-
-    /* SCAN_RSP: name + manufacturer data with gas resistance */
-    uint8_t *s = s_srsp, m = 0U;
-    uint8_t nl = (uint8_t)strlen(s_name);
-    s[m++] = (uint8_t)(nl + 1U); s[m++] = AD_TYPE_COMPLETE_LOCAL_NAME;
-    memcpy(&s[m], s_name, nl); m += nl;
-    s[m++] = 11U; s[m++] = AD_TYPE_MANUFACTURER_SPECIFIC_DATA;
-    s[m++] = 0xFFU; s[m++] = 0xFFU; s[m++] = 'A'; s[m++] = 'S';
-    s[m++] = g_sens_type;
-    s[m++] = (uint8_t)((d->valid ? 1U : 0U) | (d->gas_valid ? 2U : 0U));
-    uint32_t g = d->gas_ohm;
-    s[m++] = (uint8_t)g; s[m++] = (uint8_t)(g >> 8); s[m++] = (uint8_t)(g >> 16); s[m++] = (uint8_t)(g >> 24);
-    s_srsp_len = m;
-
+    s_part_cur = i;
+    memcpy(s_adv, s_part_buf[i], s_part_len[i]);
+    s_adv_len = s_part_len[i];
     if (s_adv_on) _push_adv_data();
-    g_ble_adv_updates++;
+}
 
-    /* live characteristic */
-    if (s_stack_up) {
-        uint8_t live[16]; uint8_t k = 0U;
-        live[k++] = g_sens_type;
-        live[k++] = (uint8_t)((d->valid ? 1U : 0U) | (d->has_hum ? 2U : 0U) | (d->gas_valid ? 4U : 0U));
-        _put16(&live[k], (uint16_t)d->temp_c100); k += 2U;
-        _put16(&live[k], d->hum_c100); k += 2U;
-        memcpy(&live[k], &d->press_pa, 4); k += 4U;
-        memcpy(&live[k], &d->gas_ohm, 4); k += 4U;
-        _put16(&live[k], vdd_mv);
-        aci_gatt_update_char_value(s_svc, s_ch_live, 0U, 16U, live);
+void BLE_RotateAdv(void)
+{
+    if (s_parts > 1U) _select_part((uint8_t)((s_part_cur + 1U) % s_parts));
+}
+
+void BLE_UpdateData(const MeasList_t *m)
+{
+    uint8_t idx = 0U;
+    s_parts = 0U;
+    do {
+        uint8_t *a = s_part_buf[s_parts], n = 0U;
+        a[n++] = 2U; a[n++] = AD_TYPE_FLAGS;
+        a[n++] = FLAG_BIT_LE_GENERAL_DISCOVERABLE_MODE | FLAG_BIT_BR_EDR_NOT_SUPPORTED;
+        uint8_t len_at = n++;
+        a[n++] = AD_TYPE_SERVICE_DATA;
+        a[n++] = 0xD2U; a[n++] = 0xFCU;          /* UUID 0xFCD2 */
+        a[n++] = 0x40U;                          /* BTHome v2, unencrypted, regular interval */
+        a[n++] = 0x00U; a[n++] = ++s_packet_id;  /* packet id */
+        n += Meas_Serialize(m, &idx, &a[n], (uint8_t)(31U - n));
+        a[len_at] = (uint8_t)(n - len_at - 1U);
+        s_part_len[s_parts++] = n;
+    } while (idx < m->n && s_parts < ADV_PARTS_MAX);
+
+    /* scan response: name + self-description */
+    uint8_t *s = s_srsp, k = 0U;
+    static const char sn[] = "AirSens";
+    s[k++] = (uint8_t)(sizeof(sn)); s[k++] = AD_TYPE_SHORTENED_LOCAL_NAME;
+    memcpy(&s[k], sn, sizeof(sn) - 1U); k += (uint8_t)(sizeof(sn) - 1U);
+    uint8_t md_at = k++;
+    s[k++] = AD_TYPE_MANUFACTURER_SPECIFIC_DATA;
+    s[k++] = 0xFFU; s[k++] = 0xFFU; s[k++] = 'A'; s[k++] = 'S';
+    s[k++] = AS_DESC_VERSION;
+    s[k++] = (uint8_t)((FW_VERSION_MAJOR << 4) | FW_VERSION_MINOR);
+    s[k++] = g_sens_type;
+    s[k++] = s_parts;
+    _put16(&s[k], g_cfg.meas_period_s); k += 2U;
+    _put16(&s[k], Meas_Caps(m)); k += 2U;
+    uint32_t g = m->gas_ohm;
+    s[k++] = (uint8_t)g; s[k++] = (uint8_t)(g >> 8); s[k++] = (uint8_t)(g >> 16); s[k++] = (uint8_t)(g >> 24);
+    s[md_at] = (uint8_t)(k - md_at - 1U);
+    s_srsp_len = k;
+
+    _select_part(0U);
+    g_ble_adv_updates++;
+}
+
+/* live characteristic: legacy 16-byte snapshot */
+void BLE_UpdateLive(const SensData_t *d, uint16_t vdd_mv)
+{
+    if (!s_stack_up) return;
+    uint8_t live[16]; uint8_t k = 0U;
+    live[k++] = g_sens_type;
+    live[k++] = (uint8_t)((d->valid ? 1U : 0U) | (d->has_hum ? 2U : 0U) | (d->gas_valid ? 4U : 0U));
+    _put16(&live[k], (uint16_t)d->temp_c100); k += 2U;
+    _put16(&live[k], d->hum_c100); k += 2U;
+    memcpy(&live[k], &d->press_pa, 4); k += 4U;
+    memcpy(&live[k], &d->gas_ohm, 4); k += 4U;
+    _put16(&live[k], vdd_mv);
+    aci_gatt_update_char_value(s_svc, s_ch_live, 0U, 16U, live);
+}
+
+/* info characteristic: JSON self-description (sensor, parameters, units, settings) */
+void BLE_UpdateInfo(const MeasList_t *m)
+{
+    if (!s_stack_up) return;
+    static char j[INFO_MAX_LEN];
+    int n = snprintf(j, sizeof(j),
+        "{\"dev\":\"AirSensor\",\"fw\":\"%u.%u\",\"fmt\":\"bthome2\",\"sensor\":\"%s\",\"i2c\":\"0x%02X\","
+        "\"period\":%u,\"adv_ms\":%u,\"params\":[",
+        FW_VERSION_MAJOR, FW_VERSION_MINOR, Sensor_Name(), g_sens_addr,
+        g_cfg.meas_period_s, g_cfg.adv_interval_ms);
+    for (uint8_t i = 0U; i < m->n && n > 0 && n < (int)sizeof(j); i++) {
+        const ParamDef_t *p = Param_Find(m->v[i].id);
+        n += snprintf(&j[n], sizeof(j) - (size_t)n, "%s[\"%s\",%u,\"%s\"]",
+                      i ? "," : "", p->key, p->id, p->unit);
     }
+    if (m->gas_ohm && n > 0 && n < (int)sizeof(j))
+        n += snprintf(&j[n], sizeof(j) - (size_t)n, "%s[\"gas_resistance\",\"as\",\"ohm\"]", m->n ? "," : "");
+    if (n > 0 && n < (int)sizeof(j)) n += snprintf(&j[n], sizeof(j) - (size_t)n, "]}");
+    if (n <= 0 || n >= (int)sizeof(j)) return;
+    aci_gatt_update_char_value_ext(0U, s_svc, s_ch_info, 0U, (uint16_t)n, 0U, (uint8_t)n, (const uint8_t *)j);
 }
 
 void BLE_Disconnect(void)

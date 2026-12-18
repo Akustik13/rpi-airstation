@@ -6898,14 +6898,20 @@ _outdoor = {}
 _OUTDOOR_FRESH = 600
 
 
+_OUTDOOR_META = ('sensor', 'fw', 'period', 'params')
+
+
 def set_outdoor(d):
-    """Приймає дані зовнішнього сенсора (з BLE-модуля): temperature, humidity,
-    pressure, battery, rssi. Безпечно з будь-якого потоку."""
+    """Приймає дані зовнішнього сенсора (ext_sensor.py, BTHome v2): усі числові
+    параметри (temperature, humidity, pressure, battery, voltage, co2, …, rssi) і
+    самоопис датчика (sensor, fw, period, params). Безпечно з будь-якого потоку."""
     try:
         clean = {}
-        for k in ('temperature', 'humidity', 'pressure', 'battery', 'rssi'):
-            if d.get(k) is not None:
-                clean[k] = float(d[k])
+        for k, v in d.items():
+            if k in _OUTDOOR_META:
+                clean[k] = v
+            elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                clean[k] = float(v)
         clean['ts'] = time.time()
         _outdoor.clear(); _outdoor.update(clean)
         _wake_main()
@@ -6954,6 +6960,8 @@ def _outdoor_block(x, y, cw, hh, big=56):
         bits = [('щойно' if age < 1 else f'{age} хв тому') if _uk() else ('just now' if age < 1 else f'{age} min ago')]
         if _outdoor.get('battery') is not None:
             bits.append(f"🔋{int(_outdoor['battery'])}%" if GUI.has_glyph('🔋') else f"бат. {int(_outdoor['battery'])}%")
+        if _outdoor.get('sensor'):
+            bits.insert(0, str(_outdoor['sensor']))
         _t(' · '.join(bits), FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')
     else:
         _t('заглушка — датчик по BLE' if _uk() else 'placeholder — BLE sensor', FNT_TINY, C.MUTED, x + cw - 20, y + hh - 14, 'br')

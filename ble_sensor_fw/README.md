@@ -14,8 +14,15 @@ Bosch на I2C і шле дані як BLE-маячок у форматі **BTHo
 - **Напруга живлення** — через внутрішній VREFINT (без дільника; PB4 тримає дільник вимкненим).
   Відсоток батареї: лінійно між `batt_min_mv` і `batt_max_mv`.
 - **Реклама BTHome v2** (UUID 0xFCD2): packet id, батарея %, температура, вологість,
-  тиск, напруга. Скан-відповідь: ім'я `AirSens-XXXX` + manufacturer data 0xFFFF
-  (`'A','S'`, тип датчика, прапорці, опір газу Ом u32) — для BME68x/69x.
+  тиск, напруга — кожен параметр є стандартним об'єктом BTHome (id = назва, розмір,
+  масштаб, одиниця), тож станція розбирає нові параметри без змін коду.
+  **Додати параметр**: рядок у `k_params[]` (`Core/Src/params.c`, BTHome id з
+  https://bthome.io/format/) + `Meas_Add(&m, id, raw)` у `_measure_and_publish()`.
+  Якщо об'єкти не влазять в один пакет (31 B), вони діляться на кілька пакетів, що чергуються кожні 2 с.
+- **Самоопис**: scan response = ім'я `AirSens` + manufacturer data 0xFFFF
+  `"AS" ver fw sensor parts period(u16) caps(u16) gas_ohm(u32)` — модель датчика, прошивка,
+  період і бітова маска параметрів; GATT `info` віддає те саме JSON-ом з одиницями.
+  Повний опис формату — `docs/PROTOCOL.md` §7.
 - **Режим конекту**: перші `conn_window_s` (120 с) після ввімкнення і після замикання
   геркона (PA0) маячок підключуваний (ADV_IND); далі — лише реклама (ADV_SCAN_IND).
   `conn_mode=1` — завжди підключуваний.
@@ -39,6 +46,7 @@ Bosch на I2C і шле дані як BLE-маячок у форматі **BTHo
 | `6e5a0001-…` config | R/W, 16 B | `<BBHHBBBBHHH`: version, led_mode, adv_interval_ms, meas_period_s, tx_power, conn_mode, gas_enable, conn_window_s, batt_min_mv, batt_max_mv, heater_temp_c |
 | `6e5a0002-…` live | R, 16 B | `<BBhHIIH`: тип датчика, прапорці, T×100, RH×100, P (Па), газ (Ом), VDD (мВ) |
 | `6e5a0003-…` command | W, 1 B | 1 виміряти зараз, 2 перезавантаження, 3 заводські налаштування, 4 вийти з режиму конекту |
+| `6e5a0004-…` info | R, JSON | `{"dev","fw","fmt":"bthome2","sensor","i2c","period","adv_ms","params":[[назва, bthome_id, одиниця]…]}` |
 
 Значення за замовчуванням: реклама кожні 1000 мс, вимір кожні 30 с, tx_power 0x1F,
 газ увімк. (нагрівач 300 °C, 100 мс), батарея 2.0–3.0 В.

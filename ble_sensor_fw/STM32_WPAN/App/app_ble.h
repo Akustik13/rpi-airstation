@@ -1,13 +1,18 @@
 #pragma once
 #include <stdint.h>
 #include "sensor.h"
+#include "params.h"
 
 void    BLE_SystemPreInit(void);
 uint8_t BLE_Init(void);                 /* 1 = stack up and advertising */
 void    BLE_Process(void);              /* call from main loop */
 void    BLE_SetConnectable(uint8_t on); /* switch ADV_IND / ADV_SCAN_IND */
 void    BLE_ApplyRadioCfg(void);        /* re-read tx power / interval from g_cfg */
-void    BLE_UpdateData(const SensData_t *d, uint16_t vdd_mv, uint8_t batt_pct);
+void    BLE_UpdateData(const MeasList_t *m);      /* adverts (BTHome + descriptor) */
+void    BLE_UpdateLive(const SensData_t *d, uint16_t vdd_mv);
+void    BLE_UpdateInfo(const MeasList_t *m);      /* GATT JSON self-description */
+uint8_t BLE_AdvParts(void);
+void    BLE_RotateAdv(void);
 uint8_t BLE_IsConnected(void);
 uint8_t BLE_EventsPending(void);
 uint8_t BLE_IsConnectable(void);

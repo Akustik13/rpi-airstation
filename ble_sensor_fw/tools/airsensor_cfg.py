@@ -13,7 +13,7 @@ import struct
 from bleak import BleakClient, BleakScanner
 
 BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
-U_CFG, U_LIVE, U_CMD = (BASE.format(i) for i in (1, 2, 3))
+U_CFG, U_LIVE, U_CMD, U_INFO = (BASE.format(i) for i in (1, 2, 3, 4))
 CFG_FMT = '<BBHHBBBBHHH'
 CFG_FIELDS = ['version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
               'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c']
@@ -38,6 +38,10 @@ async def main(a):
         cfg = dict(zip(CFG_FIELDS, struct.unpack(CFG_FMT, await c.read_gatt_char(U_CFG))))
         print('config:', cfg)
         print('live  :', live(await c.read_gatt_char(U_LIVE)))
+        try:
+            print('info  :', (await c.read_gatt_char(U_INFO)).decode())
+        except Exception as e:      # firmware < 1.1
+            print('info  : n/a', e)
         if a.set:
             for kv in a.set:
                 k, v = kv.split('=', 1)
