@@ -43,7 +43,10 @@ class _AccountPageState extends State<AccountPage> {
     if (_loggedIn) {
       try {
         await Account.refresh();
-        if (widget.afterScan && !_autoJoined && (await Account.stationStatus()) != 'active') {
+        // після QR або якщо телефон уже знає старий пароль сервера/станції — просимо доступ самі
+        if (!_autoJoined &&
+            (await Account.stationStatus()) != 'active' &&
+            (widget.afterScan || await Account.hasLegacyPass())) {
           await _join();
           return;
         }

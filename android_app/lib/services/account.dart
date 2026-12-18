@@ -116,13 +116,31 @@ class Account {
     }
   }
 
+  /// Паролі, які телефон уже знає зі старого підключення (до акаунтів): пароль сервера
+  /// (APP_PASS) і/або пароль станції. Сервер за ними впізнає власника — тоді не треба
+  /// ні веб-панелі, ні дозволу: ввів email і пароль у додатку, і доступ одразу.
+  static Future<({String admin, String station})> legacyPasses() async {
+    final p = await _p;
+    final hub = p.getString('hub_pass') ?? '';
+    final user = p.getString('cloud_user') ?? '';
+    final cloud = user == 'token' ? '' : (p.getString('cloud_pass') ?? '');
+    return (admin: hub.isNotEmpty ? hub : cloud, station: cloud);
+  }
+
+  static Future<bool> hasLegacyPass() async {
+    final l = await legacyPasses();
+    return l.admin.isNotEmpty || l.station.isNotEmpty;
+  }
+
   /// Вхід або реєстрація. true — акаунт новий.
   static Future<bool> enter(String email, String password, {String name = ''}) async {
     final ci = await clientHeaders();
+    final legacy = await legacyPasses();
     final j = await _call('POST', '/api/auth/enter', auth: false, body: {
       'email': email.trim(),
       'password': password,
       'name': name.trim(),
+      if (legacy.admin.isNotEmpty) 'admin_pass': legacy.admin,
       'client_id': ci['X-Client-Id'],
       'client_name': await phoneName(),
       'platform': ci['X-Client-Platform'],
@@ -155,9 +173,12 @@ class Account {
   /// Повертає статус: active | pending | denied.
   static Future<String> join({String? dev, String invite = '', String proof = '', String note = ''}) async {
     final id = dev ?? await deviceId();
+    final legacy = await legacyPasses();
+    if (proof.isEmpty) proof = legacy.station;
     final j = await _call('POST', '/api/$id/join', body: {
       if (invite.isNotEmpty) 'invite': invite,
       if (proof.isNotEmpty) 'proof': proof,
+      if (legacy.admin.isNotEmpty) 'admin_pass': legacy.admin,
       if (note.isNotEmpty) 'note': note,
     }) as Map<String, dynamic>;
     final st = '${j['status']}';
