@@ -159,6 +159,11 @@ class _HomePageState extends State<HomePage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
             if (mounted) showNavMenuEditor(context, widget.station);
           }));
+    } else if (pg == 'linkmap') {
+      // ?demo=1&page=linkmap — «Хто з ким з'єднаний» (тап по схемі в шапці), з мітками
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) showLinkMapSheet(context, widget.station);
+          }));
     } else if (pg == 'homeorder') {
       // ?demo=1&page=homeorder&focus=air — аркуш «Картки Головної» (як після довгого натискання на картку)
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {

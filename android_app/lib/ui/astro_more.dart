@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/widget_charts.dart' show nowPos;
 import '../station.dart';
@@ -756,6 +757,37 @@ void showKpSheet(BuildContext context, Map<String, dynamic> a) {
 Color kpColor(double kp) => kp < 4 ? kGood : (kp < 5 ? kWarn : (kp < 7 ? const Color(0xFFFB923C) : kBad));
 
 /// Поради на випадок бурі (зараз чи в прогнозі) — помітна картка над Kp.
+/// Що на «Астро» розгорнуто. «Порада дня» і попередження про бурю спершу коротко, щоб головні картки
+/// (Kp, Місяць, Сонце) було видно одразу; розгорнули — так і лишається, доки не згорнете.
+class AstroFold {
+  static final tip = ValueNotifier<bool>(false);
+  static final storm = ValueNotifier<bool>(false);
+  static bool _loaded = false;
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final p = await SharedPreferences.getInstance();
+      tip.value = p.getBool('astro_open_tip') ?? false;
+      storm.value = p.getBool('astro_open_storm') ?? false;
+    } catch (_) {}
+  }
+
+  static Future<void> toggle(ValueNotifier<bool> n) async {
+    n.value = !n.value;
+    try {
+      await (await SharedPreferences.getInstance()).setBool(n == tip ? 'astro_open_tip' : 'astro_open_storm', n.value);
+    } catch (_) {}
+  }
+}
+
+/// Перше речення — для згорнутої поради.
+String firstSentence(String t) {
+  final m = RegExp(r'^.+?[.!?…](?=\s|$)', dotAll: true).firstMatch(t.trim());
+  return (m?.group(0) ?? t).trim();
+}
+
 class StormAdviceCard extends StatelessWidget {
   const StormAdviceCard({super.key, required this.a});
   final Map<String, dynamic> a;
@@ -771,29 +803,64 @@ class StormAdviceCard extends StatelessWidget {
     final s = storm ?? (ahead.first['storm'] as Map).cast<String, dynamic>();
     final when = storm != null ? 'зараз' : NextRetroCard.date('${ahead.first['date']}');
     final c = '${s['level']}'.startsWith('G') ? kBad : kWarn;
-    return Card(
-      color: c.withValues(alpha: 0.12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => showKpSheet(context, a),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '⚠️ ${s['label'] ?? 'Магнітна буря'} · $when',
-                style: TextStyle(color: c, fontWeight: FontWeight.w700),
+    final expect = '${s['expect'] ?? ''}', advice = '${s['advice'] ?? ''}';
+    final more = expect.isNotEmpty || advice.isNotEmpty;
+    return ValueListenableBuilder<bool>(
+      valueListenable: AstroFold.storm,
+      builder: (context, open, _) => Card(
+        color: c.withValues(alpha: 0.12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          // тап — розгорнути чи згорнути; графік Kp і подробиці — кнопкою в розгорнутій
+          onTap: more ? () => AstroFold.toggle(AstroFold.storm) : () => showKpSheet(context, a),
+          child: AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            alignment: Alignment.topCenter,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '⚠️ ${s['label'] ?? 'Магнітна буря'} · $when',
+                          style: TextStyle(color: c, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      if (more) Icon(open ? Icons.expand_less : Icons.expand_more, color: c),
+                    ],
+                  ),
+                  if (!open && expect.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      expect,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: kMuted),
+                    ),
+                  ],
+                  if (open) ...[
+                    if (expect.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(expect, style: const TextStyle(height: 1.3)),
+                    ],
+                    if (advice.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text('💡 $advice', style: const TextStyle(height: 1.3)),
+                    ],
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () => showKpSheet(context, a),
+                        child: const Text('Графік Kp і подробиці ›'),
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              if ('${s['expect'] ?? ''}'.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text('${s['expect']}', style: const TextStyle(height: 1.3)),
-              ],
-              if ('${s['advice'] ?? ''}'.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text('💡 ${s['advice']}', style: const TextStyle(height: 1.3)),
-              ],
-            ],
+            ),
           ),
         ),
       ),

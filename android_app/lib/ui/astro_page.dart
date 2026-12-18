@@ -27,6 +27,7 @@ class _AstroTabState extends State<AstroTab> {
   void initState() {
     super.initState();
     widget.station.addListener(_onStation);
+    AstroFold.load();
     _load();
   }
 
@@ -157,33 +158,57 @@ class _AstroTabState extends State<AstroTab> {
 
 const _violet = Color(0xFFA78BFA);
 
+/// «Порада дня»: спершу одне речення (щоб головні картки було видно одразу), тап — уся порада.
 class _TipCard extends StatelessWidget {
   const _TipCard({required this.text, required this.forecast, required this.disclaimer});
   final String text, forecast, disclaimer;
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          gradient: const LinearGradient(colors: [Color(0xFF2E1F5E), kCard], begin: Alignment.topLeft, end: Alignment.bottomRight),
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: AstroFold.tip,
+        builder: (context, open, _) => Material(
+          type: MaterialType.transparency,
+          child: Ink(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              gradient: const LinearGradient(colors: [Color(0xFF2E1F5E), kCard], begin: Alignment.topLeft, end: Alignment.bottomRight),
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => AstroFold.toggle(AstroFold.tip),
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 200),
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Icon(Icons.auto_awesome, color: _violet, size: 20),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text('Порада дня', style: TextStyle(color: _violet, fontWeight: FontWeight.w700, fontSize: 16)),
+                      ),
+                      Icon(open ? Icons.expand_less : Icons.expand_more, color: _violet),
+                    ]),
+                    const SizedBox(height: 6),
+                    if (!open)
+                      Text(firstSentence(text), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, height: 1.35))
+                    else ...[
+                      Text(text, style: const TextStyle(fontSize: 15, height: 1.35)),
+                      if (forecast.isNotEmpty && forecast != text) ...[
+                        const SizedBox(height: 8),
+                        Text(forecast, style: const TextStyle(color: kMuted, height: 1.35)),
+                      ],
+                      if (disclaimer.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(disclaimer, style: const TextStyle(color: kMuted, fontSize: 11, fontStyle: FontStyle.italic)),
+                      ],
+                    ],
+                  ]),
+                ),
+              ),
+            ),
+          ),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [
-            Icon(Icons.auto_awesome, color: _violet),
-            SizedBox(width: 8),
-            Text('Порада дня', style: TextStyle(color: _violet, fontWeight: FontWeight.w700, fontSize: 16)),
-          ]),
-          const SizedBox(height: 8),
-          Text(text, style: const TextStyle(fontSize: 15, height: 1.35)),
-          if (forecast.isNotEmpty && forecast != text) ...[
-            const SizedBox(height: 8),
-            Text(forecast, style: const TextStyle(color: kMuted, height: 1.35)),
-          ],
-          if (disclaimer.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(disclaimer, style: const TextStyle(color: kMuted, fontSize: 11, fontStyle: FontStyle.italic)),
-          ],
-        ]),
       );
 }
 
