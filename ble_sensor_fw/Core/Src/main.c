@@ -44,9 +44,8 @@ static uint16_t   s_vdd_mv;
 static uint32_t   s_conn_window_end;
 static uint8_t    s_conn_window_open;
 static volatile uint8_t s_reed_irq;
-static uint8_t    s_info_sent;
+static uint8_t    s_info_sent, s_info_dirty, s_batt_pct;
 static uint16_t   s_info_caps;
-static MeasList_t s_last_meas_list;
 static uint32_t   s_next_rotate;
 
 uint8_t Power_WorkPending(void)
@@ -78,6 +77,8 @@ static void _i2c_scan(void)
     }
 }
 
+static void _publish(void);
+
 static void _measure_and_publish(void)
 {
     if (g_sens_type == SENS_NONE) (void)Sensor_Detect();   /* sensor plugged in later */
@@ -85,23 +86,8 @@ static void _measure_and_publish(void)
     s_vdd_mv = Vbat_ReadMv();
     uint8_t pct = _batt_pct(s_vdd_mv);
 
-    MeasList_t m;
-    Meas_Clear(&m);
-    Meas_Add(&m, 0x01, pct);
-    Meas_Add(&m, 0x0C, s_vdd_mv);
-    if (s_last.valid) {
-        Meas_Add(&m, 0x02, s_last.temp_c100);
-        if (s_last.has_hum) Meas_Add(&m, 0x03, s_last.hum_c100);
-        Meas_Add(&m, 0x04, (int32_t)s_last.press_pa);    /* hPa x0.01 == Pa */
-        if (s_last.gas_valid) m.gas_ohm = s_last.gas_ohm;
-    }
-    BLE_UpdateData(&m);
-    BLE_UpdateLive(&s_last, s_vdd_mv);
-    if (!s_info_sent || s_info_caps != Meas_Caps(&m)) {   /* sensor set changed */
-        BLE_UpdateInfo(&m);
-        s_info_sent = 1U; s_info_caps = Meas_Caps(&m);
-    }
-    s_last_meas_list = m;
+    s_batt_pct = pct;
+    _publish();
     if (g_cfg.led_mode == 1U) LED_Pulse(30U);
 
     g_dbg.meas_count++;
@@ -115,6 +101,37 @@ static void _measure_and_publish(void)
     g_dbg.sens_type = g_sens_type;
 }
 
+/* Build the parameter list from the last measurement, drop what send_mask excludes,
+ * and refresh adverts + GATT. Also used after a settings change (no new measurement). */
+static void _publish(void)
+{
+    MeasList_t all;
+    Meas_Clear(&all);
+    Meas_Add(&all, 0x01, s_batt_pct);
+    Meas_Add(&all, 0x0C, s_vdd_mv);
+    Meas_Add(&all, 0x15, s_batt_pct <= g_cfg.batt_low_pct ? 1 : 0);
+    if (s_last.valid) {
+        Meas_Add(&all, 0x02, s_last.temp_c100);
+        if (s_last.has_hum) Meas_Add(&all, 0x03, s_last.hum_c100);
+        Meas_Add(&all, 0x04, (int32_t)s_last.press_pa);    /* hPa x0.01 == Pa */
+        if (s_last.gas_valid) all.gas_ohm = s_last.gas_ohm;
+    }
+    MeasList_t m;
+    Meas_Clear(&m);
+    for (uint8_t i = 0U; i < all.n; i++)
+        if (Param_Find(all.v[i].id)->cap & g_cfg.send_mask) Meas_Add(&m, all.v[i].id, all.v[i].raw);
+    if (g_cfg.send_mask & CAP_GAS_RES) m.gas_ohm = all.gas_ohm;
+
+    BLE_UpdateData(&m);
+    BLE_UpdateLive(&s_last, s_vdd_mv);
+    uint16_t avail = Meas_Caps(&all) | (g_sens_type == SENS_BME680 || g_sens_type == SENS_BME688 ||
+                                        g_sens_type == SENS_BME690 ? CAP_GAS_RES : 0U);
+    if (!s_info_sent || s_info_caps != avail || s_info_dirty) {   /* sensor set or settings changed */
+        BLE_UpdateInfo(&m, avail);
+        s_info_sent = 1U; s_info_caps = avail; s_info_dirty = 0U;
+    }
+}
+
 static void _open_conn_window(void)
 {
     s_conn_window_open = 1U;
@@ -124,13 +141,14 @@ static void _open_conn_window(void)
 
 static void _handle_cfg_write(void)
 {
-    AppCfg_t c;
-    memcpy(&c, g_ble_cfg_buf, sizeof(c));
+    AppCfg_t c = g_cfg;                   /* a v1 (16-byte) write keeps the v2 fields */
+    memcpy(&c, g_ble_cfg_buf, g_ble_cfg_len <= sizeof(c) ? g_ble_cfg_len : sizeof(c));
     Cfg_Clamp(&c);
     g_cfg = c;
     if (Cfg_Save()) g_dbg.cfg_saves++;
     BLE_ApplyRadioCfg();
-    BLE_UpdateInfo(&s_last_meas_list);
+    s_info_dirty = 1U;
+    _publish();                           /* name / send_mask / battery range take effect now */
 }
 
 int main(void)
@@ -215,6 +233,8 @@ int main(void)
                 Cfg_Defaults(&g_cfg);
                 if (Cfg_Save()) g_dbg.cfg_saves++;
                 BLE_ApplyRadioCfg();
+                s_info_dirty = 1U;
+                _publish();
                 break;
             case BLE_CMD_END_CONFIG:
                 s_conn_window_end = now;

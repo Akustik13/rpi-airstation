@@ -10,7 +10,8 @@
 
 #define CFG_FLASH_ADDR   0x08021800UL           /* page 67, 2 KB */
 #define CFG_FLASH_PAGE   ((CFG_FLASH_ADDR - FLASH_BASE) / FLASH_PAGE_SIZE)
-#define CFG_MAGIC        0x31464341UL           /* "ACF1" */
+#define CFG_MAGIC        0x32464341UL           /* "ACF2" */
+#define CFG_MAGIC_V1     0x31464341UL           /* "ACF1": 16-byte v1 settings */
 #define SEM_FLASH        2U                     /* CFG_HW_FLASH_SEMID */
 #define SEM_CPU2_BLOCK   7U                     /* CFG_HW_BLOCK_FLASH_REQ_BY_CPU2_SEMID */
 
@@ -20,7 +21,7 @@ typedef struct {
     uint32_t magic;
     AppCfg_t cfg;
     uint32_t sum;
-} CfgRec_t;   /* 24 bytes = 3 double-words */
+} CfgRec_t;   /* 40 bytes = 5 double-words */
 
 AppCfg_t g_cfg;
 
@@ -39,12 +40,16 @@ void Cfg_Defaults(AppCfg_t *c)
     c->adv_interval_ms = 1000U;
     c->meas_period_s   = 30U;
     c->tx_power        = 0x1FU;
-    c->conn_mode       = 0U;
+    c->conn_mode       = 1U;    /* always connectable: station / app can change settings */
     c->gas_enable      = 1U;
     c->conn_window_s   = 120U;
     c->batt_min_mv     = 2000U;
     c->batt_max_mv     = 3000U;
     c->heater_temp_c   = 300U;
+    c->send_mask       = 0xFFFFU;
+    memset(c->name, 0, sizeof(c->name));
+    c->batt_low_pct    = 10U;
+    c->reserved        = 0U;
 }
 
 #define CLAMP(v, lo, hi) do { if ((v) < (lo)) (v) = (lo); if ((v) > (hi)) (v) = (hi); } while (0)
@@ -63,6 +68,12 @@ void Cfg_Clamp(AppCfg_t *c)
     CLAMP(c->batt_max_mv, 1600U, 4600U);
     if (c->batt_max_mv <= c->batt_min_mv) c->batt_max_mv = (uint16_t)(c->batt_min_mv + 100U);
     CLAMP(c->heater_temp_c, 200U, 400U);
+    c->name[CFG_NAME_MAX] = '\0';
+    for (uint8_t i = 0U; i < CFG_NAME_MAX && c->name[i]; i++)      /* printable ASCII only */
+        if ((uint8_t)c->name[i] < 0x20U || (uint8_t)c->name[i] > 0x7EU) c->name[i] = '_';
+    for (uint8_t i = (uint8_t)strlen(c->name); i <= CFG_NAME_MAX; i++) c->name[i] = '\0';
+    if (c->batt_low_pct > 100U) c->batt_low_pct = 10U;
+    c->reserved = 0U;
 }
 
 void Cfg_Load(void)
@@ -71,8 +82,17 @@ void Cfg_Load(void)
     if (r->magic == CFG_MAGIC && r->sum == _sum(r) && r->cfg.version == CFG_VERSION) {
         g_cfg = r->cfg;
         Cfg_Clamp(&g_cfg);
-    } else {
-        Cfg_Defaults(&g_cfg);
+        return;
+    }
+    Cfg_Defaults(&g_cfg);
+    /* v1 record: {magic, 16-byte cfg, FNV sum} — keep the old values */
+    const uint8_t *p = (const uint8_t *)CFG_FLASH_ADDR;
+    uint32_t magic, sum, h = 2166136261UL;
+    memcpy(&magic, p, 4); memcpy(&sum, p + 4 + CFG_V1_SIZE, 4);
+    for (uint32_t i = 0U; i < 4U + CFG_V1_SIZE; i++) { h ^= p[i]; h *= 16777619UL; }
+    if (magic == CFG_MAGIC_V1 && sum == h && p[4] == 1U) {
+        memcpy(&g_cfg, p + 4, CFG_V1_SIZE);
+        Cfg_Clamp(&g_cfg);
     }
 }
 

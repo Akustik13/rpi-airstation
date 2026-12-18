@@ -20,6 +20,7 @@
 #define CAP_PM25         (1U << 9)
 #define CAP_PM10         (1U << 10)
 #define CAP_DEWPOINT     (1U << 11)
+#define CAP_BATT_LOW     (1U << 12)   /* BTHome binary 0x15 */
 
 typedef struct {
     uint8_t     id;       /* BTHome object id */

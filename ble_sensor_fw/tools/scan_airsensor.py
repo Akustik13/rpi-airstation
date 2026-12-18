@@ -17,9 +17,9 @@ OBJ = {0x00: ('packet', 1, False, 1), 0x01: ('battery_%', 1, False, 1),
        0x02: ('temp_C', 2, True, 0.01), 0x03: ('hum_%', 2, False, 0.01),
        0x04: ('press_hPa', 3, False, 0.01), 0x05: ('lux', 3, False, 0.01), 0x08: ('dew_C', 2, True, 0.01),
        0x0C: ('vdd_V', 2, False, 0.001), 0x0D: ('pm2_5', 2, False, 1), 0x0E: ('pm10', 2, False, 1),
-       0x12: ('co2', 2, False, 1), 0x13: ('tvoc', 2, False, 1)}
+       0x12: ('co2', 2, False, 1), 0x13: ('tvoc', 2, False, 1), 0x15: ('batt_low', 1, False, 1)}
 CAPS = ('battery', 'temperature', 'humidity', 'pressure', 'voltage', 'gas_resistance', 'tvoc', 'co2',
-        'illuminance', 'pm2_5', 'pm10', 'dewpoint')
+        'illuminance', 'pm2_5', 'pm10', 'dewpoint', 'battery_low')
 SENS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280'}
 
 
@@ -40,10 +40,10 @@ async def main(secs):
     def cb(dev, adv):
         sd = adv.service_data.get(BTHOME)
         name = adv.local_name or dev.name or ''
-        if not sd and not name.startswith('AirSens'):
+        md = adv.manufacturer_data.get(0xFFFF)
+        if not sd and not name.startswith('AirSens') and not (md and md[:2] == b'AS'):
             return
         vals = bthome(bytes(sd)) if sd else {}
-        md = adv.manufacturer_data.get(0xFFFF)
         if md and md[:2] == b'AS' and len(md) >= 14 and md[2] == 1:   # self-description, v1
             _, fw, st, parts, period, caps, gas = struct.unpack('<BBBBHHI', md[2:14])
             vals.update(sensor=SENS.get(st, st), fw=f'{fw >> 4}.{fw & 15}', period_s=period, parts=parts,

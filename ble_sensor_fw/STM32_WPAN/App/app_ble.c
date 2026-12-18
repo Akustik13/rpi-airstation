@@ -4,7 +4,7 @@
  *   Type : ADV_IND (connectable) during the config window, ADV_SCAN_IND otherwise.
  *
  * GATT service 6e5a0000-7b1c-4f3a-9a52-415253454e53:
- *   ...0001 config  R/W  16 B  (AppCfg_t, see cfg.h) — written value is saved to flash
+ *   ...0001 config  R/W  32 B  (AppCfg_t, see cfg.h; 16-byte v1 writes accepted) — saved to flash
  *   ...0002 live    R/N  16 B  type, flags, T×100, RH×100, P Pa, gas Ohm, VDD mV
  *   ...0003 command W    1 B   1 measure now, 2 reboot, 3 factory defaults, 4 end config
  *   ...0004 info    R    JSON  self-description: fw, sensor, parameters (BTHome id, unit), period
@@ -39,7 +39,8 @@ volatile uint32_t g_ble_adv_updates;
 volatile uint32_t g_ble_cpu2_ready_kind = 0xFFU;
 
 volatile uint8_t  g_ble_cfg_written;
-uint8_t           g_ble_cfg_buf[16];
+uint8_t           g_ble_cfg_buf[sizeof(AppCfg_t)];
+uint8_t           g_ble_cfg_len;
 volatile uint8_t  g_ble_cmd;
 
 /* ── state ───────────────────────────────────────────────────────────────── */
@@ -53,7 +54,7 @@ static uint8_t  s_adv_on;
 static uint8_t  s_connectable;
 static uint16_t s_conn_handle = 0xFFFFU;
 static uint16_t s_svc, s_ch_cfg, s_ch_live, s_ch_cmd, s_ch_info;
-#define INFO_MAX_LEN  240U
+#define INFO_MAX_LEN  320U
 #define AS_DESC_VERSION 1U
 static uint8_t  s_adv[31], s_adv_len;
 static uint8_t  s_srsp[31], s_srsp_len;
@@ -95,7 +96,16 @@ uint8_t BLE_EventsPending(void)
             (IPCC->C2TOC1SR & ~IPCC->C1MR & 0x3FU)) ? 1U : 0U;
 }
 uint8_t BLE_IsConnectable(void){ return s_connectable; }
+static char     s_def_name[CFG_GAP_DEVICE_NAME_LENGTH + 1];
+static uint16_t s_gap_svc, s_gap_name;
 const char *BLE_Name(void)     { return s_name; }
+
+/* GAP device name: the configured name, else "AirSens-XXXX" */
+static void _apply_name(void)
+{
+    (void)snprintf(s_name, sizeof(s_name), "%s", g_cfg.name[0] ? g_cfg.name : s_def_name);
+    aci_gatt_update_char_value(s_gap_svc, s_gap_name, 0U, (uint8_t)strlen(s_name), (const uint8_t *)s_name);
+}
 
 /* Clear IPCC flags that survive NRST (stale C1->C2 command hangs CPU2 before READY). */
 void BLE_SystemPreInit(void)
@@ -143,7 +153,7 @@ static void _gatt_service_init(void)
     memcpy(cu.Char_UUID_128, k_uuid_cfg, 16);
     _err(21, aci_gatt_add_char(s_svc, UUID_TYPE_128, &cu, sizeof(AppCfg_t),
                                CHAR_PROP_READ | CHAR_PROP_WRITE, ATTR_PERMISSION_NONE,
-                               GATT_NOTIFY_ATTRIBUTE_WRITE, 16U, CHAR_VALUE_LEN_CONSTANT, &s_ch_cfg));
+                               GATT_NOTIFY_ATTRIBUTE_WRITE, 16U, CHAR_VALUE_LEN_VARIABLE, &s_ch_cfg));
     memcpy(cu.Char_UUID_128, k_uuid_live, 16);
     _err(22, aci_gatt_add_char(s_svc, UUID_TYPE_128, &cu, 16U,
                                CHAR_PROP_READ | CHAR_PROP_NOTIFY, ATTR_PERMISSION_NONE,
@@ -164,7 +174,7 @@ static void _gatt_service_init(void)
 static void _gap_init(void)
 {
     uint8_t bd[6];
-    uint16_t gap_svc, gap_name, gap_app;
+    uint16_t gap_app;
     const uint8_t ir[16] = CFG_BLE_IR;
     const uint8_t er[16] = CFG_BLE_ER;
 
@@ -176,10 +186,10 @@ static void _gap_init(void)
     aci_hal_set_tx_power_level(1U, g_cfg.tx_power);
     aci_gatt_init();
 
-    (void)snprintf(s_name, sizeof(s_name), "AirSens-%02X%02X", bd[1], bd[0]);
-    _err(10, aci_gap_init(GAP_PERIPHERAL_ROLE, PRIVACY_DISABLED, (uint8_t)strlen(s_name),
-                          &gap_svc, &gap_name, &gap_app));
-    aci_gatt_update_char_value(gap_svc, gap_name, 0U, (uint8_t)strlen(s_name), (const uint8_t *)s_name);
+    (void)snprintf(s_def_name, sizeof(s_def_name), "AirSens-%02X%02X", bd[1], bd[0]);
+    _err(10, aci_gap_init(GAP_PERIPHERAL_ROLE, PRIVACY_DISABLED, CFG_GAP_DEVICE_NAME_LENGTH,
+                          &s_gap_svc, &s_gap_name, &gap_app));
+    _apply_name();
     aci_gap_set_io_capability(CFG_IO_CAPABILITY);
     aci_gap_set_authentication_requirement(CFG_BONDING_MODE, CFG_MITM_PROTECTION, CFG_SC_SUPPORT,
                                            CFG_KEYPRESS_NOTIFICATION_SUPPORT, CFG_ENCRYPTION_KEY_SIZE_MIN,
@@ -288,6 +298,7 @@ void BLE_ApplyRadioCfg(void)
     if (!s_stack_up) return;
     aci_hal_set_tx_power_level(1U, g_cfg.tx_power);
     aci_gatt_update_char_value(s_svc, s_ch_cfg, 0U, sizeof(AppCfg_t), (const uint8_t *)&g_cfg);
+    _apply_name();
     _adv_start();
 }
 
@@ -338,9 +349,12 @@ void BLE_UpdateData(const MeasList_t *m)
 
     /* scan response: name + self-description */
     uint8_t *s = s_srsp, k = 0U;
-    static const char sn[] = "AirSens";
-    s[k++] = (uint8_t)(sizeof(sn)); s[k++] = AD_TYPE_SHORTENED_LOCAL_NAME;
-    memcpy(&s[k], sn, sizeof(sn) - 1U); k += (uint8_t)(sizeof(sn) - 1U);
+    const char *sn = g_cfg.name[0] ? g_cfg.name : "AirSens";
+    uint8_t snl = (uint8_t)strlen(sn);
+    if (snl > CFG_NAME_MAX) snl = CFG_NAME_MAX;
+    s[k++] = (uint8_t)(snl + 1U);
+    s[k++] = g_cfg.name[0] ? AD_TYPE_COMPLETE_LOCAL_NAME : AD_TYPE_SHORTENED_LOCAL_NAME;
+    memcpy(&s[k], sn, snl); k += snl;
     uint8_t md_at = k++;
     s[k++] = AD_TYPE_MANUFACTURER_SPECIFIC_DATA;
     s[k++] = 0xFFU; s[k++] = 0xFFU; s[k++] = 'A'; s[k++] = 'S';
@@ -375,15 +389,15 @@ void BLE_UpdateLive(const SensData_t *d, uint16_t vdd_mv)
 }
 
 /* info characteristic: JSON self-description (sensor, parameters, units, settings) */
-void BLE_UpdateInfo(const MeasList_t *m)
+void BLE_UpdateInfo(const MeasList_t *m, uint16_t avail)
 {
     if (!s_stack_up) return;
     static char j[INFO_MAX_LEN];
     int n = snprintf(j, sizeof(j),
-        "{\"dev\":\"AirSensor\",\"fw\":\"%u.%u\",\"fmt\":\"bthome2\",\"sensor\":\"%s\",\"i2c\":\"0x%02X\","
-        "\"period\":%u,\"adv_ms\":%u,\"params\":[",
-        FW_VERSION_MAJOR, FW_VERSION_MINOR, Sensor_Name(), g_sens_addr,
-        g_cfg.meas_period_s, g_cfg.adv_interval_ms);
+        "{\"dev\":\"AirSensor\",\"fw\":\"%u.%u\",\"fmt\":\"bthome2\",\"name\":\"%s\",\"sensor\":\"%s\","
+        "\"i2c\":\"0x%02X\",\"period\":%u,\"adv_ms\":%u,\"tx\":%u,\"avail\":%u,\"mask\":%u,\"params\":[",
+        FW_VERSION_MAJOR, FW_VERSION_MINOR, s_name, Sensor_Name(), g_sens_addr,
+        g_cfg.meas_period_s, g_cfg.adv_interval_ms, g_cfg.tx_power, avail, g_cfg.send_mask);
     for (uint8_t i = 0U; i < m->n && n > 0 && n < (int)sizeof(j); i++) {
         const ParamDef_t *p = Param_Find(m->v[i].id);
         n += snprintf(&j[n], sizeof(j) - (size_t)n, "%s[\"%s\",%u,\"%s\"]",
@@ -393,7 +407,12 @@ void BLE_UpdateInfo(const MeasList_t *m)
         n += snprintf(&j[n], sizeof(j) - (size_t)n, "%s[\"gas_resistance\",\"as\",\"ohm\"]", m->n ? "," : "");
     if (n > 0 && n < (int)sizeof(j)) n += snprintf(&j[n], sizeof(j) - (size_t)n, "]}");
     if (n <= 0 || n >= (int)sizeof(j)) return;
-    aci_gatt_update_char_value_ext(0U, s_svc, s_ch_info, 0U, (uint16_t)n, 0U, (uint8_t)n, (const uint8_t *)j);
+    /* one HCI command carries < 245 value bytes: write in chunks, total length in every call */
+    for (int off = 0; off < n; off += 200) {
+        int len = (n - off) > 200 ? 200 : (n - off);
+        aci_gatt_update_char_value_ext(0U, s_svc, s_ch_info, 0U, (uint16_t)n, (uint16_t)off,
+                                       (uint8_t)len, (const uint8_t *)&j[off]);
+    }
 }
 
 void BLE_Disconnect(void)
@@ -446,9 +465,17 @@ static void _BleUserEvtRx(void *pPayload)
         evt_blecore_aci *bc = (evt_blecore_aci *)ev->data;
         if (bc->ecode == ACI_GATT_ATTRIBUTE_MODIFIED_VSEVT_CODE) {
             aci_gatt_attribute_modified_event_rp0 *am = (aci_gatt_attribute_modified_event_rp0 *)bc->data;
-            if (am->Attr_Handle == s_ch_cfg + 1U && am->Attr_Data_Length == sizeof(AppCfg_t)) {
-                memcpy(g_ble_cfg_buf, am->Attr_Data, sizeof(AppCfg_t));
-                g_ble_cfg_written = 1U;
+            if (am->Attr_Handle == s_ch_cfg + 1U) {
+                /* long writes arrive in pieces: bits 14..0 = offset, bit 15 = more to come */
+                uint16_t off = am->Offset & 0x7FFFU;
+                if (off + am->Attr_Data_Length <= sizeof(g_ble_cfg_buf)) {
+                    memcpy(&g_ble_cfg_buf[off], am->Attr_Data, am->Attr_Data_Length);
+                    if (!(am->Offset & 0x8000U)) {
+                        g_ble_cfg_len = (uint8_t)(off + am->Attr_Data_Length);
+                        if (g_ble_cfg_len == CFG_V1_SIZE || g_ble_cfg_len == sizeof(AppCfg_t))
+                            g_ble_cfg_written = 1U;
+                    }
+                }
             } else if (am->Attr_Handle == s_ch_cmd + 1U && am->Attr_Data_Length >= 1U) {
                 g_ble_cmd = am->Attr_Data[0];
             }

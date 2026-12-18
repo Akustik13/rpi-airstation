@@ -6898,7 +6898,7 @@ _outdoor = {}
 _OUTDOOR_FRESH = 600
 
 
-_OUTDOOR_META = ('sensor', 'fw', 'period', 'params')
+_OUTDOOR_META = ('sensor', 'fw', 'period', 'params', 'name')
 
 
 def set_outdoor(d):

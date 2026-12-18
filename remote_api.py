@@ -395,6 +395,12 @@ def _settings_set(values):
             ble_server.restart()
         except Exception as e:
             _log(f'remote_api: BLE restart failed: {e}')
+    if applied.get('ext_mac'):
+        try:
+            import ext_sensor
+            ext_sensor.start(log=_log)
+        except Exception as e:
+            _log(f'remote_api: ext sensor not started: {e}')
     if any(k in ('wx_provider', 'lat', 'lon') for k in applied):
         try:
             import net
@@ -617,8 +623,9 @@ def settings_schema():
 
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
              'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
-             'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget', 'touch'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums', 'touch']
+             'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget', 'touch',
+             'ext_write', 'ext_cmd'}
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums', 'touch', 'ext_sensor']
 
 
 class Session:
@@ -776,6 +783,23 @@ def _dispatch(op, a, session, pin):
         import photoframe
         return photoframe.handle_op(op, a, get_setting, set_setting,
                                     show=lambda name=None: _hook('photo_show', name))
+    if op.startswith('ext_'):
+        # зовнішній BLE-датчик (AirSensor): пошук і налаштування по GATT, PROTOCOL.md §7.
+        # З'єднання з датчиком триває секунди — тому ext_read/ext_write/ext_cmd лише ставлять
+        # завдання і повертають {job}; результат — через ext_job.
+        import ext_sensor
+        if op == 'ext_scan':
+            return ext_sensor.scan(a.get('secs', 20))
+        if op == 'ext_read':
+            return {'job': ext_sensor.request('read', a.get('mac') or get_setting('ext_mac', ''))}
+        if op == 'ext_write':
+            if not isinstance(a.get('cfg'), dict):
+                raise ValueError('cfg')
+            return {'job': ext_sensor.request('write', a.get('mac') or get_setting('ext_mac', ''), cfg=a['cfg'])}
+        if op == 'ext_cmd':
+            return {'job': ext_sensor.request('cmd', a.get('mac') or get_setting('ext_mac', ''), cmd=a['cmd'])}
+        if op == 'ext_job':
+            return ext_sensor.job(a['job'])
     if op == 'diag':
         import ble_diag
         if a.get('run'):

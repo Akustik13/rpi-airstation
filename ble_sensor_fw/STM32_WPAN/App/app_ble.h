@@ -10,7 +10,7 @@ void    BLE_SetConnectable(uint8_t on); /* switch ADV_IND / ADV_SCAN_IND */
 void    BLE_ApplyRadioCfg(void);        /* re-read tx power / interval from g_cfg */
 void    BLE_UpdateData(const MeasList_t *m);      /* adverts (BTHome + descriptor) */
 void    BLE_UpdateLive(const SensData_t *d, uint16_t vdd_mv);
-void    BLE_UpdateInfo(const MeasList_t *m);      /* GATT JSON self-description */
+void    BLE_UpdateInfo(const MeasList_t *m, uint16_t avail);   /* GATT JSON self-description */
 uint8_t BLE_AdvParts(void);
 void    BLE_RotateAdv(void);
 uint8_t BLE_IsConnected(void);
@@ -21,7 +21,8 @@ const char *BLE_Name(void);
 
 /* set by GATT writes, consumed by main loop */
 extern volatile uint8_t g_ble_cfg_written;
-extern uint8_t          g_ble_cfg_buf[16];
+extern uint8_t          g_ble_cfg_buf[32];
+extern uint8_t          g_ble_cfg_len;
 extern volatile uint8_t g_ble_cmd;      /* 0 = none */
 
 #define BLE_CMD_MEASURE_NOW   0x01

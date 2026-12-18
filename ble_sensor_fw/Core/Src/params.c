@@ -9,6 +9,7 @@ static const ParamDef_t k_params[] = {
     { 0x05, 3, CAP_ILLUMINANCE, "illuminance", "lx"    },
     { 0x08, 2, CAP_DEWPOINT,    "dewpoint",    "C"     },
     { 0x0C, 2, CAP_VOLTAGE,     "voltage",     "V"     },
+    { 0x15, 1, CAP_BATT_LOW,    "battery_low", ""      },
     { 0x0D, 2, CAP_PM25,        "pm2_5",       "ug/m3" },
     { 0x0E, 2, CAP_PM10,        "pm10",        "ug/m3" },
     { 0x12, 2, CAP_CO2,         "co2",         "ppm"   },
