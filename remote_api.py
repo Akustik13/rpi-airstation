@@ -205,6 +205,8 @@ SETTINGS = {
     'ext_macs':        lambda v: _v_macs(v),
     'tag_show':        lambda v: _v_tag_show(v),
     'tag_rotate_s':    _v_int(3, 120),
+    'ext_gap_n':       _v_int(2, 50),
+    'ext_lost_n':      _v_int(3, 200),
     # v6.45: усе з меню станції
     'lang':            _v_choice('uk', 'en'),
     'temp_unit':       _v_choice('c', 'f'),
@@ -378,6 +380,14 @@ def state():
     if _outdoor['data'] and time.time() - _outdoor['ts'] < 600:
         out = dict(_outdoor['data'])
         out['age'] = int(time.time() - _outdoor['ts'])
+        try:                                        # v7.01: чи станція зараз чує мітку «Надворі»
+            import ext_sensor
+            mac = (get_setting('ext_mac', '') or '').upper()
+            if mac:
+                ln = ext_sensor.link(mac)
+                out['link'], out['last'] = ln['link'], ln['last']
+        except Exception:
+            pass
     elif isinstance(lat.get('outdoor'), dict):      # main.py сам тримає свіжі outdoor-дані
         out = dict(lat['outdoor'])
     return {
@@ -606,6 +616,10 @@ SCHEMA = [
     _S('tag_show', 'Bluetooth', 'Картка «Надворі» на станції: яку мітку показувати', 'text', max=17,
        hint='outdoor — мітку «Надворі», rotate — усі мітки по черзі, або MAC однієї мітки'),
     _S('tag_rotate_s', 'Bluetooth', 'Мітки по черзі: кожні', 'int', min=3, max=120, step=1, unit='с'),
+    _S('ext_gap_n', 'Bluetooth', 'Мітка: «пропуски» після', 'int', min=2, max=50, step=1, unit='пакетів',
+       hint='Скільки пакетів поспіль станція не почула, щоб показати жовту позначку'),
+    _S('ext_lost_n', 'Bluetooth', 'Мітка: «немає зв\'язку» після', 'int', min=3, max=200, step=1, unit='пакетів',
+       hint='Після стількох пропущених пакетів дані мітки вважаються застарілими'),
     _S('ble_test', 'Bluetooth', 'Самоперевірка BLE', 'action'),
     _S('ble_fix', 'Bluetooth', 'Виправити BLE автоматично', 'action', confirm=True),
     _S('ble_restart', 'Bluetooth', 'Перезапустити BLE', 'action', confirm=True),
@@ -664,7 +678,7 @@ def settings_schema():
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
              'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
              'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget', 'touch',
-             'ext_write', 'ext_cmd', 'ext_bind', 'ext_unbind', 'ext_ota'}
+             'ext_write', 'ext_cmd', 'ext_bind', 'ext_unbind', 'ext_ota', 'ext_meta'}
 CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums', 'touch', 'ext_sensor']
 
 
@@ -843,7 +857,9 @@ def _dispatch(op, a, session, pin):
         if op == 'ext_job':
             return ext_sensor.job(a['job'])
         if op == 'ext_bind':
-            return ext_sensor.bind(a['mac'], bool(a.get('outdoor')))
+            return ext_sensor.bind(a['mac'], bool(a.get('outdoor')), a.get('room'), a.get('kind'))
+        if op == 'ext_meta':          # v7.01: кімната / тип мітки (room | outdoor | carry)
+            return ext_sensor.set_meta(a['mac'], a.get('room'), a.get('kind'))
         if op == 'ext_unbind':
             return ext_sensor.unbind(a['mac'])
         if op == 'ext_list':

@@ -159,6 +159,9 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
 .ppl{display:flex;flex-direction:column;gap:8px}.ppl .pc{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card2)}
 .ppl .av{width:36px;height:36px;border-radius:50%;background:var(--accd);display:flex;align-items:center;justify-content:center;font-weight:700;flex:0 0 auto}
 .ppl .devs{font-size:13px;color:var(--text2)}.ppl .devs b{color:var(--ok)}.badge{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);margin-left:6px}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;border:1px solid currentColor;white-space:nowrap}
+.pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}.pill.bad{color:var(--bad)}.pill.muted{color:var(--mute)}
+#ext .grp{grid-column:1/-1;font-weight:600;color:var(--mute);margin:8px 2px -4px}#ext .card.stale{opacity:.82}
 .badge.own{border-color:var(--acc)}.badge.pend{border-color:var(--warn);color:var(--warn)}
 #invqr svg{width:180px;height:180px;border-radius:8px}
 #dgsetup .dgst{display:flex;flex-direction:column;gap:8px}
@@ -498,11 +501,22 @@ function evText([ts,c,d,x]){return c===1?'Перезапуск: '+(RSTN[RSTI[d]]
 const VSEL=(mac,k,cur,list)=>`<select data-extcfg="${esc(mac)}" data-k="${k}">${[[0,'вимкнено']].concat(list.map(v=>[v,(v/1000).toFixed(2)+' В']))
   .map(([v,n])=>`<option value="${v}"${v==cur?' selected':''}>${n}</option>`).join('')}${cur&&!list.includes(cur)?`<option value="${cur}" selected>${(cur/1000).toFixed(2)} В</option>`:''}</select>`;
 const LOWB=[[1,'газ вимкнути'],[2,'вимірювати вчетверо рідше'],[4,'світлодіод вимкнути'],[8,'потужність до 0 дБм']];
-function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
+// v7.01: призначення мітки і стан зв'язку зі станцією (PROTOCOL.md §7)
+const ROOMS=['Вітальня','Спальня','Дитяча','Кухня','Кабінет','Ванна','Надворі','Балкон','Теплиця','Гараж','Підвал','Дача'];
+const KINDN={room:'у кімнаті',outdoor:'надворі',carry:'брелок, носять із собою'};
+const roomOf=t=>t.room||(t.kind==='outdoor'?'Надворі':t.kind==='carry'?'З собою':'Без кімнати');
+function linkPill(t){const a=t.age!=null?fmtDt(t.age):'';
+  const [txt,col]=t.link==='lost'?(t.kind==='carry'?[`не поруч · ${a} тому`,'muted']:[`немає зв'язку ${a}`,'bad']):
+    t.link==='gaps'?[`пропуски: ${t.miss} пак.`,'warn']:t.link==='none'?['ще не чула','muted']:['на зв\'язку','ok'];
+  return `<span class="pill ${col}" title="Станція чує мітку приблизно раз на ${t.pkt_s??'?'} с">${esc(txt)}</span>`}
+function extCard(t){const v=t.vals||{},c=t.cfg,live=t.link?(t.link==='ok'||t.link==='gaps'):(t.age!=null&&t.age<600);
   const vals=[['temperature','°C',1],['humidity','%',0],['pressure','hPa',1],['battery','%',0],['voltage','В',2],['gas_resistance','Ом',0],['co2','ppm',0]]
     .filter(([k])=>v[k]!=null).map(([k,u,d])=>`<b>${typeof v[k]==='number'?v[k].toFixed(d):esc(v[k])}</b> ${u}`).join(' · ');
   const kv=[['MAC',t.mac],['Сенсор',t.sensor||'—'],
-    ['Сигнал до станції',t.rssi!=null&&live?t.rssi+' дБм · '+(t.rssi>=-60?'відмінний':t.rssi>=-70?'добрий':t.rssi>=-80?'середній':t.rssi>=-90?'слабкий':'дуже слабкий'):'—'],['Дані',live?(t.age<60?'щойно':fmtDt(t.age)+' тому'):'немає (понад 10 хв)'],
+    ['Сигнал до станції',t.rssi!=null&&live?t.rssi+' дБм · '+(t.rssi>=-60?'відмінний':t.rssi>=-70?'добрий':t.rssi>=-80?'середній':t.rssi>=-90?'слабкий':'дуже слабкий'):'—'],['Дані',live?(t.age<60?'щойно':fmtDt(t.age)+' тому'):(t.age!=null?'застарілі — '+fmtDt(t.age)+' тому':'немає')],
+    ['Кімната',`<input list="roomlist" data-extroom="${esc(t.mac)}" value="${esc(t.room||'')}" placeholder="${esc(roomOf(t))}" maxlength="24" style="max-width:14em">`,1],
+    ['Тип',`<select data-extkind="${esc(t.mac)}">${Object.entries(KINDN).map(([k,n])=>`<option value="${k}"${k===(t.kind||'room')?' selected':''}>${n}</option>`).join('')}</select>`,1],
+    ["Зв'язок",t.link?`станція чує пакет ~раз на ${t.pkt_s} с${t.miss?` · пропущено ${t.miss}`:''}${t.last?` · востаннє ${tfmt(t.last)}`:''}`:'—'],
     ['Передає',(t.params||[]).map(p=>PNAME[p]||p).join(', ')||'—']];
   if(c){const PR=[[1,'Швидкий — вимір 10 с, пакет 1 с'],[2,'Звичайний — вимір 1 хв, пакет 2 с'],[3,'Економний — вимір 5 хв, пакет 5 с, газ вимк.'],[4,'Макс. автономність — вимір 10 хв, пакет 10 с']];
     kv.push(['Режим роботи',`<select data-extcfg="${esc(t.mac)}" data-k="profile">${(c.profile?[]:[[0,'свої налаштування']]).concat(PR)
@@ -528,8 +542,8 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
     (L.ts?` · станція забрала ${fmtDt(Date.now()/1000-L.ts)} тому${L.new?` (+${L.new})`:''}`:'')]);
   if(!c)kv.push(['Налаштування','ще не прочитані (станція читає їх раз на 6 год)']);
   if(t.fw)kv.push(['Прошивка',esc(t.fw)+(t.fw_avail&&verGt(t.fw_avail,t.fw)?(verGt('1.9',t.fw)?` · є ${esc(t.fw_avail)}, але оновлення по Bluetooth — з прошивки 1.9 (один раз кабелем)`:` · є нова ${esc(t.fw_avail)}`):' · остання'),1]);
-  return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(t.name||t.mac)}</b>
-    <span class="${t.outdoor?'':'muted'}" style="${t.outdoor?'color:var(--ok)':''}">${t.outdoor?'Надворі':'додаткова'}</span></div>
+  return `<div class="card${live?'':' stale'}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>${esc(t.name||t.mac)}${t.outdoor?' <span class="muted">· картка «Надворі»</span>':''}</b>
+    ${t.link?linkPill(t):''}</div>
     ${v.battery_low===1?'<div style="color:var(--bad);margin:4px 0">⚠ Батарея розряджена</div>':''}
     <div style="margin:6px 0 10px">${live&&vals?vals:'<span class="muted">немає свіжих даних</span>'}</div>
     <div class="kv">${kv.map(([a,b,raw])=>`<div>${a}</div><div>${raw?b:esc(b)}</div>`).join('')}</div>
@@ -559,6 +573,9 @@ async function tagShowInit(){
   if(!tagShow){try{tagShow=await cmd('settings_get',{keys:['tag_show','tag_rotate_s']});tagShow=tagShow.values||tagShow;renderExt();return}catch(e){tagShow={}}}
   const set=async(k,v)=>{try{const r=await cmd('settings_set',{values:{[k]:v}});if((r.rejected||{})[k])throw new Error(r.rejected[k]);tagShow[k]=v;toast('Збережено');renderExt()}catch(e){toast(e.message)}};
   $('#tagshow').onchange=e=>set('tag_show',e.target.value);$('#tagrot').onchange=e=>set('tag_rotate_s',e.target.value)}
+async function extMeta(el,a){el.disabled=true;
+  try{const r=await cmd('ext_meta',a);const t=(state?.ext||[]).find(x=>x.mac===r.mac);if(t){t.room=r.room;t.kind=r.kind}
+    toast('Збережено на станції');renderExt()}catch(e){toast(e.message)}finally{el.disabled=false}}
 async function extJob(op,mac,btn,busy){const old=btn.textContent;btn.disabled=true;btn.textContent=busy;
   try{const j=(await cmd(op,{mac})).job;
     for(let i=0;i<300;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});
@@ -575,7 +592,12 @@ async function extLogCsv(mac,btn){
     a.download=`tag_${mac.replace(/:/g,'')}_log.csv`;a.click();toast(`Журнал: ${r.rows.length} записів`)}
   catch(e){toast(e.message)}}
 function renderExt(){const L=state?.ext||[];$('#exth').classList.toggle('hide',!L.length);
-  $('#exth').textContent=`Мітки (прив'язано: ${L.length})`;$('#ext').innerHTML=(L.length>1?tagShowCard(L):'')+L.map(extCard).join('');
+  const KO={outdoor:0,room:1,carry:2},S=[...L].sort((a,b)=>(KO[a.kind]??1)-(KO[b.kind]??1)||roomOf(a).localeCompare(roomOf(b),'uk')||(a.name||'').localeCompare(b.name||''));
+  let g=null;const cards=S.map(t=>{const r=roomOf(t),h=r!==g?`<div class="grp">${esc(r)}</div>`:'';g=r;return h+extCard(t)}).join('');
+  $('#exth').textContent=`Мітки (прив'язано: ${L.length})`;
+  $('#ext').innerHTML=(L.length>1?tagShowCard(L):'')+cards+`<datalist id="roomlist">${ROOMS.map(r=>`<option value="${r}">`).join('')}</datalist>`;
+  $$('[data-extroom]').forEach(i=>i.onchange=()=>extMeta(i,{mac:i.dataset.extroom,room:i.value.trim()}));
+  $$('[data-extkind]').forEach(s=>s.onchange=()=>extMeta(s,{mac:s.dataset.extkind,kind:s.value}));
   if(L.length>1)tagShowInit();
   $$('[data-extlog]').forEach(b=>b.onclick=()=>extLogCsv(b.dataset.extlog,b));
   $$('[data-extota]').forEach(b=>b.onclick=()=>extOta(b));
