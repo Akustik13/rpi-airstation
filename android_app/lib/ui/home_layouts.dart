@@ -1086,9 +1086,9 @@ class _TagsListState extends State<TagsList> {
     super.dispose();
   }
 
-  /// Телефон слухає ефір, лише коли є мітки, яких не чує станція (або це окрема сторінка міток).
+  /// Телефон слухає ефір, коли є мітки, яких станція зараз не чує (або це окрема сторінка міток).
   void _syncListen(List<TagView> views) {
-    final need = widget.page || views.any((v) => !v.station);
+    final need = widget.page || TagStore.phoneNeeded(st, views);
     if (need == _listening) return;
     _listening = need;
     need ? TagStore.listen() : TagStore.unlisten();
@@ -1115,6 +1115,7 @@ class _TagsListState extends State<TagsList> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _header(context, views.length),
+          const TagsBtOffNote(),
           if (!headers)
             _Group([for (final g in rooms) ...views.where((v) => v.group == g).map(row)])
           else
@@ -1253,6 +1254,11 @@ class _TagRow extends StatelessWidget {
           const Padding(
             padding: EdgeInsets.only(left: 4),
             child: Icon(Icons.battery_alert, size: 16, color: kBad),
+          ),
+        if (v.hearRssi != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: SignalBars(v.hearRssi, color: v.link == 'gaps' ? kWarn : kGood, height: big ? 14 : 11),
           ),
       ],
     );

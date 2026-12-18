@@ -64,7 +64,7 @@ class TagsWidgetSync {
         't_who_$i': v.stationHears && v.phoneHears
             ? 'both'
             : (v.stationHears ? 'station' : (v.phoneHears ? 'phone' : '')),
-        't_sig_$i': '${(v.stationHears ? v.stationRssi : (v.phoneHears ? v.phoneRssi : null)) ?? ''}',
+        't_sig_$i': '${v.hearRssi ?? ''}',
         't_batp_$i': v.vals['battery'] is num ? '${(v.vals['battery'] as num).round()}' : '',
         't_bound_$i': v.station ? '1' : '0',
       };

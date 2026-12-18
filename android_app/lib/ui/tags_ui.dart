@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../services/app_mode.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'common.dart';
@@ -59,6 +60,7 @@ String placeWhoText(TagView v) => v.place == v.title ? v.whoText : '${placeText(
 /// Колір значка «хто чує»: зелений — чує зараз, жовтий — з пропусками, сірий — не чує;
 /// помаранчевий — той, хто мав би чути (станція для прив'язаної мітки), загубив її.
 Color whoColor(TagView v, {required bool station}) {
+  if (!station && v.phoneSearching) return kAccent; // телефон щойно почав шукати
   final hears = station ? v.stationHears : v.phoneHears;
   final state = station ? v.stationState : v.phoneState;
   if (hears) return state == 'gaps' ? kWarn : kGood;
@@ -98,7 +100,72 @@ const _titleStyle = TextStyle(color: kMuted, fontSize: 12, letterSpacing: 1.2, f
 /// Висота картки мітки в сітці.
 const kTagCardH = 124.0;
 
-/// Картка мітки: назва, головне значення великим, ще 1–2 дрібно, звідки й коли дані.
+/// Значок параметра мітки для другорядних значень на картці.
+IconData paramIcon(String key) => switch (key) {
+  'temperature' || 'dewpoint' => Icons.thermostat,
+  'humidity' => Icons.water_drop_outlined,
+  'pressure' => Icons.speed,
+  'battery' => Icons.battery_std,
+  'voltage' => Icons.bolt,
+  'co2' => Icons.co2,
+  'tvoc' || 'gas_resistance' => Icons.air,
+  'pm2_5' || 'pm10' => Icons.grain,
+  'illuminance' => Icons.light_mode_outlined,
+  _ => Icons.circle_outlined,
+};
+
+/// Значок місця мітки: кімната (ліжко, кухня…), надворі чи брелок.
+IconData placeIcon(TagView v) => v.kind == 'room' ? roomIcon(v.group) : kindIcon(v.kind);
+
+/// Колір смужки стану на картці: зелена — на зв'язку, жовта — пропуски або станція не чує, помаранчева —
+/// ніхто не чує, сіра — брелок не поруч чи ще немає даних, блакитна — телефон щойно почав шукати.
+Color tagStateColor(TagView v) {
+  if (v.phoneSearching) return kAccent;
+  if (v.age == null) return kMuted;
+  return switch (v.link) {
+    'lost' => v.carry ? kMuted : kLost,
+    'gaps' => kWarn,
+    _ => v.stationLost && !v.carry ? kWarn : kGood,
+  };
+}
+
+/// Сигнал мітки стовпчиками, як у телефоні: чотири риски, яскраві — скільки є (тап — дБм).
+class SignalBars extends StatelessWidget {
+  const SignalBars(this.rssi, {super.key, this.color = kGood, this.height = 12});
+  final int? rssi;
+  final Color color;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final lv = signalLevel(rssi);
+    return Tooltip(
+      message: signalText(rssi),
+      child: SizedBox(
+        height: height,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (var i = 0; i < 4; i++)
+              Container(
+                width: 3,
+                height: height * (i + 1) / 4,
+                margin: const EdgeInsets.only(left: 1.5),
+                decoration: BoxDecoration(
+                  color: i < lv ? color : kMuted.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(1),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Картка мітки: смужка стану ліворуч; значок місця, назва й сигнал; головне значення великим (колір зони
+/// комфорту), ще 1–2 зі значками; хто чує й коли. Давні дані — сірим (видно, але зрозуміло, що старі).
 class TagCard extends StatelessWidget {
   const TagCard({super.key, required this.view, this.onTap, this.highlight = false, this.showRoom = false});
   final TagView view;
@@ -114,12 +181,14 @@ class TagCard extends StatelessWidget {
     final vals = v.values;
     final keys = v.shown;
     final main = keys.isEmpty ? null : keys.first;
-    // зони комфорту — лише для приміщень
-    final lvl = main == null || v.kind != 'room' ? null : normLevel(main, vals[main]);
-    final rest = keys.skip(1).map((k) => fmtParam(k, vals[k])).join(' · ');
-    final room = showRoom && v.group.isNotEmpty && v.group != v.title;
     final lk = linkLook(v);
+    final old = lk.dim;
+    // зони комфорту — лише для приміщень і свіжих даних
+    final lvl = old || main == null || v.kind != 'room' ? null : normLevel(main, vals[main]);
+    final room = showRoom && v.group.isNotEmpty && v.group != v.title;
     final wait = TagStore.isPending(v.mac);
+    final rssi = v.hearRssi;
+    final valColor = old ? kMuted : null;
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -129,96 +198,184 @@ class TagCard extends StatelessWidget {
       ),
       child: InkWell(
         onTap: onTap,
-        child: Opacity(
-          opacity: lk.dim ? 0.6 : 1,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        v.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    if (wait)
-                      Tooltip(
-                        message: 'Нове місце ${TagStore.pendingText(v.mac)}',
-                        child: const Padding(
-                          padding: EdgeInsets.only(left: 4),
-                          child: Icon(Icons.schedule_send, size: 16, color: kWarn),
-                        ),
-                      ),
-                    if (v.lowBattery)
-                      const Padding(
-                        padding: EdgeInsets.only(left: 4),
-                        child: Icon(Icons.battery_alert, size: 16, color: kBad),
-                      ),
-                  ],
-                ),
-                if (room)
+        child: Stack(
+          children: [
+            Positioned(left: 0, top: 0, bottom: 0, width: 4, child: ColoredBox(color: tagStateColor(v))),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(13, 10, 10, 9),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Row(
                     children: [
-                      Icon(roomIcon(v.group), size: 12, color: kMuted),
+                      Icon(placeIcon(v), size: 15, color: kMuted),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          v.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (wait)
+                        Tooltip(
+                          message: 'Нове місце ${TagStore.pendingText(v.mac)}',
+                          child: const Padding(
+                            padding: EdgeInsets.only(left: 4),
+                            child: Icon(Icons.schedule_send, size: 15, color: kWarn),
+                          ),
+                        ),
+                      if (v.lowBattery)
+                        const Padding(
+                          padding: EdgeInsets.only(left: 4),
+                          child: Icon(Icons.battery_alert, size: 15, color: kBad),
+                        ),
+                      if (rssi != null)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4),
+                          child: SignalBars(rssi, color: v.link == 'gaps' ? kWarn : kGood),
+                        ),
+                    ],
+                  ),
+                  if (room)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 20),
+                      child: Text(
+                        wait ? '${v.group} · ${TagStore.pendingText(v.mac)}' : v.group,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: wait ? kWarn : kMuted, fontSize: 11, height: 1.3),
+                      ),
+                    ),
+                  const Spacer(),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      main == null ? '—' : fmtParam(main, vals[main]),
+                      style: TextStyle(
+                        fontSize: 28,
+                        height: 1.12,
+                        fontWeight: FontWeight.w600,
+                        color: lvl == null || lvl == 0 ? valColor : normColors[lvl],
+                      ),
+                    ),
+                  ),
+                  if (keys.length > 1)
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          for (final (i, k) in keys.skip(1).indexed) ...[
+                            if (i > 0) const TextSpan(text: '   '),
+                            WidgetSpan(
+                              alignment: PlaceholderAlignment.middle,
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 2),
+                                child: Icon(paramIcon(k), size: 12, color: kMuted),
+                              ),
+                            ),
+                            TextSpan(text: fmtParam(k, vals[k])),
+                          ],
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, height: 1.3, color: valColor),
+                    ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      TagWho(v),
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
-                          wait ? '${v.group} · ${TagStore.pendingText(v.mac)}' : v.group,
+                          lk.text,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: wait ? kWarn : kMuted, fontSize: 11, height: 1.3),
+                          style: TextStyle(fontSize: 11, height: 1.3, color: lk.color),
                         ),
                       ),
                     ],
                   ),
-                const Spacer(),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    main == null ? '—' : fmtParam(main, vals[main]),
-                    style: TextStyle(
-                      fontSize: 26,
-                      height: 1.15,
-                      fontWeight: FontWeight.w600,
-                      color: lvl == null || lvl == 0 ? null : normColors[lvl],
-                    ),
-                  ),
-                ),
-                if (rest.isNotEmpty)
-                  Text(
-                    rest,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12.5, height: 1.3),
-                  ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    TagWho(v),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        lk.text,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, height: 1.3, color: lk.color),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
   }
+}
+
+/// Підказка: телефону треба слухати мітки (станція якихось не чує), а Bluetooth на ньому вимкнено.
+class TagsBtOffNote extends StatelessWidget {
+  const TagsBtOffNote({super.key});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: TagStore.btOff,
+    builder: (context, off, _) => !off
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                const Icon(Icons.bluetooth_disabled, size: 16, color: kMuted),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text(
+                    'Bluetooth на телефоні вимкнено — мітки поруч з вами телефон не чує',
+                    style: TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                ),
+                TextButton(onPressed: TagStore.turnOnBt, child: const Text('Увімкнути')),
+              ],
+            ),
+          ),
+  );
+}
+
+/// Поки на екрані (Головна), телефон слухає мітки, яких станція зараз не чує, навіть коли розділ міток
+/// нижче, за краєм екрана: тоді значки в шапці й картки правдиві. Згорнутий додаток не слухає.
+class TagsEar extends StatefulWidget {
+  const TagsEar({super.key, required this.station, required this.child});
+  final Station station;
+  final Widget child;
+
+  @override
+  State<TagsEar> createState() => _TagsEarState();
+}
+
+class _TagsEarState extends State<TagsEar> {
+  bool _on = false;
+  late final Listenable _l = Listenable.merge([widget.station, TagStore.tags, TagStore.heard]);
+
+  @override
+  void initState() {
+    super.initState();
+    _l.addListener(_check);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+  }
+
+  void _check() {
+    if (!mounted) return;
+    final st = widget.station;
+    final need = AppMode.showTags(st) && TagStore.phoneNeeded(st);
+    if (need == _on) return;
+    _on = need;
+    need ? TagStore.listen() : TagStore.unlisten();
+  }
+
+  @override
+  void dispose() {
+    _l.removeListener(_check);
+    if (_on) TagStore.unlisten();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// Мітки по кімнатах: на Головній, на сторінці «Мітки» і в режимі «лише мітки».
@@ -260,9 +417,9 @@ class _TagsSectionState extends State<TagsSection> {
     super.dispose();
   }
 
-  /// Телефон слухає ефір, лише коли є мітки, яких не чує станція (або це окрема сторінка міток).
+  /// Телефон слухає ефір, коли є мітки, яких станція зараз не чує (або це окрема сторінка міток).
   void _syncListen(List<TagView> views) {
-    final need = widget.page || views.any((v) => !v.station);
+    final need = widget.page || TagStore.phoneNeeded(st, views);
     if (need == _listening) return;
     _listening = need;
     need ? TagStore.listen() : TagStore.unlisten();
@@ -294,6 +451,7 @@ class _TagsSectionState extends State<TagsSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _header(context, all.length),
+        const TagsBtOffNote(),
         if (_search)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -464,7 +622,9 @@ class _TagsSectionState extends State<TagsSection> {
 
   Widget _grid(List<TagView> items, {bool showRoom = false}) => LayoutBuilder(
     builder: (context, c) {
-      final w = (c.maxWidth - 10) / 2;
+      // 2 колонки, на широкому екрані (планшет, телефон боком) — 3
+      final n = c.maxWidth >= 600 ? 3 : 2;
+      final w = (c.maxWidth - 10 * (n - 1)) / n;
       // більший шрифт у телефоні — вища картка
       final h = kTagCardH * max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14);
       return GridView(
@@ -472,7 +632,7 @@ class _TagsSectionState extends State<TagsSection> {
         physics: const NeverScrollableScrollPhysics(),
         padding: EdgeInsets.zero,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
+          crossAxisCount: n,
           mainAxisSpacing: 10,
           crossAxisSpacing: 10,
           mainAxisExtent: h,

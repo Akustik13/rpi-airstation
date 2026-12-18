@@ -358,6 +358,8 @@ class _TagBodyState extends State<_TagBody> {
               v.phoneHears ? v.phoneState! : 'none',
               v.phoneHears
                   ? ['чує зараз', if (v.phoneRssi != null) signalText(v.phoneRssi)].join(' · ')
+                  : v.phoneSearching
+                  ? 'шукає мітку поруч…'
                   : (seen != null
                         ? 'не чує · востаннє ${sinceText(DateTime.fromMillisecondsSinceEpoch(seen.$1 * 1000))}'
                         : 'не чує'),

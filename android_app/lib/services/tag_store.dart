@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -180,6 +181,7 @@ class TagView {
     this.phonePeriod,
     this.stationRssi,
     this.phoneRssi,
+    this.phoneListen,
   });
   final TagMeta meta;
   final Map<String, dynamic> vals;
@@ -216,6 +218,9 @@ class TagView {
   /// Сигнал мітки, як його чують станція і телефон, дБм (null — не чують).
   final int? stationRssi;
   final int? phoneRssi;
+
+  /// Скільки секунд телефон уже слухає ефір (null — зараз не слухає).
+  final int? phoneListen;
 
   String get mac => meta.mac;
   String get shortMac {
@@ -280,15 +285,29 @@ class TagView {
   /// Телефон зараз чує мітку в ефірі.
   bool get phoneHears => phoneState == 'ok' || phoneState == 'gaps';
 
+  /// Телефон щойно почав слухати й ще не мав часу почути мітку (кілька її пакетів, 15–90 с):
+  /// поки так — не «ніхто не чує», а «телефон шукає…».
+  bool get phoneSearching {
+    final l = phoneListen;
+    if (l == null || stationHears || phoneHears) return false;
+    final p = phonePeriod ?? stationPeriod ?? 20.0;
+    return l < (3 * p).clamp(15, 90);
+  }
+
+  /// Сигнал того, хто чує зараз (станції, інакше телефона), дБм; null — ніхто не чує.
+  int? get hearRssi => stationHears ? stationRssi : (phoneHears ? phoneRssi : null);
+
   /// Хто чує мітку, коротко: «станція · щойно», «телефон · 2 хв тому», «станція і телефон · щойно»,
   /// «ніхто не чує · 40 хв»; брелок, якого немає поруч, — «не поруч · 2 год» (це не тривога).
   String get whoText {
     final a = age;
+    if (phoneSearching) return 'телефон шукає…';
     if (a == null) return station ? 'станція ще не чула' : 'ще не чути';
     final s = stationHears, p = phoneHears;
     if (!s && !p) return carry ? 'не поруч · ${durText(a)}' : 'ніхто не чує · ${durText(a)}';
-    final who = s && p ? 'станція і телефон' : (s ? 'станція' : 'телефон');
-    return '$who · ${link == 'gaps' ? 'пропуски' : ageText(a)}${p && !s && station ? ' · станція не чує' : ''}';
+    // прив'язану мітку чує лише телефон — отже, станція її не чує (значок станції помаранчевий)
+    final who = s && p ? 'станція і телефон' : (s ? 'станція' : (station ? 'лише телефон' : 'телефон'));
+    return '$who · ${link == 'gaps' ? 'пропуски' : ageText(a)}';
   }
 
   /// Коли востаннє були дані.
@@ -610,6 +629,17 @@ class TagStore {
     if (!inDemo) return;
     _markDirty(mac.toUpperCase(), '');
     _notify();
+  }
+
+  /// Демо: телефон чує мітку (наприклад ту, яку загубила станція).
+  static void demoPhoneHears(String mac, Map<String, dynamic> vals) {
+    if (!inDemo) return;
+    final m = mac.toUpperCase();
+    final s = SensorSeen(m)
+      ..rssi = -64
+      ..seen = DateTime.now().subtract(const Duration(seconds: 4));
+    s.vals.addAll(vals);
+    heard.value = {...heard.value, m: s};
   }
 
   /// Нове місце мітки ще не дійшло до станції (на картці — «чекає на станцію»).
@@ -944,6 +974,7 @@ class TagStore {
     _synced = _realSynced;
     _dirty = _realDirty;
     _base = _realBase;
+    _found.clear();
     heard.value = {};
   }
 
@@ -972,6 +1003,7 @@ class TagStore {
 
     st.addListener(check);
     check();
+    _hookScans();
     WidgetsBinding.instance.addObserver(_Life());
   }
 
@@ -989,6 +1021,7 @@ class TagStore {
     tags.value,
     stateTs: st.state?['ts'] as num?,
     includeHidden: includeHidden,
+    phoneListen: listenAge,
   );
 
   /// Те саме без станції під рукою (віджет у фоні): записи state.ext, почуте телефоном, список міток.
@@ -1000,6 +1033,7 @@ class TagStore {
     num? stateTs,
     bool includeHidden = false,
     DateTime? now,
+    int? phoneListen,
   }) {
     final t0 = now ?? DateTime.now();
     final nowS = t0.millisecondsSinceEpoch / 1000;
@@ -1041,6 +1075,7 @@ class TagStore {
               phonePeriod: (hv['period'] as num?)?.toDouble(),
               stationRssi: (e?['rssi'] as num?)?.toInt(),
               phoneRssi: h?.rssi,
+              phoneListen: phoneListen,
             );
           }(),
     ];
@@ -1068,6 +1103,7 @@ class TagStore {
   static Future<void> listen() async {
     _listeners++;
     if (_scan != null || kIsWeb) return;
+    _hookScans();
     _scan = AirSensorScanner();
     _rescan = Timer.periodic(const Duration(seconds: 65), (_) => _start());
     await _start();
@@ -1076,9 +1112,93 @@ class TagStore {
   static Future<void> _start() async {
     if (_scan == null || _paused) return;
     try {
-      await _scan!.start(() => heard.value = Map.of(_scan?.found ?? {}));
+      // Bluetooth вимкнено — не просимо ввімкнути щохвилини (це не дія людини), лише показуємо підказку
+      final bt = await FlutterBluePlus.adapterState.first.timeout(const Duration(seconds: 3));
+      btOff.value = bt == BluetoothAdapterState.off;
+      if (bt != BluetoothAdapterState.on) return;
+      // почуте йде в [heard] через [noteScan] — разом із тим, що чують інші пошуки
+      await _scan!.start(() {});
+      _listenSince ??= DateTime.now();
     } catch (e) {
       debugPrint('[tags] scan: $e');
+    }
+  }
+
+  /// Телефону треба слухати мітки, а Bluetooth на ньому вимкнено.
+  static final btOff = ValueNotifier<bool>(false);
+
+  /// «Увімкнути» з підказки: Android спитає дозволу, далі пошук іде сам.
+  static Future<void> turnOnBt() async {
+    try {
+      await FlutterBluePlus.turnOn();
+    } catch (e) {
+      debugPrint('[tags] bt on: $e');
+    }
+    await _start();
+  }
+
+  /// Скільки секунд телефон уже слухає ефір для міток (null — не слухає).
+  static int? get listenAge {
+    final t = _listenSince;
+    return t == null || _scan == null || _paused ? null : DateTime.now().difference(t).inSeconds;
+  }
+
+  /// Чи слухати телефоном, поки мітки на екрані: станції немає на зв'язку або вона якоїсь мітки зараз
+  /// не чує (не прив'язана, загубила, брелок не поруч). Коли станція чує всі — батарею телефона бережемо.
+  static bool phoneNeeded(Station st, [List<TagView>? list]) {
+    final l = list ?? views(st);
+    return l.isNotEmpty && (!_live(st) || l.any((v) => !v.stationHears));
+  }
+
+  // Усе, що чує будь-який пошук телефона (сторінка пошуку, «Додати мітку», підключення до станції),
+  // теж іде в [heard]: інакше картки казали б «ніхто не чує», хоча пошук мітку бачить.
+  static final Map<String, SensorSeen> _found = {};
+  static StreamSubscription<List<ScanResult>>? _ear;
+  static Timer? _earTick;
+  static DateTime? _listenSince;
+  static const _bthomeUuid = '0000fcd2-0000-1000-8000-00805f9b34fb';
+
+  static void _hookScans() {
+    if (kIsWeb || _ear != null) return;
+    try {
+      _ear = FlutterBluePlus.onScanResults.listen(noteScan, onError: (Object e) => debugPrint('[tags] scan: $e'));
+    } catch (e) {
+      debugPrint('[tags] scan hook: $e');
+    }
+  }
+
+  /// Результати пошуку телефона → [heard]: лише мітки (BTHome чи опис AirSensor), час — коли пакет прийшов.
+  @visibleForTesting
+  static void noteScan(List<ScanResult> results) {
+    var changed = false;
+    for (final r in results) {
+      final mac = r.device.remoteId.str.toUpperCase();
+      final old = _found[mac];
+      if (old != null && !r.timeStamp.isAfter(old.seen)) continue; // той самий пакет у списку ще раз
+      final ad = r.advertisementData;
+      List<int>? sd;
+      for (final e in ad.serviceData.entries) {
+        if (e.key.str128.toLowerCase() == _bthomeUuid) sd = e.value;
+      }
+      final md = ad.manufacturerData[0xFFFF];
+      final isAs = md != null && md.length >= 2 && md[0] == 0x41 && md[1] == 0x53;
+      if (sd == null && !isAs) continue;
+      final s = _found.putIfAbsent(mac, () => SensorSeen(mac, device: r.device));
+      if (ad.advName.isNotEmpty) s.name = ad.advName;
+      s.rssi = r.rssi;
+      s.seen = r.timeStamp;
+      s.airsensor |= isAs;
+      if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
+      if (isAs) s.vals.addAll(parseDescriptor(md));
+      PhoneSeen.note(mac, r.rssi);
+      changed = true;
+    }
+    // пакети йдуть часто — картки оновлюємо не частіше ніж раз на пів секунди
+    if (changed) {
+      _earTick ??= Timer(const Duration(milliseconds: 500), () {
+        _earTick = null;
+        heard.value = Map.of(_found);
+      });
     }
   }
 
@@ -1090,6 +1210,8 @@ class TagStore {
     if (_listeners > 0) return;
     _rescan?.cancel();
     _rescan = null;
+    _listenSince = null;
+    btOff.value = false;
     final s = _scan;
     _scan = null;
     await s?.stop();
@@ -1156,6 +1278,8 @@ class _Life with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     TagStore._paused = s != AppLifecycleState.resumed;
+    // згорнули — пошук стоїть; повернулись — «телефон шукає…» знову з нуля
+    if (TagStore._paused) TagStore._listenSince = null;
     if (!TagStore._paused) TagStore._start();
   }
 }

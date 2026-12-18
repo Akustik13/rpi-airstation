@@ -76,6 +76,17 @@ class _HomePageState extends State<HomePage> {
         if (macs.length > 1) TagStore.demoPending(macs[1]);
       });
     }
+    // &phone=1 — мітку, яку станція загубила, чує телефон (мітка поруч із вами, а не зі станцією)
+    if (Uri.base.queryParameters['phone'] == '1') {
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        for (final v in TagStore.views(widget.station)) {
+          if (v.station && v.link == 'lost' && !v.carry) {
+            TagStore.demoPhoneHears(v.mac, {...v.vals, 'temperature': 22.4, 'humidity': 41});
+            break;
+          }
+        }
+      });
+    }
     if (pg == 'crop') {
       // демо кадрування: згенероване «фото» 4:3
       final im = img.Image(width: 1200, height: 900);
@@ -338,12 +349,16 @@ class _HomePageState extends State<HomePage> {
       'astro' => AstroTab(station: st),
       'charts' => ChartsView(key: ValueKey('tab/$_chartKey/$_chartGen'), station: st, initial: _chartKey),
       'control' => ControlTab(station: st),
-      _ => DashboardTab(
+      // поки Головна на екрані, телефон слухає мітки, яких станція зараз не чує
+      _ => TagsEar(
           station: st,
-          onOpenChart: _openChart,
-          onAll: _openSensors,
-          onWell: () => _go('well'),
-          onControl: _openControl,
+          child: DashboardTab(
+            station: st,
+            onOpenChart: _openChart,
+            onAll: _openSensors,
+            onWell: () => _go('well'),
+            onControl: _openControl,
+          ),
         ),
     };
     return Scaffold(

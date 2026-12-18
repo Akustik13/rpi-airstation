@@ -226,13 +226,62 @@ void main() {
 
     expect(v(sa: 3).whoText, 'станція · щойно');
     expect(v(sa: 3, pa: 5).whoText, 'станція і телефон · щойно');
-    expect(v(sa: 4000, pa: 5).whoText, 'телефон · щойно · станція не чує');
+    expect(v(sa: 4000, pa: 5).whoText, 'лише телефон · щойно');
     expect(v(pa: 5, station: false).whoText, 'телефон · щойно');
     expect(v(sa: 2400).whoText, 'ніхто не чує · 40 хв');
     expect(v(sa: 7200, kind: 'carry').whoText, 'не поруч · 2 год');
     expect(v(station: false).whoText, 'ще не чути');
     expect(v(sa: 3).stationHears, isTrue);
     expect(v(sa: 3).phoneHears, isFalse);
+  });
+
+  test('Головна: телефон слухає, коли станція якоїсь мітки не чує або її немає на зв\'язку', () async {
+    await _reset([TagMeta('A'), TagMeta('B')]);
+    final now = DateTime.now().millisecondsSinceEpoch / 1000;
+    Future<Station> live(List<Map<String, dynamic>> ext) async {
+      final st = Station();
+      await st.connect(_Fake(_state(ext)));
+      await _settle();
+      return st;
+    }
+
+    expect(TagStore.phoneNeeded(Station()), isTrue); // станції немає — чує лише телефон
+    final ok = await live([
+      {'mac': 'A', 'last': now - 2, 'pkt_s': 2, 'link': 'ok'},
+      {'mac': 'B', 'last': now - 2, 'pkt_s': 2, 'link': 'ok'},
+    ]);
+    expect(TagStore.phoneNeeded(ok), isFalse); // станція чує обидві — батарею телефона бережемо
+    final lost = await live([
+      {'mac': 'A', 'last': now - 2, 'pkt_s': 2, 'link': 'ok'},
+      {'mac': 'B', 'last': now - 900, 'pkt_s': 2, 'link': 'lost'},
+    ]);
+    expect(TagStore.phoneNeeded(lost), isTrue); // прив'язана, але станція її загубила
+    final half = await live([
+      {'mac': 'A', 'last': now - 2, 'pkt_s': 2, 'link': 'ok'},
+    ]);
+    expect(TagStore.phoneNeeded(half), isTrue); // B до станції не прив'язана
+    for (final s in [ok, lost, half]) {
+      await s.disconnect();
+    }
+  });
+
+  test('телефон щойно почав шукати — «телефон шукає…», а не «ніхто не чує»', () {
+    TagView v({int? sa, int? listen}) => TagView(
+      TagMeta('A'),
+      age: sa,
+      station: true,
+      fromStation: true,
+      stationAge: sa,
+      stationPeriod: 10,
+      phonePeriod: 10,
+      phoneListen: listen,
+    );
+    expect(v(sa: 2400, listen: 5).whoText, 'телефон шукає…');
+    expect(v(sa: 2400, listen: 5).phoneSearching, isTrue);
+    expect(v(sa: 2400, listen: 40).whoText, 'ніхто не чує · 40 хв'); // три пакети по 10 с уже минули
+    expect(v(sa: 2400).whoText, 'ніхто не чує · 40 хв'); // телефон не слухає
+    expect(v(sa: 3, listen: 5).phoneSearching, isFalse); // станція чує
+    expect(v(sa: 3, listen: 5).hearRssi, isNull); // сигналу станції в цьому записі немає
   });
 
   test('віджет «Мітки»: хто чує, сигнал того, хто чує, батарея', () {
