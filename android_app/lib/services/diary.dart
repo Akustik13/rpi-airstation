@@ -228,7 +228,29 @@ class DiaryRisk {
 
   /// Ваша чутливість до цієї умови з записів, % (null — ще не відомо).
   int? get sens => (j['sens'] as num?)?.toInt();
+
+  /// Шкала норми: значення зараз, зони норма/помірно/погано, наскільки поза нормою (null — без числа, напр. Місяць).
+  DiaryGauge? get gauge => j['gauge'] is Map ? DiaryGauge((j['gauge'] as Map).cast<String, dynamic>()) : null;
   List<String> get symptoms => ((j['symptoms'] as List?) ?? const []).map((e) => '$e').toList();
+}
+
+class DiaryGauge {
+  DiaryGauge(this.j);
+  final Map<String, dynamic> j;
+  String get label => '${j['label'] ?? ''}';
+  double get value => (j['value'] as num?)?.toDouble() ?? 0;
+  String get text => '${j['text'] ?? ''}';
+  double get min => (j['min'] as num?)?.toDouble() ?? 0;
+  double get max => (j['max'] as num?)?.toDouble() ?? 1;
+
+  /// good | warn | bad — у якій зоні зараз.
+  String get zone => '${j['zone'] ?? 'good'}';
+  String get normText => '${j['norm_text'] ?? ''}';
+  String get dev => '${j['dev'] ?? ''}';
+  List<(double, double, String)> get zones => ((j['zones'] as List?) ?? const []).map((z) {
+        final l = z as List;
+        return ((l[0] as num).toDouble(), (l[1] as num).toDouble(), '${l[2]}');
+      }).toList();
 }
 
 class DiaryToday {

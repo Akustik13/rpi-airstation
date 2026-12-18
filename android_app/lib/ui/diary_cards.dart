@@ -164,6 +164,10 @@ class _RiskTile extends StatelessWidget {
             ]),
           ),
         ]),
+        if (r.gauge != null) ...[
+          const SizedBox(height: 12),
+          DiaryZoneGauge(r.gauge!),
+        ],
         if (r.symptoms.isNotEmpty) ...[
           const SizedBox(height: 10),
           Wrap(spacing: 6, runSpacing: 6, children: [for (final k in r.symptoms.take(4)) _symChip(k)]),
@@ -406,4 +410,89 @@ class DiaryRateSlider extends StatelessWidget {
       ]),
     );
   }
+}
+
+const _zoneColor = {'good': kGood, 'warn': kWarn, 'bad': kBad};
+
+/// Шкала норми: кольорові зони (норма / помірно / погано), маркер «зараз» зі значенням,
+/// під шкалою — межі норми і наскільки показник поза нею.
+class DiaryZoneGauge extends StatelessWidget {
+  const DiaryZoneGauge(this.g, {super.key});
+  final DiaryGauge g;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _zoneColor[g.zone] ?? kMuted;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(child: Text(g.label, style: const TextStyle(color: kMuted, fontSize: 12.5))),
+        Text(g.text, style: TextStyle(color: c, fontSize: 15, fontWeight: FontWeight.w700)),
+      ]),
+      const SizedBox(height: 6),
+      SizedBox(height: 36, width: double.infinity, child: CustomPaint(painter: _ZonePainter(g))),
+      const SizedBox(height: 4),
+      Row(children: [
+        Icon(g.zone == 'good' ? Icons.check_circle_outline : Icons.trending_flat, size: 14, color: c),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text.rich(TextSpan(children: [
+            TextSpan(text: g.dev, style: TextStyle(color: c, fontWeight: FontWeight.w600)),
+            TextSpan(text: ' · ${g.normText}', style: const TextStyle(color: kMuted)),
+          ]), style: const TextStyle(fontSize: 12)),
+        ),
+      ]),
+    ]);
+  }
+}
+
+class _ZonePainter extends CustomPainter {
+  _ZonePainter(this.g);
+  final DiaryGauge g;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const barH = 10.0, top = 6.0;
+    final span = (g.max - g.min).abs() < 1e-9 ? 1.0 : g.max - g.min;
+    double x(double v) => ((v - g.min) / span).clamp(0.0, 1.0) * size.width;
+    final bar = RRect.fromRectAndRadius(Rect.fromLTWH(0, top, size.width, barH), const Radius.circular(5));
+    canvas.save();
+    canvas.clipRRect(bar);
+    for (final (a, b, z) in g.zones) {
+      final col = (_zoneColor[z] ?? kMuted).withValues(alpha: z == g.zone ? 0.75 : 0.32);
+      canvas.drawRect(Rect.fromLTRB(x(a), top, x(b), top + barH), Paint()..color = col);
+    }
+    // межі зон тонкими лініями
+    for (final (a, _, _) in g.zones.skip(1)) {
+      canvas.drawLine(Offset(x(a), top), Offset(x(a), top + barH), Paint()
+        ..color = const Color(0xFF0B1220)
+        ..strokeWidth = 1.5);
+    }
+    canvas.restore();
+    // підписи зон під шкалою (якщо вміщаються)
+    const names = {'good': 'норма', 'warn': 'помірно', 'bad': 'погано'};
+    for (final (a, b, z) in g.zones) {
+      final tp = TextPainter(
+        text: TextSpan(
+            text: names[z] ?? '',
+            style: TextStyle(color: (_zoneColor[z] ?? kMuted).withValues(alpha: 0.9), fontSize: 10)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final w = x(b) - x(a);
+      if (tp.width + 4 <= w) tp.paint(canvas, Offset(x(a) + (w - tp.width) / 2, top + barH + 6));
+    }
+    // маркер «зараз»: біла риска з тінню
+    final mx = x(g.value);
+    final shadow = Paint()
+      ..color = Colors.black54
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(mx, 1), Offset(mx, top + barH + 5), shadow);
+    canvas.drawLine(Offset(mx, 1), Offset(mx, top + barH + 5), Paint()
+      ..color = Colors.white
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round);
+  }
+
+  @override
+  bool shouldRepaint(_ZonePainter old) => old.g.j != g.j;
 }

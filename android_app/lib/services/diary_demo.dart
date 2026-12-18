@@ -34,12 +34,22 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
           'text': 'Тиск падає (−7,4 гПа за добу): дуже імовірно головний біль, втома, запаморочення',
           'why': 'у ваших записах це підтверджується', 'tip': 'більше води, менше кави й навантажень',
           'symptoms': ['headache', 'fatigue', 'dizzy', 'pressure'],
+          'gauge': {
+            'label': 'Зміна тиску за добу', 'value': -7.4, 'text': '−7,4 гПа', 'unit': 'гПа', 'min': -15, 'max': 5,
+            'zones': [[-15, -8, 'bad'], [-8, -3, 'warn'], [-3, 5, 'good']], 'norm_text': 'норма −3…+5 гПа',
+            'zone': 'warn', 'dev': 'нижче норми на 4,4 гПа',
+          },
         },
         {
           'key': 'storm', 'emoji': '🧲', 'level': 1, 'what': 'магнітна буря (Kp 5,7)', 'personal': false,
           'text': 'Магнітна буря (Kp 5,7): можливо головний біль, скаче тиск, поганий сон, тривога',
           'why': 'загальне спостереження', 'tip': 'спокійний режим, раніше лягти спати',
           'symptoms': ['headache', 'pressure', 'sleep', 'anxiety', 'fatigue'],
+          'gauge': {
+            'label': 'Геомагнітний індекс Kp', 'value': 5.7, 'text': '5,7', 'unit': '', 'min': 0, 'max': 9,
+            'zones': [[0, 4, 'good'], [4, 6, 'warn'], [6, 9, 'bad']], 'norm_text': 'норма 0…4',
+            'zone': 'warn', 'dev': 'вище норми на 1,7',
+          },
         },
       ],
     };
