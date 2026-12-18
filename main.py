@@ -12132,26 +12132,50 @@ def _ext_vals_line(v):
     return '  '.join(out)
 
 
+def _ext_row(rect, title, sub, fill, border, bw=1):
+    fill_rect(screen, fill, rect, radius=10)
+    stroke_rect(screen, border, rect, bw, radius=10)
+    text_at(screen, title, GUI.fit_font(title, rect.w - 420, 20, True, minsize=11), C.WHITE, rect.x + 16, rect.y + 8, 'tl')
+    text_at(screen, sub, GUI.fit_font(sub, rect.w - 420, 16, False, minsize=10), C.TEXT2, rect.x + 16, rect.y + 36, 'tl')
+
+
 def _draw_menu_ext():
     uk = _uk()
     x, y, full = 150, 154, 1100
-    mac = (db.get_setting('ext_mac', '') or '').upper()
-    # ── прив'язаний датчик
-    _v12_card((x, y, full, 112), 'Датчик надворі' if uk else 'Outdoor sensor', C.GREEN if mac else C.BORDER)
-    if mac:
-        o = dict(_outdoor) if _outdoor_live() else {}
-        nm = o.get('name') or ''
-        head = ' · '.join(t for t in (nm, o.get('sensor') or '', mac) if t)
-        text_at(screen, head, GUI.fit_font(head, 760, 22, True, minsize=12), C.WHITE, x + 22, y + 50, 'tl')
-        line = _ext_vals_line(o) if o else ('чекаю даних…' if uk else 'waiting for data…')
-        text_at(screen, line, FNT_SMALL, C.TEXT2 if o else C.MUTED, x + 22, y + 80, 'tl')
-        _v14_button('ext:unbind', (x + full - 190, y + 46, 170, 48), C.ORANGE, 'Відв\'язати' if uk else 'Unbind')
-    else:
-        text_at(screen, 'Не прив\'язано. Натисніть «Шукати» і виберіть датчик.' if uk else
-                'Not bound. Press Search and pick a sensor.', FNT_SMALL, C.MUTED, x + 22, y + 58, 'tl')
-    # ── пошук
-    y += 128
     m = _ext_mod()
+    lst = m.summary() if m else []
+    rh = 60
+    # ── прив'язані датчики
+    hb = 52 + max(1, len(lst)) * (rh + 6) + 4
+    title = (f"Прив'язані датчики: {len(lst)}" if uk else f'Bound sensors: {len(lst)}')
+    _v12_card((x, y, full, hb), title, C.GREEN if lst else C.BORDER)
+    yy = y + 48
+    if not lst:
+        text_at(screen, 'Немає. Натисніть «Шукати» і виберіть датчик.' if uk else
+                'None. Press Search and pick a sensor.', FNT_SMALL, C.MUTED, x + 22, yy + 14, 'tl')
+    for d in lst:
+        rect = pygame.Rect(x + 16, yy, full - 32, rh)
+        v = d.get('vals') or {}
+        t1 = ' · '.join(t for t in (d.get('name') or ('датчик' if uk else 'sensor'), d.get('sensor') or '', d['mac']) if t)
+        age = d.get('age')
+        live = age is not None and age < 600
+        sub = (_ext_vals_line(v) if live else ('немає даних' if uk else 'no data')) + \
+            (f"   {d['rssi']} dBm" if live and d.get('rssi') is not None else '')
+        c = d.get('cfg') or {}
+        if c:
+            sub += (f"   · вимір кожні {c.get('meas_period_s')} с" if uk else f"   · every {c.get('meas_period_s')} s")
+        _ext_row(rect, t1, sub, C.ACCENT_D if d.get('outdoor') else C.PANEL2,
+                 C.GREEN if d.get('outdoor') else C.BORDER, 2 if d.get('outdoor') else 1)
+        if d.get('outdoor'):
+            text_at(screen, 'Надворі' if uk else 'Outdoor', FNT_SMALL, C.GREEN, rect.right - 300, rect.centery, 'mc')
+        else:
+            _v14_button('ext:main:' + d['mac'], (rect.right - 380, rect.y + 8, 160, rh - 16), C.CYAN,
+                        '→ Надворі' if uk else '→ Outdoor')
+        _v14_button('ext:unbind:' + d['mac'], (rect.right - 196, rect.y + 8, 180, rh - 16), C.ORANGE,
+                    'Відв\'язати' if uk else 'Unbind')
+        yy += rh + 6
+    # ── пошук
+    y += hb + 14
     scanning = time.time() < _ext_ui['until']
     _v12_card((x, y, full, C.H - y - 40), 'Знайдені поруч' if uk else 'Found nearby', C.CYAN)
     _v14_button('ext:scan', (x + full - 190, y + 8, 170, 40), C.CYAN,
@@ -12160,29 +12184,23 @@ def _draw_menu_ext():
         text_at(screen, _ext_ui['err'] or 'ext_sensor', FNT_SMALL, C.RED, x + 22, y + 56, 'tl')
         return
     now = time.time()
-    rows = [(k, e) for k, e in list(m.SEEN.items()) if now - e.get('ts', 0) < 300]
-    rows.sort(key=lambda r: (r[0] != mac, not r[1].get('airsensor'), -(r[1].get('rssi') or -200)))
+    have = {d['mac'] for d in lst}
+    rows = [(k, e) for k, e in list(m.SEEN.items()) if now - e.get('ts', 0) < 300 and k not in have]
+    rows.sort(key=lambda r: (not r[1].get('airsensor'), -(r[1].get('rssi') or -200)))
     if not rows:
-        msg = ('Шукаю датчики…' if scanning else 'Нічого не знайдено. Датчик увімкнений і поруч?') if uk else \
-            ('Searching…' if scanning else 'Nothing found. Is the sensor on and nearby?')
+        msg = ('Шукаю датчики…' if scanning else 'Нових датчиків поруч не видно. Натисніть «Шукати».') if uk else \
+            ('Searching…' if scanning else 'No new sensors nearby. Press Search.')
         text_at(screen, msg, FNT_SMALL, C.MUTED, x + 22, y + 60, 'tl')
-    rh, yy = 64, y + 54
-    for k, e in rows[:max(1, (C.H - 40 - yy) // (rh + 8))]:
+    yy = y + 54
+    for k, e in rows[:max(0, (C.H - 40 - yy) // (rh + 6))]:
         rect = pygame.Rect(x + 16, yy, full - 32, rh)
-        bound = k == mac
-        fill_rect(screen, C.ACCENT_D if bound else C.PANEL2, rect, radius=10)
-        stroke_rect(screen, C.GREEN if bound else C.BORDER, rect, 2 if bound else 1, radius=10)
         v = e.get('vals') or {}
         t1 = ' · '.join(t for t in (e.get('name') or ('датчик' if uk else 'sensor'), v.get('sensor') or '', k) if t)
-        text_at(screen, t1, GUI.fit_font(t1, rect.w - 260, 20, True, minsize=11), C.WHITE, rect.x + 16, rect.y + 8, 'tl')
         t2 = _ext_vals_line(v) + (f"   {e.get('rssi')} dBm" if e.get('rssi') is not None else '')
-        text_at(screen, t2, FNT_TINY, C.TEXT2, rect.x + 16, rect.y + 38, 'tl')
-        if bound:
-            text_at(screen, ('✓ ' if GUI.has_glyph('✓') else '') + ('прив\'язано' if uk else 'bound'), FNT_SMALL, C.GREEN, rect.right - 20, rect.centery, 'mr')
-        else:
-            _v14_button('ext:bind:' + k, (rect.right - 196, rect.y + 10, 180, rect.h - 20), C.GREEN,
-                        'Прив\'язати' if uk else 'Bind')
-        yy += rh + 8
+        _ext_row(rect, t1, t2, C.PANEL2, C.BORDER)
+        _v14_button('ext:bind:' + k, (rect.right - 196, rect.y + 8, 180, rh - 16), C.GREEN,
+                    'Прив\'язати' if uk else 'Bind')
+        yy += rh + 6
 
 
 _draw_menu_v95 = draw_menu
@@ -12221,21 +12239,21 @@ def menu_hit(pos, buttons):
                 continue
             if label == 'ext:scan':
                 _ext_scan_start(); return
-            if label.startswith('ext:bind:'):
-                db.set_setting('ext_mac', label[9:])
-                db.set_setting('outdoor_src', 'ble')
-                _outdoor.clear()
-                m = _ext_mod()
-                if m:
-                    m._mac_cache['t'] = 0.0      # новий MAC — одразу
-                    m.start(log=print)
+            m = _ext_mod()
+            if m and label.startswith('ext:bind:'):
+                was = m._ext_mac()
+                m.bind(label[9:])
+                if not was:
+                    db.set_setting('outdoor_src', 'ble'); _outdoor.clear()
                 _menu_msg[0] = T('saved'); return
-            if label == 'ext:unbind':
-                db.set_setting('ext_mac', '')
-                _outdoor.clear()
-                m = _ext_mod()
-                if m:
-                    m._mac_cache['t'] = 0.0
+            if m and label.startswith('ext:main:'):
+                m.bind(label[9:], outdoor=True)
+                db.set_setting('outdoor_src', 'ble'); _outdoor.clear()
+                _menu_msg[0] = T('saved'); return
+            if m and label.startswith('ext:unbind:'):
+                if m._ext_mac() == label[11:]:
+                    _outdoor.clear()
+                m.unbind(label[11:])
                 _menu_msg[0] = T('saved'); return
     _menu_hit_v95(pos, buttons)
 

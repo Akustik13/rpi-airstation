@@ -86,6 +86,14 @@ class DB:
             for k, v in (st.get(group) or {}).items():
                 if isinstance(v, (int, float)) and not isinstance(v, bool) and k not in ('age', 'rssi'):
                     rows.append((dev, ts, prefix + k, float(v)))
+        # інші прив'язані BLE-мітки (state.ext, PROTOCOL.md §7): ключі x<4 останні hex MAC>_<параметр>
+        for tag in (st.get('ext') or []):
+            if not isinstance(tag, dict) or tag.get('outdoor') or (tag.get('age') or 0) > 600:
+                continue
+            p = 'x' + str(tag.get('mac', '')).replace(':', '')[-4:].lower() + '_'
+            for k, v in (tag.get('vals') or {}).items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    rows.append((dev, ts, p + k, float(v)))
         self.c.executemany('INSERT OR REPLACE INTO samples VALUES(?,?,?,?)', rows)
         self.c.execute('INSERT INTO devices(dev, last_ts, state) VALUES(?,?,?) '
                        'ON CONFLICT(dev) DO UPDATE SET last_ts=excluded.last_ts, state=excluded.state',

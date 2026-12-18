@@ -268,8 +268,29 @@ MQTT-брокер — протокол той самий.
 | `ext_cmd` 🔒 | `{mac?, cmd: measure\|reboot\|defaults\|end_config}` | `{job}` |
 | `ext_job` | `{job}` | `{state: queued\|running\|done\|error, result?, err?}`; `result` для read/write — `{mac, cfg, live, info}` |
 
-`mac` за замовчуванням — `ext_mac`. 🔒 — потребує PIN, якщо він заданий. Датчик, дані якого
-станція показує як «Надворі», задає налаштування `ext_mac`. `caps` у `hello` містить `ext_sensor`.
+| `ext_bind` 🔒 | `{mac, outdoor?: bool}` | `{ext_mac, bound}` — прив'язати мітку; перша або з `outdoor` стає «Надворі» |
+| `ext_unbind` 🔒 | `{mac}` | `{ext_mac, bound}` |
+| `ext_list` | — | `{list}` — те саме, що `state.ext` |
+
+`mac` за замовчуванням — `ext_mac`. 🔒 — потребує PIN, якщо він заданий. `caps` у `hello` містить `ext_sensor`.
+
+**Кілька міток.** До станції можна прив'язати до 9 міток: `ext_mac` — мітка «Надворі» (її дані йдуть у
+`state.outdoor` і картку «Надворі»), `ext_macs` — інші через кому. Прив'язати можна з меню станції
+(вкладка «Датчик» → «Шукати» → «Прив'язати»), з додатка або через `ext_bind`.
+
+`state.ext` — список прив'язаних міток (або `null`, якщо їх немає); його бачать додаток і сервер:
+
+```json
+"ext": [{"mac": "E2:00:E1:16:E7:EB", "name": "Balkon", "outdoor": true, "sensor": "BME280", "fw": "1.2",
+         "rssi": -60, "age": 12, "vals": {"temperature": 21.8, "humidity": 33.9, "battery": 100, "battery_low": 0},
+         "params": ["battery", "temperature", "humidity", "pressure", "voltage", "battery_low"],
+         "cfg": {"meas_period_s": 30, "adv_interval_ms": 1000, "tx_power": 31, "conn_mode": 1, "...": "..."},
+         "cfg_age": 3600}]
+```
+
+`cfg` — налаштування з GATT: станція читає їх одразу після прив'язки і далі раз на 6 год
+(та після кожного `ext_read` / `ext_write`). Сервер пише історію додаткових міток під ключами
+`x<останні 4 hex MAC>_<параметр>` (напр. `xe7eb_temperature`), мітки «Надворі» — `out_<параметр>`.
 
 Утиліта для ПК: `ble_sensor_fw/tools/airsensor_cfg.py`.
 

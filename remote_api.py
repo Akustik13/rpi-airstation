@@ -110,6 +110,15 @@ def _v_pin(v):
     return s
 
 
+def _v_macs(v):
+    if isinstance(v, (list, tuple)):
+        v = ','.join(str(x) for x in v)
+    lst = [m.strip().upper() for m in str(v).split(',') if m.strip()]
+    if len(lst) > 8 or not all(re.match(r'^[0-9A-F]{2}(:[0-9A-F]{2}){5}$', m) for m in lst):
+        raise ValueError('csv of up to 8 MACs')
+    return ','.join(lst)
+
+
 def _v_carousel(v):
     if isinstance(v, (list, tuple)):
         v = ','.join(str(x) for x in v)
@@ -183,6 +192,7 @@ SETTINGS = {
     'ble_ctl':         _v_bool,
     'ble_name':        _v_text(20),
     'ext_mac':         _v_text(17),
+    'ext_macs':        lambda v: _v_macs(v),
     # v6.45: усе з меню станції
     'lang':            _v_choice('uk', 'en'),
     'temp_unit':       _v_choice('c', 'f'),
@@ -338,6 +348,17 @@ def _num(v):
         return None
 
 
+def _ext_summary():
+    """Прив'язані зовнішні датчики (PROTOCOL.md §7) або None, якщо їх немає."""
+    if not (get_setting('ext_mac', '') or get_setting('ext_macs', '')):
+        return None
+    try:
+        import ext_sensor
+        return ext_sensor.summary()
+    except Exception:
+        return None
+
+
 def state():
     lat = _hook('latest', default={}) or {}
     sensors = {k: _num(lat.get(k)) for k in SENSOR_KEYS if lat.get(k) is not None}
@@ -356,6 +377,7 @@ def state():
         'brightness': _hook('get_brightness', default=None),
         'sensors': sensors,
         'outdoor': out,
+        'ext': _ext_summary(),
         'status': dict(STATUS),
         'links': links(),
     }
@@ -395,10 +417,12 @@ def _settings_set(values):
             ble_server.restart()
         except Exception as e:
             _log(f'remote_api: BLE restart failed: {e}')
-    if applied.get('ext_mac'):
+    if 'ext_mac' in applied or 'ext_macs' in applied:
         try:
             import ext_sensor
-            ext_sensor.start(log=_log)
+            ext_sensor.reload_macs()
+            if applied.get('ext_mac') or applied.get('ext_macs'):
+                ext_sensor.start(log=_log)
         except Exception as e:
             _log(f'remote_api: ext sensor not started: {e}')
     if any(k in ('wx_provider', 'lat', 'lon') for k in applied):
@@ -565,7 +589,8 @@ SCHEMA = [
     _S('ble_ctl', 'Bluetooth', 'Bluetooth на станції', 'bool'),
     _S('ble_name', 'Bluetooth', 'Ім\'я в ефірі', 'text', max=20),
     _S('remote_pin', 'Bluetooth', 'PIN для керування', 'secret', hint='Лише для Bluetooth. 4–8 цифр; порожньо = без PIN (типово)'),
-    _S('ext_mac', 'Bluetooth', 'MAC зовнішнього датчика (STM32)', 'text', max=17, hint='AA:BB:CC:DD:EE:FF'),
+    _S('ext_mac', 'Bluetooth', 'MAC зовнішнього датчика «Надворі»', 'text', max=17, hint='AA:BB:CC:DD:EE:FF'),
+    _S('ext_macs', 'Bluetooth', 'Інші прив\'язані датчики (MAC через кому)', 'text', max=160),
     _S('ble_test', 'Bluetooth', 'Самоперевірка BLE', 'action'),
     _S('ble_fix', 'Bluetooth', 'Виправити BLE автоматично', 'action', confirm=True),
     _S('ble_restart', 'Bluetooth', 'Перезапустити BLE', 'action', confirm=True),
@@ -624,7 +649,7 @@ def settings_schema():
 WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', 'action',
              'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
              'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget', 'touch',
-             'ext_write', 'ext_cmd'}
+             'ext_write', 'ext_cmd', 'ext_bind', 'ext_unbind'}
 CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums', 'touch', 'ext_sensor']
 
 
@@ -800,6 +825,12 @@ def _dispatch(op, a, session, pin):
             return {'job': ext_sensor.request('cmd', a.get('mac') or get_setting('ext_mac', ''), cmd=a['cmd'])}
         if op == 'ext_job':
             return ext_sensor.job(a['job'])
+        if op == 'ext_bind':
+            return ext_sensor.bind(a['mac'], bool(a.get('outdoor')))
+        if op == 'ext_unbind':
+            return ext_sensor.unbind(a['mac'])
+        if op == 'ext_list':
+            return {'list': ext_sensor.summary()}
     if op == 'diag':
         import ble_diag
         if a.get('run'):
@@ -842,7 +873,7 @@ def start(hooks=None, log=print):
     except Exception as e:
         STATUS['cloud'] = f'error: {e}'
         log(f'remote_api: cloud not started: {e}')
-    if get_setting('ext_mac', ''):
+    if get_setting('ext_mac', '') or get_setting('ext_macs', ''):
         try:
             import ext_sensor
             ext_sensor.start(log=log)

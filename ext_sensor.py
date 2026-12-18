@@ -175,14 +175,35 @@ _scan_until = 0.0    # без ext_mac сканер працює лише піс�
 _log = print
 _thread = None
 _lock = threading.Lock()
-_mac_cache = {'v': '', 't': 0.0}
+_mac_cache = {'v': '', 'all': [], 't': 0.0}
+CFG_CACHE = {}       # mac -> {'cfg', 'info', 'live', 'ts'} — останнє прочитане по GATT
+CFG_MAX_AGE = 6 * 3600
+MAC_RE = re.compile(r'^[0-9A-F]{2}(:[0-9A-F]{2}){5}$')
+
+
+def _refresh_macs():
+    if time.time() - _mac_cache['t'] > 10:
+        main = (remote_api.get_setting('ext_mac', '') or '').upper()
+        more = [m.strip().upper() for m in (remote_api.get_setting('ext_macs', '') or '').split(',')]
+        allm = [main] if main else []
+        allm += [m for m in more if MAC_RE.match(m) and m not in allm]
+        _mac_cache.update(v=main, all=allm, t=time.time())
 
 
 def _ext_mac():
-    if time.time() - _mac_cache['t'] > 10:
-        _mac_cache['v'] = (remote_api.get_setting('ext_mac', '') or '').upper()
-        _mac_cache['t'] = time.time()
+    """Датчик «Надворі» (налаштування ext_mac)."""
+    _refresh_macs()
     return _mac_cache['v']
+
+
+def bound():
+    """Усі прив'язані датчики: ext_mac першим, далі ext_macs."""
+    _refresh_macs()
+    return list(_mac_cache['all'])
+
+
+def reload_macs():
+    _mac_cache['t'] = 0.0
 
 
 def _on_adv(dev, adv, st):
@@ -198,6 +219,9 @@ def _on_adv(dev, adv, st):
     e.update(name=name or e.get('name', ''), rssi=adv.rssi, ts=time.time())
     e['airsensor'] = e['airsensor'] or is_as
     e['vals'].update(vals)
+    if mac not in bound():
+        return
+    e['last'] = time.time()
     if mac != _ext_mac():
         return
     if not vals or (pkt is not None and pkt == st['pkt']):
@@ -248,7 +272,8 @@ async def _main():
     st = {'t': 0.0, 'pkt': None}
     scanner = None
     while True:
-        want = bool(_ext_mac()) or time.time() < _scan_until
+        want = bool(bound()) or time.time() < _scan_until
+        _auto_read()
         if want and scanner is None:
             scanner = BleakScanner(detection_callback=lambda d, a: _on_adv(d, a, st), scanning_mode='active')
             await scanner.start()
@@ -265,6 +290,10 @@ async def _main():
         try:
             job['result'] = await asyncio.wait_for(_gatt(job), timeout=60)
             job['state'] = 'done'
+            r = job['result']
+            if isinstance(r, dict) and r.get('cfg'):
+                CFG_CACHE[job['mac']] = {'cfg': r['cfg'], 'info': r.get('info'), 'live': r.get('live'),
+                                         'ts': time.time()}
         except Exception as e:
             job['err'] = str(e) or type(e).__name__
             job['state'] = 'error'
@@ -304,7 +333,7 @@ def scan(secs=20):
                 airsensor=e['airsensor'], vals=e['vals'])
            for m, e in SEEN.items() if now - e['ts'] < 300]
     lst.sort(key=lambda x: (not x['airsensor'], x['age']))
-    return {'scanning': True, 'ext_mac': _ext_mac(), 'list': lst}
+    return {'scanning': True, 'ext_mac': _ext_mac(), 'bound': bound(), 'list': lst}
 
 
 def request(action, mac, **kw):
@@ -326,6 +355,83 @@ def request(action, mac, **kw):
         _jobs.pop(k, None)
     _loop.call_soon_threadsafe(_queue.put_nowait, jid)
     return jid
+
+
+def _auto_read():
+    """Раз на 6 год (і одразу після прив'язки) читаємо налаштування кожного прив'язаного датчика,
+    щоб станція, додаток і сервер бачили режими роботи. По одному, коли черга порожня."""
+    if _queue is None or not _queue.empty() or any(j['state'] in ('queued', 'running') for j in _jobs.values()):
+        return
+    now = time.time()
+    for mac in bound():
+        c = CFG_CACHE.get(mac)
+        tried = _auto_tried.get(mac, 0)
+        if (not c or now - c['ts'] > CFG_MAX_AGE) and now - tried > 600:
+            seen = SEEN.get(mac)
+            if not seen or now - seen.get('ts', 0) > 120:     # не чути — не пробуємо
+                continue
+            _auto_tried[mac] = now
+            jid = f'auto{int(now) % 10**6:x}'
+            _jobs[jid] = dict(action='read', mac=mac, state='queued', ts=now)
+            _queue.put_nowait(jid)
+            return
+
+
+_auto_tried = {}
+
+
+def summary():
+    """Прив'язані датчики для state.ext: дані, сигнал, налаштування (з кешу GATT)."""
+    now = time.time()
+    out = []
+    for mac in bound():
+        e = SEEN.get(mac) or {}
+        v = dict(e.get('vals') or {})
+        c = CFG_CACHE.get(mac) or {}
+        cfg = dict(c.get('cfg') or {})
+        info = c.get('info') or {}
+        d = {'mac': mac, 'name': e.get('name') or cfg.get('name') or '', 'outdoor': mac == _ext_mac(),
+             'sensor': v.pop('sensor', None) or info.get('sensor'), 'fw': v.pop('fw', None) or info.get('fw'),
+             'rssi': e.get('rssi'), 'age': int(now - e['ts']) if e.get('ts') else None,
+             'vals': {k: x for k, x in v.items() if k not in ('params', 'parts', 'period')},
+             'params': v.get('params') or [p[0] for p in info.get('params') or []]}
+        if cfg:
+            d['cfg'] = cfg
+            d['cfg_age'] = int(now - c['ts'])
+        out.append(d)
+    return out
+
+
+def bind(mac, outdoor=False):
+    """Прив'язати датчик. Перший або з outdoor=True — стає «Надворі»."""
+    mac = str(mac or '').upper()
+    if not MAC_RE.match(mac):
+        raise ValueError('mac')
+    cur = bound()
+    main = _ext_mac()
+    if outdoor or not main:
+        main = mac
+    more = [m for m in cur if m != main]
+    if mac != main and mac not in more:
+        more.append(mac)
+    remote_api.set_setting('ext_mac', main)
+    remote_api.set_setting('ext_macs', ','.join(more[:8]))
+    reload_macs()
+    start(_log)
+    return {'ext_mac': main, 'bound': bound()}
+
+
+def unbind(mac):
+    mac = str(mac or '').upper()
+    cur = [m for m in bound() if m != mac]
+    main = _ext_mac()
+    if main == mac:
+        main = cur[0] if cur else ''
+    remote_api.set_setting('ext_mac', main)
+    remote_api.set_setting('ext_macs', ','.join(m for m in cur if m != main))
+    reload_macs()
+    CFG_CACHE.pop(mac, None)
+    return {'ext_mac': main, 'bound': bound()}
 
 
 def job(jid):
