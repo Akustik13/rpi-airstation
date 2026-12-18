@@ -501,16 +501,36 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.age!=null&&t.age<600;
     ['Світлодіод',['вимкнено','блимає при передачі','лише при ввімкненні'][c.led_mode]||c.led_mode],
     ['Батарея',`${(c.batt_min_mv/1000).toFixed(1)}–${(c.batt_max_mv/1000).toFixed(1)} В · розряд ≤ ${c.batt_low_pct??10}%`]);
     if(['BME680','BME688','BME690'].includes(t.sensor))kv.push(['Газ',c.gas_enable?`увімк., нагрівач ${c.heater_temp_c} °C`:'вимкнено']);
+    if(c.log_period_min!=null)kv.push(['Журнал',c.log_period_min?`запис кожні ${c.log_period_min} хв у пам'ять мітки`:'вимкнено']);
     kv.push(['Налаштування',t.cfg_age<120?'щойно прочитані':'прочитані '+fmtDt(t.cfg_age)+' тому'])}
+  const L=t.log;if(L)kv.push(['У пам\'яті',`${L.n} з ${L.cap} записів${L.clock?'':' · годинник мітки не виставлено'}`+
+    (L.ts?` · станція забрала ${fmtDt(Date.now()/1000-L.ts)} тому${L.new?` (+${L.new})`:''}`:'')]);
   else kv.push(['Налаштування','ще не прочитані (станція читає їх раз на 6 год)']);
   return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(t.name||t.mac)}</b>
     <span class="${t.outdoor?'':'muted'}" style="${t.outdoor?'color:var(--ok)':''}">${t.outdoor?'Надворі':'додаткова'}</span></div>
     ${v.battery_low===1?'<div style="color:var(--bad);margin:4px 0">⚠ Батарея розряджена</div>':''}
     <div style="margin:6px 0 10px">${live&&vals?vals:'<span class="muted">немає свіжих даних</span>'}</div>
     <div class="kv">${kv.map(([a,b])=>`<div>${a}</div><div>${esc(b)}</div>`).join('')}</div>
-    <div class="row" style="margin-top:10px"><button data-extread="${esc(t.mac)}">Прочитати налаштування</button></div></div>`}
+    <div class="row" style="margin-top:10px"><button data-extread="${esc(t.mac)}">Прочитати налаштування</button>
+      <button data-extlog="${esc(t.mac)}" title="Забрати журнал з мітки на станцію і завантажити CSV">Журнал (CSV)</button></div></div>`}
+async function extJob(op,mac,btn,busy){const old=btn.textContent;btn.disabled=true;btn.textContent=busy;
+  try{const j=(await cmd(op,{mac})).job;
+    for(let i=0;i<300;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});
+      if(r.state==='done')return r.result;
+      if(r.state==='error')throw new Error('Станція: '+(r.err==='not_found'?'не бачить мітку':r.err))}
+    throw new Error('Станція не відповіла')}
+  finally{btn.disabled=false;btn.textContent=old}}
+async function extLogCsv(mac,btn){
+  try{await extJob('ext_log',mac,btn,'Забираю журнал…')}catch(e){toast(e.message+' — завантажую те, що вже є на станції')}
+  try{const r=await cmd('ext_log_get',{mac,hours:24*400});const K=['temperature','humidity','pressure','battery','voltage','gas_resistance'];
+    if(!r.rows.length){toast('Журнал порожній');return}
+    const csv=['time,approx,'+K.join(',')].concat(r.rows.map(([ts,d,a])=>new Date(ts*1000).toISOString()+','+(a?1:0)+','+K.map(k=>d[k]??'').join(','))).join('\n');
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+    a.download=`tag_${mac.replace(/:/g,'')}_log.csv`;a.click();toast(`Журнал: ${r.rows.length} записів`)}
+  catch(e){toast(e.message)}}
 function renderExt(){const L=state?.ext||[];$('#exth').classList.toggle('hide',!L.length);
   $('#exth').textContent=`Мітки (прив'язано: ${L.length})`;$('#ext').innerHTML=L.map(extCard).join('');
+  $$('[data-extlog]').forEach(b=>b.onclick=()=>extLogCsv(b.dataset.extlog,b));
   $$('[data-extread]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Читаю…';
     try{const j=(await cmd('ext_read',{mac:b.dataset.extread})).job;
       for(let i=0;i<75;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});

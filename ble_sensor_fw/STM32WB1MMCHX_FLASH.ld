@@ -44,7 +44,7 @@ _Min_Stack_Size = 0x800;   /* required amount of stack */
 /* Specify the memory areas */
 MEMORY
 {
-FLASH (rx)                 : ORIGIN = 0x08000000, LENGTH = 116K
+FLASH (rx)                 : ORIGIN = 0x08000000, LENGTH = 80K   /* 0x08014000.. = data logger, 0x08021800 = settings */
 RAM1 (xrw)                 : ORIGIN = 0x20000008, LENGTH = 0x2FF8
 RAM_SHARED (xrw)           : ORIGIN = 0x20030000, LENGTH = 10K
 }

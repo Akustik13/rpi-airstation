@@ -46,10 +46,27 @@ Bosch на I2C і шле дані як BLE-маячок у форматі **BTHo
 
 | UUID | Доступ | Формат |
 |------|--------|--------|
-| `6e5a0001-…` config | R/W, 32 B | `<BBHHBBBBHHHH12sBB`: version, led_mode, adv_interval_ms, meas_period_s, tx_power, conn_mode, gas_enable, conn_window_s, batt_min_mv, batt_max_mv, heater_temp_c, send_mask, name, batt_low_pct, резерв (повний опис — `docs/PROTOCOL.md` §7; запис 16 байт формату 1.0/1.1 теж приймається) |
+| `6e5a0001-…` config | R/W, 32 B | `<BBHHBBBBHHHH12sBB`: version, led_mode, adv_interval_ms, meas_period_s, tx_power, conn_mode, gas_enable, conn_window_s, batt_min_mv, batt_max_mv, heater_temp_c, send_mask, name, batt_low_pct, log_period_min (повний опис — `docs/PROTOCOL.md` §7; запис 16 байт формату 1.0/1.1 теж приймається) |
 | `6e5a0002-…` live | R, 16 B | `<BBhHIIH`: тип датчика, прапорці, T×100, RH×100, P (Па), газ (Ом), VDD (мВ) |
-| `6e5a0003-…` command | W, 1 B | 1 виміряти зараз, 2 перезавантаження, 3 заводські налаштування, 4 вийти з режиму конекту |
-| `6e5a0004-…` info | R, JSON | `{"dev","fw","fmt":"bthome2","sensor","i2c","period","adv_ms","params":[[назва, bthome_id, одиниця]…]}` |
+| `6e5a0003-…` command | W, 1 B | 1 виміряти зараз, 2 перезавантаження, 3 заводські налаштування, 4 вийти з режиму конекту, 5 очистити журнал |
+| `6e5a0004-…` info | R, JSON | `{"dev","fw","fmt":"bthome2","sensor","i2c","period","adv_ms","log":{…},"params":[[назва, bthome_id, одиниця]…]}` |
+| `6e5a0005-…` log | R/W, ≤232 B | журнал: записати `<II` (з якого seq, unix-час), прочитати заголовок + до 13 записів |
+
+## Журнал (логер), 1.3
+
+Мітка пише виміри у flash кожні `log_period_min` хв (типово 10, 0 = вимк.): 0x08014000…0x080217FF,
+не менше 3302 записів по 16 байт, ring — коли пам'ять повна, стирається найстаріша сторінка.
+Дані переживають зняття батареї. Годинник мітки виставляє той, хто читає журнал (станція, додаток,
+`airsensor_cfg.py`); до того записи мають час від увімкнення і переводяться читачем.
+Формат — `docs/PROTOCOL.md` §7.
+
+```
+python tools/airsensor_cfg.py log_period_min=10
+python tools/airsensor_cfg.py --log log.csv
+python tools/airsensor_cfg.py --cmd 5        # очистити журнал
+```
+
+Код програми займає 0x08000000…0x08013FFF (80 КБ, зараз ~41 КБ).
 
 Значення за замовчуванням: реклама кожні 1000 мс, вимір кожні 30 с, tx_power 0x1F,
 газ увімк. (нагрівач 300 °C, 100 мс), батарея 2.0–3.0 В.

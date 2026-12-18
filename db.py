@@ -36,6 +36,10 @@ def _init():
         );
         CREATE INDEX IF NOT EXISTS idx_ts ON readings(ts);
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS ext_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, mac TEXT, ts INTEGER, seq INTEGER,
+            data TEXT, approx INTEGER, sent INTEGER DEFAULT 0, UNIQUE(mac, seq));
+        CREATE INDEX IF NOT EXISTS idx_ext_log ON ext_log(mac, ts);
         """)
         # v5 schema migration for display-mapped values
         for col in ['temperature REAL', 'humidity REAL']:
@@ -97,4 +101,33 @@ def set_setting(k, v):
 def purge(keep_days=7):
     with _lock:
         _get().execute("DELETE FROM readings WHERE ts<?", (time.time()-keep_days*86400,))
+        _get().execute("DELETE FROM ext_log WHERE ts<?", (time.time() - 400 * 86400,))
         _get().commit()
+
+
+# ── журнал BLE-міток (ext_sensor.py): записи, забрані з flash мітки ──────────
+def ext_log_add(rows):
+    """rows: [(mac, ts, seq, data_json, approx)]; повтор (mac, seq) замінює старий запис."""
+    with _lock:
+        _get().executemany("INSERT OR REPLACE INTO ext_log(mac, ts, seq, data, approx, sent) "
+                           "VALUES(?,?,?,?,?,0)", rows)
+        _get().commit()
+
+
+def ext_log_unsent(limit=500):
+    with _lock:
+        return [tuple(r) for r in _get().execute(
+            "SELECT id, mac, ts, data, approx FROM ext_log WHERE sent=0 ORDER BY ts LIMIT ?", (limit,))]
+
+
+def ext_log_mark_sent(ids):
+    with _lock:
+        _get().executemany("UPDATE ext_log SET sent=1 WHERE id=?", [(i,) for i in ids])
+        _get().commit()
+
+
+def ext_log_query(mac, hours=24 * 7, limit=5000):
+    with _lock:
+        return [tuple(r) for r in _get().execute(
+            "SELECT ts, data, approx FROM ext_log WHERE mac=? AND ts>=? ORDER BY ts DESC LIMIT ?",
+            (mac, time.time() - hours * 3600, limit))][::-1]

@@ -69,9 +69,9 @@
 /* ── BLE stack parameters ────────────────────────────────────────────────── */
 #define CFG_BLE_NUM_LINK                 1
 #define CFG_BLE_NUM_GATT_SERVICES        4    /* GAP + GATT + config + margin */
-#define CFG_BLE_NUM_GATT_ATTRIBUTES      28   /* ~11 built-in + 11 config svc + margin */
+#define CFG_BLE_NUM_GATT_ATTRIBUTES      30   /* ~11 built-in + 11 config svc + margin */
 #define CFG_BLE_MAX_ATT_MTU              (156)
-#define CFG_BLE_ATT_VALUE_ARRAY_SIZE     (1290)
+#define CFG_BLE_ATT_VALUE_ARRAY_SIZE     (1344)
 #define CFG_BLE_PREPARE_WRITE_LIST_SIZE  BLE_PREP_WRITE_X_ATT(CFG_BLE_MAX_ATT_MTU)
 #define CFG_BLE_MBLOCK_COUNT             (BLE_MBLOCKS_CALC(CFG_BLE_PREPARE_WRITE_LIST_SIZE, \
                                           CFG_BLE_MAX_ATT_MTU, CFG_BLE_NUM_LINK))

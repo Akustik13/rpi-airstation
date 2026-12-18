@@ -12,6 +12,7 @@
 #include "vbat.h"
 #include "led.h"
 #include "power.h"
+#include "datalog.h"
 #include "otp.h"
 #include "stm32wbxx_ll_rcc.h"
 #include <string.h>
@@ -33,6 +34,7 @@ typedef struct {
     uint8_t  batt_pct;
     uint8_t  cfg_saves;
     uint32_t meas_count;
+    uint32_t log_next;       /* data logger: records written so far (seq) */
     uint32_t stop_count;     /* Stop1 entries */
     uint32_t stop_ms;        /* total time in Stop1 */
     uint32_t i2c_scan[4];    /* bitmap of responding 7-bit addresses */
@@ -47,10 +49,12 @@ static volatile uint8_t s_reed_irq;
 static uint8_t    s_info_sent, s_info_dirty, s_batt_pct;
 static uint16_t   s_info_caps;
 static uint32_t   s_next_rotate;
+static uint32_t   s_last_log_s;
+static uint8_t    s_logged_once;
 
 uint8_t Power_WorkPending(void)
 {
-    return (BLE_EventsPending() || s_reed_irq || g_ble_cmd || g_ble_cfg_written) ? 1U : 0U;
+    return (BLE_EventsPending() || s_reed_irq || g_ble_cmd || g_ble_cfg_written || g_ble_log_req) ? 1U : 0U;
 }
 
 void HAL_GPIO_EXTI_Callback(uint16_t pin)
@@ -87,6 +91,16 @@ static void _measure_and_publish(void)
     uint8_t pct = _batt_pct(s_vdd_mv);
 
     s_batt_pct = pct;
+
+    /* data logger: every log_period_min (half a measurement period early is fine) */
+    if (g_cfg.log_period_min) {
+        uint32_t up = Log_Uptime(), per = (uint32_t)g_cfg.log_period_min * 60U;
+        if (!s_logged_once || up - s_last_log_s + g_cfg.meas_period_s / 2U >= per) {
+            if (Log_Append(&s_last, s_vdd_mv, pct)) s_info_dirty = 1U;
+            s_last_log_s = up; s_logged_once = 1U;
+            g_dbg.log_next = Log_Next();
+        }
+    }
     _publish();
     if (g_cfg.led_mode == 1U) LED_Pulse(30U);
 
@@ -172,6 +186,7 @@ int main(void)
 
     IWDG_Init();
     Cfg_Load();
+    Log_Init();
 
     HAL_Delay(5U);                       /* sensor power-up */
     _i2c_scan();
@@ -189,6 +204,10 @@ int main(void)
     HAL_IWDG_Refresh(&s_iwdg);
 
     _measure_and_publish();
+    {
+        static uint8_t page[LOG_PAGE_MAX];
+        BLE_LogRespond(page, Log_BuildPage(Log_First(), page));
+    }
     if (g_cfg.conn_mode == 1U) BLE_SetConnectable(1U);
     else _open_conn_window();
 
@@ -197,7 +216,14 @@ int main(void)
     for (;;) {
         HAL_IWDG_Refresh(&s_iwdg);
         BLE_Process();
+        Log_Tick();
         uint32_t now = HAL_GetTick();
+
+        if (g_ble_log_req) {                   /* reader set the cursor (and maybe the clock) */
+            static uint8_t page[LOG_PAGE_MAX];
+            if (g_ble_log_unix) Log_SetTime(g_ble_log_unix);
+            BLE_LogRespond(page, Log_BuildPage(g_ble_log_from, page));
+        }
 
         /* reed switch (EXTI falling edge, wakes from Stop): still closed after 50 ms → config window */
         if (s_reed_irq) {
@@ -233,6 +259,11 @@ int main(void)
                 Cfg_Defaults(&g_cfg);
                 if (Cfg_Save()) g_dbg.cfg_saves++;
                 BLE_ApplyRadioCfg();
+                s_info_dirty = 1U;
+                _publish();
+                break;
+            case BLE_CMD_LOG_CLEAR:
+                (void)Log_Clear();
                 s_info_dirty = 1U;
                 _publish();
                 break;

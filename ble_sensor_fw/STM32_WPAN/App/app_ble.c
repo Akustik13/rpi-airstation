@@ -8,6 +8,8 @@
  *   ...0002 live    R/N  16 B  type, flags, T×100, RH×100, P Pa, gas Ohm, VDD mV
  *   ...0003 command W    1 B   1 measure now, 2 reboot, 3 factory defaults, 4 end config
  *   ...0004 info    R    JSON  self-description: fw, sensor, parameters (BTHome id, unit), period
+ *   ...0005 log     R/W  ≤232 B  data logger: write u32 start seq [+ u32 unix time], then read
+ *                                 header + up to 13 records (datalog.h)
  */
 #include "app_ble.h"
 #include "app_common.h"
@@ -26,6 +28,7 @@
 #include "hw.h"
 #include "cfg.h"
 #include "params.h"
+#include "datalog.h"
 #include "main.h"
 #include "stm32wbxx_ll_ipcc.h"
 #include "stm32wbxx_ll_exti.h"
@@ -42,6 +45,10 @@ volatile uint8_t  g_ble_cfg_written;
 uint8_t           g_ble_cfg_buf[sizeof(AppCfg_t)];
 uint8_t           g_ble_cfg_len;
 volatile uint8_t  g_ble_cmd;
+volatile uint8_t  g_ble_log_req;
+uint32_t          g_ble_log_from, g_ble_log_unix;
+static uint16_t   s_log_req_conn;
+static uint8_t    s_log_req_data[8], s_log_req_len;
 
 /* ── state ───────────────────────────────────────────────────────────────── */
 static volatile uint8_t s_cpu2_ready;
@@ -53,8 +60,8 @@ static volatile uint8_t s_restart_adv;
 static uint8_t  s_adv_on;
 static uint8_t  s_connectable;
 static uint16_t s_conn_handle = 0xFFFFU;
-static uint16_t s_svc, s_ch_cfg, s_ch_live, s_ch_cmd, s_ch_info;
-#define INFO_MAX_LEN  320U
+static uint16_t s_svc, s_ch_cfg, s_ch_live, s_ch_cmd, s_ch_info, s_ch_log;
+#define INFO_MAX_LEN  448U
 #define AS_DESC_VERSION 1U
 static uint8_t  s_adv[31], s_adv_len;
 static uint8_t  s_srsp[31], s_srsp_len;
@@ -68,6 +75,7 @@ static const uint8_t k_uuid_cfg[16]  = UUID128(0x01);
 static const uint8_t k_uuid_live[16] = UUID128(0x02);
 static const uint8_t k_uuid_cmd[16]  = UUID128(0x03);
 static const uint8_t k_uuid_info[16] = UUID128(0x04);
+static const uint8_t k_uuid_log[16]  = UUID128(0x05);
 
 /* ── shared memory (RAM_SHARED) ─────────────────────────────────────────── */
 #define POOL_SIZE  (CFG_TLBLE_EVT_QUEUE_LENGTH * 4U * \
@@ -148,7 +156,7 @@ static void _gatt_service_init(void)
 {
     Service_UUID_t su; Char_UUID_t cu;
     memcpy(su.Service_UUID_128, k_uuid_svc, 16);
-    _err(20, aci_gatt_add_service(UUID_TYPE_128, &su, PRIMARY_SERVICE, 11U, &s_svc));
+    _err(20, aci_gatt_add_service(UUID_TYPE_128, &su, PRIMARY_SERVICE, 14U, &s_svc));
 
     memcpy(cu.Char_UUID_128, k_uuid_cfg, 16);
     _err(21, aci_gatt_add_char(s_svc, UUID_TYPE_128, &cu, sizeof(AppCfg_t),
@@ -167,6 +175,12 @@ static void _gatt_service_init(void)
     _err(25, aci_gatt_add_char(s_svc, UUID_TYPE_128, &cu, INFO_MAX_LEN,
                                CHAR_PROP_READ, ATTR_PERMISSION_NONE,
                                GATT_DONT_NOTIFY_EVENTS, 16U, CHAR_VALUE_LEN_VARIABLE, &s_ch_info));
+
+    memcpy(cu.Char_UUID_128, k_uuid_log, 16);
+    _err(26, aci_gatt_add_char(s_svc, UUID_TYPE_128, &cu, LOG_PAGE_MAX,
+                               CHAR_PROP_READ | CHAR_PROP_WRITE, ATTR_PERMISSION_NONE,
+                               GATT_NOTIFY_WRITE_REQ_AND_WAIT_FOR_APPL_RESP, 16U,
+                               CHAR_VALUE_LEN_VARIABLE, &s_ch_log));
 
     _err(24, aci_gatt_update_char_value(s_svc, s_ch_cfg, 0U, sizeof(AppCfg_t), (const uint8_t *)&g_cfg));
 }
@@ -395,9 +409,12 @@ void BLE_UpdateInfo(const MeasList_t *m, uint16_t avail)
     static char j[INFO_MAX_LEN];
     int n = snprintf(j, sizeof(j),
         "{\"dev\":\"AirSensor\",\"fw\":\"%u.%u\",\"fmt\":\"bthome2\",\"name\":\"%s\",\"sensor\":\"%s\","
-        "\"i2c\":\"0x%02X\",\"period\":%u,\"adv_ms\":%u,\"tx\":%u,\"avail\":%u,\"mask\":%u,\"params\":[",
+        "\"i2c\":\"0x%02X\",\"period\":%u,\"adv_ms\":%u,\"tx\":%u,\"avail\":%u,\"mask\":%u,"
+        "\"log\":{\"per\":%u,\"n\":%lu,\"cap\":%lu,\"clk\":%u},\"params\":[",
         FW_VERSION_MAJOR, FW_VERSION_MINOR, s_name, Sensor_Name(), g_sens_addr,
-        g_cfg.meas_period_s, g_cfg.adv_interval_ms, g_cfg.tx_power, avail, g_cfg.send_mask);
+        g_cfg.meas_period_s, g_cfg.adv_interval_ms, g_cfg.tx_power, avail, g_cfg.send_mask,
+        g_cfg.log_period_min, (unsigned long)(Log_Next() - Log_First()), (unsigned long)Log_Capacity(),
+        Log_Unix() ? 1U : 0U);
     for (uint8_t i = 0U; i < m->n && n > 0 && n < (int)sizeof(j); i++) {
         const ParamDef_t *p = Param_Find(m->v[i].id);
         n += snprintf(&j[n], sizeof(j) - (size_t)n, "%s[\"%s\",%u,\"%s\"]",
@@ -413,6 +430,16 @@ void BLE_UpdateInfo(const MeasList_t *m, uint16_t avail)
         aci_gatt_update_char_value_ext(0U, s_svc, s_ch_info, 0U, (uint16_t)n, (uint16_t)off,
                                        (uint8_t)len, (const uint8_t *)&j[off]);
     }
+}
+
+void BLE_LogRespond(const uint8_t *page, uint16_t len)
+{
+    if (!s_stack_up) return;
+    if (g_ble_log_req) {
+        g_ble_log_req = 0U;
+        aci_gatt_write_resp(s_log_req_conn, s_ch_log + 1U, 0U, 0U, s_log_req_len, s_log_req_data);
+    }
+    aci_gatt_update_char_value(s_svc, s_ch_log, 0U, (uint8_t)len, page);
 }
 
 void BLE_Disconnect(void)
@@ -478,6 +505,19 @@ static void _BleUserEvtRx(void *pPayload)
                 }
             } else if (am->Attr_Handle == s_ch_cmd + 1U && am->Attr_Data_Length >= 1U) {
                 g_ble_cmd = am->Attr_Data[0];
+            }
+        } else if (bc->ecode == ACI_GATT_WRITE_PERMIT_REQ_VSEVT_CODE) {
+            /* log cursor: answered from the main loop (BLE_LogRespond), so the next read
+             * already returns the requested page */
+            aci_gatt_write_permit_req_event_rp0 *wp = (aci_gatt_write_permit_req_event_rp0 *)bc->data;
+            if (wp->Attribute_Handle == s_ch_log + 1U) {
+                s_log_req_conn = wp->Connection_Handle;
+                s_log_req_len  = wp->Data_Length > 8U ? 8U : wp->Data_Length;
+                memcpy(s_log_req_data, wp->Data, s_log_req_len);
+                g_ble_log_from = 0U; g_ble_log_unix = 0U;
+                if (s_log_req_len >= 4U) memcpy(&g_ble_log_from, &s_log_req_data[0], 4);
+                if (s_log_req_len >= 8U) memcpy(&g_ble_log_unix, &s_log_req_data[4], 4);
+                g_ble_log_req = 1U;
             }
         }
         break;
