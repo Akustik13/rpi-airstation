@@ -305,7 +305,7 @@ def _on_adv(dev, adv, st):
     e['vals'].update(vals)
     if mac not in bound():
         return
-    if e.get('last') and time.time() - e['last'] > 1200:
+    if e.get('last') and time.time() - e['last'] > 600:
         e['gap_from'], e['gap'] = e['last'], time.time() - e['last']    # → завантажити журнал
     e['last'] = time.time()
     if mac != _ext_mac():
@@ -467,7 +467,7 @@ def _auto_read():
             continue
         # журнал: мітка мала перерву у зв'язку (> 20 хв) або минуло 6 год від останнього
         lg = (c or {}).get('log') or {}
-        gap = seen.get('gap_from') and seen.get('gap', 0) > 1200
+        gap = seen.get('gap_from') and seen.get('gap', 0) > 600
         log_due = lg.get('period_min') and now - lg.get('ts', 0) > CFG_MAX_AGE
         if not c or now - c['ts'] > CFG_MAX_AGE or gap or log_due:
             _auto_tried[mac] = now
@@ -588,13 +588,13 @@ def _push_unsent():
         if not rows:
             return
         main = _ext_mac()
-        out = []
+        tags = {}
         import json
-        for rid, mac, ts, data, approx in rows:
-            p = 'out_' if mac == main else 'x' + mac.replace(':', '')[-4:].lower() + '_'
-            for k, v in json.loads(data).items():
-                out.append([ts, p + k, v])
-        if cloud_link.publish_samples(out):
+        for rid, mac, ts, seq, data, approx in rows:
+            t = tags.setdefault(mac, {'mac': mac, 'rows': [],
+                                      'prefix': 'out_' if mac == main else 'x' + mac.replace(':', '')[-4:].lower() + '_'})
+            t['rows'].append([seq, ts, json.loads(data)])
+        if cloud_link.publish_samples(tags=list(tags.values())):
             db.ext_log_mark_sent([r[0] for r in rows])
             _push['t'] = 0.0 if len(rows) == 500 else _push['t']
     except Exception as e:

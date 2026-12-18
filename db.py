@@ -117,7 +117,7 @@ def ext_log_add(rows):
 def ext_log_unsent(limit=500):
     with _lock:
         return [tuple(r) for r in _get().execute(
-            "SELECT id, mac, ts, data, approx FROM ext_log WHERE sent=0 ORDER BY ts LIMIT ?", (limit,))]
+            "SELECT id, mac, ts, seq, data, approx FROM ext_log WHERE sent=0 ORDER BY ts LIMIT ?", (limit,))]
 
 
 def ext_log_mark_sent(ids):
