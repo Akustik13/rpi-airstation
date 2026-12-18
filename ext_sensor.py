@@ -66,7 +66,8 @@ for _oid, _n in {0x0F: 'generic_boolean', 0x10: 'power_on', 0x11: 'opening', 0x1
 # біти можливостей дескриптора "AS" (ble_sensor_fw/Core/Inc/params.h)
 CAPS = ('battery', 'temperature', 'humidity', 'pressure', 'voltage', 'gas_resistance', 'tvoc', 'co2',
         'illuminance', 'pm2_5', 'pm10', 'dewpoint', 'battery_low')
-SENSORS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280'}
+SENSORS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280',
+           6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585'}
 
 _log = print
 _thread = None

@@ -181,7 +181,7 @@ MQTT-брокер — протокол той самий.
 
 ## 7. Зовнішній датчик на STM32 (AirSensor, `ble_sensor_fw/`)
 
-Плата STM32WB1M + датчик Bosch (BME280 / BMP280 / BME680 / BME688 / BME690 — визначається
+Плата STM32WB1M + датчик Bosch (BME280 / BMP280 / BME680 / BME688 / BME690 / BMP388 / BMP390 / BMP581 / BMP585 — визначається
 при старті). Формат даних — **BTHome v2** (https://bthome.io/format/), без з'єднання.
 
 **Рекламний пакет (ADV)** — Service Data UUID `0xFCD2`, байт інформації `0x40`, далі
@@ -212,7 +212,7 @@ MQTT-брокер — протокол той самий.
 | 0–1 | `"AS"` |
 | 2 | версія дескриптора (1) |
 | 3 | прошивка (старші 4 біти major, молодші minor) |
-| 4 | сенсор: 0 немає, 1 BME680, 2 BME688, 3 BME690, 4 BME280, 5 BMP280 |
+| 4 | сенсор: 0 немає, 1 BME680, 2 BME688, 3 BME690, 4 BME280, 5 BMP280, 6 BMP388, 7 BMP390, 8 BMP581, 9 BMP585 (прошивка ≥ 1.7) |
 | 5 | кількість рекламних пакетів (частин) |
 | 6–7 | період виміру, с (u16 LE) |
 | 8–9 | біти параметрів (u16 LE): 0 battery, 1 temperature, 2 humidity, 3 pressure, 4 voltage, 5 gas_resistance, 6 tvoc, 7 co2, 8 illuminance, 9 pm2_5, 10 pm10, 11 dewpoint, 12 battery_low |

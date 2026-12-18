@@ -8,6 +8,10 @@ typedef enum {
     SENS_BME690 = 3,
     SENS_BME280 = 4,
     SENS_BMP280 = 5,
+    SENS_BMP388 = 6,
+    SENS_BMP390 = 7,
+    SENS_BMP581 = 8,
+    SENS_BMP585 = 9,
 } SensType_t;
 
 typedef struct {
@@ -41,3 +45,7 @@ uint8_t Bme69x_Init(uint8_t addr);
 uint8_t Bme69x_Measure(SensData_t *o, uint8_t gas_en, uint16_t heater_c);
 uint8_t Bme280_Init(uint8_t addr, uint8_t has_hum);
 uint8_t Bme280_Measure(SensData_t *o);
+uint8_t Bmp3_Init(uint8_t addr);
+uint8_t Bmp3_Measure(SensData_t *o);
+uint8_t Bmp5_Init(uint8_t addr);
+uint8_t Bmp5_Measure(SensData_t *o);

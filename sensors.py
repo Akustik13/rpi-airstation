@@ -743,40 +743,132 @@ def _bmp280_compensate(adc_T, adc_P, cal):
     p = p + (var1 + var2 + cal['P7']) / 16.0
     return round(T, 1), round(p/100.0, 1)
 
+# BMP388 / BMP390 (0x76/0x77, chip id у регістрі 0x00: 0x50 / 0x60) і BMP581 / BMP585
+# (0x46/0x47, chip id у регістрі 0x01: 0x50 / 0x51) — той самий «барометр» станції ('bmp280').
+_bmp_kind = 'bmp280'          # bmp280 | bmp3 | bmp5
+
+
+def _bmp3_init(addr):
+    b = _get_bus()
+    try:
+        b.write_byte_data(addr, 0x7E, 0xB6)            # soft reset
+    except Exception:
+        pass
+    time.sleep(0.01)
+    (t1, t2, t3, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11) = struct.unpack(
+        '<HHbhhbbHHbbhbb', bytes(b.read_i2c_block_data(addr, 0x31, 21)))
+    if not t1 or not t2:
+        raise IOError('BMP3: empty trimming')
+    cal = {'T1': t1 * 256.0, 'T2': t2 / 2.0**30, 'T3': t3 / 2.0**48,
+           'P1': (p1 - 16384) / 2.0**20, 'P2': (p2 - 16384) / 2.0**29, 'P3': p3 / 2.0**32,
+           'P4': p4 / 2.0**37, 'P5': p5 * 8.0, 'P6': p6 / 64.0, 'P7': p7 / 256.0,
+           'P8': p8 / 32768.0, 'P9': p9 / 2.0**48, 'P10': p10 / 2.0**48, 'P11': p11 / 2.0**65}
+    b.write_byte_data(addr, 0x1C, 0x03)                # тиск ×8, температура ×1
+    b.write_byte_data(addr, 0x1D, 0x05)                # 6.25 Гц
+    b.write_byte_data(addr, 0x1F, 0x04)                # IIR коеф. 3
+    b.write_byte_data(addr, 0x1B, 0x33)                # тиск + температура, normal mode
+    time.sleep(0.2)
+    if b.read_byte_data(addr, 0x02) & 0x04:
+        log.warning('BMP3: config error')
+    return cal
+
+
+def _bmp3_compensate(ut, up, c):
+    d = ut - c['T1']
+    t = d * c['T2'] + d * d * c['T3']
+    p = (c['P5'] + c['P6'] * t + c['P7'] * t * t + c['P8'] * t ** 3) \
+        + up * (c['P1'] + c['P2'] * t + c['P3'] * t * t + c['P4'] * t ** 3) \
+        + up * up * (c['P9'] + c['P10'] * t) + up ** 3 * c['P11']
+    return round(t, 1), round(p / 100.0, 1)
+
+
+def _bmp5_init(addr):
+    b = _get_bus()
+    try:
+        b.write_byte_data(addr, 0x7E, 0xB6)            # soft reset
+    except Exception:
+        pass
+    time.sleep(0.005)
+    st = b.read_byte_data(addr, 0x28)
+    if st & 0x04 or not st & 0x02:
+        raise IOError(f'BMP5: NVM status {st:#04x}')
+    b.read_byte_data(addr, 0x27)                       # скидає прапорець ресету
+    b.write_byte_data(addr, 0x31, 0x00)                # IIR вимк.
+    b.write_byte_data(addr, 0x36, 0x58)                # тиск увімк., P ×8, T ×1
+    b.write_byte_data(addr, 0x37, 0xF1)                # normal mode, 1 Гц, deep standby вимк.
+    time.sleep(1.1)
+
+
 def _init_bmp280(bus_num=1) -> bool:
-    global _bmp_addr, _bmp_cal
+    global _bmp_addr, _bmp_cal, _bmp_kind
     _get_bus(bus_num)
-    for addr in [0x76, 0x77]:
+    for addr in [0x76, 0x77, 0x46, 0x47]:
         try:
-            chip_id = _get_bus().read_byte_data(addr, 0xD0)
-            if chip_id not in [0x58, 0x60]:  # 0x58=BMP280, 0x60=BME280
-                log.warning(f"BMP280 0x{addr:02X}: unexpected chip_id {chip_id:#04x}")
-            # Force normal mode, osrs_t=2, osrs_p=5, normal mode
-            _get_bus().write_byte_data(addr, 0xF4, 0xB7)
-            time.sleep(0.1)
-            _bmp_cal  = _bmp280_read_calibration(addr)
+            if addr < 0x76:
+                chip_id = _get_bus().read_byte_data(addr, 0x01)
+                if chip_id not in (0x50, 0x51):
+                    continue
+                name = 'BMP585' if chip_id == 0x51 else 'BMP581'
+                _bmp5_init(addr)
+                _bmp_kind, _bmp_cal = 'bmp5', {}
+            else:
+                chip_id = _get_bus().read_byte_data(addr, 0xD0)
+                cid3 = None
+                if chip_id not in (0x56, 0x57, 0x58, 0x60):
+                    try:
+                        cid3 = _get_bus().read_byte_data(addr, 0x00)
+                    except Exception:
+                        cid3 = None
+                if cid3 in (0x50, 0x60):
+                    chip_id = cid3
+                    name = 'BMP390' if cid3 == 0x60 else 'BMP388'
+                    _bmp_cal = _bmp3_init(addr)
+                    _bmp_kind = 'bmp3'
+                else:
+                    if chip_id not in (0x56, 0x57, 0x58, 0x60):  # 0x58=BMP280, 0x60=BME280
+                        log.warning(f"BMP280 0x{addr:02X}: unexpected chip_id {chip_id:#04x}")
+                    name = 'BME280' if chip_id == 0x60 else 'BMP280'
+                    # Force normal mode, osrs_t=2, osrs_p=5, normal mode
+                    _get_bus().write_byte_data(addr, 0xF4, 0xB7)
+                    time.sleep(0.1)
+                    _bmp_cal  = _bmp280_read_calibration(addr)
+                    _bmp_kind = 'bmp280'
             _bmp_addr = addr
             REGISTRY['bmp280'].online = True
             REGISTRY['bmp280'].addr   = f'0x{addr:02X}'
-            log.info(f"BMP280 found at 0x{addr:02X} chip_id={chip_id:#04x}")
+            REGISTRY['bmp280'].name   = name
+            log.info(f"{name} found at 0x{addr:02X} chip_id={chip_id:#04x}")
             return True
         except Exception as e:
-            log.debug(f"BMP280 0x{addr:02X}: {e}")
-    REGISTRY['bmp280'].error_msg = 'Not found on 0x76 or 0x77'
-    log.warning("BMP280 not found")
+            log.debug(f"BMP 0x{addr:02X}: {e}")
+    REGISTRY['bmp280'].error_msg = 'Not found on 0x76, 0x77, 0x46 or 0x47'
+    log.warning("BMP280 / BMP3xx / BMP5xx not found")
     return False
 
 def read_bmp280():
     if REGISTRY['bmp280'].online and _bmp_addr:
         try:
-            raw = _get_bus().read_i2c_block_data(_bmp_addr, 0xF7, 6)
-            adc_P = (raw[0]<<12 | raw[1]<<4 | raw[2]>>4)
-            adc_T = (raw[3]<<12 | raw[4]<<4 | raw[5]>>4)
-            T, P = _bmp280_compensate(adc_T, adc_P, _bmp_cal)
+            if _bmp_kind == 'bmp3':
+                raw = _get_bus().read_i2c_block_data(_bmp_addr, 0x04, 6)
+                T, P = _bmp3_compensate(raw[3] | raw[4] << 8 | raw[5] << 16,
+                                        raw[0] | raw[1] << 8 | raw[2] << 16, _bmp_cal)
+            elif _bmp_kind == 'bmp5':
+                raw = _get_bus().read_i2c_block_data(_bmp_addr, 0x1D, 6)
+                t = raw[0] | raw[1] << 8 | raw[2] << 16
+                if t & 0x800000:
+                    t -= 1 << 24
+                T, P = round(t / 65536.0, 1), round((raw[3] | raw[4] << 8 | raw[5] << 16) / 6400.0, 1)
+            else:
+                raw = _get_bus().read_i2c_block_data(_bmp_addr, 0xF7, 6)
+                adc_P = (raw[0]<<12 | raw[1]<<4 | raw[2]>>4)
+                adc_T = (raw[3]<<12 | raw[4]<<4 | raw[5]>>4)
+                T, P = _bmp280_compensate(adc_T, adc_P, _bmp_cal)
+            if _bmp_kind != 'bmp280' and not (300.0 < P < 1200.0):
+                return {}                              # ще не готове / збій читання
             REGISTRY['bmp280'].last_read = time.time()
             return {'temp_bmp': T, 'pressure': P}
         except Exception as e:
-            log.error(f"BMP280 read: {e}")
+            log.error(f"{REGISTRY['bmp280'].name} read: {e}")
             REGISTRY['bmp280'].online = False
     if STUB_MODE:
         t = time.time()

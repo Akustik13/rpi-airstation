@@ -43,7 +43,8 @@ def pack_cfg(d):
     v = dict(d, name=str(d['name']).encode('ascii', 'replace')[:11])
     fmt, fields = (CFG_FMT, CFG_FIELDS) if 'vlow_mv' in d else (V2_FMT, V2_FIELDS)
     return struct.pack(fmt, *(v[f] for f in fields))
-SENS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280'}
+SENS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280',
+        6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585'}
 
 
 def live(b):

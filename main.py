@@ -850,7 +850,7 @@ def menu_hit(pos, buttons):
 # ══════════════════════════════════════════════════════════════════════════════
 
 KNOWN_ADDRS = {
-    0x76:'BMP280', 0x77:'BMP280', 0x62:'SCD41',
+    0x76:'BMP280/BME280/BMP390', 0x77:'BMP280/BME280/BMP390', 0x46:'BMP581', 0x47:'BMP581', 0x62:'SCD41',
     0x59:'SGP41',  0x69:'SPS30',  0x3C:'OLED',
     0x48:'ADS1115',0x68:'MPU6050/DS3231',
 }
@@ -1885,7 +1885,7 @@ def draw_about_screen():
     x,y=150,95
     lines = [
         ('Сенсори', C.CYAN),
-        ('BMP280/BMP390: температура та атмосферний тиск.', C.TEXT2),
+        ('Барометр BMP280 / BME280 / BMP388 / BMP390 / BMP581: температура та тиск.', C.TEXT2),
         ('SCD41: справжній CO₂, температура, вологість.', C.TEXT2),
         ('SGP41: VOC Index та NOx Index. Це індекси Sensirion, не ppb.', C.TEXT2),
         ('SPS30: частинки PM1.0, PM2.5, PM4.0, PM10 у µg/m³.', C.TEXT2),
