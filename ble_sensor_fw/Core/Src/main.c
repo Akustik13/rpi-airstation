@@ -1,0 +1,311 @@
+/* AirSensor — STM32WB1M BLE environmental beacon for the RPi AirStation.
+ *
+ * Boot: LED 3× blink, sensor auto-detect (BME680/688/690/280/BMP280), BLE up,
+ * connectable config window (g_cfg.conn_window_s), then BTHome-only beacon.
+ * Every g_cfg.meas_period_s: measure sensor + VDD (VREFINT), refresh adverts, LED pulse.
+ * Reed switch (PA0 to GND) re-opens the config window.
+ */
+#include "main.h"
+#include "app_ble.h"
+#include "cfg.h"
+#include "sensor.h"
+#include "vbat.h"
+#include "led.h"
+#include "otp.h"
+#include "stm32wbxx_ll_rcc.h"
+#include <string.h>
+
+I2C_HandleTypeDef  hi2c1;
+static IWDG_HandleTypeDef s_iwdg;
+
+/* Debug snapshot, read over SWD (STM32_Programmer_CLI -r32 <addr of g_dbg> 0x40) */
+typedef struct {
+    uint32_t magic;          /* 0xA15E5E00 | fw version */
+    uint32_t uptime_s;
+    uint8_t  sens_type, sens_addr, sens_chip_id, sens_variant;
+    uint8_t  ble_ok, connectable, connected, meas_ok;
+    int16_t  temp_c100;
+    uint16_t hum_c100;
+    uint32_t press_pa;
+    uint32_t gas_ohm;
+    uint16_t vdd_mv;
+    uint8_t  batt_pct;
+    uint8_t  cfg_saves;
+    uint32_t meas_count;
+    uint32_t i2c_scan[4];    /* bitmap of responding 7-bit addresses */
+} Dbg_t;
+volatile Dbg_t g_dbg;
+
+static SensData_t s_last;
+static uint16_t   s_vdd_mv;
+static uint32_t   s_conn_window_end;
+static uint8_t    s_conn_window_open;
+
+static void MX_GPIO_Init(void);
+static void MX_I2C1_Init(void);
+static void IWDG_Init(void);
+
+static uint8_t _batt_pct(uint16_t mv)
+{
+    if (mv <= g_cfg.batt_min_mv) return 0U;
+    if (mv >= g_cfg.batt_max_mv) return 100U;
+    return (uint8_t)(((uint32_t)(mv - g_cfg.batt_min_mv) * 100U) / (g_cfg.batt_max_mv - g_cfg.batt_min_mv));
+}
+
+static void _i2c_scan(void)
+{
+    for (uint8_t a = 0x08U; a < 0x78U; a++) {
+        if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(a << 1), 1U, 5U) == HAL_OK)
+            g_dbg.i2c_scan[a >> 5] |= (1UL << (a & 31U));
+    }
+}
+
+static void _measure_and_publish(void)
+{
+    if (g_sens_type == SENS_NONE) (void)Sensor_Detect();   /* sensor plugged in later */
+    (void)Sensor_Measure(&s_last, g_cfg.gas_enable, g_cfg.heater_temp_c);
+    s_vdd_mv = Vbat_ReadMv();
+    uint8_t pct = _batt_pct(s_vdd_mv);
+
+    BLE_UpdateData(&s_last, s_vdd_mv, pct);
+    if (g_cfg.led_mode == 1U) LED_Pulse(30U);
+
+    g_dbg.meas_count++;
+    g_dbg.meas_ok   = s_last.valid;
+    g_dbg.temp_c100 = s_last.temp_c100;
+    g_dbg.hum_c100  = s_last.hum_c100;
+    g_dbg.press_pa  = s_last.press_pa;
+    g_dbg.gas_ohm   = s_last.gas_ohm;
+    g_dbg.vdd_mv    = s_vdd_mv;
+    g_dbg.batt_pct  = pct;
+    g_dbg.sens_type = g_sens_type;
+}
+
+static void _open_conn_window(void)
+{
+    s_conn_window_open = 1U;
+    s_conn_window_end  = HAL_GetTick() + (uint32_t)g_cfg.conn_window_s * 1000U;
+    BLE_SetConnectable(1U);
+}
+
+static void _handle_cfg_write(void)
+{
+    AppCfg_t c;
+    memcpy(&c, g_ble_cfg_buf, sizeof(c));
+    Cfg_Clamp(&c);
+    g_cfg = c;
+    if (Cfg_Save()) g_dbg.cfg_saves++;
+    BLE_ApplyRadioCfg();
+}
+
+int main(void)
+{
+    HAL_Init();
+    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_OPTVERR);
+    BLE_SystemPreInit();
+    {
+        OTP_ID0_t *otp = (OTP_ID0_t *)OTP_Read(0);
+        if (otp) LL_RCC_HSE_SetCapacitorTuning(otp->hse_tuning);
+    }
+    SystemClock_Config();
+    MX_GPIO_Init();
+    MX_I2C1_Init();
+
+    g_dbg.magic = 0xA15E5E00UL | (FW_VERSION_MAJOR << 4) | FW_VERSION_MINOR;
+
+    LED_Init();
+    LED_BlinkBlocking(3U, 120U, 120U);   /* power-on indication */
+
+    IWDG_Init();
+    Cfg_Load();
+
+    HAL_Delay(5U);                       /* sensor power-up */
+    _i2c_scan();
+    (void)Sensor_Detect();
+    g_dbg.sens_type    = g_sens_type;
+    g_dbg.sens_addr    = g_sens_addr;
+    g_dbg.sens_chip_id = g_sens_chip_id;
+    g_dbg.sens_variant = g_sens_variant;
+
+    __HAL_RCC_HSEM_CLK_ENABLE();
+    HAL_NVIC_SetPriority(HSEM_IRQn, 0, 0);
+    HAL_NVIC_EnableIRQ(HSEM_IRQn);
+
+    g_dbg.ble_ok = BLE_Init();
+    HAL_IWDG_Refresh(&s_iwdg);
+
+    _measure_and_publish();
+    if (g_cfg.conn_mode == 1U) BLE_SetConnectable(1U);
+    else _open_conn_window();
+
+    uint32_t last_meas = HAL_GetTick();
+    uint8_t  reed_prev = 1U;
+    uint32_t reed_low_since = 0U;
+
+    for (;;) {
+        HAL_IWDG_Refresh(&s_iwdg);
+        BLE_Process();
+        uint32_t now = HAL_GetTick();
+
+        /* reed switch: held ≥100 ms → open config window */
+        uint8_t reed = (HAL_GPIO_ReadPin(REED_PORT, REED_PIN) == GPIO_PIN_SET) ? 1U : 0U;
+        if (!reed) {
+            if (reed_prev) reed_low_since = now;
+            else if (reed_low_since && (now - reed_low_since) >= 100U) {
+                reed_low_since = 0U;
+                _open_conn_window();
+                if (g_cfg.led_mode != 0U) LED_Pulse(300U);
+            }
+        }
+        reed_prev = reed;
+
+        /* config window expiry */
+        if (s_conn_window_open && g_cfg.conn_mode == 0U && !BLE_IsConnected() &&
+            (int32_t)(now - s_conn_window_end) >= 0) {
+            s_conn_window_open = 0U;
+            BLE_SetConnectable(0U);
+        }
+
+        if (g_ble_cfg_written) {
+            g_ble_cfg_written = 0U;
+            _handle_cfg_write();
+            if (g_cfg.conn_mode == 1U) BLE_SetConnectable(1U);
+        }
+
+        if (g_ble_cmd) {
+            uint8_t cmd = g_ble_cmd;
+            g_ble_cmd = 0U;
+            switch (cmd) {
+            case BLE_CMD_MEASURE_NOW: last_meas = now - (uint32_t)g_cfg.meas_period_s * 1000U; break;
+            case BLE_CMD_REBOOT:      BLE_Disconnect(); HAL_Delay(200U); NVIC_SystemReset(); break;
+            case BLE_CMD_FACTORY_RESET:
+                Cfg_Defaults(&g_cfg);
+                if (Cfg_Save()) g_dbg.cfg_saves++;
+                BLE_ApplyRadioCfg();
+                break;
+            case BLE_CMD_END_CONFIG:
+                s_conn_window_end = now;
+                BLE_Disconnect();
+                break;
+            default: break;
+            }
+        }
+
+        if ((now - last_meas) >= (uint32_t)g_cfg.meas_period_s * 1000U) {
+            last_meas = now;
+            _measure_and_publish();
+        }
+
+        LED_Tick();
+        g_dbg.uptime_s    = now / 1000U;
+        g_dbg.connectable = BLE_IsConnectable();
+        g_dbg.connected   = BLE_IsConnected();
+        __WFI();
+    }
+}
+
+/* ── clocks: HSE 32 MHz SYSCLK, LSE for RF wake-up, as required by CPU2 ── */
+void SystemClock_Config(void)
+{
+    RCC_OscInitTypeDef       osc    = {0};
+    RCC_ClkInitTypeDef       clk    = {0};
+    RCC_PeriphCLKInitTypeDef periph = {0};
+
+    HAL_PWR_EnableBkUpAccess();
+    __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_MEDIUMHIGH);
+
+    osc.OscillatorType = RCC_OSCILLATORTYPE_HSE | RCC_OSCILLATORTYPE_LSE;
+    osc.HSEState       = RCC_HSE_ON;
+    osc.LSEState       = RCC_LSE_ON;
+    osc.PLL.PLLState   = RCC_PLL_NONE;
+    HAL_RCC_OscConfig(&osc);
+
+    clk.ClockType      = RCC_CLOCKTYPE_HCLK4 | RCC_CLOCKTYPE_HCLK2 | RCC_CLOCKTYPE_HCLK |
+                         RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
+    clk.SYSCLKSource   = RCC_SYSCLKSOURCE_HSE;
+    clk.AHBCLKDivider  = RCC_SYSCLK_DIV1;
+    clk.APB1CLKDivider = RCC_HCLK_DIV1;
+    clk.APB2CLKDivider = RCC_HCLK_DIV1;
+    clk.AHBCLK2Divider = RCC_SYSCLK_DIV1;
+    clk.AHBCLK4Divider = RCC_SYSCLK_DIV1;
+    HAL_RCC_ClockConfig(&clk, FLASH_LATENCY_1);
+
+    periph.PeriphClockSelection   = RCC_PERIPHCLK_SMPS | RCC_PERIPHCLK_RFWAKEUP;
+    periph.RFWakeUpClockSelection = RCC_RFWKPCLKSOURCE_LSE;
+    periph.SmpsClockSelection     = RCC_SMPSCLKSOURCE_HSE;
+    periph.SmpsDivSelection       = RCC_SMPSCLKDIV_RANGE1;
+    HAL_RCCEx_PeriphCLKConfig(&periph);
+}
+
+/* Board GPIO. RF-stage pins of the TX_Beacon PCB are parked off; the divider
+ * enable (PB4) is held HIGH = divider off, because VDD is taken from VREFINT. */
+static void MX_GPIO_Init(void)
+{
+    GPIO_InitTypeDef g = {0};
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    /* outputs low: LED PB0, TX_EN PB5 */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0 | GPIO_PIN_5, GPIO_PIN_RESET);
+    g.Pin = GPIO_PIN_0 | GPIO_PIN_5; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &g);
+
+    /* PB4 battery divider enable: HIGH = off */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_4, GPIO_PIN_SET);
+    g.Pin = GPIO_PIN_4;
+    HAL_GPIO_Init(GPIOB, &g);
+
+    /* PA3 accel supply ON: an unpowered LIS2DW12 would load the shared I2C bus.
+     * After power-up it sits in power-down mode (~50 nA). */
+    HAL_GPIO_WritePin(ACCEL_VDD_PORT, ACCEL_VDD_PIN, GPIO_PIN_SET);
+    g.Pin = ACCEL_VDD_PIN;
+    HAL_GPIO_Init(ACCEL_VDD_PORT, &g);
+
+    /* PA2 accel INT1: input pull-down */
+    g.Pin = GPIO_PIN_2; g.Mode = GPIO_MODE_INPUT; g.Pull = GPIO_PULLDOWN;
+    HAL_GPIO_Init(GPIOA, &g);
+
+    /* PA0 reed switch: input pull-up, active LOW */
+    g.Pin = REED_PIN; g.Mode = GPIO_MODE_INPUT; g.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(REED_PORT, &g);
+    /* PA1/PA4/PA6/PA8/PB8 (RF stage) stay in reset state = analog / Hi-Z */
+}
+
+static void MX_I2C1_Init(void)
+{
+    GPIO_InitTypeDef g = {0};
+    g.Pin = GPIO_PIN_6 | GPIO_PIN_7; g.Mode = GPIO_MODE_AF_OD; g.Pull = GPIO_NOPULL;
+    g.Speed = GPIO_SPEED_FREQ_LOW; g.Alternate = GPIO_AF4_I2C1;
+    HAL_GPIO_Init(GPIOB, &g);
+    __HAL_RCC_I2C1_CLK_ENABLE();
+
+    hi2c1.Instance              = I2C1;
+    hi2c1.Init.Timing           = 0x30201F2DU;   /* ~100 kHz @ 32 MHz PCLK1 */
+    hi2c1.Init.AddressingMode   = I2C_ADDRESSINGMODE_7BIT;
+    hi2c1.Init.DualAddressMode  = I2C_DUALADDRESS_DISABLE;
+    hi2c1.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
+    hi2c1.Init.GeneralCallMode  = I2C_GENERALCALL_DISABLE;
+    hi2c1.Init.NoStretchMode    = I2C_NOSTRETCH_DISABLE;
+    if (HAL_I2C_Init(&hi2c1) != HAL_OK) Error_Handler();
+    HAL_I2CEx_ConfigAnalogFilter(&hi2c1, I2C_ANALOGFILTER_ENABLE);
+    HAL_I2CEx_ConfigDigitalFilter(&hi2c1, 0U);
+}
+
+static void IWDG_Init(void)
+{
+    s_iwdg.Instance       = IWDG;
+    s_iwdg.Init.Prescaler = IWDG_PRESCALER_256;   /* 32 kHz / 256 = 125 Hz */
+    s_iwdg.Init.Window    = IWDG_WINDOW_DISABLE;
+    s_iwdg.Init.Reload    = 3750U;                /* 30 s */
+    (void)HAL_IWDG_Init(&s_iwdg);
+}
+
+void Error_Handler(void)
+{
+    __disable_irq();
+    for (uint32_t n = 0; n < 20U; n++) {
+        HAL_GPIO_TogglePin(LED_PORT, LED_PIN);
+        for (volatile uint32_t i = 0; i < 400000UL; i++) { }
+    }
+    NVIC_SystemReset();
+}

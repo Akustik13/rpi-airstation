@@ -1,0 +1,71 @@
+# AirSensor — BLE-датчик для AirStation (STM32WB1M)
+
+Проста прошивка для плати TX_Beacon (модуль STM32WB1MMC): вимірює повітря датчиком
+Bosch на I2C і шле дані як BLE-маячок у форматі **BTHome v2**, який вже розбирає
+станція (`ext_sensor.py`).
+
+## Що робить
+
+- **Автодетект датчика** на I2C1 (PB6/PB7), адреси 0x76/0x77:
+  - chip id 0x61 + variant 0x00/0x01 → **BME680 / BME688** (Bosch BME68x SensorAPI v4.4.8)
+  - chip id 0x61 + variant 0x02 → **BME690** (Bosch BME69x SensorAPI v1.1.0 — нова компенсація T/P)
+  - chip id 0x60 / 0x58 → **BME280 / BMP280** (власний драйвер)
+  - акселерометр LIS2DW12 (0x19) ігнорується; його живлення PA3 увімкнене, щоб він не навантажував шину.
+- **Напруга живлення** — через внутрішній VREFINT (без дільника; PB4 тримає дільник вимкненим).
+  Відсоток батареї: лінійно між `batt_min_mv` і `batt_max_mv`.
+- **Реклама BTHome v2** (UUID 0xFCD2): packet id, батарея %, температура, вологість,
+  тиск, напруга. Скан-відповідь: ім'я `AirSens-XXXX` + manufacturer data 0xFFFF
+  (`'A','S'`, тип датчика, прапорці, опір газу Ом u32) — для BME68x/69x.
+- **Режим конекту**: перші `conn_window_s` (120 с) після ввімкнення і після замикання
+  геркона (PA0) маячок підключуваний (ADV_IND); далі — лише реклама (ADV_SCAN_IND).
+  `conn_mode=1` — завжди підключуваний.
+- **Світлодіод** PB0: 3 блимання при ввімкненні; короткий спалах на кожен новий пакет
+  (`led_mode`: 0 вимк., 1 старт+передача, 2 тільки старт).
+- Налаштування зберігаються у flash (сторінка 0x08021800, з HSEM-синхронізацією з CPU2).
+- IWDG 30 с.
+
+## GATT-сервіс налаштувань
+
+Сервіс `6e5a0000-7b1c-4f3a-9a52-415253454e53`:
+
+| UUID | Доступ | Формат |
+|------|--------|--------|
+| `6e5a0001-…` config | R/W, 16 B | `<BBHHBBBBHHH`: version, led_mode, adv_interval_ms, meas_period_s, tx_power, conn_mode, gas_enable, conn_window_s, batt_min_mv, batt_max_mv, heater_temp_c |
+| `6e5a0002-…` live | R, 16 B | `<BBhHIIH`: тип датчика, прапорці, T×100, RH×100, P (Па), газ (Ом), VDD (мВ) |
+| `6e5a0003-…` command | W, 1 B | 1 виміряти зараз, 2 перезавантаження, 3 заводські налаштування, 4 вийти з режиму конекту |
+
+Значення за замовчуванням: реклама кожні 1000 мс, вимір кожні 30 с, tx_power 0x1F,
+газ увімк. (нагрівач 300 °C, 100 мс), батарея 2.0–3.0 В.
+
+## Збірка і прошивка
+
+Потрібні STM32CubeIDE 1.19 (GCC + make) і STM32Cube_FW_WB_V1.23.0 — шляхи у `Makefile`.
+
+```
+make
+make flash        # або flash.bat
+```
+
+Чип має вже містити FUS 2.1 і BLE full stack 1.23 @0x08022000 (перевірено на цій платі,
+RDP Level 0, SFSA=0x44). Для чистого модуля спершу кроки 1–3 з
+`TX_Beacon/Prodact/ST_Link_final/flash_production.bat`. Якщо CPU2 стоїть у FUS,
+прошивка сама запускає BLE-стек (`SHCI_C2_FUS_StartWs`).
+
+## Перевірка з ПК
+
+```
+pip install bleak
+python tools/scan_airsensor.py 60          # слухати рекламу
+python tools/airsensor_cfg.py              # прочитати налаштування (у вікні конекту)
+python tools/airsensor_cfg.py meas_period_s=60 led_mode=2
+```
+
+Діагностика по SWD: структура `g_dbg` (адресу дивись у `build/AirSensor.map`),
+читати з зупинкою ядра: `STM32_Programmer_CLI -c port=SWD mode=HOTPLUG -halt -r32 <addr> 0x34 -run`.
+
+## Далі
+
+- Енергозбереження: зараз CPU1 спить у Sleep (WFI) між подіями; Stop2 між
+  вимірами дасть значно менший струм.
+- Станція: `ext_sensor.py` вже розбирає ці пакети; треба лише задати `ext_mac`
+  (адреса маячка, напр. `E2:00:E1:16:E7:EB`).
