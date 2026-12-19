@@ -218,6 +218,7 @@ Color bandColor(int level) => switch (level) {
 String bandName(String key, int level) => switch (key) {
   'temperature' => const {-2: 'холодно', -1: 'прохолодно', 0: 'комфорт', 1: 'тепло', 2: 'спекотно'}[level] ?? '',
   'humidity' => const {2: 'дуже сухо', 1: 'сухо', 0: 'норма', -1: 'волого', -2: 'дуже волого'}[level] ?? '',
+  'aqi' => const {0: 'добре', 1: 'помірно', 2: 'шкідливо чутливим', 3: 'шкідливо'}[level] ?? '',
   _ => const {0: 'норма', 1: 'посередньо', 2: 'погано', 3: 'дуже погано'}[level] ?? '',
 };
 

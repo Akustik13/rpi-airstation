@@ -175,9 +175,11 @@ class _Painter extends CustomPainter {
       }
       tp.text = TextSpan(
           text: lines.join('\n'), style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.35));
-      tp.layout();
-      final bx = (x + 10 + tp.width + 16 > size.width) ? x - tp.width - 26 : x + 10;
-      final box = RRect.fromRectAndRadius(Rect.fromLTWH(bx, top + 4, tp.width + 16, tp.height + 12), const Radius.circular(8));
+      tp.layout(maxWidth: max(40.0, size.width - 16));
+      final bw = tp.width + 16;
+      // праворуч від позначки; не влазить — ліворуч; і ніколи не за краєм екрана
+      final bx = ((x + 10 + bw > size.width) ? x - bw - 10 : x + 10).clamp(0.0, max(0.0, size.width - bw)).toDouble();
+      final box = RRect.fromRectAndRadius(Rect.fromLTWH(bx, top + 4, bw, tp.height + 12), const Radius.circular(8));
       canvas.drawRRect(box, Paint()..color = const Color(0xE61E293B));
       tp.paint(canvas, Offset(bx + 8, top + 10));
     }

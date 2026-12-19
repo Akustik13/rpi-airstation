@@ -150,17 +150,29 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
       if (mounted) setState(() => _msg = 'Телефон не може шукати: увімкніть Bluetooth і дозвіл «Пристрої поблизу»');
     }
     if (!st.connected) return;
+    var busy = false; // запит іще йде (повільна хмара) — не накладати новий
     Future<void> tick() async {
+      if (busy) return;
+      busy = true;
       try {
         final l = await stationScan(st);
-        if (mounted) setState(() => _stationFound = l);
-      } catch (e) {
         if (mounted) {
-          setState(() => _stMsg = '$e'.contains('unknown_op')
-              ? 'Станцію треба оновити — ця версія не вміє шукати мітки'
-              : 'Станція: ${'$e'.replaceFirst('Exception: ', '')}');
+          setState(() {
+            _stationFound = l;
+            _stMsg = null;
+          });
         }
-        _poll?.cancel();
+      } catch (e) {
+        final old = '$e'.contains('unknown_op');
+        if (mounted) {
+          // зв'язок зі станцією на мить пропав (хмара перепідключається) — без сирої помилки, пробуємо далі
+          setState(() => _stMsg = old
+              ? 'Станцію треба оновити — ця версія не вміє шукати мітки'
+              : 'Станція зараз не відповідає — пробую ще');
+        }
+        if (old) _poll?.cancel();
+      } finally {
+        busy = false;
       }
     }
 

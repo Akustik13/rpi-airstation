@@ -4,7 +4,7 @@ import 'dart:io' show Platform;
 import 'dart:math' show min;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -151,12 +151,13 @@ Map<String, dynamic> parseBthome(List<int> d) {
   return out;
 }
 
-/// Самоопис AirSensor у manufacturer data 0xFFFF: "AS" ver fw sensor parts period caps gas.
+/// Самоопис AirSensor у manufacturer data 0xFFFF — 14 байтів, як шле прошивка (app_ble.c) і читає станція
+/// (ext_sensor.parse_descriptor): "AS" ver fw sensor parts period(u16) caps(u16) gas(u32).
 Map<String, dynamic> parseDescriptor(List<int> m) {
   if (m.length < 14 || m[0] != 0x41 || m[1] != 0x53 || m[2] != 1) return {};
   final bd = ByteData.sublistView(Uint8List.fromList(m));
-  final caps = bd.getUint16(10, Endian.little);
-  final gas = bd.getUint32(12, Endian.little);
+  final caps = bd.getUint16(8, Endian.little);
+  final gas = bd.getUint32(10, Endian.little);
   return {
     'fw': '${m[3] >> 4}.${m[3] & 15}',
     'sensor': sensorModels[m[4]] ?? 'id${m[4]}',
@@ -252,8 +253,12 @@ class AirSensorScanner {
       s.rssi = r.rssi;
       s.seen = r.timeStamp;
       s.airsensor |= isAs;
-      if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
-      if (isAs) s.vals.addAll(parseDescriptor(md));
+      try {
+        if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
+        if (isAs) s.vals.addAll(parseDescriptor(md));
+      } catch (e) {
+        debugPrint('[tags] пакет $mac: $e'); // незрозумілий пакет не має зупиняти решту
+      }
       PhoneSeen.note(mac, r.rssi);
       changed = true;
     }

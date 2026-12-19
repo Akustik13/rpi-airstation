@@ -702,7 +702,7 @@ class DashboardTab extends StatelessWidget {
                 onAdd: AppMode.mode.value == 'station' ? null : () => openTagsSearch(context, station),
               ),
             ),
-      'air' => _SummaryCard(sensors: s),
+      'air' => _SummaryCard(sensors: s, onAqi: () => onOpenChart('aqi')),
       'well' => onWell == null ? null : WellCard(onTap: onWell!),
       'norm' => _NormStrip(sensors: s, onTap: onOpenChart),
       'day' => _DayBarsCard(station: station, onTap: onOpenChart),
@@ -894,8 +894,9 @@ class DashboardTab extends StatelessWidget {
 }
 
 class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({required this.sensors});
+  const _SummaryCard({required this.sensors, this.onAqi});
   final Map<String, dynamic> sensors;
+  final VoidCallback? onAqi;
   @override
   Widget build(BuildContext context) {
     int worst = -1;
@@ -914,13 +915,15 @@ class _SummaryCard extends StatelessWidget {
       _ => ('Повітря погане', kBad, Icons.sentiment_dissatisfied, 'Провітріть приміщення: ${culprit!.label} високий'),
     };
     final t = sensors['temperature'] as num?, h = sensors['humidity'] as num?;
+    final aqi = sensors['aqi'];
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
         gradient: LinearGradient(colors: [color.withValues(alpha: 0.28), kCard], begin: Alignment.topLeft, end: Alignment.bottomRight),
       ),
-      child: Row(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+       Row(
         children: [
           Icon(icon, size: 46, color: color),
           const SizedBox(width: 14),
@@ -946,7 +949,14 @@ class _SummaryCard extends StatelessWidget {
               ],
             ),
         ],
-      ),
+       ),
+       // загальний індекс якості повітря (AQI, як на станції) — під оцінкою, торкнутись — графік
+       if (aqi is num)
+         Padding(
+           padding: const EdgeInsets.only(left: 60, top: 8),
+           child: AqiLine(aqi: aqi, onTap: onAqi),
+         ),
+      ]),
     );
   }
 }

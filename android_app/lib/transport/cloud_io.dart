@@ -164,6 +164,15 @@ class CloudTransport implements Transport {
   Future<void> send(Map<String, dynamic> msg) async {
     final c = _c;
     if (c == null) throw Exception('Хмара не підключена');
+    // хмара саме перепідключається (телефон прокинувся, змінилась мережа) — зачекати кілька секунд,
+    // а не віддавати людині англійську помилку mqtt «must be in the Connected state»
+    for (var i = 0; i < 24 && c.connectionStatus?.state != MqttConnectionState.connected; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (_c != c) throw Exception('Хмара не підключена');
+    }
+    if (c.connectionStatus?.state != MqttConnectionState.connected) {
+      throw Exception('Хмара перепідключається — спробую ще раз');
+    }
     final b = MqttClientPayloadBuilder()..addUTF8String(jsonEncode(msg));
     c.publishMessage(_t('cmd'), MqttQos.atLeastOnce, b.payload!);
   }

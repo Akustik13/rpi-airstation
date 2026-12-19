@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'services/alerts.dart';
+import 'services/aqi.dart';
 import 'transport/demo_transport.dart';
 import 'transport/transport.dart';
 
@@ -279,6 +280,15 @@ class Station extends ChangeNotifier {
 
   /// Історія показника з корекцією датчиків: [[ts, v], …].
   Future<List<List<double>>> history(String key, {num hours = 24, int points = 120}) async {
+    // AQI станція не зберігає (рахує з пилу на льоту) і на нього відповідає «bad key» — рахуємо так само з PM
+    if (key == 'aqi') {
+      final pm25 = await history('pm2_5', hours: hours, points: points);
+      var pm10 = <List<double>>[];
+      try {
+        pm10 = await history('pm10', hours: hours, points: points);
+      } catch (_) {}
+      return aqiSeries(pm25, pm10, hours * 3600 / points);
+    }
     final r = await request('history', {'key': key, 'hours': hours, 'points': points});
     final off = historyOffset(r, key, settings, current: ((state?['sensors'] as Map?)?[key] as num?)?.toDouble());
     return [

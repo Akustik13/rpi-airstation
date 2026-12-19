@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_mode.dart';
+import '../services/aqi.dart';
 import '../services/home_layout.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
@@ -43,6 +44,99 @@ AirVerdict? airVerdict(Map<String, dynamic> s) {
       icon: Icons.sentiment_dissatisfied,
     ),
   };
+}
+
+/// Загальний індекс якості повітря (AQI, як на станції й на графіку): число, слово і шкала 0–200.
+/// Торкнутись — графік AQI.
+class AqiLine extends StatelessWidget {
+  const AqiLine({super.key, required this.aqi, this.onTap, this.center = false});
+  final num aqi;
+  final VoidCallback? onTap;
+  final bool center;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = bandColor(bandOf('aqi', aqi)?.$3 ?? 0);
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: center ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      children: [
+        Text.rich(
+          TextSpan(
+            children: [
+              const TextSpan(text: 'Індекс якості '),
+              TextSpan(
+                text: '${aqi.round()}',
+                style: TextStyle(color: c, fontWeight: FontWeight.w700, fontSize: 15),
+              ),
+              TextSpan(
+                text: ' · ${aqiWord(aqi)}',
+                style: TextStyle(color: c),
+              ),
+            ],
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: kMuted, fontSize: 13),
+        ),
+        const SizedBox(height: 5),
+        SizedBox(
+          width: center ? 220 : double.infinity,
+          child: AqiScale(aqi: aqi),
+        ),
+      ],
+    );
+    if (onTap == null) return body;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: body),
+    );
+  }
+}
+
+/// Шкала AQI 0–200: зони добре / помірно / шкідливо чутливим / шкідливо і позначка «зараз».
+class AqiScale extends StatelessWidget {
+  const AqiScale({super.key, required this.aqi});
+  final num aqi;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final w = box.maxWidth;
+      final x = (aqi.clamp(0, 200) / 200) * w;
+      return SizedBox(
+        height: 12,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              top: 4,
+              bottom: 4,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: Row(
+                  children: [
+                    for (final l in [0, 1, 2, 3])
+                      Expanded(child: ColoredBox(color: bandColor(l).withValues(alpha: 0.55))),
+                  ],
+                ),
+              ),
+            ),
+            Positioned(
+              left: (x - 2).clamp(0, max(0, w - 4)).toDouble(),
+              top: 0,
+              bottom: 0,
+              child: Container(
+                width: 4,
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// Слово і колір стану: «комфорт», «сухо», «норма», «погано»… — як на графіках і віджетах.
@@ -219,6 +313,10 @@ class HomeBody extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 16, color: kMuted),
                 ),
+                if (s['aqi'] is num) ...[
+                  const SizedBox(height: 8),
+                  AqiLine(aqi: s['aqi'] as num, center: true, onTap: () => onOpenChart('aqi')),
+                ],
               ],
             ),
           ),
@@ -330,11 +428,33 @@ class _VerdictBar extends StatelessWidget {
                   ],
                 ),
               ),
+              if (sensors['aqi'] is num) ...[const SizedBox(width: 8), _AqiBadge(aqi: sensors['aqi'] as num)],
               if (onTap != null) const Icon(Icons.chevron_right, color: kMuted),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// AQI коротко для тонкої плашки: число кольором зони і підпис.
+class _AqiBadge extends StatelessWidget {
+  const _AqiBadge({required this.aqi});
+  final num aqi;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = bandColor(bandOf('aqi', aqi)?.$3 ?? 0);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '${aqi.round()}',
+          style: TextStyle(color: c, fontSize: 18, fontWeight: FontWeight.w700, height: 1.1),
+        ),
+        const Text('AQI', style: TextStyle(color: kMuted, fontSize: 10.5)),
+      ],
     );
   }
 }

@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../station.dart';
 import 'air_sensor.dart';
 import 'connector.dart';
+import 'diary.dart' show Diary;
 import 'photo_send.dart' show hubBase;
 
 /// Як мітка показується в додатку (зберігається на телефоні): назва, кімната/група, порядок,
@@ -1298,8 +1299,13 @@ class TagStore {
       s.rssi = r.rssi;
       s.seen = r.timeStamp;
       s.airsensor |= isAs;
-      if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
-      if (isAs) s.vals.addAll(parseDescriptor(md));
+      try {
+        if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
+        if (isAs) s.vals.addAll(parseDescriptor(md));
+      } catch (e) {
+        // незрозумілий пакет не має зупиняти решту: інакше картки не дізнаються, що телефон мітку чує
+        debugPrint('[tags] пакет $mac: $e');
+      }
       PhoneSeen.note(mac, r.rssi);
       changed = true;
     }
@@ -1308,6 +1314,7 @@ class TagStore {
       _earTick ??= Timer(const Duration(milliseconds: 500), () {
         _earTick = null;
         heard.value = Map.of(_found);
+        unawaited(_sendHeard());
       });
     }
   }
@@ -1381,6 +1388,94 @@ class TagStore {
         if (p is List && p.length >= 2 && p[0] is num && p[1] is num)
           [(p[0] as num).toDouble(), (p[1] as num).toDouble()],
     ];
+  }
+
+  /// Коли телефон востаннє передав на сервер живі дані мітки: MAC → час переданого пакета.
+  static final sent = ValueNotifier<Map<String, DateTime>>({});
+
+  /// Як часто телефон передає на сервер дані кожної мітки, яку чує лише він.
+  static const sendEvery = Duration(seconds: 60);
+  static bool _uploading = false;
+  static DateTime? _upFail;
+  static final _keyRe = RegExp(r'^[a-z0-9_]{1,30}$');
+
+  /// Тести: підмінити сервер — (адреса, заголовки, тіло) → HTTP-код.
+  @visibleForTesting
+  static Future<int> Function(Uri u, Map<String, String> headers, String body)? fakePost;
+
+  /// Що з почутого телефоном пора передати на сервер: (MAC, префікс ключів, запис [seq, ts, {параметр: число}]).
+  /// Лише мітки зі списку, які телефон чує, а станція — ні (не прив'язана, далеко, вимкнена), і кожну не частіше
+  /// ніж раз на [sendEvery]. Ключі ті самі, що в станції (out_ / x<4 hex>_), тож історія на сервері без дірок.
+  /// seq — мінус час пакета: справжні записи журналу мітки мають seq ≥ 0 і з ним не переплутаються, а дані
+  /// станції чи іншого телефона за ті самі ±30 с сервер не дублює (POST tag_log, PROTOCOL.md §7).
+  @visibleForTesting
+  static List<(String, String, List<Object>)> toSend(
+    List<TagView> list,
+    Map<String, SensorSeen> heardNow,
+    Map<String, DateTime> last,
+  ) {
+    final out = <(String, String, List<Object>)>[];
+    for (final v in list) {
+      final h = heardNow[v.mac];
+      if (h == null || !v.phoneHears || v.stationHears) continue;
+      final l = last[v.mac];
+      if (l != null && h.seen.difference(l) < sendEvery) continue;
+      final vals = <String, num>{
+        for (final e in h.vals.entries)
+          if (e.value is num && !_metaKeys.contains(e.key) && _keyRe.hasMatch(e.key)) e.key: e.value as num,
+      };
+      if (vals.isEmpty) continue;
+      final ts = h.seen.millisecondsSinceEpoch ~/ 1000;
+      out.add((v.mac, v.outdoor ? 'out_' : 'x${v.shortMac.toLowerCase()}_', [-ts, ts, vals]));
+    }
+    return out;
+  }
+
+  /// Передати на сервер те, що чує лише телефон ([toSend]). Сервер не налаштовано чи не відповів —
+  /// наступна спроба за 5 хв.
+  static Future<void> _sendHeard() async {
+    if (_uploading || kIsWeb || inDemo) return;
+    final f = _upFail;
+    if (f != null && DateTime.now().difference(f) < const Duration(minutes: 5)) return;
+    final st = _st;
+    final due = toSend(
+      st == null ? viewsFrom(const {}, heard.value, tags.value, includeHidden: true) : views(st, includeHidden: true),
+      heard.value,
+      sent.value,
+    );
+    if (due.isEmpty) return;
+    _uploading = true;
+    try {
+      final x = await Diary.ctx();
+      if (x == null) throw Exception('сервер не налаштовано');
+      final u = x.$1.replace(path: '/api/${x.$3}/tag_log');
+      for (final (mac, prefix, row) in due) {
+        final body = jsonEncode({
+          'mac': mac,
+          'prefix': prefix,
+          'rows': [row],
+        });
+        final post = fakePost;
+        final code = post != null
+            ? await post(u, x.$2, body)
+            : (await http.post(u, headers: x.$2, body: body).timeout(const Duration(seconds: 20))).statusCode;
+        if (code != 200) throw Exception('сервер: HTTP $code');
+        sent.value = {...sent.value, mac: DateTime.fromMillisecondsSinceEpoch((row[1] as int) * 1000)};
+      }
+      _upFail = null;
+    } catch (e) {
+      _upFail = DateTime.now();
+      debugPrint('[tags] на сервер: $e');
+    } finally {
+      _uploading = false;
+    }
+  }
+
+  /// Тести: передати зараз, без чекання на пакети й без паузи після невдачі.
+  @visibleForTesting
+  static Future<void> sendHeardNow() {
+    _upFail = null;
+    return _sendHeard();
   }
 
   /// Демо: назви й кімнати для міток демо-станції + одна мітка, яку чує лише телефон.

@@ -119,7 +119,7 @@ class _TagPageState extends State<TagPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([TagStore.tags, TagStore.heard, widget.station]),
+    listenable: Listenable.merge([TagStore.tags, TagStore.heard, TagStore.sent, widget.station]),
     builder: (context, _) {
       final macs = orderedMacs();
       final v = TagStore.view(widget.station, _mac);
@@ -262,6 +262,7 @@ class _TagBodyState extends State<_TagBody> {
     // станція вміє мітки (є state.ext), а ця мітка до неї не прив'язана
     final unbound = !v.station && st.state?['ext'] is List;
     final seen = PhoneSeen.of(v.mac);
+    final sent = TagStore.sent.value[v.mac];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -365,6 +366,15 @@ class _TagBodyState extends State<_TagBody> {
                         : 'не чує'),
               v.carry,
             ),
+            // станція мітку не чує, а телефон чує — він сам передає її дані на сервер (історія без дірок)
+            if (sent != null && DateTime.now().difference(sent).inMinutes < 10)
+              _linkRow(
+                Icons.cloud_upload_outlined,
+                'Сервер',
+                'ok',
+                'дані передає телефон · ${ageText(max(0, DateTime.now().difference(sent).inSeconds))}',
+                v.carry,
+              ),
             if (advice.isNotEmpty) ...[
               const SizedBox(height: 10),
               _note(
@@ -569,12 +579,12 @@ class _TagBodyState extends State<_TagBody> {
 
   String _noHistory(TagView v) {
     if (_err != null) return 'Не вдалося взяти історію: $_err';
-    if (!v.station) {
-      return 'Історію збирає станція. Ця мітка до станції не прив\'язана — '
-          'прив\'яжіть її в «Налаштування мітки», і дані зберігатимуться цілодобово.';
-    }
     if (_noServer) return 'Історія зберігається на сервері — підключіть його: Налаштування → Додаток → Підключення.';
-    return 'Історії ще немає. Вона збирається на сервері, поки станція в інтернеті.';
+    if (!v.station) {
+      return 'Історії ще немає. Поки телефон поруч, він сам передає дані мітки на сервер. Цілодобово їх '
+          'збирає станція — прив\'яжіть мітку в «Налаштування мітки».';
+    }
+    return 'Історії ще немає. Вона збирається на сервері, поки станція в інтернеті (або телефон поруч із міткою).';
   }
 
   Widget _about(BuildContext context, TagView v) => Card(
