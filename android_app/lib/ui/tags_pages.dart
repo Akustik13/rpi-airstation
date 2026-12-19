@@ -10,6 +10,7 @@ import '../services/connector.dart';
 import '../services/diary.dart';
 import '../services/feels.dart';
 import '../services/home_layout.dart';
+import '../services/tag_last.dart';
 import '../services/tag_stats.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
@@ -151,6 +152,7 @@ class _TagPageState extends State<TagPage> {
       TagStore.sent,
       TagStore.swaps,
       OutdoorWind.now,
+      TagLast.version,
       widget.station,
     ]),
     builder: (context, _) {
@@ -222,11 +224,20 @@ class _TagBodyState extends State<_TagBody> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final v = TagStore.view(st, widget.mac);
+      if (v != null) TagLast.want(v, params: _params);
+      _load();
+    });
   }
 
+  /// Що мітка міряє — з її опису на станції (state.ext[].params).
+  List<String>? get _params =>
+      (TagStore.stationExt(st)[widget.mac.toUpperCase()]?['params'] as List?)?.map((e) => '$e').toList();
+
   List<String> _keys(TagView v) {
-    final vals = v.values.keys.toList();
+    // зараз і раніше нічого не відомо (мітку не чути) — історію все одно можна взяти з сервера
+    final vals = v.values.isNotEmpty ? v.values.keys.toList() : TagLast.keysFor(v, params: _params);
     final l = [...tagPriority.where(vals.contains), ...vals.where((k) => !tagPriority.contains(k))];
     // надворі — ще «відчувається як» (з температури, вологості й вітру), одразу за температурою
     if (v.feels != null) l.insert(l.contains('temperature') ? l.indexOf('temperature') + 1 : 0, 'feels');
@@ -292,7 +303,7 @@ class _TagBodyState extends State<_TagBody> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
         _status(v),
-        const SectionTitle('Зараз'),
+        SectionTitle(v.stale && v.values.isNotEmpty ? 'Останні дані · ${ageText(v.age)}' : 'Зараз'),
         // немає зв'язку — значення давні: пригашені, як сірі значення на екрані станції
         Opacity(opacity: v.stale ? 0.55 : 1, child: _values(v)),
         const SectionTitle('Історія'),
@@ -503,7 +514,7 @@ class _TagBodyState extends State<_TagBody> {
   );
 
   Widget _values(TagView v) {
-    final keys = _keys(v);
+    final keys = v.values.isEmpty ? const <String>[] : _keys(v);
     if (keys.isEmpty) {
       return const Card(
         child: Padding(

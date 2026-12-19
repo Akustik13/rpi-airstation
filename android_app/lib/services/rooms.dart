@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
 import '../ui/common.dart';
+import 'tag_last.dart';
 import 'tag_store.dart';
 
 /// Дім з кімнатами: станція — одне з джерел, як мітка («Станція: вітальня», «Мітка: спальня»,
@@ -47,6 +48,19 @@ class Room {
 
   bool get hasStation => sources.any((s) => s.isStation);
   bool get anyFresh => sources.any((s) => s.fresh);
+
+  /// Лише одна мітка й нічого більше — картка веде одразу на сторінку мітки (з історією й графіками).
+  TagView? get onlyTag => sources.length == 1 && !sources.first.isStation ? sources.first.tag : null;
+
+  /// Скільки секунд тому найсвіжіші з показаних значень (коли жодне джерело зараз не на зв'язку).
+  int? get lastAge {
+    int? a;
+    for (final b in best.values) {
+      final x = b.$2.age;
+      if (x != null && (a == null || x < a)) a = x;
+    }
+    return a;
+  }
   String get title => name.isNotEmpty ? name : (carry ? kCarryGroup : 'Без кімнати');
 
   /// Що оцінюємо: надворі клімат — не «норма кімнати», тож лише пил.
@@ -66,6 +80,29 @@ class Room {
 }
 
 class Rooms {
+  /// Готові кімнати: вибрати одним дотиком (своя назва — теж можна).
+  static const presets = [
+    'Вітальня',
+    'Спальня',
+    'Дитяча',
+    'Кухня',
+    'Кабінет',
+    'Ванна',
+    'Коридор',
+    'Балкон',
+    'Надворі',
+    'Теплиця',
+    'Гараж',
+    'Підвал',
+    'Дача',
+  ];
+
+  /// Готові кімнати, яких ще немає серед [taken] (без різниці у великих літерах).
+  static List<String> freePresets(Iterable<String> taken, {bool indoorOnly = false}) => [
+    for (final p in presets)
+      if (!taken.any((t) => same(t, p)) && !(indoorOnly && p == kOutdoorGroup)) p,
+  ];
+
   /// Головні показники кімнати в порядку показу.
   static const keys = ['temperature', 'humidity', 'co2', 'pm2_5', 'voc_index'];
 
@@ -148,7 +185,10 @@ class Rooms {
       at(room).sources.add(RoomSource.station(name, name, vals, fresh: _stationLive(st)));
     }
     final views = tags ?? (stations.isEmpty ? <TagView>[] : TagStore.views(stations.first));
+    final ext = stations.isEmpty ? const <String, Map>{} : TagStore.stationExt(stations.first);
     for (final t in views) {
+      // нічого не відомо (мітку не чути, станція після перезапуску значень не пам'ятає) — спитати сервер
+      if (t.values.isEmpty) TagLast.want(t, params: (ext[t.mac]?['params'] as List?)?.map((e) => '$e').toList());
       final carry = t.kind == 'carry';
       final outdoor = t.kind == 'outdoor';
       final g = carry ? '' : (outdoor && (t.group.isEmpty || t.group == kOutdoorGroup) ? kOutdoorGroup : t.group);

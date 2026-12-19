@@ -14,6 +14,7 @@ import 'connector.dart';
 import 'diary.dart' show Diary;
 import 'feels.dart';
 import 'photo_send.dart' show hubBase;
+import 'tag_last.dart';
 
 /// Як мітка показується в додатку (зберігається на телефоні): назва, кімната/група, порядок,
 /// які значення на картці, чи схована з Головної.
@@ -165,6 +166,10 @@ String sinceText(DateTime t, {DateTime? now}) {
 
 /// Службові поля в даних мітки — не показуємо як значення.
 const _metaKeys = {'params', 'parts', 'period', 'fw', 'sensor', 'packet', 'rssi', 'count'};
+
+/// Є хоч одне вимірювання (не службові поля).
+bool _hasData(Map<String, dynamic> vals) =>
+    vals.entries.any((e) => e.value is num && !_metaKeys.contains(e.key) && e.key != 'battery_low');
 
 /// Типовий порядок важливості значень на картці.
 const tagPriority = [
@@ -1112,10 +1117,16 @@ class TagStore {
             // датчик щойно замінили: свіжий самоопис, який чув телефон, головніший за те, що пам'ятає станція
             final fresh = _freshParams(h, t0) != null;
             final sn = (fresh ? hv['sensor'] : null) ?? e?['sensor'] ?? hv['sensor'];
+            final vals = useStation ? _trim(Map<String, dynamic>.from((e['vals'] as Map?) ?? {}), h, t0) : Map.of(hv);
+            // зараз значень немає (станція після перезапуску їх не пам'ятає, телефон не чує) — останні відомі
+            // (TagLast), через той самий фільтр самоопису, щоб після заміни датчика старі значення не верталися
+            final known = _hasData(vals) ? null : TagLast.of(t.mac);
+            final lastVals = known == null ? null : _trim(Map<String, dynamic>.of(known.vals), h, t0);
+            final useLast = lastVals != null && _hasData(lastVals);
             return TagView(
               t,
-              vals: useStation ? _trim(Map<String, dynamic>.from((e['vals'] as Map?) ?? {}), h, t0) : Map.of(hv),
-              age: useStation ? ea : ha,
+              vals: useLast ? lastVals : vals,
+              age: useLast ? max(0, t0.difference(known!.at).inSeconds) : (useStation ? ea : ha),
               rssi: useStation ? (e['rssi'] as num?)?.toInt() : h?.rssi,
               via: useStation ? 'через станцію' : (h != null ? 'телефон поруч' : ''),
               station: e != null,

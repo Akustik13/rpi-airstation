@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/rooms.dart';
+import '../services/tag_last.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'common.dart';
@@ -11,7 +12,18 @@ import 'tags_ui.dart';
 /// Головна у вигляді «Кімнати»: підсумок дому (за найгіршою кімнатою), далі картка кожної кімнати.
 /// Кімната бере найточніше з усього, що в ній є (станція + мітки). Торкнутися — що в кімнаті,
 /// затиснути — «Кімнати дому» (що де стоїть, перетягування).
-List<Widget> roomsHome(BuildContext context, Station st, {bool preview = false}) {
+List<Widget> roomsHome(BuildContext context, Station st, {bool preview = false}) => [
+  // перебудувати, коли з сервера прийшли останні значення мітки, яку зараз не чути
+  ListenableBuilder(
+    listenable: Listenable.merge([TagLast.version, TagStore.tags, TagStore.heard, Rooms.stationRoom]),
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: _roomsHome(context, st, preview: preview),
+    ),
+  ),
+];
+
+List<Widget> _roomsHome(BuildContext context, Station st, {bool preview = false}) {
   final rooms = Rooms.build([st]);
   return [
     HomeSummaryCard(rooms: rooms, onTap: preview ? null : () => openRooms(context, st)),
@@ -29,7 +41,10 @@ List<Widget> roomsHome(BuildContext context, Station st, {bool preview = false})
       RoomCard(
         key: ValueKey('room/${r.title}'),
         room: r,
-        onTap: preview ? null : () => openRoom(context, st, r.title),
+        // одна мітка в кімнаті — одразу її сторінка (значення, історія, графіки); інакше — що в кімнаті
+        onTap: preview
+            ? null
+            : () => r.onlyTag != null ? openTag(context, st, r.onlyTag!.mac) : openRoom(context, st, r.title),
         onLongPress: preview ? null : () => openRooms(context, st),
       ),
     if (!preview)
@@ -49,7 +64,15 @@ Future<void> openRooms(BuildContext context, Station st) =>
 Future<void> openRoom(BuildContext context, Station st, String title) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => RoomPage(station: st, title: title)));
 
-IconData roomIconOf(Room r) => r.carry ? Icons.key_outlined : roomIcon(r.name);
+IconData roomIconOf(Room r) => r.carry ? Icons.key_outlined : homeRoomIcon(r.name);
+
+/// Значок кімнати (ті самі, що в мітках, і ще кілька для готових кімнат).
+IconData homeRoomIcon(String name) => switch (name.toLowerCase()) {
+  'коридор' || 'передпокій' => Icons.door_front_door_outlined,
+  'комора' => Icons.inventory_2_outlined,
+  'майстерня' => Icons.handyman_outlined,
+  _ => roomIcon(name),
+};
 
 /// «Дім»: найгірша кімната каже, що робити.
 class HomeSummaryCard extends StatelessWidget {
@@ -151,7 +174,10 @@ class RoomCard extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               if (keys.isEmpty)
-                const Text('немає даних', style: TextStyle(color: kMuted))
+                Text(
+                  r.sources.any((s) => !s.isStation) ? 'немає даних — мітку зараз не чути' : 'немає даних',
+                  style: const TextStyle(color: kMuted),
+                )
               else
                 // один рядок: до п'яти показників рівними стовпчиками
                 Row(
@@ -160,6 +186,12 @@ class RoomCard extends StatelessWidget {
                     for (final k in keys) Expanded(child: _Val(k: k, v: r.best[k]!, judge: r.judged.contains(k))),
                     for (var i = keys.length; i < 4; i++) const Spacer(),
                   ],
+                ),
+              // зараз ніхто не чує: показані останні відомі значення — коли вони були
+              if (stale && keys.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('останні дані ${ageText(r.lastAge)}', style: const TextStyle(color: kMuted, fontSize: 12)),
                 ),
             ],
           ),
@@ -232,7 +264,7 @@ class RoomPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([station, TagStore.tags, TagStore.heard, Rooms.stationRoom]),
+    listenable: Listenable.merge([station, TagStore.tags, TagStore.heard, Rooms.stationRoom, TagLast.version]),
     builder: (context, _) {
       final r = Rooms.build([station]).where((x) => x.title == title).firstOrNull;
       return Scaffold(

@@ -4,7 +4,7 @@ import '../services/rooms.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'common.dart';
-import 'tags_ui.dart';
+import 'room_cards.dart' show homeRoomIcon;
 
 /// Що перетягують: станція або мітка.
 class _Item {
@@ -31,6 +31,15 @@ class _RoomsPageState extends State<RoomsPage> {
   bool _busy = false;
 
   Station get st => widget.station;
+
+  @override
+  void initState() {
+    super.initState();
+    // демо для скріншотів: ?demo=1&page=rooms&add=1 — одразу «Нова кімната»
+    if (st.isDemo && Uri.base.queryParameters['add'] == '1') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 600), _addRoom));
+    }
+  }
 
   /// Кімната станції: з її стану, а без зв'язку — запам'ятована.
   String get _stRoom => st.state?['room'] is String ? st.state!['room'] as String : Rooms.stationRoom.value;
@@ -81,19 +90,35 @@ class _RoomsPageState extends State<RoomsPage> {
     }
   }
 
-  Future<String?> _askName(String cur) async {
+  /// Назва кімнати: нова — з готових одним дотиком або своя; перейменування — лише своя.
+  Future<String?> _askName(String cur, {Iterable<String> taken = const [], bool indoorOnly = false}) async {
     final c = TextEditingController(text: cur);
+    final free = cur.isEmpty ? Rooms.freePresets(taken, indoorOnly: indoorOnly) : const <String>[];
     final s = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(cur.isEmpty ? 'Нова кімната' : 'Назва кімнати'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          maxLength: 24,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(hintText: 'Наприклад: Кухня, Дитяча, Кабінет'),
-          onSubmitted: (x) => Navigator.pop(ctx, x),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (free.isNotEmpty) ...[
+                PresetRooms(names: free, onPick: (n) => Navigator.pop(ctx, n)),
+                const SizedBox(height: 12),
+              ],
+              TextField(
+                controller: c,
+                autofocus: free.isEmpty,
+                maxLength: 24,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  hintText: free.isEmpty ? 'Наприклад: Кухня, Дитяча, Кабінет' : 'Або своя назва',
+                ),
+                onSubmitted: (x) => Navigator.pop(ctx, x),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Скасувати')),
@@ -105,8 +130,8 @@ class _RoomsPageState extends State<RoomsPage> {
     return t == null || t.isEmpty ? null : t;
   }
 
-  Future<void> _addRoom() async {
-    final n = await _askName('');
+  Future<void> _addRoom([String? name]) async {
+    final n = name ?? await _askName('', taken: _names(TagStore.views(st)));
     if (n != null) await TagStore.addGroup(n);
   }
 
@@ -134,15 +159,20 @@ class _RoomsPageState extends State<RoomsPage> {
             for (final n in names)
               if (!(it.isStation && (n == kOutdoorGroup || n == kCarryGroup)))
                 ListTile(
-                  leading: Icon(n == kCarryGroup ? Icons.key_outlined : roomIcon(n)),
+                  leading: Icon(n == kCarryGroup ? Icons.key_outlined : homeRoomIcon(n)),
                   title: Text(n.isEmpty ? (it.isStation ? 'Не задано' : 'Без кімнати') : n),
                   onTap: () => Navigator.pop(ctx, n),
                 ),
+            if (Rooms.freePresets(names, indoorOnly: it.isStation) case final free when free.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: PresetRooms(names: free, onPick: (n) => Navigator.pop(ctx, n)),
+              ),
             ListTile(
-              leading: const Icon(Icons.add),
-              title: const Text('Нова кімната…'),
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Своя назва…'),
               onTap: () async {
-                final n = await _askName('');
+                final n = await _askName('', taken: names, indoorOnly: it.isStation);
                 if (ctx.mounted) Navigator.pop(ctx, n);
               },
             ),
@@ -188,6 +218,10 @@ class _RoomsPageState extends State<RoomsPage> {
             const SizedBox(height: 8),
             for (final n in names) _room(n, names, views, hasStation),
             if (_busy) const LinearProgressIndicator(minHeight: 2),
+            if (Rooms.freePresets(names) case final free when free.isNotEmpty) ...[
+              const SectionTitle('Додати кімнату'),
+              PresetRooms(names: free, onPick: _addRoom, custom: () => _addRoom()),
+            ],
           ],
         ),
       );
@@ -230,7 +264,7 @@ class _RoomsPageState extends State<RoomsPage> {
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Row(
                     children: [
-                      Icon(name == kCarryGroup ? Icons.key_outlined : roomIcon(name), size: 20, color: kAccent),
+                      Icon(name == kCarryGroup ? Icons.key_outlined : homeRoomIcon(name), size: 20, color: kAccent),
                       const SizedBox(width: 8),
                       Expanded(child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
                       if (items.isEmpty) const Text('порожньо', style: TextStyle(color: kMuted, fontSize: 12)),
@@ -280,4 +314,28 @@ class _RoomsPageState extends State<RoomsPage> {
       child: chip(),
     );
   }
+}
+
+/// Готові кімнати значками: дотик — вибрати; [custom] — ще й «Своя…».
+class PresetRooms extends StatelessWidget {
+  const PresetRooms({super.key, required this.names, required this.onPick, this.custom});
+  final List<String> names;
+  final ValueChanged<String> onPick;
+  final VoidCallback? custom;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final n in names)
+        ActionChip(
+          avatar: Icon(homeRoomIcon(n), size: 18, color: kAccent),
+          label: Text(n),
+          onPressed: () => onPick(n),
+        ),
+      if (custom != null)
+        ActionChip(avatar: const Icon(Icons.edit_outlined, size: 18), label: const Text('Своя…'), onPressed: custom),
+    ],
+  );
 }

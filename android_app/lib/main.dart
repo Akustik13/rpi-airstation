@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'services/rooms.dart';
+import 'services/tag_last.dart';
 import 'services/tag_sync.dart';
 import 'services/app_mode.dart';
 import 'services/home_layout.dart';
@@ -45,7 +46,7 @@ Future<void> main() async {
   loadMenuLevel();
   HomeCards.load();
   // режим роботи і список міток — до першого кадру, щоб одразу показати потрібне
-  await Future.wait([AppMode.load().then((_) => HomeOrder.load()), TagStore.load(), Rooms.load(), HomeLayout.load(), NavMenu.load()]).catchError((_) => <void>[]);
+  await Future.wait([AppMode.load().then((_) => HomeOrder.load()), TagStore.load(), Rooms.load(), TagLast.load(), HomeLayout.load(), NavMenu.load()]).catchError((_) => <void>[]);
   runApp(const AirStationApp());
 }
 
@@ -110,6 +111,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     AstroLoc.init();
     TagStore.attach(station);
     Rooms.attach(station);
+    TagLast.attach(station);
     ShareIn.init(nav, station);
     // «Що за день»: свято / особлива дата / у цей день — раз на день після підключення
     PhotoToday.onOpen = _openDay;

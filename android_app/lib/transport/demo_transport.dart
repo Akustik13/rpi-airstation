@@ -65,7 +65,7 @@ class DemoTransport implements Transport {
           'aqi': _wave(38, 10, 400, 2).round(),
         },
         'status': {'ble': 'advertising', 'cloud': 'off'},
-        'outdoor': {'temperature': -2.4, 'humidity': 81, 'battery': 92, 'rssi': -70, 'age': 2, 'link': 'ok',
+        'outdoor': Uri.base.queryParameters['novals'] == '1' ? null : {'temperature': -2.4, 'humidity': 81, 'battery': 92, 'rssi': -70, 'age': 2, 'link': 'ok',
           'last': DateTime.now().millisecondsSinceEpoch ~/ 1000 - 2},
         // прив'язані мітки (PROTOCOL §7): «Надворі», спальня (пропуски), дитяча (немає зв'язку, батарея сідає),
         // брелок (не поруч — для брелока це норма)
@@ -95,8 +95,12 @@ class DemoTransport implements Transport {
   };
 
   /// Поля зв'язку, як їх рахує станція: last, pkt_s, miss, link (ok · gaps ≥ 3 · lost ≥ 10 пропущених пакетів).
-  Map<String, dynamic> _x(Map<String, dynamic> e) {
+  Map<String, dynamic> _x(Map<String, dynamic> e0) {
     const pkt = 2;
+    // ?demo=1&novals=1 — як після перезапуску станції: мітку «Надворі» давно не чути, значень станція не пам'ятає
+    final e = e0['outdoor'] == true && Uri.base.queryParameters['novals'] == '1'
+        ? {...e0, 'age': 3 * 3600, 'vals': <String, dynamic>{}}
+        : e0;
     final age = e['age'] as int;
     final miss = age ~/ pkt;
     return {
