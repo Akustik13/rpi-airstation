@@ -125,6 +125,9 @@ int fwNum(String? v) {
 /// Мінімальна прошивка, яку можна оновити по Bluetooth (у ній є завантажувач).
 const tagFwOtaMin = 109;
 
+const _notConfirmed = 'Мітка не прийняла образ. Якщо так щоразу, у мітки старий завантажувач: '
+    'прошийте її один раз кабелем (ble_sensor_fw/flash.bat), далі оновлення по Bluetooth працюватиме';
+
 String loaderAddr(String mac) {
   final b = mac.toUpperCase().split(':');
   return [(int.parse(b[0], radix: 16) ^ 0x10).toRadixString(16).padLeft(2, '0').toUpperCase(), ...b.skip(1)].join(':');
@@ -793,6 +796,29 @@ class AirSensorBle implements AirSensorLink {
       ld = await _find(la, const Duration(seconds: 30));
       if (ld == null) throw Exception('Мітка не перейшла в оновлення (потрібна прошивка 1.9)');
     }
+    // Завантажувач (з v7.11 станції) після першої команди розриває зв'язок, стирає пам'ять без радіо
+    // і чекає повторного підключення — тоді та сама команда вже без стирання.
+    for (var attempt = 0;; attempt++) {
+      if (await _send(ld!, img, on)) break;
+      if (attempt > 0) throw Exception('Завантажувач не стер пам\'ять — спробуйте ще раз');
+      on('Мітка стирає стару прошивку…', 0);
+      await Future.delayed(const Duration(seconds: 2));
+      ld = await _find(la, const Duration(seconds: 20));
+      if (ld == null) throw Exception('Мітка не повернулась після стирання');
+    }
+    on('Мітка перезапускається…', 1);
+    for (var k = 0; k < 4; k++) {
+      await Future.delayed(const Duration(seconds: 4));
+      try {
+        _cfg = null;
+        return await read();
+      } catch (_) {}
+    }
+    throw Exception('Мітка не повернулась після оновлення');
+  }
+
+  /// false: завантажувач розірвав зв'язок після першої команди, щоб стерти пам'ять.
+  Future<bool> _send(BluetoothDevice ld, Uint8List img, void Function(String phase, double part) on) async {
     await ld.connect(license: License.nonprofit, timeout: const Duration(seconds: 15));
     try {
       if (Platform.isAndroid) {
@@ -812,7 +838,8 @@ class AirSensorBle implements AirSensorLink {
         await conf.setNotifyValue(true);
         final n = (min(244, ld.mtuNow - 3) ~/ 4) * 4;
         await base.write([2, 0x00, 0x70, 0x00], withoutResponse: true);
-        await Future.delayed(const Duration(milliseconds: 2500)); // завантажувач стирає 28 сторінок
+        await Future.delayed(const Duration(milliseconds: 2500)); // старий завантажувач стирає 28 сторінок тут же
+        if (!ld.isConnected) return false;
         for (var i = 0; i < img.length; i += n) {
           await raw.write(img.sublist(i, min(i + n, img.length)), withoutResponse: true);
           await Future.delayed(const Duration(milliseconds: 15));
@@ -821,7 +848,7 @@ class AirSensorBle implements AirSensorLink {
         await Future.delayed(const Duration(milliseconds: 500));
         await base.write([7, 0, 0, 0], withoutResponse: true);
         await ok.future.timeout(const Duration(seconds: 10),
-            onTimeout: () => throw Exception('Мітка не прийняла образ — спробуйте ще раз'));
+            onTimeout: () => throw Exception(_notConfirmed));
       } finally {
         await sub.cancel();
       }
@@ -830,15 +857,7 @@ class AirSensorBle implements AirSensorLink {
         await ld.disconnect();
       } catch (_) {}
     }
-    on('Мітка перезапускається…', 1);
-    for (var k = 0; k < 4; k++) {
-      await Future.delayed(const Duration(seconds: 4));
-      try {
-        _cfg = null;
-        return await read();
-      } catch (_) {}
-    }
-    throw Exception('Мітка не повернулась після оновлення');
+    return true;
   }
 
   @override
@@ -894,7 +913,7 @@ class AirSensorViaStation implements AirSensorLink {
   Future<SensorState> updateFirmware(void Function(String phase, double part) on) async {
     final r = await station.request('ext_ota', {'mac': mac});
     final id = r['job'];
-    const ph = {'loader': 'Мітка переходить в оновлення…', 'upload': 'Передаю', 'reboot': 'Мітка перезапускається…'};
+    const ph = {'loader': 'Мітка переходить в оновлення…', 'erase': 'Мітка стирає стару прошивку…', 'upload': 'Передаю', 'reboot': 'Мітка перезапускається…'};
     final until = DateTime.now().add(const Duration(minutes: 7));
     while (DateTime.now().isBefore(until)) {
       await Future.delayed(const Duration(seconds: 1));
@@ -906,7 +925,8 @@ class AirSensorViaStation implements AirSensorLink {
         throw Exception(const {
               'not_found': 'Станція не бачить мітку',
               'no_loader': 'Мітка не перейшла в оновлення (потрібна прошивка 1.9)',
-              'not_confirmed': 'Мітка не прийняла образ — спробуйте ще раз',
+              'not_confirmed': _notConfirmed,
+              'not_erased': 'Завантажувач не стер пам\'ять — спробуйте ще раз',
               'no_return': 'Мітка не повернулась після оновлення',
               'no_image': 'На станції немає образу прошивки (оновіть станцію)',
             }[e] ??
