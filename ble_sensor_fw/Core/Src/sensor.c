@@ -54,6 +54,7 @@ uint8_t Sensor_Detect(void)
     static const uint8_t addrs[4] = { 0x76U, 0x77U, 0x46U, 0x47U };
 
     g_sens_type = SENS_NONE;
+    g_sens_addr = 0U; g_sens_chip_id = 0U;   /* info shows what answered (diagnosis) */
     for (uint8_t i = 0U; i < 4U; i++) {
         uint8_t a = addrs[i], id = 0U;
         if (a < 0x76U) {                               /* BMP581 / BMP585 */
@@ -79,7 +80,7 @@ uint8_t Sensor_Detect(void)
             }
         } else if (id == 0x60U) {
             if (Bme280_Init(a, 1U)) g_sens_type = SENS_BME280;
-        } else if (id == 0x58U) {
+        } else if (id == 0x58U || id == 0x57U || id == 0x56U) {   /* BMP280 (0x56/0x57: early silicon) */
             if (Bme280_Init(a, 0U)) g_sens_type = SENS_BMP280;
         } else if (_read8(a, 0x00U, &id) && (id == 0x50U || id == 0x60U)) {   /* BMP388 / BMP390 */
             g_sens_chip_id = id;

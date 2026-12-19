@@ -13594,6 +13594,34 @@ def _hook_action(name):
 
 
 HOOKS['action'] = _hook_action
+# ── v7.08: якість повітря з газового датчика мітки (BME68x): опір, індекс IAQ і eCO₂ (оцінка) ──────
+_IAQ_UK = ((50, 'добре'), (100, 'помірно'), (150, 'гірше'), (200, 'погано'), (300, 'дуже погано'), (501, 'шкідливо'))
+_IAQ_EN = ((50, 'good'), (100, 'moderate'), (150, 'fair'), (200, 'poor'), (300, 'very poor'), (501, 'unhealthy'))
+
+
+def iaq_word(iaq, uk=True):
+    for lim, w in (_IAQ_UK if uk else _IAQ_EN):
+        if iaq <= lim:
+            return w
+    return ''
+
+
+_ext_vals_line_v707 = _ext_vals_line
+
+
+def _ext_vals_line(v):
+    uk = _uk()
+    s = _ext_vals_line_v707(v)
+    extra = []
+    if v.get('iaq') is not None:
+        extra.append(f"IAQ {int(v['iaq'])} {iaq_word(v['iaq'], uk)}")
+        if v.get('eco2') is not None:
+            extra.append(f"eCO₂ ~{int(v['eco2'])} ppm")
+    elif v.get('iaq_acc') == 0:
+        extra.append('IAQ калібрується' if uk else 'IAQ calibrating')
+    if v.get('gas_resistance') is not None:
+        extra.append(f"газ {v['gas_resistance'] / 1000:.0f} кОм" if uk else f"gas {v['gas_resistance'] / 1000:.0f} kΩ")
+    return '  '.join(t for t in [s] + extra if t)
 
 if __name__ == '__main__':
     main()
