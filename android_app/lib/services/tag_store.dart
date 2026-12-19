@@ -176,6 +176,8 @@ const tagPriority = [
   'temperature',
   'humidity',
   'co2',
+  'iaq',
+  'eco2',
   'pm2_5',
   'tvoc',
   'pressure',
@@ -433,6 +435,8 @@ class TagView {
 /// Назва й одиниця параметра мітки.
 (String, String) paramName(String key) {
   if (key == 'feels') return ('Відчувається', '°C');
+  if (key == 'iaq') return ('Якість повітря', '');
+  if (key == 'eco2') return ('eCO₂ (оцінка)', 'ppm');
   for (final (_, k, n, u) in capParams) {
     if (k == key) return (n, u);
   }
@@ -441,6 +445,8 @@ class TagView {
 
 String fmtParam(String key, Object? v) {
   if (v is! num) return v == null ? '—' : '$v';
+  if (key == 'iaq') return '${v.toInt()} · ${iaqWord(v)}';
+  if (key == 'eco2') return '~${v.toInt()} ppm';
   if (key == 'gas_resistance') return '${(v / 1000).toStringAsFixed(v < 10000 ? 1 : 0)} кОм';
   final (_, u) = paramName(key);
   final d = switch (key) {

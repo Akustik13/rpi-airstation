@@ -289,8 +289,9 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
 
   Widget _valueChips(Map<String, dynamic> v, {bool stale = false}) {
     final items = [
-      for (final k in ['temperature', 'humidity', 'pressure', 'co2', 'gas_resistance', 'battery'])
+      for (final k in ['temperature', 'humidity', 'pressure', 'co2', 'iaq', 'eco2', 'gas_resistance', 'battery'])
         if (v[k] != null) _fmt(k, v[k]),
+      if (v['iaq'] == null && v['iaq_acc'] == 0) 'IAQ калібрується',
       if (v['battery_low'] == 1) '⚠ батарея',
     ];
     if (items.isEmpty) return const SizedBox.shrink();
@@ -576,12 +577,14 @@ String _fmt(String k, Object? v) {
     'voltage' => '${v.toStringAsFixed(2)} В',
     'gas_resistance' => '${(v / 1000).toStringAsFixed(1)} кОм',
     'co2' => '${v.toInt()} ppm',
+    'iaq' => 'IAQ ${v.toInt()} · ${iaqWord(v)}',
+    'eco2' => 'eCO₂ ~${v.toInt()} ppm',
     _ => '$v',
   };
 }
 
 String _brief(Map<String, dynamic> v) => [
-      for (final k in ['temperature', 'humidity', 'pressure', 'battery', 'voltage', 'gas_resistance', 'co2'])
+      for (final k in ['temperature', 'humidity', 'pressure', 'battery', 'voltage', 'iaq', 'eco2', 'gas_resistance', 'co2'])
         if (v[k] != null) _fmt(k, v[k]),
       if (v['battery_low'] == 1) '⚠ батарея розряджена',
     ].join(' · ');
@@ -797,6 +800,11 @@ class _SensorDetailState extends State<_SensorDetail> {
           const SizedBox(height: 4),
           Text('Станція: $stLine', style: TextStyle(color: chip.$2 == kGood ? null : chip.$2, fontSize: 13)),
           Text('Телефон: $phLine', style: const TextStyle(color: kMuted, fontSize: 13)),
+          if (b['chip_hint'] != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Датчик не знайдено. ${b['chip_hint']}', style: const TextStyle(color: kWarn, fontSize: 13)),
+            ),
           if (b['pkt_s'] != null)
             Text('Мітка шле пакет приблизно раз на ${b['pkt_s']} с; «пропуски» — 3 пропущені поспіль, '
                 '«немає зв\'язку» — 10.', style: const TextStyle(color: kMuted, fontSize: 12)),

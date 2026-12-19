@@ -32,8 +32,22 @@ final Guid otaBase = Guid('0000fe22-8e22-4541-9d4c-21edae82ed19');
 final Guid otaConf = Guid('0000fe23-8e22-4541-9d4c-21edae82ed19');
 final Guid otaRaw = Guid('0000fe24-8e22-4541-9d4c-21edae82ed19');
 
+/// Якість повітря з газового датчика мітки (станція ≥ 7.09 рахує з опору BME68x): індекс 0…500 → слово.
+/// Шкала як у Bosch BSEC. `iaq_acc` 0 — ще калібрується (перші 30 хв), тоді `iaq` немає.
+String iaqWord(num iaq) => iaq <= 50
+    ? 'добре'
+    : iaq <= 100
+        ? 'помірно'
+        : iaq <= 150
+            ? 'гірше'
+            : iaq <= 200
+                ? 'погано'
+                : iaq <= 300
+                    ? 'дуже погано'
+                    : 'шкідливо';
+
 /// Прошивка мітки, вкладена в додаток (assets/firmware/AirSensor.bin).
-const tagFwBundled = '1.9';
+const tagFwBundled = '2.0';
 const tagFwAsset = 'assets/firmware/AirSensor.bin';
 
 /// Версія "1.9" → 109 (як [SensorState.fw]).
