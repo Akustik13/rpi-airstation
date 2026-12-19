@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/whereabouts.dart';
@@ -95,6 +96,31 @@ const _pollenStops = [(0.0, kGood), (10.0, kWarn), (50.0, Color(0xFFFB923C)), (2
   };
 }
 
+/// Вигляд карти (підкладка): відкриті джерела без ключів і реєстрацій.
+class MapStyle {
+  const MapStyle(this.key, this.name, this.url, this.attr, this.attrUrl,
+      {this.dark = false, this.maxNative = 19, this.subdomains = const []});
+  final String key, name, url, attr, attrUrl;
+
+  /// Темна: та сама OpenStreetMap, перефарбована під темний додаток (точки на ній видно краще).
+  final bool dark;
+  final int maxNative;
+  final List<String> subdomains;
+}
+
+const mapStyles = [
+  MapStyle('osm', 'Звичайна', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap',
+      'https://www.openstreetmap.org/copyright'),
+  MapStyle('dark', 'Темна', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap',
+      'https://www.openstreetmap.org/copyright', dark: true),
+  MapStyle('topo', 'Рельєф', 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', '© OpenStreetMap · SRTM · OpenTopoMap',
+      'https://opentopomap.org/about', maxNative: 17, subdomains: ['a', 'b', 'c']),
+  // Знімок Sentinel-2 без хмар (10 м на піксель, найближче — масштаб 14): ліси, поля, місто; вулиць не видно.
+  // Безкоштовно для некомерційного використання з підписом (cloudless.eox.at, CC BY-NC-SA 4.0).
+  MapStyle('sat', 'Супутник', 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg',
+      'EOxCloudless 2024 by EOX · Copernicus Sentinel data 2024', 'https://cloudless.eox.at', maxNative: 14),
+];
+
 /// Карта треку «Де я»: точки, де був телефон, кольором за вибраним параметром (повітря біля людини, погода
 /// й пил з інтернету, де я був). Тап по точці — час, місце й усі значення. Карта — OpenStreetMap.
 class WhereMapPage extends StatefulWidget {
@@ -108,7 +134,9 @@ class WhereMapPage extends StatefulWidget {
 }
 
 class _WhereMapPageState extends State<WhereMapPage> {
+  static const _styleKey = 'where_map_style';
   int hours = 24;
+  MapStyle style = mapStyles.first;
   late String param = widget.param;
   List<Map<String, dynamic>>? rows;
   Map<String, dynamic>? sel;
@@ -118,7 +146,16 @@ class _WhereMapPageState extends State<WhereMapPage> {
   @override
   void initState() {
     super.initState();
+    SharedPreferences.getInstance().then((p) {
+      final k = p.getString(_styleKey);
+      if (mounted && k != null) setState(() => style = mapStyles.firstWhere((m) => m.key == k, orElse: () => mapStyles.first));
+    });
     _load();
+  }
+
+  Future<void> _setStyle(MapStyle m) async {
+    setState(() => style = m);
+    await (await SharedPreferences.getInstance()).setString(_styleKey, m.key);
   }
 
   Future<void> _load() async {
@@ -169,7 +206,18 @@ class _WhereMapPageState extends State<WhereMapPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Карта: де я був'),
-        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: 'Оновити')],
+        actions: [
+          PopupMenuButton<MapStyle>(
+            tooltip: 'Вигляд карти',
+            icon: const Icon(Icons.layers_outlined),
+            onSelected: _setStyle,
+            itemBuilder: (_) => [
+              for (final m in mapStyles)
+                CheckedPopupMenuItem(value: m, checked: m.key == style.key, child: Text(m.name)),
+            ],
+          ),
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: 'Оновити'),
+        ],
       ),
       body: Column(children: [
         SizedBox(
@@ -220,7 +268,11 @@ class _WhereMapPageState extends State<WhereMapPage> {
                     ),
                     children: [
                       TileLayer(
-                        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        key: ValueKey(style.key),
+                        urlTemplate: style.url,
+                        subdomains: style.subdomains,
+                        maxNativeZoom: style.maxNative,
+                        tileBuilder: style.dark ? darkModeTileBuilder : null,
                         userAgentPackageName: 'com.akustik13.airstation_app',
                       ),
                       PolylineLayer(polylines: [Polyline(points: _pts, strokeWidth: 2.5, color: Colors.white.withValues(alpha: 0.55))]),
@@ -243,9 +295,9 @@ class _WhereMapPageState extends State<WhereMapPage> {
                           ),
                       ]),
                       SimpleAttributionLayer.singleLink(
-                        text: '© OpenStreetMap',
+                        text: style.attr,
                         alignment: Alignment.topRight,
-                        onTap: () => launchUrl(Uri.parse('https://www.openstreetmap.org/copyright')),
+                        onTap: () => launchUrl(Uri.parse(style.attrUrl)),
                       ),
                     ],
                   ),

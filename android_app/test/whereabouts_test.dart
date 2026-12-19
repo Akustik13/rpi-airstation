@@ -143,4 +143,14 @@ void main() {
       expect(mapColor(r, mapParams.first).$2, 'З брелоком');
     });
   });
+
+  test('вигляди карти — відкриті джерела без ключів', () {
+    expect(mapStyles.map((m) => m.key), ['osm', 'dark', 'topo', 'sat']);
+    for (final m in mapStyles) {
+      expect(m.url, isNot(contains('key=')));
+      expect(m.attr, isNotEmpty);
+      expect(m.url, contains('{z}'));
+    }
+    expect(mapStyles.firstWhere((m) => m.key == 'sat').maxNative, 14);
+  });
 }
