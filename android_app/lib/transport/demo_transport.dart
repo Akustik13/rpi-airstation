@@ -49,7 +49,7 @@ class DemoTransport implements Transport {
 
   Map<String, dynamic> _state() => {
         'ts': DateTime.now().millisecondsSinceEpoch / 1000,
-        'ver': '6.39', 'name': 'AirStation', 'screen': _screen, 'room': _set['station_room'] ?? 'Вітальня',
+        'ver': _otaVer, 'name': 'AirStation', 'screen': _screen, 'room': _set['station_room'] ?? 'Вітальня',
         'display_on': _on, 'brightness': _bright,
         'sensors': {
           'temperature': double.parse(_wave(22.4, 0.6, 300, 0.1).toStringAsFixed(1)),
@@ -207,6 +207,29 @@ class DemoTransport implements Transport {
     return b.d;
   }
 
+  // оновлення станції (демо): 7.07 → 7.08, етапи по 1.5 с, перезапуск 6 с
+  DateTime? _otaAt;
+  String _otaVer = '7.07';
+  Map<String, dynamic>? _ota(String name) {
+    final now = DateTime.now();
+    if (name == 'ota_apply') _otaAt ??= now;
+    final base = <String, dynamic>{'local': _otaVer, 'remote': '7.08', 'avail': _otaVer != '7.08', 'busy': false,
+        'job': '', 'checked_at': now.millisecondsSinceEpoch / 1000, 'apply': null};
+    final at = _otaAt;
+    if (at == null) return {...base, 'status': 'Доступно оновлення: 7.08'};
+    const ph = ['Готую оновлення…', 'Завантаження…', 'Розпакування…', 'Перевірка коду…', 'Резервна копія…',
+        'Застосування…', 'Встановлення бібліотек…'];
+    final k = now.difference(at).inMilliseconds ~/ 1500;
+    final run = {...base, 'busy': true, 'job': 'apply', if (name == 'ota_apply') 'started': true};
+    if (k < ph.length) return {...run, 'status': ph[k]};
+    if (k < ph.length + 1) {
+      return {...run, 'status': 'Оновлено ✓ Перезавантаження…', 'apply': {'ok': true, 'msg': 'Оновлено. Перезапуск…'}};
+    }
+    if (k < ph.length + 5) return null;
+    _otaVer = '7.08';
+    return {...base, 'local': '7.08', 'avail': false, 'status': ''};
+  }
+
   @override
   Future<void> send(Map<String, dynamic> m) async {
     await Future.delayed(const Duration(milliseconds: 80));
@@ -214,7 +237,7 @@ class DemoTransport implements Transport {
     dynamic data;
     switch (m['op']) {
       case 'hello':
-        data = {'proto': 1, 'name': 'AirStation', 'ver': '6.39', 'caps': [], 'auth_required': false};
+        data = {'proto': 1, 'name': 'AirStation', 'ver': _otaVer, 'caps': [], 'auth_required': false};
       case 'state':
         data = _state();
       case 'screens':
@@ -463,6 +486,10 @@ class DemoTransport implements Transport {
         if (a['room'] != null) cur['room'] = '${a['room']}';
         if (a['kind'] != null) cur['kind'] = '${a['kind']}';
         data = {'mac': mac, ...cur, 'ext_mac': 'D4:8A:FC:12:9B:01'};
+      case 'action' when a['name'] == 'ota_check' || a['name'] == 'ota_apply':
+        final r = _ota('${a['name']}');
+        if (r == null) return; // «перезавантажується» — не відповідає
+        data = {'done': a['name'], 'result': r};
       case 'subscribe':
         _sub?.cancel();
         final iv = (a['interval'] as num?)?.toInt() ?? 5;

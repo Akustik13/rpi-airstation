@@ -240,6 +240,9 @@ class _HomePageState extends State<HomePage> {
     } else if (pg == 'about') {
       WidgetsBinding.instance.addPostFrameCallback(
           (_) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutPage())));
+    } else if (pg == 'updates') {
+      WidgetsBinding.instance.addPostFrameCallback((_) =>
+          Navigator.of(context).push(MaterialPageRoute(builder: (_) => UpdatesPage(station: widget.station))));
     } else if (pg != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final st = widget.station;

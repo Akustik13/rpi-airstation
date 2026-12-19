@@ -4,6 +4,7 @@ import '../station.dart';
 import 'common.dart';
 import 'screens.dart';
 import 'settings_home.dart' show ScreensPage;
+import 'updates_page.dart';
 
 /// «Усі налаштування станції»: будується зі схеми станції (op `settings_schema`),
 /// тож нові налаштування з'являються в додатку без його оновлення.
@@ -159,6 +160,11 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
           title: Text(title),
           subtitle: hint,
           onTap: () async {
+            // оновлення станції — на сторінці «Оновлення»: там видно, чи є нова версія, хід оновлення і чим скінчилось
+            if (key == 'ota_check' || key == 'ota_apply') {
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => UpdatesPage(station: st)));
+              return;
+            }
             if (it['confirm'] == true) {
               final ok = await showDialog<bool>(
                 context: context,
@@ -174,17 +180,6 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
               if (ok != true) return;
             }
             final done = await st.command('action', {'name': key});
-            if (done && key == 'ota_check') {
-              try {
-                final r = await st.request('action', {'name': 'ota_check'});
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text('Станція: ${r['local'] ?? '?'} · на GitHub: ${r['remote'] ?? '?'}'
-                          '${r['avail'] == true ? ' — є оновлення' : ''}')));
-                }
-                return;
-              } catch (_) {}
-            }
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done ? 'Готово: $title' : (st.error ?? 'Помилка'))));
             }

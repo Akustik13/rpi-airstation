@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../services/hub_update.dart';
+import '../services/station_ota.dart';
 import '../services/update_check.dart';
 import '../station.dart';
 import 'common.dart';
@@ -26,17 +30,19 @@ class _UpdatesPageState extends State<UpdatesPage> {
   String _hubMsg = '';
   bool _hubBusy = false, _hubFollow = false;
 
-  // станція
-  Map<String, dynamic>? _ota;
-  String _stMsg = '';
-  bool _stBusy = false;
+  // станція: оновлення стежиться й тоді, коли сторінку закрили
+  late final StationOta _sta = StationOta.of(st);
 
   @override
   void initState() {
     super.initState();
     _checkApp();
     _checkHub();
-    _checkStation();
+    if (kIsWeb && Uri.base.queryParameters['otarun'] == '1') {
+      _sta.check().then((_) => _sta.apply()); // демо: хід оновлення
+    } else {
+      _checkStation();
+    }
   }
 
   Future<void> _checkApp() async {
@@ -94,37 +100,77 @@ class _UpdatesPageState extends State<UpdatesPage> {
     _checkHub();
   }
 
-  Future<void> _checkStation() async {
-    if (!st.connected) {
-      setState(() => _stMsg = 'Немає зв\'язку зі станцією');
-      return;
-    }
-    setState(() => _stBusy = true);
-    try {
-      _ota = await st.request('action', {'name': 'ota_check'});
-      _stMsg = _ota!['avail'] == true ? 'Є оновлення: ${_ota!['remote']}' : 'Найновіша версія';
-    } catch (e) {
-      _stMsg = 'Не вдалося перевірити: ${'$e'.replaceFirst('Exception: ', '')}';
-    }
-    if (mounted) setState(() => _stBusy = false);
+  void _checkStation() {
+    if (st.connected) unawaited(_sta.check());
   }
 
-  Future<void> _updateStation() async {
+  Future<void> _updateStation(OtaInfo i) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Оновити станцію?'),
-        content: const Text('Станція завантажить нову версію і перезапуститься (близько хвилини без зв\'язку).'),
+        title: Text('Оновити станцію до ${i.remote}?'),
+        content: const Text(
+          'Станція завантажить нову версію і перезавантажиться: 1–2 хв без зв\'язку. Сторінку можна закрити.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Ні')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Оновити')),
         ],
       ),
     );
-    if (ok != true) return;
-    final done = await st.command('action', {'name': 'ota_apply'});
-    if (mounted) setState(() => _stMsg = done ? 'Оновлюється, станція перезапуститься…' : (st.error ?? 'Помилка'));
+    if (ok == true) unawaited(_sta.apply());
   }
+
+  // слухає і станцію: після перезапуску вона з'єднується знову — «Перевірити» має ожити
+  Widget _stationCard() => ListenableBuilder(
+    listenable: Listenable.merge([_sta.state, st]),
+    builder: (context, _) {
+      final s = _sta.state.value;
+      final i = s.info;
+      final upd = s.stage == OtaStage.updating;
+      final ver = s.stage == OtaStage.done ? s.version : (i?.local ?? st.state?['ver']?.toString());
+      return _card(
+        icon: Icons.router_outlined,
+        title: 'Станція',
+        version: [
+          if (ver != null) 'Встановлено: $ver',
+          if (i != null && i.hasUpdate && s.stage != OtaStage.done) 'нова: ${i.remote}',
+        ].join(' · '),
+        msg: s.stage == OtaStage.idle && !st.connected ? 'Немає зв\'язку зі станцією' : s.text,
+        msgColor: switch (s.stage) {
+          OtaStage.done => kGood,
+          OtaStage.failed => kBad,
+          _ => null,
+        },
+        busy: s.stage == OtaStage.checking,
+        onCheck: st.connected && !upd ? _checkStation : null,
+        action: upd
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LinearProgressIndicator(value: (s.step + 1) / (otaSteps + 1)),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Сторінку можна закрити — станція оновиться сама.',
+                    style: TextStyle(color: kMuted, fontSize: 12),
+                  ),
+                ],
+              )
+            : s.stage == OtaStage.failed
+            ? const Text(
+                'Можна оновити й на самій станції: «Про пристрій» → «Оновити».',
+                style: TextStyle(color: kMuted, fontSize: 12),
+              )
+            : i != null && i.hasUpdate && s.stage == OtaStage.ready
+            ? FilledButton.icon(
+                onPressed: () => _updateStation(i),
+                icon: const Icon(Icons.system_update),
+                label: Text('Оновити станцію до ${i.remote}'),
+              )
+            : null,
+      );
+    },
+  );
 
   Widget _card({
     required IconData icon,
@@ -134,6 +180,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
     required bool busy,
     required VoidCallback? onCheck,
     Widget? action,
+    Color? msgColor,
   }) => Card(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
@@ -159,7 +206,11 @@ class _UpdatesPageState extends State<UpdatesPage> {
                 TextButton(onPressed: onCheck, child: const Text('Перевірити')),
             ],
           ),
-          if (msg.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 36, top: 4), child: Text(msg)),
+          if (msg.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 36, top: 4),
+              child: Text(msg, style: TextStyle(color: msgColor)),
+            ),
           if (action != null) Padding(padding: const EdgeInsets.only(left: 36, top: 8), child: action),
         ],
       ),
@@ -209,26 +260,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
                         )
                 : null,
           ),
-          _card(
-            icon: Icons.router_outlined,
-            title: 'Станція',
-            version: [
-              if (_ota?['local'] != null)
-                'Встановлено: ${_ota!['local']}'
-              else if (st.state?['ver'] != null)
-                'Встановлено: ${st.state!['ver']}',
-            ].join(),
-            msg: _stMsg,
-            busy: _stBusy,
-            onCheck: st.connected ? _checkStation : null,
-            action: _ota?['avail'] == true
-                ? FilledButton.icon(
-                    onPressed: _updateStation,
-                    icon: const Icon(Icons.system_update),
-                    label: const Text('Оновити станцію'),
-                  )
-                : null,
-          ),
+          _stationCard(),
           const Padding(
             padding: EdgeInsets.all(8),
             child: Text(
