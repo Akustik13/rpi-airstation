@@ -357,7 +357,7 @@ log_period_min, прапорці (біт 0 — годинник виставле
 | `ext_read` | `{mac?}` | `{job}` |
 | `ext_write` 🔒 | `{mac?, cfg: {поля config за назвою}}` | `{job}` — змінює лише передані поля |
 | `ext_cmd` 🔒 | `{mac?, cmd: measure\|reboot\|defaults\|end_config\|log_clear\|test_wdg\|identify}` | `{job}` |
-| `ext_ota` 🔒 | `{mac?}` | `{job}` — оновити прошивку мітки по Bluetooth образом станції (v7.00); `ext_job` дає ще `phase: loader\|upload\|reboot`, `progress` 0–100, `to`; `result` — як у read, плюс `ota`; помилки `no_image`, `no_loader`, `not_confirmed`, `no_return` |
+| `ext_ota` 🔒 | `{mac?}` | `{job}` — оновити прошивку мітки по Bluetooth образом станції (v7.00); `ext_job` дає ще `phase: loader\|upload\|erase\|reboot`, `progress` 0–100, `to`; `result` — як у read, плюс `ota`; помилки `no_image`, `no_loader`, `not_confirmed`, `not_erased`, `no_return`. Завантажувач з v7.11 після першої команди розриває зв'язок, стирає пам'ять без радіо і чекає повторного підключення (станція й додаток роблять це самі) |
 | `ext_log` | `{mac?}` | `{job}` — забрати з мітки нові записи журналу на станцію; `result.log` — `{n, cap, period_min, clock, got, new}` |
 | `ext_log_get` | `{mac?, hours?: 168, limit?: 5000}` | `{mac, rows: [[ts, {параметр: значення}, approx], …]}` — записи журналу, збережені на станції |
 | `ext_job` | `{job}` | `{state: queued\|running\|done\|error, result?, err?}`; `result` для read/write — `{mac, cfg, live, info}` |

@@ -96,11 +96,16 @@ void OTAS_STM_Notification( OTA_STM_Notification_t *p_notification )
           ((uint8_t*)&OTAS_APP_Context.base_address)[1] = (((uint8_t*)((OTA_STM_Base_Addr_Event_Format_t*)(p_notification->pPayload))->Base_Addr))[1];
           ((uint8_t*)&OTAS_APP_Context.base_address)[2] = (((uint8_t*)((OTA_STM_Base_Addr_Event_Format_t*)(p_notification->pPayload))->Base_Addr))[0];
           OTAS_APP_Context.write_value_index = 0;
-          s_upload_ok = (OTAS_APP_Context.base_address == OTA_APP_START);
-          if (s_upload_ok)
+          s_upload_ok = 0;
+          if (OTAS_APP_Context.base_address == OTA_APP_START)
           {
             Ota_Led(1);
-            OTA_EraseApp();     /* erase now, not at loader start: an unused loader returns to the old app */
+            /* The app pages are erased only now (an unused loader returns to the old app), and only
+             * with the radio idle: a page erase needs >= 25 ms without RF, which a live connection
+             * never leaves, so the loader drops the link, erases, advertises again, and the client
+             * reconnects and sends this command a second time. */
+            if (g_ota_erased) s_upload_ok = 1;
+            else OTA_RequestErase();
           }
           break;
 

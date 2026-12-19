@@ -70,15 +70,27 @@ async def enter_loader(mac, log):
 
 
 async def upload(addr, img, log, pace=0.012):
-    dev = await find(addr, 40)
-    if not dev:
-        raise RuntimeError(f'loader {addr} not found')
+    for attempt in range(2):
+        dev = await find(addr, 40)
+        if not dev:
+            raise RuntimeError(f'loader {addr} not found')
+        if await _send(dev, img, log, pace):
+            return
+        log('loader dropped the link to erase the app with the radio idle: reconnecting')
+        await asyncio.sleep(2)
+    raise RuntimeError('loader keeps dropping the link: run again')
+
+
+async def _send(dev, img, log, pace):
+    """False: the loader (v7.11+) dropped the link after the first command to erase; send it again."""
     done = asyncio.Event()
     async with BleakClient(dev, timeout=30) as c:
         await c.start_notify(OTA_CONF, lambda _h, d: d[:1] == b'\x01' and done.set())
         chunk = max(20, min(244, (c.mtu_size or 23) - 3)) // 4 * 4
         await c.write_gatt_char(OTA_BASE, bytes([UPLOAD, 0x00, 0x70, 0x00]), response=False)
-        await asyncio.sleep(2.5)                              # the loader erases 28 pages
+        await asyncio.sleep(2.5)                              # an old loader erases 28 pages right here
+        if not c.is_connected:
+            return False
         t0 = time.time()
         for i in range(0, len(img), chunk):
             await c.write_gatt_char(OTA_RAW, img[i:i + chunk], response=False)
@@ -92,6 +104,7 @@ async def upload(addr, img, log, pace=0.012):
         except asyncio.TimeoutError:
             raise RuntimeError('loader did not confirm (image dropped): run again')
         log(f'upload: {len(img)} B in {time.time() - t0:.1f} s, chunk {chunk} B, tag reboots')
+    return True
 
 
 async def main(a):
