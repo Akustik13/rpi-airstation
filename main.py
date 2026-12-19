@@ -13264,5 +13264,237 @@ def menu_hit(pos, buttons):
 
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v7.06 — стиль написів «Фоторамка» (photo_style=mini), як у звичайних цифрових рамок:
+#  великий жирний годинник у куті, під ним один рядок «19 груд. ⛅ 3°», білий текст з м'якою
+#  тінню, без затемнення й панелей. «Надворі» — з мітки (або з інтернету), з «відчувається»,
+#  якщо воно ввімкнене в photo_tag_vals. Дані датчиків (photo_info=2) — ще одним тихим рядком.
+# ══════════════════════════════════════════════════════════════════════════════
+_PF_MON = (('січ.', 'лют.', 'бер.', 'квіт.', 'трав.', 'черв.', 'лип.', 'серп.', 'вер.', 'жовт.', 'лист.', 'груд.'),
+           ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'))
+_SOFT_CACHE = {}
+
+
+def _pf_style():
+    return 'mini' if db.get_setting('photo_style', 'classic') == 'mini' else 'classic'
+
+
+def _soft_text(txt, font, col, x, y, a='tl'):
+    """Текст із м'якою (розмитою) тінню; повертає Rect тексту."""
+    key = (txt, id(font))
+    if key not in _SOFT_CACHE:
+        t = font.render(txt, True, (0, 0, 0))
+        pad = max(6, font.get_height() // 6)
+        base = pygame.Surface((t.get_width() + pad * 2, t.get_height() + pad * 2), pygame.SRCALPHA)
+        base.blit(t, (pad, pad))
+        small = pygame.transform.smoothscale(base, (max(1, base.get_width() // 4), max(1, base.get_height() // 4)))
+        sh = pygame.transform.smoothscale(small, base.get_size())
+        if len(_SOFT_CACHE) > 64:
+            _SOFT_CACHE.clear()
+        _SOFT_CACHE[key] = (sh, pad)
+    sh, pad = _SOFT_CACHE[key]
+    r = pygame.Rect(0, 0, *font.size(txt))
+    setattr(r, {'tl': 'topleft', 'tr': 'topright', 'bl': 'bottomleft', 'br': 'bottomright',
+                'ml': 'midleft', 'mr': 'midright', 'mc': 'center'}.get(a, 'topleft'), (x, y))
+    screen.blit(sh, (r.x - pad + 1, r.y - pad + 2))
+    screen.blit(sh, (r.x - pad + 1, r.y - pad + 2))
+    text_at(screen, txt, font, col, r.x, r.y, 'tl')
+    return r
+
+
+def _pf_mini_date(now):
+    fm = db.get_setting('photo_date_fmt', 'full')
+    if fm == 'off':
+        return ''
+    if fm == 'date':
+        return now.strftime('%d.%m.%Y')
+    uk = _uk()
+    d = f'{now.day} {_PF_MON[0 if uk else 1][now.month - 1]}'
+    if fm == 'full':
+        try:
+            ab = (['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'] if uk else ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'])
+            d = f'{ab[now.weekday()]}, {d}'
+        except Exception:
+            pass
+    return d
+
+
+def _pf_mini_weather():
+    """(іконка або None, '3°', 'відч. −1°' або '') — надворі: мітка, інакше інтернет."""
+    tu = db.get_setting('temp_unit', 'c')
+    feels_on = 'feels' in _pf_tag_vals()
+    icon = None
+    ic = _inet_cur()
+    if ic and db.get_setting('photo_wx', '1') == '1':
+        icon = wx.wmo_icon(ic[0].get('code'))
+    t = h = f = None
+    if _outdoor_live():
+        t, h = _outdoor.get('temperature'), _outdoor.get('humidity')
+        f = feels_like(t, h, _wind_kmh()) if feels_on else None
+    elif ic and (db.get_setting('photo_wx', '1') == '1' or 'outdoor' in _pf_sel_keys()):
+        c = ic[0]
+        t = c.get('temp')
+        f = (c.get('feels') if c.get('feels') is not None else feels_like(t, c.get('hum'), _wind_kmh())) if feels_on else None
+    if t is None:
+        return None
+    tt = f'{wx.temp_convert(t, tu):.0f}°'.replace('-', '−')
+    ft = (('відч. ' if _uk() else 'feels ') + f'{wx.temp_convert(f, tu):.0f}°'.replace('-', '−')) if f is not None else ''
+    return icon, tt, ft, (_feels_col(f) if f is not None else None)
+
+
+def _pf_mini(x0):
+    """Малює годинник, рядок дати й погоди і (за бажання) рядок даних. Повертає (rects годинника, rects даних)."""
+    shown = x0 > 60
+    pos = _pf_pos()
+    top, right = pos[0] == 't', pos[1] == 'r'
+    a = 'r' if right else 'l'
+    mx = 40
+    x = C.W - mx if right else (x0 + 8 if shown else mx)
+    now = datetime.now()
+    cf = _wf(int(_pf_clock_px() * 1.15), True)
+    lf = _wf(max(26, int(_pf_clock_px() * 0.36)), True)
+    df = _wf(max(20, int(_pf_clock_px() * 0.24)))
+    show_clock = db.get_setting('photo_clock', '1') != '0' and db.get_setting('photo_info', '1') != '0'
+    lines = []                                  # (kind, payload)
+    if show_clock:
+        lines.append(('clock', _pf_time_str(now)))
+        w = _pf_mini_weather()
+        lines.append(('line', (_pf_mini_date(now), w)))
+    data_txt = ''
+    if db.get_setting('photo_info', '1') == '2':
+        try:
+            its = [it for it in _pf_merge_tags(_pf_items_mini(), _uk()) if it[0] != 'outdoor']
+        except Exception:
+            its = []
+        data_txt = '   '.join(f'{lab} {val}' for _k, lab, val, _c in its)
+        if data_txt:
+            lines.append(('data', data_txt))
+    if not lines:
+        return [], []
+    hs = {'clock': cf.get_height() - int(cf.get_height() * 0.12), 'line': lf.get_height() + 2, 'data': df.get_height() + 6}
+    total = sum(hs[k] for k, _p in lines)
+    y = (28 if not shown else 150) if top else C.H - (34 if not shown else 120) - total
+    clock_r, data_r = [], []
+    for kind, p in lines:
+        if kind == 'clock':
+            r = _soft_text(p, cf, C.WHITE, x, y - int(cf.get_height() * 0.08), 't' + a)
+            clock_r.append(r)
+        elif kind == 'line':
+            date, w = p
+            parts = []                          # (тип, значення)
+            if date:
+                parts.append(('t', date))
+            if w:
+                icon, tt, ft, fcol = w
+                if icon:
+                    parts.append(('i', icon))
+                parts.append(('t', tt))
+                if ft:
+                    parts.append(('f', (ft, fcol)))
+            gap, isz = 14, lf.get_height()
+            widths = []
+            for t_, v in parts:
+                if t_ == 'i':
+                    widths.append(int(isz * 1.35))
+                elif t_ == 'f':
+                    widths.append(df.size(v[0])[0])
+                else:
+                    widths.append(lf.size(v)[0])
+            tw = sum(widths) + gap * max(0, len(parts) - 1)
+            cx = x - tw if right else x
+            cy = y + lf.get_height() // 2
+            for (t_, v), w_ in zip(parts, widths):
+                if t_ == 'i':
+                    GUI.wx_icon(screen, cx + w_ // 2, cy, int(isz * 0.62), v)
+                    clock_r.append(pygame.Rect(cx, y, w_, isz))
+                elif t_ == 'f':
+                    clock_r.append(_soft_text(v[0], df, C.TEXT, cx, cy + 2, 'ml'))
+                else:
+                    clock_r.append(_soft_text(v, lf, C.WHITE, cx, cy, 'ml'))
+                cx += w_ + gap
+        else:
+            data_r.append(_soft_text(p, df, C.TEXT, x, y + 4, 't' + a))
+        y += hs[kind]
+    return clock_r, data_r
+
+
+def _pf_items_mini():
+    """Пункти даних для рядка: мітка — одним пунктом, як у «Велика t°»."""
+    return _pf_items()
+
+
+_pf_info_v706 = _pf_info
+
+
+def _pf_info(x0=40):
+    if _pf_style() != 'mini':
+        return _pf_info_v706(x0)
+    try:
+        _lp_reg('pf_all', (0, 0, C.W, C.H))
+    except Exception:
+        pass
+    shown = x0 > 60
+    try:
+        cr, dr = _pf_mini(x0)
+    except Exception as e:
+        print('photo mini:', e)
+        cr, dr = [], []
+    _PF['busy'] = [pygame.Rect(r) for r in cr + dr]
+    _pf_lp_union('pf_clock', cr)
+    _pf_lp_union('pf_data', dr)
+    n0 = len(_PF['busy'])
+    g = globals()
+    _ta = g['text_at']
+
+    def _rec(*a, **k):
+        r = _ta(*a, **k)
+        try:
+            _PF['busy'].append(pygame.Rect(r))
+        except Exception:
+            pass
+        return r
+    g['text_at'] = _rec
+    try:
+        _pf_draw_alerts(x0, shown, _pf_pos()[0] == 't')
+    finally:
+        g['text_at'] = _ta
+    _pf_lp_union('pf_alerts', _PF['busy'][n0:])
+    if not shown:
+        try:
+            _pa_draw_caption()
+        except Exception as e:
+            print('photo caption:', e)
+
+
+# стиль — у меню (картка «Годинник») і в довгому дотику на годиннику / на фото
+_draw_menu_photo_v706 = _draw_menu_photo
+
+
+def _draw_menu_photo():
+    _draw_menu_photo_v706()
+    uk = _uk()
+    x, y, w = 150 + 540, 154, 1100 - 540
+    _menu_buttons_v14[:] = [b for b in _menu_buttons_v14 if not b[0].startswith('set:photo_info_pos:')]
+    fill_rect(screen, C.BG, pygame.Rect(x - 4, y - 4, w + 8, 112))
+    _v12_card((x, y, w, 104), 'Годинник' if uk else 'Clock', C.PURPLE)
+    _seg_toggle(x + 18, y + 48, 250, 44, [('classic', 'Звичайний' if uk else 'Classic'),
+                                         ('mini', 'Фоторамка' if uk else 'Frame')], _pf_style(), 'set:photo_style')
+    _seg_toggle(x + 278, y + 48, w - 288, 44, [('tl', '↖'), ('tr', '↗'), ('bl', '↙'), ('br', '↘')],
+                _pf_pos(), 'set:photo_info_pos')
+
+
+_pf_lp_rows_v706 = _pf_lp_rows
+
+
+def _pf_lp_rows(eid):
+    sp = _pf_lp_rows_v706(eid)
+    if eid not in ('pf_clock', 'pf_all') or not sp:
+        return sp
+    uk = _uk()
+    title, rows = sp
+    row = ('Стиль' if uk else 'Style', 'photo_style',
+           [('classic', 'Звичайний' if uk else 'Classic'), ('mini', 'Фоторамка' if uk else 'Frame')], _pf_style())
+    return title, [row] + list(rows)
+
 if __name__ == '__main__':
     main()
