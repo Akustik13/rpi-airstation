@@ -12912,5 +12912,305 @@ def _draw_current_screen():
         pass
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v7.03 — мітки (BLE-датчики) на фоторамці. У photo_sensors можна обрати будь-яку
+#  прив'язану мітку (ключ tag_<MAC без двокрапок>); що з неї показувати — photo_tag_vals:
+#  temperature, feels («відчувається як», лише мітки надворі), humidity, pressure.
+#  «Надворі» (outdoor) теж показує ці значення: з мітки, а без неї — з інтернету.
+#  «Відчувається як» — уявна температура Стедмана (як у додатку, services/feels.dart):
+#  AT = T + 0.33·e − 0.70·v − 4, вітер v — з погоди в інтернеті (без неї — як у безвітря).
+#  Колір — зони теплового комфорту UTCI, ті самі, що в додатку.
+# ══════════════════════════════════════════════════════════════════════════════
+import re as _re_v703
+import math as _math_v703
+
+_PF_TAG_RE = _re_v703.compile(r'^tag_[0-9A-F]{12}$')
+PF_TAG_VALS = ('temperature', 'feels', 'humidity', 'pressure')
+_PF_TAG_VAL_LBL = {'temperature': ('t°', 't°'), 'feels': ('Відчувається', 'Feels like'),
+                   'humidity': ('Вологість', 'Humidity'), 'pressure': ('Тиск', 'Pressure')}
+_pf_items_v66 = _pf_items
+_pf_sel_keys_v66 = _pf_sel_keys
+
+
+def _pf_sel_keys():
+    raw = db.get_setting('photo_sensors', 'temperature,humidity,co2')
+    return [k for k in raw.split(',') if k in PF_SENSOR_KEYS or _PF_TAG_RE.match(k)]
+
+
+def _pf_tag_vals():
+    raw = db.get_setting('photo_tag_vals', 'temperature,feels')
+    return [k for k in PF_TAG_VALS if k in raw.split(',')]
+
+
+def _tag_key(mac):
+    return 'tag_' + str(mac).upper().replace(':', '')
+
+
+def _wind_kmh():
+    """Вітер зараз (км/год) з погоди в інтернеті або None."""
+    try:
+        d = net.get()
+        if time.time() - (d.get('ts') or 0) > 3 * 3600:
+            return None
+        w = d.get('wind_kmh')
+        if w is None:
+            w = (d.get('cur') or {}).get('wind_kmh')
+        return float(w) if w is not None else None
+    except Exception:
+        return None
+
+
+def feels_like(t, rh, wind_kmh=None):
+    """Уявна температура Стедмана (°C) або None без температури чи вологості."""
+    if t is None or rh is None:
+        return None
+    rh = max(0.0, min(100.0, float(rh)))
+    e = rh / 100 * 6.105 * _math_v703.exp(17.27 * t / (237.7 + t))
+    v = max(0.0, float(wind_kmh or 0)) / 3.6
+    return t + 0.33 * e - 0.70 * v - 4.0
+
+
+def _feels_col(c):
+    """Зони UTCI: −13/0/9/26/32/38 °C → мороз … небезпечна спека."""
+    for lim, col in ((-13, (129, 140, 248)), (0, C.BLUE), (9, C.CYAN), (26, C.GREEN), (32, C.YELLOW),
+                     (38, C.ORANGE)):
+        if c < lim:
+            return col
+    return C.RED
+
+
+def _pf_tags():
+    """Прив'язані мітки для вибору: [(ключ, назва, kind)]. Мітки «Надворі» станції тут немає —
+    її показує «Надворі» (outdoor), а без неї — погода з інтернету."""
+    m = _ext_mod()
+    if not m:
+        return []
+    uk = _uk()
+    out = []
+    try:
+        names = {t['mac']: t.get('name') for t in m.live_tags(max_age=7 * 86400)}
+        main_mac = m._ext_mac()
+        for mac in m.bound():
+            if mac == main_mac:
+                continue
+            me = m.meta(mac)
+            out.append((_tag_key(mac), _pf_tag_name(me, names.get(mac) or '', mac, uk), me.get('kind')))
+    except Exception:
+        pass
+    return out
+
+
+def _pf_tag_name(me, name, mac, uk):
+    if me.get('room'):
+        return me['room']
+    if me.get('kind') == 'outdoor':
+        return 'Надворі' if uk else 'Outdoor'
+    return name or (('Мітка ' if uk else 'Tag ') + str(mac).replace(':', '')[-4:])
+
+
+def _pf_vals_items(key, name, t, h, p, outdoor, uk, feels=None, col=None):
+    """Пункти рамки для однієї мітки (або «Надворі») за photo_tag_vals."""
+    out = []
+    tu = db.get_setting('temp_unit', 'c')
+    for v in _pf_tag_vals():
+        if v == 'temperature' and t is not None:
+            out.append((key, name, f'{wx.temp_convert(t, tu):.1f}{temp_unit()}', col or (C.ORANGE if outdoor else C.WHITE)))
+        elif v == 'feels' and outdoor:
+            f = feels if feels is not None else feels_like(t, h, _wind_kmh())
+            if f is not None:
+                lab = _PF_TAG_VAL_LBL['feels'][0 if uk else 1]
+                if name not in ('Надворі', 'Outdoor'):
+                    lab = f'{name}: ' + ('відчув.' if uk else 'feels')
+                out.append((key + ':feels', lab, f'{wx.temp_convert(f, tu):.0f}{temp_unit()}', _feels_col(f)))
+        elif v == 'humidity' and h is not None:
+            out.append((key + ':hum', f'{name}: ' + ('вологість' if uk else 'humidity'), f'{h:.0f}%', C.CYAN))
+        elif v == 'pressure' and p is not None:
+            try:
+                pv = wx.pressure_convert(p, db.get_setting('pressure_unit', 'hpa'))
+            except Exception:
+                pv = p
+            out.append((key + ':p', f'{name}: ' + ('тиск' if uk else 'pressure'), f'{pv:.0f} {pressure_unit_lbl()}', C.BLUE))
+    return out
+
+
+def _pf_outdoor_items(uk):
+    lab = _PF_LBL['outdoor'][0 if uk else 1]
+    if _outdoor_live():
+        return _pf_vals_items('outdoor', lab, _outdoor.get('temperature'), _outdoor.get('humidity'),
+                              _outdoor.get('pressure'), True, uk)
+    ic = _inet_cur()
+    if not ic or db.get_setting('outdoor_src', 'ble') != 'ble':
+        return []
+    c, _d = ic
+    return _pf_vals_items('outdoor', lab, c.get('temp'), c.get('hum'), None, True, uk, feels=c.get('feels'))
+
+
+def _pf_tag_items(key, uk):
+    m = _ext_mod()
+    if not m:
+        return []
+    for t in m.live_tags():
+        if _tag_key(t['mac']) != key:
+            continue
+        v = t.get('vals') or {}
+        name = _pf_tag_name(t, t.get('name') or '', t['mac'], uk)
+        return _pf_vals_items(key, name, v.get('temperature'), v.get('humidity'), v.get('pressure'),
+                              t.get('kind') == 'outdoor', uk)
+    return []                               # мітку давно не чути — нічого не показуємо
+
+
+def _pf_items():
+    """[(key, label, value_text, color)] у порядку вибору; мітки й «Надворі» — кілька пунктів."""
+    uk = _uk()
+    sel = _pf_sel_keys()
+    base = [k for k in sel if k in PF_SENSOR_KEYS and k != 'outdoor']
+    g = globals()
+    keep = g['_pf_sel_keys']
+    g['_pf_sel_keys'] = lambda: base
+    try:
+        got = {it[0]: it for it in _pf_items_v66()}
+    finally:
+        g['_pf_sel_keys'] = keep
+    out = []
+    for k in sel:
+        try:
+            if k == 'outdoor':
+                out += _pf_outdoor_items(uk)
+            elif k.startswith('tag_'):
+                out += _pf_tag_items(k, uk)
+            elif k in got:
+                out.append(got[k])
+        except Exception:
+            pass
+    lay = db.get_setting('photo_layout', 'big')
+    if lay == 'big':
+        out = _pf_merge_tags(out, uk)
+    elif lay == 'row':
+        out = [_pf_short_lbl(it, uk) for it in out]
+    return out
+
+
+def _pf_short_lbl(it, uk):
+    """«Рядок»: підпис не ширший за значення — «Відчув.», «Надворі %»."""
+    k, lab, val, col = it
+    if k.endswith(':feels'):
+        lab = ('Відчув.' if uk else 'Feels') if lab == _PF_TAG_VAL_LBL['feels'][0 if uk else 1] \
+            else lab.split(':')[0] + (' відч.' if uk else ' feels')
+    elif k.endswith(':hum'):
+        lab = lab.split(':')[0] + ' %'
+    elif k.endswith(':p'):
+        lab = lab.split(':')[0] + (' тиск' if uk else ' hPa')
+    return k, lab, val, col
+
+
+def _pf_merge_tags(items, uk):
+    """У «Велика t°» і «Рядок» усе в один ряд: значення однієї мітки — одним пунктом,
+    головне (t°) — значенням, решта — у підписі: «Надворі · відчув. -9° · 86%»."""
+    out, i = [], 0
+    while i < len(items):
+        k = items[i][0]
+        base = k.split(':')[0]
+        if not (base == 'outdoor' or base.startswith('tag_')):
+            out.append(items[i]); i += 1
+            continue
+        grp = []
+        while i < len(items) and items[i][0].split(':')[0] == base:
+            grp.append(items[i]); i += 1
+        main_it = next((it for it in grp if it[0] == base), grp[0])
+        name = main_it[1] if main_it[0] == base else (_PF_LBL['outdoor'][0 if uk else 1] if base == 'outdoor' else '')
+        bits = []
+        for it in grp:
+            if it is main_it:
+                continue
+            if it[0].endswith(':feels'):
+                bits.append(('відчув. ' if uk else 'feels ') + it[2].replace(temp_unit(), '°'))
+            else:
+                bits.append(it[2])
+        lab = ' · '.join([name] + bits) if name else ' · '.join(bits)
+        out.append((base, lab, main_it[2], main_it[3]))
+    return out
+
+
+# ── Меню → Фоторамка: «Що показувати» з мітками і «відчувається» ──────────────
+_draw_menu_photo_v703 = _draw_menu_photo
+
+
+def _draw_menu_photo():
+    _draw_menu_photo_v703()
+    uk = _uk()
+    x, y, full = 150, 386, 1100
+    _menu_buttons_v14[:] = [b for b in _menu_buttons_v14 if not b[0].startswith('pfs:')]
+    fill_rect(screen, C.BG, pygame.Rect(x - 4, y - 4, full + 8, 112))
+    _v12_card((x, y, full, 104), 'Що показувати' if uk else 'What to show', C.PURPLE)
+    sel = _pf_sel_keys()
+    keys = [(k, _PF_LBL[k][0 if uk else 1], k in sel) for k in PF_SENSOR_KEYS]
+    keys += [(k, n, k in sel) for k, n, _kind in _pf_tags()]
+    keys += [('feels', 'Відчув.' if uk else 'Feels', 'feels' in _pf_tag_vals()),
+             ('wx', 'Погода' if uk else 'Weather', db.get_setting('photo_wx', '1') == '1')]
+    bw = (full - 28) // len(keys)
+    for i, (k, lab, on) in enumerate(keys):
+        rect = pygame.Rect(x + 18 + i * bw, y + 48, bw - 6, 44)
+        _menu_buttons_v14.append(('pfs:' + k, rect))
+        tag = k.startswith('tag_')
+        fill_rect(screen, C.ACCENT_D if on else C.PANEL2, rect, radius=9)
+        stroke_rect(screen, (C.GREEN if tag else C.ACCENT) if on else C.BORDER, rect, 2 if on else 1, radius=9)
+        text_at(screen, lab, GUI.fit_font(lab, rect.w - 6, 20, False, minsize=10), C.WHITE if on else C.TEXT2,
+                rect.centerx, rect.centery, 'mc')
+
+
+def _toggle_tag_val(v):
+    cur = _pf_tag_vals()
+    cur = [x for x in cur if x != v] if v in cur else cur + [v]
+    db.set_setting('photo_tag_vals', ','.join(k for k in PF_TAG_VALS if k in cur))
+
+
+_menu_hit_v703 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _menu_tab[0] == 'photo' and _dropdown[0] is None and not _kbd['active']:
+        for label, rect in list(_menu_buttons_v14):
+            if label == 'pfs:feels' and pygame.Rect(rect).collidepoint(pos):
+                _toggle_tag_val('feels')
+                if db.get_setting('photo_info', '1') != '2':
+                    db.set_setting('photo_info', '2')
+                _menu_msg[0] = T('saved')
+                return
+    return _menu_hit_v703(pos, buttons)
+
+
+# ── довгий дотик на даних рамки: мітки й що з них показувати ──────────────────
+_pf_lp_rows_v703 = _pf_lp_rows
+
+
+def _pf_lp_rows(eid):
+    sp = _pf_lp_rows_v703(eid)
+    if eid != 'pf_data' or not sp:
+        return sp
+    uk = _uk()
+    title, rows = sp
+    rows = list(rows)
+    for i, (lab, key, opts, cur) in enumerate(rows):
+        if key == 'm:photo_sensors':
+            opts = opts[:-1] + [(k, n) for k, n, _kind in _pf_tags()] + opts[-1:]
+            rows[i] = (lab, key, opts, _pf_sel_keys() + (['wx'] if db.get_setting('photo_wx', '1') == '1' else []))
+    rows.append(('Мітки' if uk else 'Tags', 'm:photo_tag_vals',
+                 [(k, _PF_TAG_VAL_LBL[k][0 if uk else 1]) for k in PF_TAG_VALS], _pf_tag_vals()))
+    return title, rows
+
+
+_lp_hit_v703 = _lp_hit
+
+
+def _lp_hit(pos):
+    for lab, r in _LP['btns']:
+        if lab.startswith('m:photo_tag_vals:') and r.collidepoint(pos):
+            _toggle_tag_val(lab.split(':', 2)[2])
+            db.set_setting('photo_info', '2')
+            return False
+    return _lp_hit_v703(pos)
+
+
+
 if __name__ == '__main__':
     main()
