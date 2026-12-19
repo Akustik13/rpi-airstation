@@ -278,12 +278,36 @@ class Where:
             for fk, tk, nd in TAG_KEYS:
                 if fk in got:
                     continue
-                v = sample(p + tk, ts)
+                v = heard.get(tk)              # що телефон почув саме тоді — точніше за середнє
                 if v is None:
-                    v = heard.get(tk)
+                    v = sample(p + tk, ts)
                 if v is not None:
                     got[fk] = round(v, nd)
         for k in INDOOR:      # повітря станції — не людини, коли вона деінде
             f.pop(k, None)
         f.update(got)
         return d
+
+    STATION_KEYS = (('t_in', 'temperature', 1), ('h_in', 'humidity', 0), ('co2', 'co2', 0), ('voc', 'voc_index', 0),
+                    ('pm25_in', 'pm2_5', 1))
+
+    def air(self, d, row, sample):
+        """«Повітря людини» в момент запису треку за рішенням d: з мітки/брелока або станції. → {t_in, h_in, …}."""
+        if d['src'] in ('station', 'home'):
+            out = {}
+            for fk, sk, nd in self.STATION_KEYS:
+                v = sample(sk, row['ts'])
+                if v is not None:
+                    out[fk] = round(v, nd)
+            return out
+        f = {}
+        self.fill(d, row, row['ts'], f, sample)
+        return {k: v for k, v in f.items() if k in INDOOR}
+
+
+def thin(rows, n):
+    """Не більше n записів рівномірно (перший і останній лишаються)."""
+    if len(rows) <= n or n < 2:
+        return rows
+    step = (len(rows) - 1) / (n - 1)
+    return [rows[round(i * step)] for i in range(n)]

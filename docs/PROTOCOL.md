@@ -633,5 +633,7 @@ heard:{MAC:{r:dBm, k:"room|carry|outdoor", n:"назва", v:{temperature:…, h
 вибір. Без записів телефона все як раніше (станція).
 
 `GET /api/<id>/whereabouts/now` → `{src, title, name, why, mac, extra, vals, at, bed_guess, cfg}`;
-`GET /api/<id>/whereabouts?hours=24` → трек `{rows:[…+src]}`; `DELETE /api/<id>/whereabouts` — стерти трек.
+`GET /api/<id>/whereabouts?hours=24&max=1500&wx=1` → трек для карти `{rows:[{…запис, src, name, why, air:{t_in,
+h_in, co2, voc, pm25_in}, wx:{t_out, h_out, p, wind, cloud, pm25_out, pm10_out, pollen_*}}]}` (`air` — повітря людини з
+обраного джерела, `wx` — погода й пил з інтернету в точці, лише з `wx=1`); `DELETE /api/<id>/whereabouts` — стерти трек.
 Записи особисті (з акаунтами — лише свої), зберігаються 180 днів.

@@ -1360,18 +1360,54 @@ async def where_now(request):
 
 @routes.get('/api/{dev}/whereabouts')
 async def where_track(request):
-    """Трек телефона з тим, що він чув (і значеннями брелока): ?hours=24 (до 31 доби)."""
+    """Трек телефона: ?hours=24 (до 31 доби), &max=1500 точок. Кожна точка — що чув телефон, рішення (src…),
+    air — повітря людини (мітка, брелок чи станція); з &wx=1 ще й wx — погода, пил і пилок з інтернету там,
+    де був телефон (для карти)."""
     dev = _dev(request)
     try:
         hours = max(1, min(int(request.query.get('hours', 24)), 744))
+        most = max(50, min(int(request.query.get('max', 1500)), 5000))
     except ValueError:
-        raise web.HTTPBadRequest(text='hours')
+        raise web.HTTPBadRequest(text='hours/max')
     now = time.time()
-    w, person = request.app['where'], _where_person(request)
-    cfg, home = w.cfg(dev, person), request.app['diary'].kv_get('loc_' + dev)
-    rows = w.track(dev, person, now - hours * 3600, now + 600)
+    w, d, person = request.app['where'], request.app['diary'], _where_person(request)
+    cfg, home = w.cfg(dev, person), d.kv_get('loc_' + dev)
+    rows = whereabouts.thin(w.track(dev, person, now - hours * 3600, now + 600, limit=50000), most)
+
+    def sample(k, t):
+        return d._sample(dev, k, t, 900, 900)
+
     for r in rows:
-        r.update(whereabouts.decide(r, cfg, tuple(home) if home else None))
+        dec = whereabouts.decide(r, cfg, tuple(home) if home else None)
+        r.update(dec)
+        r['air'] = w.air(dec, r, sample)
+    if request.query.get('wx') and rows:
+        cells = {}
+        for r in rows:
+            if r.get('lat') is not None:
+                c = cells.setdefault(diary_mod._cell((r['lat'], r['lon'])), [(r['lat'], r['lon']), 0])
+                c[1] += 1
+        http = request.app['http']
+        if http is not None and cells:
+            async def fetch():
+                for loc, _ in sorted(cells.values(), key=lambda x: -x[1])[:6]:
+                    await d.ensure_wx(http, loc, rows[0]['ts'], rows[-1]['ts'])
+                    await d.ensure_aq(http, loc, rows[0]['ts'], rows[-1]['ts'])
+            try:
+                await asyncio.wait_for(fetch(), 25)
+            except Exception as ex:
+                log.warning('whereabouts wx: %s', ex)
+        for r in rows:
+            if r.get('lat') is None:
+                continue
+            cell = diary_mod._cell((r['lat'], r['lon']))
+            wx = {}
+            x = d._wx_at(cell, r['ts'])
+            if x:
+                wx.update({k: v for k, v in zip(('t_out', 'h_out', 'p', 'wind', 'cloud'), x[1:]) if v is not None})
+            wx.update({k: round(v, 1) for k, v in d._aq(cell, r['ts']).items() if v is not None})
+            if wx:
+                r['wx'] = wx
     return web.json_response({'rows': rows})
 
 
