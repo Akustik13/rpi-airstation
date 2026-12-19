@@ -464,6 +464,7 @@ def moon_info(ts):
 class Diary:
     def __init__(self, conn):
         self.c = conn
+        self.where = None      # whereabouts.Where: «де людина» — з чийого повітря брати мікроклімат (v7.02)
         self.c.executescript('''
             CREATE TABLE IF NOT EXISTS diary(id INTEGER PRIMARY KEY AUTOINCREMENT, dev TEXT, person TEXT,
                 ts INTEGER, tz INTEGER, well INTEGER, mood INTEGER, tags TEXT, note TEXT,
@@ -651,6 +652,13 @@ class Diary:
     def compute_factors(self, dev, e, loc=None):
         ts = e['ts']
         f = {}
+        # де була людина (телефон: брелок, мітки кімнат, станція, координати) — v7.02
+        wd = wrow = None
+        if self.where is not None and 'person' in e:
+            home = self.kv_get('loc_' + dev)
+            wd, wrow = self.where.source(dev, e['person'], ts, tuple(home) if home else None)
+            if wrow is not None and wrow.get('lat') is not None and e.get('lat') is None:
+                loc = (wrow['lat'], wrow['lon'])      # погода з інтернету там, де був телефон
 
         def put(k, v, nd=2):
             if v is not None:
@@ -712,6 +720,8 @@ class Diary:
         put('kp_prev', kp_prev, 2)
         if kp is not None:
             f['storm'] = int(kp >= 5)
+        if wrow is not None:
+            self.where.fill(wd, wrow, ts, f, lambda k, t: self._sample(dev, k, t, 900, 900))
         f.update(moon_info(ts))
         # час
         lt = time.gmtime(ts + e.get('tz', 0) * 60)
@@ -821,6 +831,19 @@ class Diary:
             await self.ensure_kp(http, t0, t1)
             await self.ensure_wx(http, loc, t0, t1)
             await self.ensure_aq(http, loc, t0, t1)
+            # погода там, де був телефон (трек «де я»): кожна інша клітинка 0.1°, не більше 5 за раз
+            cells = {}
+            if self.where is not None:
+                for e in stale:
+                    if e.get('lat') is not None or 'person' not in e:
+                        continue
+                    w = self.where.at(dev, e['person'], e['ts'])
+                    if w and w.get('lat') is not None and (not loc or _cell(loc) != _cell((w['lat'], w['lon']))):
+                        c = cells.setdefault(_cell((w['lat'], w['lon'])), [(w['lat'], w['lon']), e['ts'], e['ts']])
+                        c[1], c[2] = min(c[1], e['ts']), max(c[2], e['ts'])
+            for wl, a, b in list(cells.values())[:5]:
+                await self.ensure_wx(http, wl, a, b)
+                await self.ensure_aq(http, wl, a, b)
         for e in stale:
             eloc = (e['lat'], e['lon']) if e['lat'] is not None else loc
             e['factors'] = self.compute_factors(dev, e, eloc)
