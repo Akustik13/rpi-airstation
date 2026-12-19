@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../services/feels.dart';
 import '../station.dart';
 import 'albums_page.dart';
 import 'common.dart';
@@ -71,11 +72,33 @@ const _def = {
   'photo_wx': '1',
   'photo_layout': 'big',
   'photo_sensors': 'temperature,humidity,co2',
+  'photo_tag_vals': 'temperature,feels',
   'photo_info_pos': 'bl',
   'photo_data_pos': 'auto',
   'photo_alert_pos': 'auto',
   'photo_alert_style': 'compact',
 };
+
+/// Мітка на рамці (станція 7.03+): ключ у photo_sensors.
+String frameTagKey(String mac) => 'tag_${mac.toUpperCase().replaceAll(':', '')}';
+
+/// Назва мітки, як її підписує станція: кімната, «Надворі», назва або «Мітка 1A2B».
+String frameTagName(Map e) {
+  final room = '${e['room'] ?? ''}'.trim();
+  if (room.isNotEmpty) return room;
+  if (e['kind'] == 'outdoor') return 'Надворі';
+  final n = '${e['name'] ?? ''}'.trim();
+  if (n.isNotEmpty) return n;
+  final m = '${e['mac'] ?? ''}'.replaceAll(':', '');
+  return 'Мітка ${m.length >= 4 ? m.substring(m.length - 4) : m}';
+}
+
+/// Прив'язані мітки станції (state.ext).
+List<Map<String, dynamic>> frameTags(Station st) => [
+  for (final e in (st.state?['ext'] as List?) ?? const []) if (e is Map) e.cast<String, dynamic>(),
+];
+
+const frameTagVals = [('temperature', 't°'), ('feels', 'Відчувається'), ('humidity', 'Вологість'), ('pressure', 'Тиск')];
 
 /// Короткий підсумок для плитки «Що на рамці».
 String frameSummary(Map<String, String> s) {
@@ -156,6 +179,7 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
               FrameOverlayPreview(
                 settings: v,
                 sensors: (st.state?['sensors'] as Map?)?.cast<String, dynamic>() ?? {},
+                tags: frameTags(st),
                 bg: _bg,
               ),
               const SizedBox(height: 4),
@@ -285,6 +309,7 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
                           ),
                       ],
                     ),
+                    ..._tagChips(v),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       dense: true,
@@ -507,6 +532,61 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
     },
   );
 
+  /// Станція 7.03+: інші мітки (мітку «Надворі» показує «Надворі») і що з них показувати.
+  List<Widget> _tagChips(Map<String, String> v) {
+    if (!st.settings.containsKey('photo_tag_vals')) return const [];
+    final others = [for (final e in frameTags(st)) if (e['outdoor'] != true) e];
+    final vals = (v['photo_tag_vals'] ?? '').split(',');
+    return [
+      if (others.isNotEmpty) ...[
+        _label('Мітки'),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final e in others)
+              FilterChip(
+                avatar: Icon(e['kind'] == 'outdoor' ? Icons.park_outlined : Icons.sensors, size: 16),
+                label: Text(frameTagName(e)),
+                selected: _sensors(v).contains(frameTagKey('${e['mac']}')),
+                onSelected: (on) {
+                  final k = frameTagKey('${e['mac']}');
+                  final n = [..._sensors(v)]..remove(k);
+                  if (on) n.add(k);
+                  _set({'photo_sensors': n.join(',')});
+                },
+              ),
+          ],
+        ),
+      ],
+      _label('З міток і «Надворі» показувати'),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final (k, l) in frameTagVals)
+            FilterChip(
+              label: Text(l),
+              selected: vals.contains(k),
+              onSelected: (on) {
+                final n = {...vals}..remove(k);
+                if (on) n.add(k);
+                _set({'photo_tag_vals': [for (final (x, _) in frameTagVals) if (n.contains(x)) x].join(',')});
+              },
+            ),
+        ],
+      ),
+      if (vals.contains('feels'))
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text(
+            '«Відчувається» — лише для міток надворі: температура, вологість і вітер з прогнозу погоди',
+            style: TextStyle(color: kMuted, fontSize: 11),
+          ),
+        ),
+    ];
+  }
+
   List<String> _sensors(Map<String, String> v) => v['photo_sensors']!.split(',').where((e) => e.isNotEmpty).toList();
 
   Widget _label(String t) => Padding(
@@ -675,11 +755,33 @@ class _PosPicker extends StatelessWidget {
   }
 }
 
+/// Мітка в прев'ю, як у станції «Велика t°»: «Надворі −3.2° · відч. −9° · 86%».
+String _tagText(Map<String, dynamic>? e, Map<String, String> s, {bool outdoor = false}) {
+  final vals = (s['photo_tag_vals'] ?? 'temperature,feels').split(',');
+  final v = (e?['vals'] as Map?) ?? const {};
+  final t = (v['temperature'] as num?) ?? (e == null && outdoor ? -2 : null);
+  final h = (v['humidity'] as num?) ?? (e == null && outdoor ? 80 : null);
+  final p = v['pressure'] as num?;
+  final out = outdoor || e?['kind'] == 'outdoor';
+  final f = out ? feelsLike(t, h, windKmh: OutdoorWind.now.value) : null;
+  String deg(num x, int d) => '${x.toStringAsFixed(d).replaceFirst('-', '−')}°';
+  return [
+    e == null ? 'надворі' : frameTagName(e).toLowerCase(),
+    if (vals.contains('temperature') && t != null) deg(t, 1),
+    if (vals.contains('feels') && f != null) 'відч. ${deg(f, 0)}',
+    if (vals.contains('humidity') && h != null) '${h.round()}%',
+    if (vals.contains('pressure') && p != null) '${p.round()} гПа',
+  ].join(' ');
+}
+
 /// Прев'ю 16:9: де опиниться годинник, дані, попередження й підпис (як розставляє станція 6.74+).
 class FrameOverlayPreview extends StatelessWidget {
-  const FrameOverlayPreview({super.key, required this.settings, this.sensors = const {}, this.bg});
+  const FrameOverlayPreview({super.key, required this.settings, this.sensors = const {}, this.tags = const [], this.bg});
   final Map<String, String> settings;
   final Map<String, dynamic> sensors;
+
+  /// Прив'язані мітки (state.ext) — для «Надворі» і tag_… у прев'ю.
+  final List<Map<String, dynamic>> tags;
   final Uint8List? bg;
 
   /// Де фактично будуть дані й попередження (розв'язати «auto»).
@@ -715,7 +817,8 @@ class FrameOverlayPreview extends StatelessWidget {
         'nox_index' => 'NOx ${(v as num?)?.round() ?? 1}',
         'pm2_5' => 'PM2.5 ${(v as num?)?.round() ?? 5}',
         'pm10' => 'PM10 ${(v as num?)?.round() ?? 7}',
-        'outdoor' => 'надворі −2°',
+        'outdoor' => _tagText(tags.where((e) => e['outdoor'] == true).firstOrNull, s, outdoor: true),
+        _ when k.startsWith('tag_') => _tagText(tags.where((e) => frameTagKey('${e['mac']}') == k).firstOrNull, s),
         _ => k,
       };
     }
