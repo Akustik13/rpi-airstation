@@ -366,6 +366,12 @@ def _load_last():
         for k, v in (d.items() if isinstance(d, dict) else ()):
             if MAC_RE.match(str(k)) and isinstance(v, (int, float)):
                 _LAST.setdefault(str(k), float(v))
+        # останні значення міток: після перезапуску далека мітка показує їх як застарілі, а не «немає даних»
+        d = json.loads(remote_api.get_setting('ext_vals', '') or '{}')
+        for k, v in (d.items() if isinstance(d, dict) else ()):
+            if MAC_RE.match(str(k)) and isinstance(v, dict) and isinstance(v.get('vals'), dict) and str(k) not in SEEN:
+                SEEN[str(k)] = {'vals': dict(v['vals']), 'airsensor': True, 'name': str(v.get('name') or ''),
+                                'rssi': None, 'ts': float(v.get('ts') or 0)}
     except Exception:
         pass
 
@@ -381,6 +387,9 @@ def _save_last(force=False):
         import json
         import db
         db.set_setting('ext_last', json.dumps({k: int(v) for k, v in _LAST.items() if k in b}))
+        db.set_setting('ext_vals', json.dumps(
+            {k: {'vals': e['vals'], 'name': e.get('name') or '', 'ts': int(e.get('ts') or 0)}
+             for k, e in SEEN.items() if k in b and e.get('vals')}, default=str))
     except Exception:
         pass
 
@@ -818,6 +827,7 @@ _auto_tried = {}
 
 def summary():
     """Прив'язані датчики для state.ext: дані, сигнал, налаштування (з кешу GATT)."""
+    _load_last()                            # після перезапуску — останні збережені значення (застарілі)
     now = time.time()
     out = []
     for mac in bound():
