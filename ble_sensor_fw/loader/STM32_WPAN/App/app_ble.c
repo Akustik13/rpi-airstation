@@ -83,6 +83,7 @@ static uint8_t a_BdAddrUdn[BD_ADDR_SIZE_LOCAL];
  */
 static const uint8_t a_BLE_CfgIrValue[16] = CFG_BLE_IR;
 static uint16_t connectionHandle;
+static uint8_t s_erase_req;          /* AirSensor: erase the app once the link is down */
 
 /**
  * Encryption root key used to derive LTK(Legacy) and CSRK
@@ -301,7 +302,12 @@ SVCCTL_UserEvtFlowStatus_t SVCCTL_App_Notification( void *p_Pckt )
   {
     case HCI_DISCONNECTION_COMPLETE_EVT_CODE:
     {
-      
+      if (s_erase_req && !g_ota_erased)
+      {
+        s_erase_req = 0;
+        OTA_EraseApp();         /* not connected, not advertising: the radio is idle */
+        g_ota_erased = 1;
+      }
       Adv_Request();
       
     }
@@ -660,6 +666,23 @@ static void Ble_Hci_Gap_Gatt_Init(void)
 }
 
 volatile uint8_t g_ota_started;
+volatile uint8_t g_ota_erased;      /* app pages erased in this loader session */
+
+/* An upload asked for the app area: erase it after dropping the link (see otas_app.c) */
+void OTA_RequestErase( void )
+{
+  g_ota_started = 1;
+  s_erase_req = 1;
+  (void)aci_gap_terminate(connectionHandle, 0x13U);
+}
+
+/* Flash ops wait for a free slot instead of giving up half way (the default gives up at once,
+ * leaving pages unerased and the upload stuck writing over old data). */
+WaitedSemStatus_t FD_WaitForSemAvailable( WaitedSemId_t WaitedSemId )
+{
+  (void)WaitedSemId;
+  return WAITED_SEM_FREE;
+}
 
 /* app + 0x140 holds the address of the magic word the linker put last in the image */
 static uint8_t Ota_AppValid( void )

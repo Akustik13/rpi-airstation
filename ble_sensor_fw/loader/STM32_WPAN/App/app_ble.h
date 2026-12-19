@@ -60,6 +60,8 @@ extern "C" {
   void APP_BLE_Init( void );
   void OTA_EraseApp( void );
   extern volatile uint8_t g_ota_started;
+  extern volatile uint8_t g_ota_erased;
+  void OTA_RequestErase( void );
 
 /* USER CODE BEGIN EF */
 void APP_BLE_Key_Button1_Action(void);

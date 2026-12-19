@@ -556,13 +556,13 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.link?(t.link==='ok'||t.lin
 const verGt=(a,b)=>{const x=String(a).split('.').map(Number),y=String(b).split('.').map(Number);for(let i=0;i<Math.max(x.length,y.length);i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)}return false};
 async function extOta(b){const mac=b.dataset.extota;
   if(!confirm(`Оновити прошивку мітки ${mac} до ${b.dataset.v}?\nСтанція має бути поруч з міткою. Це займає до хвилини; журнал і налаштування мітки лишаються.`))return;
-  b.disabled=true;const PH={loader:'Мітка переходить в оновлення…',upload:'Передаю',reboot:'Мітка перезапускається…'};
+  b.disabled=true;const PH={loader:'Мітка переходить в оновлення…',erase:'Мітка стирає стару прошивку…',upload:'Передаю',reboot:'Мітка перезапускається…'};
   try{const j=(await cmd('ext_ota',{mac})).job;
     for(let i=0;i<400;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});
       b.textContent=r.phase==='upload'?`${PH.upload} ${r.progress||0}%`:PH[r.phase]||'Чекаю на станцію…';
       if(r.state==='done'){toast(`Прошивку оновлено: ${r.result?.info?.fw||r.to}`);break}
       if(r.state==='error'){toast('Станція: '+({not_found:'не бачить мітку',no_loader:'мітка не перейшла в оновлення (потрібна прошивка 1.9)',
-        not_confirmed:'мітка не прийняла образ — спробуйте ще раз',no_return:'мітка не повернулась — перевірте її',no_image:'на станції немає образу прошивки'}[r.err]||r.err));break}}}
+        not_confirmed:'мітка не прийняла образ. Якщо так щоразу, у мітки старий завантажувач: прошийте її один раз кабелем (ble_sensor_fw/flash.bat)',not_erased:'завантажувач не стер пам\'ять — спробуйте ще раз',no_return:'мітка не повернулась — перевірте її',no_image:'на станції немає образу прошивки'}[r.err]||r.err));break}}}
   catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='Оновити прошивку до '+b.dataset.v}}
 // кілька міток: що станція показує в картці «Надворі» (tag_show, tag_rotate_s)
 let tagShow=null;

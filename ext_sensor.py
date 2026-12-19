@@ -706,6 +706,37 @@ def loader_addr(mac):
     return ':'.join([f'{int(b[0], 16) ^ 0x10:02X}'] + b[1:])
 
 
+async def _upload(dev, img, job):
+    """Передати образ завантажувачу. None: завантажувач розірвав зв'язок після першої команди —
+    стирає сторінки (для цього потрібно ≥25 мс без радіо), тож підключитися ще раз і повторити."""
+    from bleak import BleakClient
+    done = asyncio.Event()
+    async with BleakClient(dev, timeout=20) as c:
+        acq = getattr(getattr(c, '_backend', None), '_acquire_mtu', None)
+        if acq:                                 # BlueZ: справжній MTU, інакше шматки по 20 байт
+            try:
+                await acq()
+            except Exception:
+                pass
+        await c.start_notify(OTA_CONF, lambda _h, d: bytes(d[:1]) == b'\x01' and done.set())
+        n = max(20, min(244, (c.mtu_size or 23) - 3)) // 4 * 4
+        await c.write_gatt_char(OTA_BASE, bytes([2, 0x00, 0x70, 0x00]), response=False)
+        await asyncio.sleep(2.5)                # старий завантажувач стирає 28 сторінок тут же
+        if not c.is_connected:
+            return None
+        for i in range(0, len(img), n):
+            await c.write_gatt_char(OTA_RAW, img[i:i + n], response=False)
+            await asyncio.sleep(0.012)
+            job['progress'] = min(100, (i + n) * 100 // len(img))
+        await asyncio.sleep(0.5)
+        await c.write_gatt_char(OTA_BASE, bytes([7, 0, 0, 0]), response=False)
+        try:
+            await asyncio.wait_for(done.wait(), 10)
+        except asyncio.TimeoutError:
+            raise RuntimeError('not_confirmed')
+    return n
+
+
 async def _ota(job):
     from bleak import BleakClient, BleakScanner
     ver, path = fw_image()
@@ -727,28 +758,17 @@ async def _ota(job):
         if dev is None:
             raise RuntimeError('no_loader')     # прошивка < 1.9: завантажувача ще немає
     job['phase'] = 'upload'
-    done = asyncio.Event()
-    async with BleakClient(dev, timeout=20) as c:
-        acq = getattr(getattr(c, '_backend', None), '_acquire_mtu', None)
-        if acq:                                 # BlueZ: справжній MTU, інакше шматки по 20 байт
-            try:
-                await acq()
-            except Exception:
-                pass
-        await c.start_notify(OTA_CONF, lambda _h, d: bytes(d[:1]) == b'\x01' and done.set())
-        n = max(20, min(244, (c.mtu_size or 23) - 3)) // 4 * 4
-        await c.write_gatt_char(OTA_BASE, bytes([2, 0x00, 0x70, 0x00]), response=False)
-        await asyncio.sleep(2.5)                # завантажувач стирає 28 сторінок
-        for i in range(0, len(img), n):
-            await c.write_gatt_char(OTA_RAW, img[i:i + n], response=False)
-            await asyncio.sleep(0.012)
-            job['progress'] = min(100, (i + n) * 100 // len(img))
-        await asyncio.sleep(0.5)
-        await c.write_gatt_char(OTA_BASE, bytes([7, 0, 0, 0]), response=False)
-        try:
-            await asyncio.wait_for(done.wait(), 10)
-        except asyncio.TimeoutError:
-            raise RuntimeError('not_confirmed')
+    n = await _upload(dev, img, job)
+    if n is None:                               # завантажувач розірвав зв'язок, щоб стерти пам'ять без радіо
+        job.update(phase='erase', progress=0)
+        await asyncio.sleep(2)
+        dev = await BleakScanner.find_device_by_address(la, timeout=20)
+        if dev is None:
+            raise RuntimeError('no_loader')
+        job['phase'] = 'upload'
+        n = await _upload(dev, img, job)
+        if n is None:
+            raise RuntimeError('not_erased')
     _log(f'ext_sensor: {mac} прошивка {ver}: {len(img)} Б передано шматками по {n} Б')
     job['phase'] = 'reboot'
     for _ in range(4):                          # мітка перезапускається з новою прошивкою
