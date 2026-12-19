@@ -115,7 +115,9 @@ class AqiScale extends StatelessWidget {
               bottom: 4,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(3),
+                // stretch: інакше порожні ColoredBox у рядку мають висоту 0 і шкалу не видно (лише позначку)
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     for (final l in [0, 1, 2, 3])
                       Expanded(child: ColoredBox(color: bandColor(l).withValues(alpha: 0.55))),

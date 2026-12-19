@@ -109,6 +109,18 @@ void main() {
       final aqi = (st.state!['sensors'] as Map)['aqi'] as num;
       expect(find.byType(AqiLine), findsOneWidget);
       expect(find.textContaining('Індекс якості ${aqi.round()} · ${aqiWord(aqi)}', findRichText: true), findsOneWidget);
+      // шкала справді видна: чотири кольорові відрізки на всю ширину, не нульової висоти (була лише біла позначка)
+      final scale = find.byType(AqiScale);
+      final segs = find.descendant(of: scale, matching: find.byType(ColoredBox));
+      expect(segs, findsNWidgets(4));
+      final sw = tester.getSize(scale).width;
+      var total = 0.0;
+      for (final e in segs.evaluate()) {
+        final sz = (e.renderObject! as RenderBox).size;
+        expect(sz.height, greaterThanOrEqualTo(3));
+        total += sz.width;
+      }
+      expect(total, closeTo(sw, 1));
       expect(tester.takeException(), isNull);
     }
     await tester.tap(find.byType(AqiLine));
