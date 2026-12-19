@@ -135,6 +135,7 @@ class _TagPageState extends State<TagPage> {
     _pc = PageController(initialPage: max(0, orderedMacs().indexOf(_mac)));
     TagStore.listen();
     OutdoorWind.refresh(); // вітер для «відчувається як» надворі
+    TagFw.refresh().then((_) => mounted ? setState(() {}) : null); // новіша прошивка мітки на GitHub
   }
 
   @override
@@ -692,11 +693,11 @@ class _TagBodyState extends State<_TagBody> {
               Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => SensorHelpPage(current: '${v.info['sensor'] ?? ''}'))),
         ),
-        if (v.info['fw'] != null && fwNum('${v.info['fw']}') >= tagFwOtaMin && fwNum(tagFwBundled) > fwNum('${v.info['fw']}'))
+        if (v.info['fw'] != null && fwNum('${v.info['fw']}') >= tagFwOtaMin && fwNum(TagFw.latest.value) > fwNum('${v.info['fw']}'))
           ListTile(
             dense: true,
             title: const Text('Прошивка', style: TextStyle(color: kMuted)),
-            subtitle: Text('є нова $tagFwBundled — оновити', style: const TextStyle(color: kAccent)),
+            subtitle: Text('є нова ${TagFw.latest.value} — оновити', style: const TextStyle(color: kAccent)),
             trailing: Text('${v.info['fw']}', style: const TextStyle(fontWeight: FontWeight.w600)),
             onTap: () => openTagSettings(context, widget.station, v.mac),
           )

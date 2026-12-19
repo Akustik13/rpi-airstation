@@ -612,6 +612,7 @@ class _SensorDetailState extends State<_SensorDetail> {
   void initState() {
     super.initState();
     _run('Підключаюся…', () async => _set(await widget.link.read()));
+    TagFw.refresh().then((_) => mounted ? setState(() {}) : null); // новіша прошивка мітки на GitHub
   }
 
   @override
@@ -660,7 +661,7 @@ class _SensorDetailState extends State<_SensorDetail> {
   /// Прошивка, доступна для оновлення: через станцію — її образ (state.ext[].fw_avail), напряму — вкладений у додаток.
   String? _fwAvail() {
     final l = widget.link;
-    if (l is! AirSensorViaStation) return tagFwBundled;
+    if (l is! AirSensorViaStation) return TagFw.latest.value;
     final ext = l.station.state?['ext'];
     if (ext is! List) return null;
     final t = ext.whereType<Map>().where((e) => '${e['mac']}'.toUpperCase() == l.mac.toUpperCase()).firstOrNull;
@@ -671,9 +672,9 @@ class _SensorDetailState extends State<_SensorDetail> {
     var avail = _fwAvail();
     // станція ще зі старим образом (не оновлена), а в додатку новіша — оновити напряму з телефона
     final viaPhone = widget.link is AirSensorViaStation &&
-        fwNum(tagFwBundled) > s.fw &&
-        (avail == null || fwNum(tagFwBundled) > fwNum(avail));
-    if (viaPhone) avail = tagFwBundled;
+        fwNum(TagFw.latest.value) > s.fw &&
+        (avail == null || fwNum(TagFw.latest.value) > fwNum(avail));
+    if (viaPhone) avail = TagFw.latest.value;
     final newer = avail != null && fwNum(avail) > s.fw;
     final cur = '${s.info?['fw'] ?? '?'}';
     final String note;

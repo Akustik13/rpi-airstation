@@ -1,13 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 import 'dart:math' show min;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
@@ -49,6 +51,70 @@ String iaqWord(num iaq) => iaq <= 50
 /// Прошивка мітки, вкладена в додаток (assets/firmware/AirSensor.bin).
 const tagFwBundled = '2.0';
 const tagFwAsset = 'assets/firmware/AirSensor.bin';
+
+/// Найновіша прошивка мітки, яку має телефон: вкладена в додаток або завантажена з GitHub
+/// (`ble_sensor_fw/release/AirSensor-X.Y.bin` у гілці main — звідти ж її бере станція з оновленням коду).
+/// Так нову прошивку можна поставити з телефона, не чекаючи нового додатка.
+class TagFw {
+  static const _repo = 'Akustik13/rpi-airstation';
+  static const _verKey = 'tag_fw_dl', _chkKey = 'tag_fw_checked';
+  static final latest = ValueNotifier<String>(tagFwBundled);
+  static bool _loaded = false;
+
+  static Future<File> _file() async => File('${(await getApplicationSupportDirectory()).path}/AirSensor-dl.bin');
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final v = (await SharedPreferences.getInstance()).getString(_verKey);
+      if (v != null && fwNum(v) > fwNum(tagFwBundled) && await (await _file()).exists()) latest.value = v;
+    } catch (_) {}
+  }
+
+  /// Перевірити GitHub (не частіше раз на 6 год, [force] — одразу) і завантажити новішу за наявну прошивку.
+  static Future<void> refresh({bool force = false}) async {
+    await load();
+    try {
+      final p = await SharedPreferences.getInstance();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (!force && now - (p.getInt(_chkKey) ?? 0) < 6 * 3600 * 1000) return;
+      await p.setInt(_chkKey, now);
+      final r = await http.get(Uri.parse('https://api.github.com/repos/$_repo/contents/ble_sensor_fw/release?ref=main'),
+          headers: {'Accept': 'application/vnd.github+json'}).timeout(const Duration(seconds: 10));
+      if (r.statusCode != 200) return;
+      String? best, url;
+      for (final f in jsonDecode(r.body) as List) {
+        final m = RegExp(r'^AirSensor-(\d+\.\d+)\.bin$').firstMatch('${(f as Map)['name']}');
+        if (m != null && (best == null || fwNum(m.group(1)) > fwNum(best))) {
+          best = m.group(1);
+          url = '${f['download_url']}';
+        }
+      }
+      if (best == null || url == null || fwNum(best) <= fwNum(latest.value)) return;
+      final b = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 30));
+      if (b.statusCode != 200) return;
+      otaImage(b.bodyBytes); // перевірка: справжній образ для оновлення по Bluetooth
+      await (await _file()).writeAsBytes(b.bodyBytes, flush: true);
+      await p.setString(_verKey, best);
+      latest.value = best;
+      debugPrint('[tagfw] з GitHub: $best');
+    } catch (e) {
+      debugPrint('[tagfw] $e');
+    }
+  }
+
+  /// Образ найновішої прошивки, готовий до передачі мітці.
+  static Future<Uint8List> image() async {
+    await load();
+    if (fwNum(latest.value) > fwNum(tagFwBundled)) {
+      try {
+        return otaImage(await (await _file()).readAsBytes());
+      } catch (_) {}
+    }
+    return otaImage((await rootBundle.load(tagFwAsset)).buffer.asUint8List());
+  }
+}
 
 /// Версія "1.9" → 109 (як [SensorState.fw]).
 int fwNum(String? v) {
@@ -713,7 +779,7 @@ class AirSensorBle implements AirSensorLink {
       AirSensorScanner.hold(() => _updateFirmware(on)); // поки оновлюється, пошук міток не заважає
 
   Future<SensorState> _updateFirmware(void Function(String phase, double part) on) async {
-    final img = otaImage((await rootBundle.load(tagFwAsset)).buffer.asUint8List());
+    final img = await TagFw.image();
     final la = loaderAddr(device.remoteId.str);
     on('Мітка переходить в оновлення…', 0);
     var ld = await _find(la, const Duration(seconds: 4)); // уже в завантажувачі (збій раніше)
