@@ -12,13 +12,21 @@ import '../station.dart';
 import 'air_sensor.dart';
 import 'connector.dart';
 import 'diary.dart' show Diary;
+import 'feels.dart';
 import 'photo_send.dart' show hubBase;
 
 /// Як мітка показується в додатку (зберігається на телефоні): назва, кімната/група, порядок,
 /// які значення на картці, чи схована з Головної.
 class TagMeta {
-  TagMeta(this.mac, {this.name = '', this.group = '', this.kind = '', this.hidden = false, List<String>? show})
-    : show = show ?? [];
+  TagMeta(
+    this.mac, {
+    this.name = '',
+    this.group = '',
+    this.kind = '',
+    this.hidden = false,
+    List<String>? show,
+    this.extra,
+  }) : show = show ?? [];
   final String mac;
   String name, group;
 
@@ -30,7 +38,22 @@ class TagMeta {
   /// Ключі значень на картці в порядку важливості (порожньо — автоматично).
   List<String> show;
 
-  TagMeta copy() => TagMeta(mac, name: name, group: group, kind: kind, hidden: hidden, show: List.of(show));
+  /// Що ще на картці біля головного значення: max, min, avg (за добу, з сервера), feels («відчувається», надворі).
+  /// null — як заведено: [extraDefault].
+  List<String>? extra;
+
+  static const extraDefault = ['max', 'min', 'feels'];
+  List<String> get extras => extra ?? extraDefault;
+
+  TagMeta copy() => TagMeta(
+    mac,
+    name: name,
+    group: group,
+    kind: kind,
+    hidden: hidden,
+    show: List.of(show),
+    extra: extra == null ? null : List.of(extra!),
+  );
 
   Map<String, dynamic> toJson() => {
     'mac': mac,
@@ -39,6 +62,7 @@ class TagMeta {
     if (kind.isNotEmpty) 'kind': kind,
     'hidden': hidden,
     'show': show,
+    'extra': ?extra,
   };
   static TagMeta fromJson(Map<String, dynamic> j) => TagMeta(
     '${j['mac']}'.toUpperCase(),
@@ -47,6 +71,7 @@ class TagMeta {
     kind: '${j['kind'] ?? ''}',
     hidden: j['hidden'] == true,
     show: [for (final e in (j['show'] as List?) ?? const []) '$e'],
+    extra: j['extra'] is List ? [for (final e in j['extra'] as List) '$e'] : null,
   );
 }
 
@@ -367,6 +392,10 @@ class TagView {
     };
   }
 
+  /// «Відчувається як» — лише надворі, коли є температура й вологість; вітер — з прогнозу погоди.
+  double? get feels =>
+      kind == 'outdoor' ? feelsLike(values['temperature'], values['humidity'], windKmh: OutdoorWind.now.value) : null;
+
   /// Батарея сідає: прапорець мітки, мало відсотків або стан живлення зі станції.
   bool get lowBattery =>
       vals['battery_low'] == 1 ||
@@ -398,6 +427,7 @@ class TagView {
 
 /// Назва й одиниця параметра мітки.
 (String, String) paramName(String key) {
+  if (key == 'feels') return ('Відчувається', '°C');
   for (final (_, k, n, u) in capParams) {
     if (k == key) return (n, u);
   }
@@ -409,12 +439,12 @@ String fmtParam(String key, Object? v) {
   if (key == 'gas_resistance') return '${(v / 1000).toStringAsFixed(v < 10000 ? 1 : 0)} кОм';
   final (_, u) = paramName(key);
   final d = switch (key) {
-    'temperature' || 'dewpoint' => 1,
+    'temperature' || 'dewpoint' || 'feels' => 1,
     'voltage' => 2,
     _ => 0,
   };
   final s = v.toStringAsFixed(d);
-  if (key == 'temperature' || key == 'dewpoint') return '$s°';
+  if (key == 'temperature' || key == 'dewpoint' || key == 'feels') return '$s°';
   return u.isEmpty ? s : (u == '%' ? '$s%' : '$s $u');
 }
 
@@ -1480,6 +1510,7 @@ class TagStore {
 
   /// Демо: назви й кімнати для міток демо-станції + одна мітка, яку чує лише телефон.
   static Future<void> demo(Station st) async {
+    OutdoorWind.set(12); // вітер для «відчувається як» без запиту прогнозу
     await syncFromStation(st);
     if (tags.value.any((t) => t.name.isNotEmpty)) return;
     const names = {'01': 'Надворі', '22': 'Спальня', '5A': 'Дитяча', '0C': 'Брелок'};

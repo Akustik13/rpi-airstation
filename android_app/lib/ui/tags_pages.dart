@@ -8,7 +8,9 @@ import '../services/air_sensor.dart';
 import '../services/app_mode.dart';
 import '../services/connector.dart';
 import '../services/diary.dart';
+import '../services/feels.dart';
 import '../services/home_layout.dart';
+import '../services/tag_stats.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'app_drawer.dart';
@@ -19,6 +21,7 @@ import 'diary_page.dart';
 import 'ext_sensor_page.dart';
 import 'home_layouts.dart';
 import 'sensor_help_page.dart';
+import 'tag_trends.dart';
 import 'settings_home.dart';
 import 'tags_ui.dart';
 
@@ -82,10 +85,32 @@ List<String> orderedMacs() => [
       if (t.group == g) t.mac,
 ];
 
-Metric tagMetric(String k) {
+/// Показник мітки для графіка. Надворі в температури, «відчувається» й вологості — вуличні зони (ключ `…_out`):
+/// кімнатний «комфорт 19–25 °C» і «норма вологості 30–60 %» там нічого не кажуть.
+Metric tagMetric(String k, {bool outdoor = false}) {
   final (n, u) = paramName(k);
-  return metricByKey(k) ??
+  final m = metricByKey(k);
+  if (outdoor && (k == 'temperature' || k == 'feels' || k == 'humidity' || k == 'dewpoint')) {
+    return Metric(
+      '${k}_out',
+      n,
+      u,
+      m?.icon ?? Icons.thermostat,
+      Group.climate,
+      k == 'feels' ? const Color(0xFFF472B6) : (m?.line ?? kAccent),
+      digits: m?.digits ?? 1,
+    );
+  }
+  if (k == 'feels') return Metric(k, n, u, Icons.accessibility_new, Group.climate, const Color(0xFFF472B6));
+  return m ??
       Metric(k, n, u, Icons.sensors, Group.climate, kAccent, digits: k == 'voltage' ? 2 : (k == 'battery' ? 0 : 1));
+}
+
+/// Зона відчуття надворі для температури чи «відчувається»: (рівень, слово); null — не надворі чи не температура.
+(int, String)? outdoorZone(TagView v, String k, num? x) {
+  if (x == null || v.kind != 'outdoor' || (k != 'temperature' && k != 'feels')) return null;
+  final b = bandOf('feels_out', x);
+  return b == null ? null : (b.$3, bandName('feels_out', b.$3));
 }
 
 // ───────────────────────────── Мітка: дані ─────────────────────────────
@@ -108,6 +133,7 @@ class _TagPageState extends State<TagPage> {
     super.initState();
     _pc = PageController(initialPage: max(0, orderedMacs().indexOf(_mac)));
     TagStore.listen();
+    OutdoorWind.refresh(); // вітер для «відчувається як» надворі
   }
 
   @override
@@ -119,7 +145,7 @@ class _TagPageState extends State<TagPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([TagStore.tags, TagStore.heard, TagStore.sent, widget.station]),
+    listenable: Listenable.merge([TagStore.tags, TagStore.heard, TagStore.sent, OutdoorWind.now, widget.station]),
     builder: (context, _) {
       final macs = orderedMacs();
       final v = TagStore.view(widget.station, _mac);
@@ -194,8 +220,14 @@ class _TagBodyState extends State<_TagBody> {
 
   List<String> _keys(TagView v) {
     final vals = v.values.keys.toList();
-    return [...tagPriority.where(vals.contains), ...vals.where((k) => !tagPriority.contains(k))];
+    final l = [...tagPriority.where(vals.contains), ...vals.where((k) => !tagPriority.contains(k))];
+    // надворі — ще «відчувається як» (з температури, вологості й вітру), одразу за температурою
+    if (v.feels != null) l.insert(l.contains('temperature') ? l.indexOf('temperature') + 1 : 0, 'feels');
+    return l;
   }
+
+  /// Значення для плитки: «відчувається» рахуємо, решта — як прийшло.
+  num? _val(TagView v, String k) => k == 'feels' ? v.feels : v.values[k];
 
   Future<void> _load() async {
     final v = TagStore.view(st, widget.mac);
@@ -208,7 +240,16 @@ class _TagBodyState extends State<_TagBody> {
       _err = null;
     });
     try {
-      final pts = _demo ? _demoPts(v, _key!) : await TagStore.hubHistory(v, _key!, hours: _hours);
+      final k = _key!;
+      final now = DateTime.now();
+      final pts = _demo
+          ? _demoPts(v, k)
+          : (k == 'feels'
+                ? [
+                    for (final r in await TagStats.rows(v, k, now.subtract(Duration(hours: _hours)), now, 240))
+                      [r[0], r[1]],
+                  ]
+                : await TagStore.hubHistory(v, k, hours: _hours));
       _noServer = !_demo && await Connector.savedCloud() == null;
       if (mounted) setState(() => _pts = pts);
     } catch (e) {
@@ -224,9 +265,9 @@ class _TagBodyState extends State<_TagBody> {
 
   List<List<double>> _demoPts(TagView v, String k) {
     final now = DateTime.now().millisecondsSinceEpoch / 1000;
-    final base = (v.values[k] ?? 20).toDouble();
+    final base = (_val(v, k) ?? 20).toDouble();
     final amp = switch (k) {
-      'temperature' => 2.5,
+      'temperature' || 'feels' => 2.5,
       'humidity' => 7.0,
       _ => max(1.0, base * 0.04),
     };
@@ -249,6 +290,7 @@ class _TagBodyState extends State<_TagBody> {
         Opacity(opacity: v.stale ? 0.55 : 1, child: _values(v)),
         const SectionTitle('Історія'),
         _history(v),
+        if (_key != null) ...[SectionTitle('Підсумки · ${paramName(_key!).$1}'), TagTrends(view: v, paramKey: _key!)],
         const SectionTitle('Про мітку'),
         _about(context, v),
       ],
@@ -487,17 +529,29 @@ class _TagBodyState extends State<_TagBody> {
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              fmtParam(k, v.values[k]),
+                              fmtParam(k, _val(v, k)),
                               style: TextStyle(
                                 fontSize: 22,
                                 fontWeight: FontWeight.w600,
                                 color: () {
+                                  final z = outdoorZone(v, k, _val(v, k));
+                                  if (z != null) return z.$1 == 0 ? null : bandColor(z.$1);
                                   final l = indoor ? normLevel(k, v.values[k]) : null;
                                   return l == null || l == 0 ? null : normColors[l];
                                 }(),
                               ),
                             ),
                           ),
+                          // надворі: як це відчувається (зони UTCI), а для «відчувається» — ще й вітер
+                          if (outdoorZone(v, k, _val(v, k)) case final z?)
+                            Text(
+                              k == 'feels'
+                                  ? '${z.$2} · ${OutdoorWind.now.value == null ? 'без вітру' : 'вітер ${OutdoorWind.now.value!.round()} км/год'}'
+                                  : z.$2,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: z.$1 == 0 ? kMuted : bandColor(z.$1), fontSize: 11.5),
+                            ),
                         ],
                       ),
                     ),
@@ -569,7 +623,10 @@ class _TagBodyState extends State<_TagBody> {
                         ),
                       ),
                     )
-                  : LineChart(series: [Series(tagMetric(k), pts, tagMetric(k).line)]),
+                  : () {
+                      final m = tagMetric(k, outdoor: v.kind == 'outdoor');
+                      return LineChart(series: [Series(m, pts, m.line)]);
+                    }(),
             ),
           ],
         ),

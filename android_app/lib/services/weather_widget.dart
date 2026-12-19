@@ -31,6 +31,8 @@ class Forecast {
     this.sunrise,
     this.sunset,
     this.hours = const [],
+    this.wind,
+    this.winds = const [],
     required this.at,
   });
   final DateTime? sunrise, sunset;
@@ -39,6 +41,19 @@ class Forecast {
   final List<(DateTime, double, int?)> hours;
   final double? t, h;
   final int? code;
+
+  /// Вітер на висоті 10 м зараз, км/год, і щогодини (час, км/год) — для «відчувається як» надворі.
+  final double? wind;
+  final List<(DateTime, double)> winds;
+
+  /// Вітер (км/год) у найближчу до [t] годину — не далі ніж за 90 хв; null — невідомо.
+  double? windAt(DateTime t) {
+    (DateTime, double)? best;
+    for (final e in winds) {
+      if (best == null || e.$1.difference(t).abs() < best.$1.difference(t).abs()) best = e;
+    }
+    return best == null || best.$1.difference(t).abs() > const Duration(minutes: 90) ? null : best.$2;
+  }
 
   /// (час, тиск на рівні моря) — щогодини, включно з минулими годинами (для тренду)
   final List<(DateTime, double)> pressure;
@@ -67,6 +82,7 @@ class Forecast {
     final ps = (hr['pressure_msl'] as List?) ?? [];
     final tt = (hr['temperature_2m'] as List?) ?? [];
     final pp = (hr['precipitation_probability'] as List?) ?? [];
+    final ww = (hr['wind_speed_10m'] as List?) ?? [];
     final d = (j['daily'] as Map?) ?? {};
     List<dynamic> col(String k) => (d[k] as List?) ?? const [];
     final n = col('weather_code').length;
@@ -74,6 +90,11 @@ class Forecast {
       t: (c['temperature_2m'] as num?)?.toDouble(),
       h: (c['relative_humidity_2m'] as num?)?.toDouble(),
       code: (c['weather_code'] as num?)?.toInt(),
+      wind: (c['wind_speed_10m'] as num?)?.toDouble(),
+      winds: [
+        for (var i = 0; i < times.length && i < ww.length; i++)
+          if (times[i] != null && ww[i] is num) (times[i]!, (ww[i] as num).toDouble()),
+      ],
       pressure: [
         for (var i = 0; i < times.length && i < ps.length; i++)
           if (times[i] != null && ps[i] is num) (times[i]!, (ps[i] as num).toDouble()),
@@ -196,8 +217,8 @@ class WeatherSync {
     return Uri.https('api.open-meteo.com', '/v1/forecast', {
       'latitude': lat.toStringAsFixed(3),
       'longitude': lon.toStringAsFixed(3),
-      'current': 'temperature_2m,relative_humidity_2m,weather_code',
-      'hourly': 'pressure_msl,temperature_2m,precipitation_probability',
+      'current': 'temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m',
+      'hourly': 'pressure_msl,temperature_2m,precipitation_probability,wind_speed_10m',
       'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset',
       'past_hours': '168', // тиждень історії — гортати дні у віджеті
       'forecast_hours': '120', // 5 діб погодинно — для перегляду окремого дня у віджеті

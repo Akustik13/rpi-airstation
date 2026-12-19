@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_mode.dart';
+import '../services/feels.dart';
+import '../services/tag_stats.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'common.dart';
@@ -100,6 +102,9 @@ const _titleStyle = TextStyle(color: kMuted, fontSize: 12, letterSpacing: 1.2, f
 /// Висота картки мітки в сітці.
 const kTagCardH = 124.0;
 
+/// Кольори «↑ макс» і «↓ мін» на картці мітки.
+const kMaxColor = Color(0xFFFB923C), kMinColor = Color(0xFF60A5FA);
+
 /// Значок параметра мітки для другорядних значень на картці.
 IconData paramIcon(String key) => switch (key) {
   'temperature' || 'dewpoint' => Icons.thermostat,
@@ -111,6 +116,7 @@ IconData paramIcon(String key) => switch (key) {
   'tvoc' || 'gas_resistance' => Icons.air,
   'pm2_5' || 'pm10' => Icons.grain,
   'illuminance' => Icons.light_mode_outlined,
+  'feels' => Icons.accessibility_new,
   _ => Icons.circle_outlined,
 };
 
@@ -199,6 +205,13 @@ class TagCard extends StatelessWidget {
     final wait = TagStore.isPending(v.mac);
     final rssi = v.hearRssi;
     final valColor = old ? kMuted : null;
+    // біля головного значення: макс / мін / середнє за 24 год (з сервера); надворі — «відчувається як»
+    final ex = v.meta.extras;
+    final day = main == null ? null : TagStats.day.value['${v.mac}|$main'];
+    final hi = day != null && ex.contains('max'), lo = day != null && ex.contains('min');
+    final avg = day != null && ex.contains('avg');
+    final feels = ex.contains('feels') ? v.feels : null;
+    final more = [if (feels != null) 'feels', ...keys.skip(1)];
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -259,24 +272,69 @@ class TagCard extends StatelessWidget {
                       ),
                     ),
                   const Spacer(),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      main == null ? '—' : fmtParam(main, vals[main]),
-                      style: TextStyle(
-                        fontSize: 28,
-                        height: 1.12,
-                        fontWeight: FontWeight.w600,
-                        color: lvl == null || lvl == 0 ? valColor : normColors[lvl],
+                  Row(
+                    children: [
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            main == null ? '—' : fmtParam(main, vals[main]),
+                            style: TextStyle(
+                              fontSize: 28,
+                              height: 1.12,
+                              fontWeight: FontWeight.w600,
+                              color: lvl == null || lvl == 0 ? valColor : normColors[lvl],
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                      if (hi || lo || avg) ...[
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (hi || lo)
+                                  Text.rich(
+                                    TextSpan(
+                                      children: [
+                                        if (hi)
+                                          TextSpan(
+                                            text: '↑${fmtParam(main!, day.max)}',
+                                            style: TextStyle(color: old ? kMuted : kMaxColor),
+                                          ),
+                                        if (hi && lo) const TextSpan(text: '  '),
+                                        if (lo)
+                                          TextSpan(
+                                            text: '↓${fmtParam(main!, day.min)}',
+                                            style: TextStyle(color: old ? kMuted : kMinColor),
+                                          ),
+                                      ],
+                                    ),
+                                    style: const TextStyle(fontSize: 11.5, height: 1.25),
+                                  ),
+                                if (avg)
+                                  Text(
+                                    '⌀${fmtParam(main!, day.mean)}',
+                                    style: const TextStyle(fontSize: 11.5, height: 1.25, color: kMuted),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  if (keys.length > 1)
+                  if (more.isNotEmpty)
                     Text.rich(
                       TextSpan(
                         children: [
-                          for (final (i, k) in keys.skip(1).indexed) ...[
+                          for (final (i, k) in more.indexed) ...[
                             if (i > 0) const TextSpan(text: '   '),
                             WidgetSpan(
                               alignment: PlaceholderAlignment.middle,
@@ -285,7 +343,7 @@ class TagCard extends StatelessWidget {
                                 child: Icon(paramIcon(k), size: 12, color: kMuted),
                               ),
                             ),
-                            TextSpan(text: fmtParam(k, vals[k])),
+                            TextSpan(text: k == 'feels' ? 'відчув. ${fmtParam(k, feels)}' : fmtParam(k, vals[k])),
                           ],
                         ],
                       ),
@@ -438,10 +496,20 @@ class _TagsSectionState extends State<TagsSection> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([TagStore.tags, TagStore.heard, TagStore.groupOrder, TagStore.collapsed]),
+    listenable: Listenable.merge([
+      TagStore.tags,
+      TagStore.heard,
+      TagStore.groupOrder,
+      TagStore.collapsed,
+      TagStats.day,
+      OutdoorWind.now,
+    ]),
     builder: (context, _) {
       final all = TagStore.views(st, includeHidden: widget.all);
       _syncListen(all);
+      // мін / макс за добу для карток (раз на 10 хв) і вітер для «відчувається» надворі
+      TagStats.want(all);
+      if (all.any((v) => v.kind == 'outdoor')) OutdoorWind.refresh();
       return _body(context, all);
     },
   );
@@ -907,6 +975,33 @@ class _TagMenu extends StatelessWidget {
                           if (l.length > 3) l.removeAt(0);
                         }
                         TagStore.update(m.copy()..show = l);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Біля головного значення — за останні 24 год (з історії на сервері)',
+                style: TextStyle(color: kMuted, fontSize: 12),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final (k, t) in [
+                    ('max', '↑ макс'),
+                    ('min', '↓ мін'),
+                    ('avg', '⌀ середнє'),
+                    if (v.kind == 'outdoor') ('feels', 'відчувається як'),
+                  ])
+                    FilterChip(
+                      label: Text(t),
+                      selected: m.extras.contains(k),
+                      onSelected: (on) {
+                        final l = List.of(m.extras)..remove(k);
+                        if (on) l.add(k);
+                        TagStore.update(m.copy()..extra = l);
                       },
                     ),
                 ],

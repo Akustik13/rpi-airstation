@@ -191,8 +191,16 @@ class StatusChip extends StatelessWidget {
 /// −1 / −2 — «холодно / волого» (сині смуги), щоб на графіку було видно, в яку зону зайшло.
 typedef Band = (double, double, int);
 
+/// Надворі зони інші, ніж у кімнаті: за шкалою теплового навантаження UTCI (°C) — до −13 сильний холод,
+/// −13…0 помірний, 0…9 легкий, 9…26 без навантаження, 26…32 помірна спека, 32…38 сильна, вище — дуже сильна.
+const outdoorBands = <Band>[(-60, -13, -3), (-13, 0, -2), (0, 9, -1), (9, 26, 0), (26, 32, 1), (32, 38, 2), (38, 70, 3)];
+
 List<Band> zoneBands(String key) {
   switch (key) {
+    case 'temperature_out' || 'feels_out':
+      return outdoorBands;
+    case 'humidity_out' || 'dewpoint_out':
+      return const []; // надворі вологість 80–100 % — звична річ, «норми» немає
     case 'temperature':
       return const [(-60, 16, -2), (16, 19, -1), (19, 25, 0), (25, 28, 1), (28, 70, 2)];
     case 'humidity':
@@ -207,6 +215,7 @@ List<Band> zoneBands(String key) {
 }
 
 Color bandColor(int level) => switch (level) {
+  -3 => const Color(0xFF6366F1),
   -2 => const Color(0xFF3B82F6),
   -1 => const Color(0xFF7DD3FC),
   0 => kGood,
@@ -217,6 +226,16 @@ Color bandColor(int level) => switch (level) {
 
 String bandName(String key, int level) => switch (key) {
   'temperature' => const {-2: 'холодно', -1: 'прохолодно', 0: 'комфорт', 1: 'тепло', 2: 'спекотно'}[level] ?? '',
+  'temperature_out' || 'feels_out' => const {
+        -3: 'мороз',
+        -2: 'холодно',
+        -1: 'прохолодно',
+        0: 'комфортно',
+        1: 'жарко',
+        2: 'спека',
+        3: 'небезпечна спека',
+      }[level] ??
+      '',
   'humidity' => const {2: 'дуже сухо', 1: 'сухо', 0: 'норма', -1: 'волого', -2: 'дуже волого'}[level] ?? '',
   'aqi' => const {0: 'добре', 1: 'помірно', 2: 'шкідливо чутливим', 3: 'шкідливо'}[level] ?? '',
   _ => const {0: 'норма', 1: 'посередньо', 2: 'погано', 3: 'дуже погано'}[level] ?? '',
