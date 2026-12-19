@@ -8,6 +8,7 @@ import 'about_page.dart';
 import 'common.dart';
 import 'home_layouts.dart';
 import 'home_order_page.dart';
+import 'rooms_page.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart';
 import 'updates_page.dart';
@@ -73,6 +74,8 @@ class AppDrawer extends StatelessWidget {
                 onTap: () => go(() => onTab(t.id)),
                 onLongPress: onEditMenu == null ? null : () => go(onEditMenu!),
               ),
+            if (has || tags)
+              _item(Icons.meeting_room_outlined, 'Кімнати дому', onTap: () => page(() => RoomsPage(station: st))),
             if (has && (onChart != null || onSensors != null || onControl != null)) ...[
               _label('Станція'),
               // те, що вже є вкладкою вгорі списку, не дублюємо

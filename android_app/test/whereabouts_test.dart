@@ -54,6 +54,41 @@ void main() {
       expect(d.why, contains('спальні'));
     });
 
+    test('мітка з кімнати станції — біля станції (7.04)', () {
+      final d = decide(
+        WhereRow(day, sr: 'Вітальня', heard: {room: WhereHeard(room, rssi: -60, kind: 'room', name: 'Вітальня', room: 'вітальня'), fob: h(fob, -50, 'carry')}),
+        wear: [fob],
+      );
+      expect(d.src, 'station');
+      expect(d.room, 'Вітальня');
+      expect(d.extra, fob);
+      expect(d.title, 'Вітальня · станція');
+    });
+
+    test('мітка з іншої кімнати — та кімната, хоч кімнату станції задано', () {
+      final d = decide(WhereRow(day, sr: 'Вітальня', heard: {room: WhereHeard(room, rssi: -60, kind: 'room', name: 'Кухня', room: 'Кухня')}));
+      expect(d.src, 'room');
+      expect(d.room, 'Кухня');
+    });
+
+    test('вночі спальня важливіша і за кімнату станції', () {
+      final d = decide(
+        WhereRow(night, sr: 'Спальня', st: true, heard: {bed: WhereHeard(bed, rssi: -70, kind: 'room', room: 'Спальня')}),
+        bed: bed,
+      );
+      expect(d.src, 'bed');
+    });
+
+    test('кімната станції і кімната мітки йдуть на сервер (sr, g)', () {
+      final r = WhereRow(day, sr: 'Вітальня', heard: {room: WhereHeard(room, rssi: -60, kind: 'room', room: 'Вітальня')});
+      final j = r.toJson();
+      expect(j['sr'], 'Вітальня');
+      expect((j['heard'] as Map)[room]['g'], 'Вітальня');
+      final back = WhereRow.fromJson(j);
+      expect(back.sr, 'Вітальня');
+      expect(back.heard[room]!.room, 'Вітальня');
+    });
+
     test('далеко від дому — не вдома', () {
       final d = decide(WhereRow(day, lat: 50.40, lon: 30.60), home: (50.45, 30.52));
       expect(d.src, 'away');

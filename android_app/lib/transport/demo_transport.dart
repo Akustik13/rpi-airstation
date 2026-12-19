@@ -49,7 +49,7 @@ class DemoTransport implements Transport {
 
   Map<String, dynamic> _state() => {
         'ts': DateTime.now().millisecondsSinceEpoch / 1000,
-        'ver': '6.39', 'name': 'AirStation', 'screen': _screen,
+        'ver': '6.39', 'name': 'AirStation', 'screen': _screen, 'room': _set['station_room'] ?? 'Вітальня',
         'display_on': _on, 'brightness': _bright,
         'sensors': {
           'temperature': double.parse(_wave(22.4, 0.6, 300, 0.1).toStringAsFixed(1)),

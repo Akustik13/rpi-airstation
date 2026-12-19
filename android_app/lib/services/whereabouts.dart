@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../station.dart';
 import 'air_sensor.dart';
 import 'diary.dart' show Diary;
+import 'rooms.dart';
 import 'tag_store.dart';
 
 /// «Де я»: телефон час від часу дивиться, що поруч — свій брелок, мітки в кімнатах (спальня окремо), станція,
@@ -170,7 +171,7 @@ class WhereCfg {
 
 /// Мітка, яку телефон почув під час перевірки.
 class WhereHeard {
-  WhereHeard(this.mac, {this.rssi, this.kind = '', this.name = '', Map<String, num>? vals}) : vals = vals ?? {};
+  WhereHeard(this.mac, {this.rssi, this.kind = '', this.name = '', this.room = '', Map<String, num>? vals}) : vals = vals ?? {};
   final String mac;
   final int? rssi;
 
@@ -179,12 +180,16 @@ class WhereHeard {
 
   /// Кімната або назва мітки — щоб сервер і картка могли сказати «Кухня».
   final String name;
+
+  /// Кімната мітки (v7.04): якщо це кімната станції — людина біля станції.
+  final String room;
   final Map<String, num> vals;
 
   Map<String, dynamic> toJson() => {
     'r': ?rssi,
     if (kind.isNotEmpty) 'k': kind,
     if (name.isNotEmpty) 'n': name,
+    if (room.isNotEmpty) 'g': room,
     if (vals.isNotEmpty) 'v': vals,
   };
 
@@ -193,18 +198,22 @@ class WhereHeard {
     rssi: (j['r'] as num?)?.toInt(),
     kind: '${j['k'] ?? ''}',
     name: '${j['n'] ?? ''}',
+    room: '${j['g'] ?? ''}',
     vals: {for (final e in ((j['v'] as Map?) ?? const {}).entries) if (e.value is num) '${e.key}': e.value as num},
   );
 }
 
 /// Одна перевірка: що телефон чув і де був.
 class WhereRow {
-  WhereRow(this.ts, {this.tz = 0, this.st = false, this.lat, this.lon, this.acc, Map<String, WhereHeard>? heard})
+  WhereRow(this.ts, {this.tz = 0, this.st = false, this.sr = '', this.lat, this.lon, this.acc, Map<String, WhereHeard>? heard})
     : heard = heard ?? {};
   final int ts, tz;
 
   /// Телефон біля станції (зв'язаний з нею по Bluetooth, чує її або станція чує брелок, який чує телефон).
   final bool st;
+
+  /// Кімната, де стоїть станція (state.room, станція 7.04; '' — не задано).
+  final String sr;
   final double? lat, lon, acc;
   final Map<String, WhereHeard> heard;
 
@@ -212,6 +221,7 @@ class WhereRow {
     'ts': ts,
     'tz': tz,
     if (st) 'st': 1,
+    if (sr.isNotEmpty) 'sr': sr,
     if (lat != null && lon != null) ...{'lat': lat, 'lon': lon, 'acc': ?acc},
     'heard': {for (final h in heard.values) h.mac: h.toJson()},
   };
@@ -220,6 +230,7 @@ class WhereRow {
     (j['ts'] as num).toInt(),
     tz: (j['tz'] as num?)?.toInt() ?? 0,
     st: j['st'] == 1 || j['st'] == true,
+    sr: '${j['sr'] ?? ''}',
     lat: (j['lat'] as num?)?.toDouble(),
     lon: (j['lon'] as num?)?.toDouble(),
     acc: (j['acc'] as num?)?.toDouble(),
@@ -232,13 +243,16 @@ class WhereRow {
 
 /// Звідки береться «повітря людини» і чому.
 class WhereDecision {
-  const WhereDecision(this.src, {this.mac, this.name = '', this.why = '', this.extra, this.km});
+  const WhereDecision(this.src, {this.mac, this.name = '', this.why = '', this.extra, this.km, this.room = ''});
 
   /// bed | station | room | keyfob | away | home.
   final String src;
   final String? mac, extra;
   final String name, why;
   final double? km;
+
+  /// Кімната, де людина (мітки, спальня або кімната станції); '' — невідомо.
+  final String room;
 
   static const titles = {
     'bed': 'Спальня',
@@ -252,6 +266,7 @@ class WhereDecision {
   /// «Спальня», «Кухня», «З брелоком», «Не вдома · 7.9 км».
   String get title => switch (src) {
     'room' when name.isNotEmpty => name,
+    'station' when room.isNotEmpty => '$room · станція',
     'away' when km != null => 'Не вдома · ${km!.toStringAsFixed(km! < 10 ? 1 : 0)} км',
     _ => titles[src] ?? 'Невідомо',
   };
@@ -272,6 +287,7 @@ class WhereDecision {
     why: '${j['why'] ?? ''}',
     extra: j['extra'] as String?,
     km: (j['km'] as num?)?.toDouble(),
+    room: '${j['room'] ?? ''}',
   );
 }
 
@@ -287,7 +303,8 @@ double distM((double, double) a, (double, double) b) {
 }
 
 /// Звідки брати мікроклімат людини — ті самі правила, що на сервері (whereabouts.decide):
-/// вночі спальня → станція → кімната (найсильніший сигнал) → спальня → брелок → не вдома → станція.
+/// вночі спальня → станція → кімната (найсильніший сигнал; кімната станції — станція) → спальня → брелок →
+/// не вдома → станція.
 WhereDecision decide(WhereRow? row, {List<String> wear = const [], String bed = '', (double, double)? home, int homeR = 300}) {
   if (row == null) return const WhereDecision('home', why: 'ще не перевіряли — дані станції');
   final heard = row.heard;
@@ -297,8 +314,18 @@ WhereDecision decide(WhereRow? row, {List<String> wear = const [], String bed = 
   ];
   int r(String m) => heard[m]?.rssi ?? -200;
   final fob = fobs.isEmpty ? null : fobs.reduce((a, b) => r(a) >= r(b) ? a : b);
-  WhereDecision out(String src, String? mac, String why, {double? km}) =>
-      WhereDecision(src, mac: mac, name: mac == null ? '' : heard[mac]?.name ?? '', why: why, extra: fob != mac ? fob : null, km: km);
+  WhereDecision out(String src, String? mac, String why, {double? km, String? room}) => WhereDecision(
+    src,
+    mac: mac,
+    name: mac == null ? '' : heard[mac]?.name ?? '',
+    why: why,
+    extra: fob != mac ? fob : null,
+    km: km,
+    room: room ??
+        ((mac == null ? '' : heard[mac]?.room ?? '').isNotEmpty
+            ? heard[mac]!.room
+            : (src == 'bed' ? 'Спальня' : (src == 'station' ? row.sr : ''))),
+  );
 
   if (bed.isNotEmpty && heard.containsKey(bed) && isNight(row.ts, row.tz)) {
     return out('bed', bed, 'вночі телефон чує мітку спальні');
@@ -310,7 +337,12 @@ WhereDecision decide(WhereRow? row, {List<String> wear = const [], String bed = 
   ];
   if (rooms.isNotEmpty) {
     final m = rooms.reduce((a, b) => r(a) >= r(b) ? a : b);
-    return m == bed ? out('bed', m, 'телефон чує мітку спальні') : out('room', m, 'телефон чує мітку в кімнаті');
+    if (m == bed) return out('bed', m, 'телефон чує мітку спальні');
+    final g = heard[m]!.room;
+    if (g.isNotEmpty && row.sr.isNotEmpty && g.toLowerCase() == row.sr.toLowerCase()) {
+      return out('station', null, 'телефон чує мітку кімнати станції (${row.sr})', room: row.sr);
+    }
+    return out('room', m, 'телефон чує мітку в кімнаті');
   }
   if (fob != null) return out('keyfob', fob, 'телефон чує брелок, інших міток поруч немає');
   if (home != null && row.lat != null && row.lon != null) {
@@ -447,6 +479,7 @@ class Whereabouts {
         _nowSec,
         tz: DateTime.now().timeZoneOffset.inMinutes,
         st: station,
+        sr: await Rooms.saved(),
         lat: loc == null ? null : (loc.latitude * 1e5).round() / 1e5,
         lon: loc == null ? null : (loc.longitude * 1e5).round() / 1e5,
         acc: loc?.accuracy.roundToDouble(),
@@ -471,6 +504,7 @@ class Whereabouts {
 
   static Map<String, dynamic> _decJson(WhereDecision d) => {
     'src': d.src,
+    'room': d.room,
     'mac': d.mac,
     'name': d.name,
     'why': d.why,
@@ -533,7 +567,7 @@ class Whereabouts {
       final m = byMac[mac]!;
       final kind = kindOf(m);
       final name = kind == 'carry' ? (m.name.isNotEmpty ? m.name : 'Брелок') : (m.group.isNotEmpty ? m.group : m.name);
-      return WhereHeard(mac, rssi: rssi, kind: kind, name: name, vals: {
+      return WhereHeard(mac, rssi: rssi, kind: kind, name: name, room: kind == 'room' ? m.group : '', vals: {
         for (final e in vals.entries)
           if (e.value is num && !const {'period', 'packet', 'ver', 'fw'}.contains(e.key)) e.key: e.value as num,
       });

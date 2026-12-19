@@ -36,6 +36,7 @@ import '../services/where_demo.dart';
 import '../services/whereabouts.dart';
 import 'gauge.dart';
 import 'home_layouts.dart';
+import 'room_cards.dart';
 import 'home_order_page.dart';
 import 'nav_menu_page.dart';
 import 'link_map.dart';
@@ -172,6 +173,14 @@ class _HomePageState extends State<HomePage> {
                       ? WhereMapPage(param: Uri.base.queryParameters['mp'] ?? 'src')
                       : WhereaboutsPage(station: widget.station)));
             }
+          }));
+    } else if (pg == 'rooms' || pg == 'room') {
+      // ?demo=1&page=rooms — «Кімнати дому» (що в якій кімнаті); &page=room&name=Вітальня — одна кімната
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (!mounted) return;
+            pg == 'rooms'
+                ? openRooms(context, widget.station)
+                : openRoom(context, widget.station, Uri.base.queryParameters['name'] ?? 'Вітальня');
           }));
     } else if (pg == 'navmenu') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {

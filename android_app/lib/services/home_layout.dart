@@ -3,16 +3,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Вигляд Головної: ті самі дані, але по-різному — оглядом, плитками, списком чи великими цифрами.
 class HomeLayout {
-  static const ids = ['overview', 'tiles', 'list', 'big'];
-  static const names = {'overview': 'Огляд', 'tiles': 'Плитки', 'list': 'Список', 'big': 'Великі цифри'};
+  static const ids = ['overview', 'rooms', 'tiles', 'list', 'big'];
+  static const names = {'overview': 'Огляд', 'rooms': 'Кімнати', 'tiles': 'Плитки', 'list': 'Список', 'big': 'Великі цифри'};
   static const hints = {
     'overview': 'Підсумок, доба стовпчиками, шкали зі стрілками і мітки. Найбільше інформації',
+    'rooms': 'Дім по кімнатах: підсумок за найгіршою кімнатою, далі картка кожної — станція й мітки разом',
     'tiles': 'Простий контроль картками: показники, мітки й кнопки станції однаковими плитками',
     'list': 'Усе коротко, рядками з лінією тренду. Зручно, коли датчиків і міток багато',
     'big': 'Лише головне, дуже великим шрифтом. Видно здалеку, наприклад з планшета на стіні',
   };
   static const icons = {
     'overview': Icons.dashboard_outlined,
+    'rooms': Icons.meeting_room_outlined,
     'tiles': Icons.grid_view_rounded,
     'list': Icons.view_list_rounded,
     'big': Icons.format_size_rounded,
