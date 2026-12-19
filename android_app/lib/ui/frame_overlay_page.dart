@@ -73,6 +73,7 @@ const _def = {
   'photo_layout': 'big',
   'photo_sensors': 'temperature,humidity,co2',
   'photo_tag_vals': 'temperature,feels',
+  'photo_style': 'classic',
   'photo_info_pos': 'bl',
   'photo_data_pos': 'auto',
   'photo_alert_pos': 'auto',
@@ -221,6 +222,24 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (st.settings.containsKey('photo_style')) ...[
+                      _label('Стиль'),
+                      _Choice(
+                        value: v['photo_style']!,
+                        options: const [('classic', 'Звичайний'), ('mini', 'Фоторамка')],
+                        onChanged: (x) => _set({'photo_style': x}),
+                      ),
+                      if (v['photo_style'] == 'mini')
+                        const Padding(
+                          padding: EdgeInsets.only(top: 6, bottom: 4),
+                          child: Text(
+                            'Великий годинник, під ним дата, погода й t° надворі (з мітки або з інтернету), без панелей. '
+                            'Дані датчиків — тихим рядком нижче.',
+                            style: TextStyle(color: kMuted, fontSize: 11),
+                          ),
+                        ),
+                      _label('Де'),
+                    ],
                     _PosPicker(
                       value: v['photo_info_pos']!,
                       options: const ['tl', 'tr', 'bl', 'br'],
@@ -774,6 +793,45 @@ String _tagText(Map<String, dynamic>? e, Map<String, String> s, {bool outdoor = 
   ].join(' ');
 }
 
+/// Прев'ю стилю «Фоторамка» (станція 7.06+): великий годинник, під ним «Сб, 19 груд. ⛅ 3°», тихий рядок даних.
+Widget _mini(Map<String, String> s, List<String> items, String Function(String) val, DateTime now, bool right) {
+  const sh = [Shadow(blurRadius: 8, color: Colors.black54, offset: Offset(0, 1))];
+  const mon = ['січ.', 'лют.', 'бер.', 'квіт.', 'трав.', 'черв.', 'лип.', 'серп.', 'вер.', 'жовт.', 'лист.', 'груд.'];
+  const ab = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+  String two(int v) => v.toString().padLeft(2, '0');
+  final big = switch (s['photo_clock_size']) {
+    's' => 22.0,
+    'l' => 38.0,
+    _ => 30.0,
+  };
+  final date = switch (s['photo_date_fmt']) {
+    'off' => '',
+    'date' => '${two(now.day)}.${two(now.month)}.${now.year}',
+    'short' => '${now.day} ${mon[now.month - 1]}',
+    _ => '${ab[now.weekday - 1]}, ${now.day} ${mon[now.month - 1]}',
+  };
+  final out = val('outdoor').replaceFirst(RegExp(r'^\S+ ?'), '');
+  final data = [for (final k in items) if (k != 'outdoor') val(k)].join('   ');
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: right ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+    children: [
+      if (s['photo_clock'] != '0') ...[
+        Text(
+          s['photo_time_fmt'] == '12' ? '${(now.hour + 11) % 12 + 1}:${two(now.minute)}' : '${two(now.hour)}:${two(now.minute)}',
+          style: TextStyle(color: Colors.white, fontSize: big, fontWeight: FontWeight.w700, height: 1, shadows: sh),
+        ),
+        Text(
+          [date, if (s['photo_wx'] != '0') '⛅', out].where((e) => e.isNotEmpty).join(' '),
+          style: TextStyle(color: Colors.white, fontSize: big * 0.36, fontWeight: FontWeight.w600, shadows: sh),
+        ),
+      ],
+      if (s['photo_info'] == '2' && data.isNotEmpty)
+        Text(data, style: TextStyle(color: Colors.white, fontSize: big * 0.27, shadows: sh)),
+    ],
+  );
+}
+
 /// Прев'ю 16:9: де опиниться годинник, дані, попередження й підпис (як розставляє станція 6.74+).
 class FrameOverlayPreview extends StatelessWidget {
   const FrameOverlayPreview({super.key, required this.settings, this.sensors = const {}, this.tags = const [], this.bg});
@@ -948,7 +1006,9 @@ class FrameOverlayPreview extends StatelessWidget {
                   ),
                 ),
               ),
-            if (info != '0' && s['photo_clock'] != '0')
+            if (s['photo_style'] == 'mini' && info != '0')
+              at(cpos, _mini(s, items, val, now, cpos[1] == 'r'))
+            else if (info != '0' && s['photo_clock'] != '0')
               at(
                 cpos,
                 Column(
@@ -979,7 +1039,8 @@ class FrameOverlayPreview extends StatelessWidget {
                   ],
                 ),
               ),
-            if (info == '2' && (items.isNotEmpty || s['photo_wx'] != '0')) at(dpos, data()),
+            if (s['photo_style'] != 'mini' && info == '2' && (items.isNotEmpty || s['photo_wx'] != '0'))
+              at(dpos, data()),
             if (s['photo_alerts'] != '0') at(apos, alert()),
           ],
         ),
