@@ -13497,6 +13497,103 @@ def _pf_lp_rows(eid):
     return title, [row] + list(rows)
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  v7.08 — оновлення станції з додатка й веб-панелі. Перевірка йшла у фоні, а відповідь на
+#  ota_check несла попередній результат (одразу після запуску — «нічого не відомо»), тож
+#  додаток не бачив нової версії; «Оновити», натиснуте, поки йшла перевірка, мовчки губилось.
+#  Тепер ota_check коротко чекає на перевірку, щойно перевірене (до 20 с) не перевіряє знову
+#  (додаток опитує стан), і відповідь каже busy, job (check|apply), checked_at і чим скінчилось
+#  останнє оновлення (apply: ok, msg). ota_apply чекає, поки скінчиться перевірка, і каже started.
+# ══════════════════════════════════════════════════════════════════════════════
+_OTA_LOCK = threading.Lock()
+_OTA_FRESH = 20
+_ota.update(job='', checked_at=0.0, apply=None)
+
+
+def _ota_check():
+    if _ota['busy']:
+        return False
+    _ota.update(busy=True, job='check', status=T('upd_checking'))
+
+    def _w():
+        with _OTA_LOCK:
+            try:
+                avail, lv, rv = updater.update_available()
+                _ota['local'] = lv; _ota['remote'] = rv; _ota['avail'] = avail; _ota['checked'] = True
+                if rv is None:
+                    _ota['status'] = T('upd_offline') if not _net_online() else 'Репо ще без VERSION'
+                elif avail:
+                    _ota['status'] = f"{T('upd_avail')}: {rv}"
+                else:
+                    _ota['status'] = T('upd_uptodate')
+            except Exception as e:
+                _ota['status'] = str(e)[:80]
+            finally:
+                _ota['checked_at'] = time.time()
+                if _ota.get('job') == 'check':          # оновлення, що чекає на цю перевірку, лишає busy
+                    _ota.update(busy=False, job='')
+    threading.Thread(target=_w, daemon=True).start()
+    return True
+
+
+def _ota_apply(what='all'):
+    if _ota.get('job') == 'apply':
+        return False
+    _ota.update(busy=True, job='apply', apply=None, status='Готую оновлення…')
+
+    def _w():
+        with _OTA_LOCK:                                  # перевірка, що саме йде, спершу скінчиться
+            ok, msg = False, ''
+            try:
+                ok, msg = updater.download_and_apply(what, log=lambda m: _ota.__setitem__('status', m))
+            except Exception as e:
+                msg = str(e)[:80]
+            _ota['status'] = msg
+            _ota['apply'] = {'ok': bool(ok), 'msg': msg, 'what': what, 'ts': round(time.time(), 1)}
+            if not (ok and what == 'all'):
+                _ota.update(busy=False, job='')
+                return
+            _ota['status'] = 'Оновлено ✓ Перезавантаження…'   # busy лишається до перезапуску
+        time.sleep(1.5)
+        try:
+            poller.stop()
+        except Exception:
+            pass
+        try:
+            pygame.quit()
+        except Exception:
+            pass
+        updater.reboot()
+    threading.Thread(target=_w, daemon=True).start()
+    return True
+
+
+def _ota_info(**extra):
+    a = _ota.get('apply')
+    d = {'status': _ota.get('status'), 'local': _ota.get('local'), 'remote': _ota.get('remote'),
+         'avail': bool(_ota.get('avail')), 'busy': bool(_ota.get('busy')), 'job': _ota.get('job') or '',
+         'checked_at': round(_ota.get('checked_at') or 0, 1), 'apply': dict(a) if a else None}
+    d.update(extra)
+    return d
+
+
+_hook_action_v707 = HOOKS.get('action')
+
+
+def _hook_action(name):
+    if name == 'ota_check':
+        t0 = time.time()
+        if not _ota['busy'] and t0 - (_ota.get('checked_at') or 0) > _OTA_FRESH:
+            _ota_check()
+        while _ota.get('job') == 'check' and time.time() - t0 < 2.5:    # коротко дочекатись свіжої відповіді
+            time.sleep(0.1)
+        return _ota_info()
+    if name == 'ota_apply':
+        return _ota_info(started=_ota_apply('all'))
+    return _hook_action_v707(name) if _hook_action_v707 else None
+
+
+HOOKS['action'] = _hook_action
 # ── v7.08: якість повітря з газового датчика мітки (BME68x): опір, індекс IAQ і eCO₂ (оцінка) ──────
 _IAQ_UK = ((50, 'добре'), (100, 'помірно'), (150, 'гірше'), (200, 'погано'), (300, 'дуже погано'), (501, 'шкідливо'))
 _IAQ_EN = ((50, 'good'), (100, 'moderate'), (150, 'fair'), (200, 'poor'), (300, 'very poor'), (501, 'unhealthy'))

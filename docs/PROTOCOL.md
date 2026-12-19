@@ -61,7 +61,7 @@
 | `ping` | — | `{t}` | ні |
 | `astro` | — | `{moon:{illum %, age_d, phase 0..1, idx, name, waxing}, sun:{rise, set}, kp:{now, status, storm, hist:[[ts,kp]], days:[{date,max}], updated}, aurora:{possible, need_kp, text}, retro:[{planet, glyph, from, to, days_left, progress, phase, area, advice}], forecast, tip, disclaimer}` | ні |
 | `settings_schema` | — | `{items:[{key, group, title, type: choice\|bool\|int\|float\|text\|time\|secret\|csv\|action, options:[[v, label]], min, max, step, unit, hint, restart, confirm, value}]}` у порядку меню (v6.45) | ні |
-| `action` | `{name}` — `gauge_reset`, `wx_refresh`, `ble_test`, `ble_fix`, `ble_restart`, `ota_check`, `ota_apply`, `reboot`, `pm_clean` (v7.02: продути SPS30; помилка `busy` / `sps30_offline`) | `{done, result?}` | так |
+| `action` | `{name}` — `gauge_reset`, `wx_refresh`, `ble_test`, `ble_fix`, `ble_restart`, `ota_check`, `ota_apply`, `reboot`, `pm_clean` (v7.02: продути SPS30; помилка `busy` / `sps30_offline`) | `{done, result?}`; для `ota_check` / `ota_apply` `result` = `{status, local, remote, avail, busy, job: check\|apply\|'', checked_at, apply: {ok, msg, what, ts}\|null}` (v7.08; до 7.08 — лише `status, local, remote, avail`, і `ota_check` відповідав результатом попередньої перевірки). `ota_check` чекає на перевірку до 2,5 с, повторні в межах 20 с нову не запускають (можна опитувати стан оновлення); `ota_apply` дочікується перевірки, що йде, і додає `started` (false — оновлення вже йде) | так |
 | `diag` | `{run:true}` (необов. — заново виконати самоперевірку) | `{ble:{state, detail, hint, address, clients, bluez, checks:[{id, ok, title, detail}], log:[...]}, status}` | ні |
 
 `subscribe` по BLE діє, поки телефон пише хоч щось раз на 90 с (додаток шле `ping` кожні 30 с).
