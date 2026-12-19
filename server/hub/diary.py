@@ -91,6 +91,14 @@ PLACES = [  # «Де були останні години?»
     ('p_work', 'На роботі', '🏢'),
     ('p_road', 'У дорозі', '🚗'),
 ]
+DURATIONS = [  # «Коли турбувало?» — до симптомів, одна відповідь
+    ('d_now', 'Щойно', '⏱️'),
+    ('d_morning', 'Зранку', '🌅'),
+    ('d_day', 'Вдень', '☀️'),
+    ('d_evening', 'Увечері', '🌆'),
+    ('d_night', 'Вночі', '🌙'),
+    ('d_allday', 'Весь день', '🔁'),
+]
 EXTRAS = [  # «Детальніше» — лише якщо людина сама хоче
     ('x_coffee', 'Багато кави', '☕'),
     ('x_alcohol', 'Алкоголь', '🍺'),
@@ -251,7 +259,7 @@ def focus_of(prof):
 
 # причини «не від погоди»: без цих днів перевіряємо погоду ще раз
 OTHER_CAUSES = {'c_stress', 'c_sleep', 'c_ill', 'c_tired', 'c_food'}
-CTX_PREFIX = ('c_', 'p_', 'x_')
+CTX_PREFIX = ('c_', 'p_', 'x_', 'd_')
 TAG_RE = re.compile(r'^[\w-]{1,24}$', re.U)
 PERSON_RE = re.compile(r'^[\w .-]{0,30}$', re.U)
 
@@ -464,6 +472,7 @@ def moon_info(ts):
 class Diary:
     def __init__(self, conn):
         self.c = conn
+        self.where = None      # whereabouts.Where: «де людина» — з чийого повітря брати мікроклімат (v7.02)
         self.c.executescript('''
             CREATE TABLE IF NOT EXISTS diary(id INTEGER PRIMARY KEY AUTOINCREMENT, dev TEXT, person TEXT,
                 ts INTEGER, tz INTEGER, well INTEGER, mood INTEGER, tags TEXT, note TEXT,
@@ -651,6 +660,13 @@ class Diary:
     def compute_factors(self, dev, e, loc=None):
         ts = e['ts']
         f = {}
+        # де була людина (телефон: брелок, мітки кімнат, станція, координати) — v7.02
+        wd = wrow = None
+        if self.where is not None and 'person' in e:
+            home = self.kv_get('loc_' + dev)
+            wd, wrow = self.where.source(dev, e['person'], ts, tuple(home) if home else None)
+            if wrow is not None and wrow.get('lat') is not None and e.get('lat') is None:
+                loc = (wrow['lat'], wrow['lon'])      # погода з інтернету там, де був телефон
 
         def put(k, v, nd=2):
             if v is not None:
@@ -712,6 +728,8 @@ class Diary:
         put('kp_prev', kp_prev, 2)
         if kp is not None:
             f['storm'] = int(kp >= 5)
+        if wrow is not None:
+            self.where.fill(wd, wrow, ts, f, lambda k, t: self._sample(dev, k, t, 900, 900))
         f.update(moon_info(ts))
         # час
         lt = time.gmtime(ts + e.get('tz', 0) * 60)
@@ -821,6 +839,19 @@ class Diary:
             await self.ensure_kp(http, t0, t1)
             await self.ensure_wx(http, loc, t0, t1)
             await self.ensure_aq(http, loc, t0, t1)
+            # погода там, де був телефон (трек «де я»): кожна інша клітинка 0.1°, не більше 5 за раз
+            cells = {}
+            if self.where is not None:
+                for e in stale:
+                    if e.get('lat') is not None or 'person' not in e:
+                        continue
+                    w = self.where.at(dev, e['person'], e['ts'])
+                    if w and w.get('lat') is not None and (not loc or _cell(loc) != _cell((w['lat'], w['lon']))):
+                        c = cells.setdefault(_cell((w['lat'], w['lon'])), [(w['lat'], w['lon']), e['ts'], e['ts']])
+                        c[1], c[2] = min(c[1], e['ts']), max(c[2], e['ts'])
+            for wl, a, b in list(cells.values())[:5]:
+                await self.ensure_wx(http, wl, a, b)
+                await self.ensure_aq(http, wl, a, b)
         for e in stale:
             eloc = (e['lat'], e['lon']) if e['lat'] is not None else loc
             e['factors'] = self.compute_factors(dev, e, eloc)
@@ -1286,6 +1317,7 @@ def meta():
         'causes': [{'key': k, 'name': n, 'emoji': e} for k, n, e in CAUSES],
         'places': [{'key': k, 'name': n, 'emoji': e} for k, n, e in PLACES],
         'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
+        'durations': [{'key': k, 'name': n, 'emoji': e} for k, n, e in DURATIONS],
         'beliefs': [{'key': k, 'name': n, 'emoji': e} for k, n, e, _ in BELIEFS],
         'conditions': [{'key': k, 'name': n, 'emoji': e, 'symptoms': list(s), 'beliefs': list(b)}
                        for k, n, e, s, b in CONDITIONS],
@@ -1517,6 +1549,62 @@ RISKS = [  # (ключ, група факторів, емодзі, f→(ріве
 ]
 LEVEL_UK = {1: 'можливо', 2: 'імовірно', 3: 'дуже імовірно'}
 
+# Шкала для плитки ризику: що міряємо, одиниці, межі шкали і зони (good — норма, warn — помірно, bad — погано).
+# Значення — з тих самих факторів, що й ризик. Ризики без числа (Місяць, ретрогради) шкали не мають.
+GAUGES = {
+    'p_fall': ('Зміна тиску за добу', lambda f: f.get('dp24'), 'гПа', 1, -15, 5,
+               [(-15, -8, 'bad'), (-8, -3, 'warn'), (-3, 5, 'good')]),
+    'p_rise': ('Зміна тиску за добу', lambda f: f.get('dp24'), 'гПа', 1, -5, 15,
+               [(-5, 3, 'good'), (3, 8, 'warn'), (8, 15, 'bad')]),
+    'storm': ('Геомагнітний індекс Kp', lambda f: f.get('kp'), '', 1, 0, 9,
+              [(0, 4, 'good'), (4, 6, 'warn'), (6, 9, 'bad')]),
+    'cold': ('Зміна температури за добу', lambda f: f.get('dt24'), '°C', 0, -15, 6,
+             [(-15, -8, 'bad'), (-8, -3, 'warn'), (-3, 6, 'good')]),
+    'heat': ('Температура надворі', lambda f: f.get('t_out'), '°C', 0, 10, 40,
+             [(10, 27, 'good'), (27, 32, 'warn'), (32, 40, 'bad')]),
+    'damp': ('Вологість надворі', lambda f: f.get('h_out'), '%', 0, 30, 100,
+             [(30, 80, 'good'), (80, 90, 'warn'), (90, 100, 'bad')]),
+    'dry': ('Вологість у кімнаті', lambda f: f.get('h_in'), '%', 0, 10, 75,
+            [(10, 25, 'bad'), (25, 40, 'warn'), (40, 60, 'good'), (60, 75, 'warn')]),
+    'stuffy': ('CO₂ у кімнаті', lambda f: f.get('co2'), 'ppm', 0, 400, 2500,
+               [(400, 1000, 'good'), (1000, 1500, 'warn'), (1500, 2500, 'bad')]),
+    'voc': ('Леткі речовини (VOC)', lambda f: f.get('voc'), '', 0, 0, 500,
+            [(0, 150, 'good'), (150, 250, 'warn'), (250, 500, 'bad')]),
+    'dust': ('Пил PM2.5', lambda f: _mx(f.get('pm25_in'), f.get('pm25_out')), 'мкг/м³', 0, 0, 100,
+             [(0, 15, 'good'), (15, 35, 'warn'), (35, 100, 'bad')]),
+    'pollen': ('Пилок', lambda f: _mx(f.get('pollen_tree'), f.get('pollen_grass'), f.get('pollen_weed')), 'зерен/м³', 0,
+               0, 300, [(0, 30, 'good'), (30, 100, 'warn'), (100, 300, 'bad')]),
+}
+
+
+def gauge(key, f):
+    """Шкала для ризику key за факторами f: {label, value, unit, min, max, zones, norm, zone, dev}.
+    dev — словами, наскільки значення поза нормою («нижче норми на 12 %»)."""
+    g = GAUGES.get(key)
+    if not g:
+        return None
+    label, fn, unit, nd, lo, hi, zones = g
+    try:
+        v = fn(f)
+    except (TypeError, ValueError):
+        v = None
+    if v is None:
+        return None
+    good = [(a, b) for a, b, z in zones if z == 'good']
+    n_lo, n_hi = min(a for a, _ in good), max(b for _, b in good)
+    zone = next((z for a, b, z in zones if a <= v <= b), 'bad' if v < lo or v > hi else 'good')
+    u = f' {unit}' if unit else ''
+    if v < n_lo:
+        dev = f'нижче норми на {_fmt(n_lo - v, nd)}{u}'
+    elif v > n_hi:
+        dev = f'вище норми на {_fmt(v - n_hi, nd)}{u}'
+    else:
+        dev = 'у межах норми'
+    sg = key in ('p_fall', 'p_rise', 'cold')
+    return {'label': label, 'value': round(v, nd if nd else 0), 'text': _fmt(v, nd, unit, sg), 'unit': unit,
+            'min': lo, 'max': hi, 'zones': [[a, b, z] for a, b, z in zones], 'norm': [n_lo, n_hi],
+            'norm_text': f'норма {_fmt(n_lo, 0, "", sg)}…{_fmt(n_hi, 0, "", sg)}{u}', 'zone': zone, 'dev': dev}
+
 # Що загалом буває причиною симптому — коли зараз жодна умова не «горить», підкажемо, на що звернути увагу.
 SYM_HINTS = {
     'headache': 'перепад тиску, задуха (CO₂), недосип, мало води, екран',
@@ -1673,7 +1761,7 @@ def outlook(prof, f, ins=None):
         text = f'{what[0].upper() + what[1:]}: {LEVEL_UK[lvl]} ' + ', '.join(names)
         risks.append({'key': key, 'emoji': emo, 'level': lvl, 'what': what, 'symptoms': list(syms),
                       'text': text, 'tip': tip,
-                      'personal': bool(mine or proof), 'sens': sv.get('sens'),
+                      'personal': bool(mine or proof), 'sens': sv.get('sens'), 'gauge': gauge(key, f),
                       'why': ('у ваших записах це підтверджується' if proof else
                               'з урахуванням вашої анкети' if mine else 'загальне спостереження')})
         for x in syms:

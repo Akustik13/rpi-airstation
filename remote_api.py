@@ -145,10 +145,26 @@ def _v_photo_sensors(v):
     if isinstance(v, (list, tuple)):
         v = ','.join(str(x) for x in v)
     keys = [k for k in str(v).split(',') if k]
-    bad = [k for k in keys if k not in PHOTO_SENSOR_KEYS]
+    keys = [k.upper().replace('TAG_', 'tag_') if k.lower().startswith('tag_') else k for k in keys]
+    bad = [k for k in keys if k not in PHOTO_SENSOR_KEYS and not _TAG_KEY.match(k)]
     if bad:
         raise ValueError('unknown: ' + ','.join(bad))
     return ','.join(dict.fromkeys(keys))
+
+
+# v7.03: мітка на фоторамці — ключ tag_<MAC без двокрапок>; що з неї показувати — photo_tag_vals
+_TAG_KEY = re.compile(r'^tag_[0-9A-F]{12}$')
+PHOTO_TAG_VALS = ('temperature', 'feels', 'humidity', 'pressure')
+
+
+def _v_photo_tag_vals(v):
+    if isinstance(v, (list, tuple)):
+        v = ','.join(str(x) for x in v)
+    keys = [k for k in str(v).split(',') if k]
+    bad = [k for k in keys if k not in PHOTO_TAG_VALS]
+    if bad:
+        raise ValueError('unknown: ' + ','.join(bad))
+    return ','.join(k for k in PHOTO_TAG_VALS if k in keys)   # порядок завжди однаковий
 
 
 SETTINGS = {
@@ -201,6 +217,7 @@ SETTINGS = {
     'remote_pin':      _v_pin,
     'ble_ctl':         _v_bool,
     'ble_name':        _v_text(20),
+    'station_room':    _v_text(24),        # v7.04: у якій кімнаті стоїть станція
     'ext_mac':         _v_text(17),
     'ext_macs':        lambda v: _v_macs(v),
     'tag_show':        lambda v: _v_tag_show(v),
@@ -213,6 +230,10 @@ SETTINGS = {
     'pressure_mode':   _v_choice('abs', 'sea'),
     'temp_source':     _v_choice('bmp280', 'scd41'),
     'poll_sec':        _v_int(1, 600),
+    # v7.02: продувка датчика пилу SPS30
+    'pm_clean_days':   _v_int(0, 30),
+    'pm_clean_hour':   _v_int(-1, 23),
+    'pm_clean_settle': _v_int(10, 600),
     'graph_hours':     _v_choice('1', '3', '6', '12', '24', '48', '72', '168'),
     'screen_id':       _v_text(60),
     'main_graph':      _v_choice('co2', 'voc_index', 'nox_index', 'pm2_5', 'pm10', 'temperature', 'humidity', 'pressure'),
@@ -245,6 +266,7 @@ SETTINGS = {
     'photo_info_pos':  _v_choice('bl', 'br', 'tl', 'tr'),
     # v6.66
     'photo_sensors':   _v_photo_sensors,
+    'photo_tag_vals':  _v_photo_tag_vals,
     'photo_wx':        _v_bool,
     'photo_layout':    _v_choice('big', 'row', 'col', 'card'),
     'photo_data_pos':  _v_choice('auto', 'bl', 'br', 'tl', 'tr'),
@@ -279,12 +301,14 @@ DEFAULTS = {
     'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'scan', 'wx_provider': 'om_best', 'kp_source': 'noaa', 'gauge_shape': 'auto', 'cal_temperature': '0', 'cal_humidity': '0', 'cal_pressure': '0', 'cal_co2': '0', 'cal_voc_index': '0', 'cal_nox_index': '0', 'astro_astrology': '0', 'astro_zodiac': 'tropical', 'astro_retro_src': 'calc', 'astro_aspects': '1', 'astro_orb': '6', 'pressure_unit': 'hpa',
     'cloud_enabled': '0', 'cloud_port': '8883', 'cloud_tls': '1', 'ble_ctl': '1',
     'ble_name': NAME, 'lang': 'uk', 'temp_unit': 'c', 'pressure_mode': 'abs', 'temp_source': 'bmp280',
+    'pm_clean_days': '7', 'pm_clean_hour': '3', 'pm_clean_settle': '60',
     'poll_sec': '5', 'graph_hours': '24', 'screen_id': 'air', 'main_graph': 'co2', 'main_graph_style': 'bars',
     'metric_style': 'bars', 'box1_style': '', 'box2_style': '', 'box3_style': '',
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
-    'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
+    'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_tag_vals': 'temperature,feels', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
     'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_caption_pos': 'tc', 'photo_clock': '1', 'photo_time_fmt': '24', 'photo_date_fmt': 'full', 'photo_clock_size': 'm', 'photo_geo': '1', 'photo_mem_days': '1',
+    'station_room': '',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 # v6.69: власний сервер на Synology (server/docker-compose.nas.yml). Записуються в налаштування
@@ -376,6 +400,15 @@ def _ext_summary():
 def state():
     lat = _hook('latest', default={}) or {}
     sensors = {k: _num(lat.get(k)) for k in SENSOR_KEYS if lat.get(k) is not None}
+    pm_clean = None
+    try:                                            # v7.02: продувка SPS30 — PM не надсилати
+        import sensors as _sens
+        pm_clean = _sens.pm_clean_state()
+    except Exception:
+        pass
+    if pm_clean:
+        for k in ('pm1_0', 'pm2_5', 'pm4_0', 'pm10', 'aqi'):
+            sensors.pop(k, None)
     out = None
     if _outdoor['data'] and time.time() - _outdoor['ts'] < 600:
         out = dict(_outdoor['data'])
@@ -394,10 +427,12 @@ def state():
         'ts': round(lat.get('ts') or time.time(), 1),
         'ver': version(),
         'name': get_setting('ble_name', NAME) or NAME,
+        'room': ' '.join((get_setting('station_room', '') or '').split())[:24],   # v7.04
         'screen': _hook('get_screen', default=None),
         'display_on': bool(_hook('is_display_on', default=True)),
         'brightness': _hook('get_brightness', default=None),
         'sensors': sensors,
+        'pm_clean': pm_clean,
         'outdoor': out,
         'ext': _ext_summary(),
         'status': dict(STATUS),
@@ -497,6 +532,8 @@ def _S(key, group, title, typ, **kw):
 SCHEMA = [
     # Головні
     _S('start_mode', 'Головні', 'Після запуску показувати', 'choice', options=[['station', 'Станцію'], ['photo', 'Фоторамку']]),
+    _S('station_room', 'Головні', 'Кімната, де стоїть станція', 'text', max=24,
+       hint='Вітальня, Спальня, Кухня… Порожньо — не задано. Мітки в тій самій кімнаті доповнюють станцію'),
     _S('lang', 'Головні', 'Мова', 'choice', options=[['uk', 'Українська'], ['en', 'English']]),
     _S('temp_unit', 'Головні', 'Одиниці температури', 'choice', options=[['c', '°C'], ['f', '°F']]),
     _S('pressure_unit', 'Головні', 'Одиниці тиску', 'choice', options=[['hpa', 'hPa'], ['mmhg', 'мм рт. ст.'], ['inhg', 'inHg']]),
@@ -552,7 +589,8 @@ SCHEMA = [
     _S('photo_fit_land', 'Фоторамка', 'Горизонтальні фото', 'choice', options=[['cover', 'На весь екран'], ['fit', 'Повністю']], hint='коли розміщення «окремо»'),
     _S('photo_fit_port', 'Фоторамка', 'Вертикальні фото', 'choice', options=[['fit', 'Повністю'], ['cover', 'На весь екран (сильно обріже)']], hint='коли розміщення «окремо»'),
     _S('photo_info', 'Фоторамка', 'Поверх фото', 'choice', options=[['0', 'Нічого'], ['1', 'Годинник'], ['2', 'Годинник + датчики']]),
-    _S('photo_sensors', 'Фоторамка', 'Які дані показувати', 'csv', hint='temperature, humidity, pressure, co2, voc_index, nox_index, pm2_5, pm10, outdoor'),
+    _S('photo_sensors', 'Фоторамка', 'Які дані показувати', 'csv', hint='temperature, humidity, pressure, co2, voc_index, nox_index, pm2_5, pm10, outdoor, tag_<MAC>'),
+    _S('photo_tag_vals', 'Фоторамка', 'Мітки на рамці показують', 'csv', hint='temperature, feels (відчувається як, лише надворі), humidity, pressure'),
     _S('photo_wx', 'Фоторамка', 'Погода з інтернету', 'bool'),
     _S('photo_layout', 'Фоторамка', 'Компоновка даних', 'choice', options=[['big', 'Температура велика, решта дрібно'], ['row', 'Усе в один рядок'], ['col', 'Стовпчиком'], ['card', 'Стовпчиком на панелі']]),
     _S('photo_data_pos', 'Фоторамка', 'Де дані сенсорів', 'choice', options=[['auto', 'Авто (навпроти годинника)'], ['bl', 'Знизу ліворуч'], ['br', 'Знизу праворуч'], ['tl', 'Вгорі ліворуч'], ['tr', 'Вгорі праворуч']]),
@@ -607,6 +645,13 @@ SCHEMA = [
     _S('poll_sec', 'Сенсори', 'Опитування сенсорів', 'int', min=1, max=600, step=1, unit='с', restart=True),
     _S('i2c_bus', 'Сенсори', 'Шина I2C', 'int', min=0, max=20, step=1, restart=True),
     _S('time_mode', 'Сенсори', 'Час', 'choice', options=[['network', 'З мережі'], ['manual', 'Вручну']], restart=True),
+    _S('pm_clean_days', 'Сенсори', 'Продувка датчика пилу: кожні', 'int', min=0, max=30, step=1, unit='діб',
+       hint='SPS30 продуває вентилятор ~10 с; 0 = лише вручну'),
+    _S('pm_clean_hour', 'Сенсори', 'Продувка: о котрій годині', 'int', min=-1, max=23, step=1, unit='год',
+       hint='-1 = будь-коли'),
+    _S('pm_clean_settle', 'Сенсори', 'Продувка: стабілізація після', 'int', min=10, max=600, step=10, unit='с',
+       hint='Виміри пилу під час продувки і стабілізації не зберігаються, не надсилаються і не дають тривог'),
+    _S('pm_clean', 'Сенсори', 'Продути датчик пилу зараз', 'action', confirm=True),
     # Bluetooth
     _S('ble_ctl', 'Bluetooth', 'Bluetooth на станції', 'bool'),
     _S('ble_name', 'Bluetooth', 'Ім\'я в ефірі', 'text', max=20),
@@ -645,9 +690,9 @@ ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
 
 # v6.65: «просте» меню (додаток і станція) — основне для користувача; решта — «розширене»
 SIMPLE_KEYS = {
-    'start_mode', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
+    'start_mode', 'station_room', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
     'slideshow', 'slideshow_sec', 'carousel', 'bright_mode', 'bright_day', 'bright_night', 'bright_from',
-    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_wx', 'photo_layout',
+    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_tag_vals', 'photo_wx', 'photo_layout',
     'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos', 'photo_caption', 'photo_caption_pos',
     'photo_clock', 'photo_time_fmt', 'photo_date_fmt', 'photo_clock_size',
     'kp_source', 'astro_astrology',
@@ -799,6 +844,12 @@ def _dispatch(op, a, session, pin):
         if name == 'gauge_reset':
             set_setting('gauge_reset', str(time.time()))
             return {'done': name}
+        if name == 'pm_clean':
+            import sensors
+            ok, msg = sensors.sps30_fan_clean('remote')
+            if not ok:
+                raise ValueError(msg)
+            return {'done': name, 'result': sensors.pm_clean_state()}
         if name in ('ble_restart', 'ble_test', 'ble_fix'):
             import ble_diag, ble_server
             if name == 'ble_restart':

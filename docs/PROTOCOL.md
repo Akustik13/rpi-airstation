@@ -61,7 +61,7 @@
 | `ping` | — | `{t}` | ні |
 | `astro` | — | `{moon:{illum %, age_d, phase 0..1, idx, name, waxing}, sun:{rise, set}, kp:{now, status, storm, hist:[[ts,kp]], days:[{date,max}], updated}, aurora:{possible, need_kp, text}, retro:[{planet, glyph, from, to, days_left, progress, phase, area, advice}], forecast, tip, disclaimer}` | ні |
 | `settings_schema` | — | `{items:[{key, group, title, type: choice\|bool\|int\|float\|text\|time\|secret\|csv\|action, options:[[v, label]], min, max, step, unit, hint, restart, confirm, value}]}` у порядку меню (v6.45) | ні |
-| `action` | `{name}` — `gauge_reset`, `wx_refresh`, `ble_test`, `ble_fix`, `ble_restart`, `ota_check`, `ota_apply`, `reboot` | `{done, result?}` | так |
+| `action` | `{name}` — `gauge_reset`, `wx_refresh`, `ble_test`, `ble_fix`, `ble_restart`, `ota_check`, `ota_apply`, `reboot`, `pm_clean` (v7.02: продути SPS30; помилка `busy` / `sps30_offline`) | `{done, result?}` | так |
 | `diag` | `{run:true}` (необов. — заново виконати самоперевірку) | `{ble:{state, detail, hint, address, clients, bluez, checks:[{id, ok, title, detail}], log:[...]}, status}` | ні |
 
 `subscribe` по BLE діє, поки телефон пише хоч щось раз на 90 с (додаток шле `ping` кожні 30 с).
@@ -83,6 +83,20 @@
 }
 ```
 `outdoor` — `null`, поки немає свіжих (< 10 хв) даних від зовнішнього датчика.
+
+`pm_clean` (v7.02) — `null` або `{phase, left, reason, last}`, поки виміри датчика пилу SPS30 позначені:
+`phase` = `clean` (вентилятор продуває, ~10 с) · `settle` (стабілізація, `pm_clean_settle` с) ·
+`start` (перші 30–60 с після старту датчика); `left` — скільки секунд ще; `reason` = `auto`/`manual`/`remote`/`start`;
+`last` — час останньої продувки (unix). Поки `pm_clean` не `null`, у `sensors` немає `pm1_0`, `pm2_5`, `pm4_0`, `pm10`
+і `aqi`: ці виміри не зберігаються в історії станції й сервера і не мають давати тривог «перевищення пилу».
+Налаштування: `pm_clean_days` (0–30, типово 7; 0 = лише вручну), `pm_clean_hour` (-1–23, типово 3; -1 = будь-коли),
+`pm_clean_settle` (10–600 с, типово 60). Власну автопродувку датчика (раз на 168 год, станція про неї не знала)
+станція вимикає при старті SPS30 і продуває його сама за цим розкладом.
+
+`room` (v7.04) — кімната, де стоїть станція (налаштування `station_room`, до 24 символів; `""` — не задано).
+Станція — одне з джерел дому, як мітка: додаток збирає картки кімнат (станція + мітки з тією ж кімнатою),
+а «Де я» вважає людину біля станції, коли телефон найсильніше чує мітку з кімнати станції.
+Задати: Меню станції → Датчик → кнопка «Станція: …», `settings_set {station_room}` або додаток → «Кімнати».
 
 `status` (v6.41) — стан модулів зв'язку станції:
 * `ble`: `off` (вимкнено, `ble_ctl=0`) · `starting` · `advertising` (реклама, чекає телефон) ·
@@ -477,6 +491,12 @@ log_period_min, прапорці (біт 0 — годинник виставле
 `photo_alerts` `0/1` — попередження лише коли показник поза нормою (CO₂, PM, VOC/NOx за порогами, вологість <30/>70 %, температура <16/>28 °C).
 `photo_fit` `auto` тепер означає «окремо за орієнтацією»: `photo_fit_land` (типово `cover`) і `photo_fit_port` (типово `fit`).
 
+**v7.03 — мітки на фоторамці:** у `photo_sensors` можна додати прив'язану мітку ключем `tag_<MAC без двокрапок>`
+(напр. `tag_AABBCCDDEE02`; мітку «Надворі» станції показує `outdoor`). Що показувати з міток і з `outdoor` —
+`photo_tag_vals`, csv із `temperature, feels, humidity, pressure` (типово `temperature,feels`). `feels` — «відчувається як»,
+лише для міток надворі: уявна температура Стедмана AT = T + 0.33·e − 0.70·v − 4 (вітер v — з погоди в інтернеті),
+колір — зони UTCI. Без живої мітки `outdoor` бере температуру, вологість і `apparent_temperature` з інтернету.
+
 ### v6.70: QR автопідключення
 Станція (Меню → Основне / Додаток → «QR: підключити телефон», 2 хв) показує
 `airstation://pair?v=1&name=<ble_name>&mac=<BT MAC>&pin=<remote_pin>&ip=<LAN IP,…>`
@@ -619,3 +639,21 @@ VOC Index: до 150 — норма, 150–250 — посередньо, пона
 вважається на зв'язку, якщо `status=online` і стан свіжіший за 150 с; поле `mqtt` — хаб бачить брокер).
 Схема (станція вгорі, телефон зліва, сервер справа; зелена стрілка — є зв'язок, сіра пунктирна —
 немає) — у бічній панелі станції (тап → Меню → Bluetooth), у шапці веб-панелі й додатка.
+### Хаб: «де я» — мікроклімат людини для щоденника (`whereabouts.py`)
+Телефон (налаштування в додатку: Мітки → «Де я: мікроклімат людини») шле, що чує поруч:
+`POST /api/<id>/whereabouts` `{cfg?:{wear:[MAC…], bed:MAC|"", home_r:м}, rows:[{ts, tz, st, lat?, lon?, acc?,
+heard:{MAC:{r:dBm, k:"room|carry|outdoor", n:"назва", v:{temperature:…, humidity:…}}}}]}`.
+`st=1` — телефон біля станції (зв'язаний по Bluetooth або станція чує брелок). Значення міток із `v`
+лягають у `samples` (`x<4hex>_…`), якщо станція не дала свої за ±30 с.
+
+Щоденник бере «повітря людини» (`t_in`, `h_in`, `co2`, `voc`, `pm*_in`) за записом телефона ±30 хв:
+вночі (22–7) мітка спальні → станція → мітка кімнати (найсильніший сигнал) → спальня → брелок →
+«не вдома» (далі `home_r`, типово 300 м: дані станції людині не підставляються, погода — з інтернету
+там, де телефон) → станція. Брелок добирає те, чого немає в основному джерелі. Фактор `src` показує
+вибір. Без записів телефона все як раніше (станція).
+
+`GET /api/<id>/whereabouts/now` → `{src, title, name, why, mac, extra, vals, at, bed_guess, cfg}`;
+`GET /api/<id>/whereabouts?hours=24&max=1500&wx=1` → трек для карти `{rows:[{…запис, src, name, why, air:{t_in,
+h_in, co2, voc, pm25_in}, wx:{t_out, h_out, p, wind, cloud, pm25_out, pm10_out, pollen_*}}]}` (`air` — повітря людини з
+обраного джерела, `wx` — погода й пил з інтернету в точці, лише з `wx=1`); `DELETE /api/<id>/whereabouts` — стерти трек.
+Записи особисті (з акаунтами — лише свої), зберігаються 180 днів.

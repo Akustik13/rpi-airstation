@@ -30,6 +30,7 @@ from aiohttp import web
 from PIL import Image, ImageOps
 
 import diary as diary_mod
+import whereabouts
 import accounts
 import mqtt_guard
 
@@ -1242,7 +1243,7 @@ async def _diary_now(request, dev, person, prof):
             await d.ensure_aq(http, loc, now, now)
     except Exception as ex:
         log.warning('diary now: %s', ex)
-    f_now = d.compute_factors(dev, {'ts': now, 'tz': 0}, loc)
+    f_now = d.compute_factors(dev, {'ts': now, 'tz': 0, 'person': person if person is not None else ''}, loc)
     ins = diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
                              track_off=diary_mod.effective_off(prof))
     return now, ents, f_now, ins
@@ -1317,6 +1318,114 @@ async def diary_profile_put(request):
     return web.json_response({**prof, 'off_eff': diary_mod.effective_off(prof)})
 
 
+# ── «де я»: з чийого повітря брати мікроклімат людини (v7.02, whereabouts.py) ──
+def _where_person(request, body=None):
+    """Чиї записи: з акаунтами — лише свої (координати особисті), інакше — ім'я з запиту."""
+    given = (body or {}).get('person') if isinstance(body, dict) else None
+    return _diary_person(request, given if given is not None else request.query.get('person')) or ''
+
+
+@routes.post('/api/{dev}/whereabouts')
+async def where_add(request):
+    """Телефон: {cfg?: {wear, bed, home_r}, rows: [{ts, tz, st, sr, lat, lon, acc, heard: {MAC: {r, k, n, g, v}}}]}.
+    sr — кімната станції, g — кімната мітки (v7.04)."""
+    dev = _dev(request)
+    try:
+        b = await request.json()
+        if not isinstance(b, dict):
+            raise ValueError('object')
+        w = request.app['where']
+        person = _where_person(request, b)
+        cfg = w.set_cfg(dev, person, whereabouts.clean_cfg(b['cfg'])) if isinstance(b.get('cfg'), dict) else None
+        rows = b.get('rows') or []
+        if isinstance(rows, list) and any(isinstance(r, dict) and 'sr' not in r for r in rows):
+            # старий додаток не шле кімнату станції (v7.04) — береться з останнього стану станції
+            sr = next((str((d.get('state') or {}).get('room') or '') for d in request.app['db'].devices()
+                       if d['id'] == dev), '')
+            if sr:
+                rows = [dict(r, sr=sr) if isinstance(r, dict) and 'sr' not in r else r for r in rows]
+        n = w.add(dev, person, rows)
+    except (ValueError, TypeError) as ex:
+        raise web.HTTPBadRequest(text=f'bad whereabouts: {ex}')
+    return web.json_response({'ok': n, **({'cfg': cfg} if cfg is not None else {})})
+
+
+@routes.get('/api/{dev}/whereabouts/now')
+async def where_now(request):
+    """Де людина зараз і з чого береться її мікроклімат: {src, name, why, mac, extra, vals, at, bed_guess, cfg}."""
+    dev = _dev(request)
+    person = _where_person(request)
+    d, w = request.app['diary'], request.app['where']
+    now = time.time()
+    loc = await _diary_loc(request, dev)
+    dec, row = w.source(dev, person, now, loc)
+    f = d.compute_factors(dev, {'ts': now, 'tz': 0, 'person': person}, loc)
+    vals = {k: f[k] for k in whereabouts.INDOOR + ('t_out', 'h_out', 'p') if isinstance(f.get(k), (int, float))}
+    return web.json_response({**dec, 'title': whereabouts.SRC_NAME.get(dec['src'], ''), 'vals': vals,
+                              'at': row['ts'] if row else None, 'bed_guess': w.bed_guess(dev, person),
+                              'cfg': w.cfg(dev, person)})
+
+
+@routes.get('/api/{dev}/whereabouts')
+async def where_track(request):
+    """Трек телефона: ?hours=24 (до 31 доби), &max=1500 точок. Кожна точка — що чув телефон, рішення (src…),
+    air — повітря людини (мітка, брелок чи станція); з &wx=1 ще й wx — погода, пил і пилок з інтернету там,
+    де був телефон (для карти)."""
+    dev = _dev(request)
+    try:
+        hours = max(1, min(int(request.query.get('hours', 24)), 744))
+        most = max(50, min(int(request.query.get('max', 1500)), 5000))
+    except ValueError:
+        raise web.HTTPBadRequest(text='hours/max')
+    now = time.time()
+    w, d, person = request.app['where'], request.app['diary'], _where_person(request)
+    cfg, home = w.cfg(dev, person), d.kv_get('loc_' + dev)
+    rows = whereabouts.thin(w.track(dev, person, now - hours * 3600, now + 600, limit=50000), most)
+
+    def sample(k, t):
+        return d._sample(dev, k, t, 900, 900)
+
+    for r in rows:
+        dec = whereabouts.decide(r, cfg, tuple(home) if home else None)
+        r.update(dec)
+        r['air'] = w.air(dec, r, sample)
+    if request.query.get('wx') and rows:
+        cells = {}
+        for r in rows:
+            if r.get('lat') is not None:
+                c = cells.setdefault(diary_mod._cell((r['lat'], r['lon'])), [(r['lat'], r['lon']), 0])
+                c[1] += 1
+        http = request.app['http']
+        if http is not None and cells:
+            async def fetch():
+                for loc, _ in sorted(cells.values(), key=lambda x: -x[1])[:6]:
+                    await d.ensure_wx(http, loc, rows[0]['ts'], rows[-1]['ts'])
+                    await d.ensure_aq(http, loc, rows[0]['ts'], rows[-1]['ts'])
+            try:
+                await asyncio.wait_for(fetch(), 25)
+            except Exception as ex:
+                log.warning('whereabouts wx: %s', ex)
+        for r in rows:
+            if r.get('lat') is None:
+                continue
+            cell = diary_mod._cell((r['lat'], r['lon']))
+            wx = {}
+            x = d._wx_at(cell, r['ts'])
+            if x:
+                wx.update({k: v for k, v in zip(('t_out', 'h_out', 'p', 'wind', 'cloud'), x[1:]) if v is not None})
+            wx.update({k: round(v, 1) for k, v in d._aq(cell, r['ts']).items() if v is not None})
+            if wx:
+                r['wx'] = wx
+    return web.json_response({'rows': rows})
+
+
+@routes.delete('/api/{dev}/whereabouts')
+async def where_forget(request):
+    """Стерти свій трек «де я» (налаштування брелока й спальні лишаються)."""
+    dev = _dev(request)
+    return web.json_response({'deleted': request.app['where'].forget(dev, _where_person(request))})
+
+
 @routes.get('/api/{dev}/diary.csv')
 async def diary_csv(request):
     dev = _dev(request)
@@ -1369,6 +1478,7 @@ def make_app():
     app['db'] = DB(DATA / 'history.sqlite')
     app['bus'] = Bus(app['db'])
     app['diary'] = diary_mod.Diary(app['db'].c)
+    app['where'] = app['diary'].where = whereabouts.Where(app['db'].c)
     app['acc'] = accounts.Accounts(app['db'].c, STATION_ID, STATION_PASS, APP_PASS)
     app['mqtt_users'] = {}
     app['acc'].kick = _kick_mqtt(app)
