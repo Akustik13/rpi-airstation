@@ -1327,7 +1327,8 @@ def _where_person(request, body=None):
 
 @routes.post('/api/{dev}/whereabouts')
 async def where_add(request):
-    """Телефон: {cfg?: {wear, bed, home_r}, rows: [{ts, tz, st, lat, lon, acc, heard: {MAC: {r, k, n, v}}}]}."""
+    """Телефон: {cfg?: {wear, bed, home_r}, rows: [{ts, tz, st, sr, lat, lon, acc, heard: {MAC: {r, k, n, g, v}}}]}.
+    sr — кімната станції, g — кімната мітки (v7.04)."""
     dev = _dev(request)
     try:
         b = await request.json()
@@ -1336,7 +1337,14 @@ async def where_add(request):
         w = request.app['where']
         person = _where_person(request, b)
         cfg = w.set_cfg(dev, person, whereabouts.clean_cfg(b['cfg'])) if isinstance(b.get('cfg'), dict) else None
-        n = w.add(dev, person, b.get('rows') or [])
+        rows = b.get('rows') or []
+        if isinstance(rows, list) and any(isinstance(r, dict) and 'sr' not in r for r in rows):
+            # старий додаток не шле кімнату станції (v7.04) — береться з останнього стану станції
+            sr = next((str((d.get('state') or {}).get('room') or '') for d in request.app['db'].devices()
+                       if d['id'] == dev), '')
+            if sr:
+                rows = [dict(r, sr=sr) if isinstance(r, dict) and 'sr' not in r else r for r in rows]
+        n = w.add(dev, person, rows)
     except (ValueError, TypeError) as ex:
         raise web.HTTPBadRequest(text=f'bad whereabouts: {ex}')
     return web.json_response({'ok': n, **({'cfg': cfg} if cfg is not None else {})})

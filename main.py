@@ -13212,5 +13212,57 @@ def _lp_hit(pos):
 
 
 
+# ── v7.04: кімната станції. Станція — одне з джерел дому, як мітка: «Станція: вітальня».
+# Меню → Датчик: кнопка «Станція: …» у заголовку перебирає кімнати (ті самі підказки й кімнати міток).
+_draw_menu_ext_v704 = _draw_menu_ext
+
+
+def _station_room():
+    return ' '.join((db.get_setting('station_room', '') or '').split())[:24]
+
+
+def _station_room_opts(m):
+    rooms = [r for r in (m.ROOMS if m else ()) if r != 'Надворі']
+    for d in (m.summary() if m else []):          # власні кімнати міток теж
+        r = d.get('room') or ''
+        if r and d.get('kind', 'room') == 'room' and r not in rooms and r != 'Надворі':
+            rooms.append(r)
+    cur = _station_room()
+    if cur and cur not in rooms:
+        rooms.append(cur)
+    return [''] + rooms
+
+
+def _draw_menu_ext():
+    _draw_menu_ext_v704()
+    uk = _uk()
+    x, y, full = 150, 154, 1100
+    m = _ext_mod()
+    many = m is not None and len(m.summary()) >= 2
+    r = _station_room()
+    txt = (f'Станція: {r}' if r else 'Станція: кімнату не задано') if uk else \
+        (f'Station: {r}' if r else 'Station: no room set')
+    _v14_button('ext:stroom', (x + full - (660 if many else 330), y + 6, 310, 38), C.PURPLE, txt[:28])
+
+
+_menu_hit_v704 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active'] and _menu_tab[0] == 'ext':
+        for label, rect in list(_menu_buttons_v14):
+            if label == 'ext:stroom' and pygame.Rect(rect).collidepoint(pos):
+                opts = _station_room_opts(_ext_mod())
+                cur = _station_room()
+                nxt = opts[(opts.index(cur) + 1) % len(opts)] if cur in opts else ''
+                db.set_setting('station_room', nxt)
+                _menu_msg[0] = (('Станція: ' + nxt) if nxt else 'Кімнату станції знято') if _uk() else \
+                    (('Station: ' + nxt) if nxt else 'Station room cleared')
+                _wake_main()
+                return
+    return _menu_hit_v704(pos, buttons)
+
+
+
 if __name__ == '__main__':
     main()

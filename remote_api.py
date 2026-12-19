@@ -217,6 +217,7 @@ SETTINGS = {
     'remote_pin':      _v_pin,
     'ble_ctl':         _v_bool,
     'ble_name':        _v_text(20),
+    'station_room':    _v_text(24),        # v7.04: у якій кімнаті стоїть станція
     'ext_mac':         _v_text(17),
     'ext_macs':        lambda v: _v_macs(v),
     'tag_show':        lambda v: _v_tag_show(v),
@@ -307,6 +308,7 @@ DEFAULTS = {
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
     'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_tag_vals': 'temperature,feels', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
     'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_caption_pos': 'tc', 'photo_clock': '1', 'photo_time_fmt': '24', 'photo_date_fmt': 'full', 'photo_clock_size': 'm', 'photo_geo': '1', 'photo_mem_days': '1',
+    'station_room': '',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
 # v6.69: власний сервер на Synology (server/docker-compose.nas.yml). Записуються в налаштування
@@ -425,6 +427,7 @@ def state():
         'ts': round(lat.get('ts') or time.time(), 1),
         'ver': version(),
         'name': get_setting('ble_name', NAME) or NAME,
+        'room': ' '.join((get_setting('station_room', '') or '').split())[:24],   # v7.04
         'screen': _hook('get_screen', default=None),
         'display_on': bool(_hook('is_display_on', default=True)),
         'brightness': _hook('get_brightness', default=None),
@@ -529,6 +532,8 @@ def _S(key, group, title, typ, **kw):
 SCHEMA = [
     # Головні
     _S('start_mode', 'Головні', 'Після запуску показувати', 'choice', options=[['station', 'Станцію'], ['photo', 'Фоторамку']]),
+    _S('station_room', 'Головні', 'Кімната, де стоїть станція', 'text', max=24,
+       hint='Вітальня, Спальня, Кухня… Порожньо — не задано. Мітки в тій самій кімнаті доповнюють станцію'),
     _S('lang', 'Головні', 'Мова', 'choice', options=[['uk', 'Українська'], ['en', 'English']]),
     _S('temp_unit', 'Головні', 'Одиниці температури', 'choice', options=[['c', '°C'], ['f', '°F']]),
     _S('pressure_unit', 'Головні', 'Одиниці тиску', 'choice', options=[['hpa', 'hPa'], ['mmhg', 'мм рт. ст.'], ['inhg', 'inHg']]),
@@ -685,7 +690,7 @@ ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
 
 # v6.65: «просте» меню (додаток і станція) — основне для користувача; решта — «розширене»
 SIMPLE_KEYS = {
-    'start_mode', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
+    'start_mode', 'station_room', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
     'slideshow', 'slideshow_sec', 'carousel', 'bright_mode', 'bright_day', 'bright_night', 'bright_from',
     'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_tag_vals', 'photo_wx', 'photo_layout',
     'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos', 'photo_caption', 'photo_caption_pos',
