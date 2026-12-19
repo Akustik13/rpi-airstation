@@ -1,0 +1,348 @@
+import 'dart:math';
+
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../services/whereabouts.dart';
+import 'common.dart';
+import 'whereabouts_page.dart' show whereIcon;
+
+/// Що можна показати кольором на карті: ключ у точці треку (air.* — повітря людини, wx.* — інтернет).
+class MapParam {
+  const MapParam(this.key, this.title, this.unit, {this.zone, this.nd = 0});
+  final String key, title, unit;
+
+  /// Ключ зон зі спільної шкали (common.zoneBands): тоді колір — «норма / посередньо / погано».
+  final String? zone;
+  final int nd;
+}
+
+const mapParams = [
+  MapParam('src', 'Де я був', ''),
+  MapParam('air.t_in', 'Температура біля мене', '°', zone: 'temperature', nd: 1),
+  MapParam('air.h_in', 'Вологість біля мене', ' %', zone: 'humidity'),
+  MapParam('air.co2', 'CO₂', ' ppm', zone: 'co2'),
+  MapParam('air.pm25_in', 'Пил у приміщенні', ' мкг/м³', zone: 'pm2_5', nd: 1),
+  MapParam('air.voc', 'VOC', '', zone: 'voc_index'),
+  MapParam('wx.t_out', 'Надворі (інтернет)', '°', nd: 1),
+  MapParam('wx.h_out', 'Вологість надворі', ' %', zone: 'humidity'),
+  MapParam('wx.pm25_out', 'Пил надворі', ' мкг/м³', zone: 'pm2_5', nd: 1),
+  MapParam('wx.pollen', 'Пилок', ' зерен/м³'),
+  MapParam('wx.p', 'Тиск', ' гПа'),
+  MapParam('wx.wind', 'Вітер', ' км/год'),
+];
+
+/// Значення параметра в точці треку (null — немає).
+num? mapValue(Map<String, dynamic> r, String key) {
+  if (key == 'src') return null;
+  final dot = key.indexOf('.');
+  final m = r[key.substring(0, dot)];
+  if (m is! Map) return null;
+  final k = key.substring(dot + 1);
+  if (k == 'pollen') {
+    final v = [for (final p in const ['pollen_tree', 'pollen_grass', 'pollen_weed']) if (m[p] is num) m[p] as num];
+    return v.isEmpty ? null : v.reduce(max);
+  }
+  return m[k] is num ? m[k] as num : null;
+}
+
+const srcColors = {
+  'bed': Color(0xFFA78BFA),
+  'station': kAccent,
+  'room': kGood,
+  'keyfob': kWarn,
+  'away': Color(0xFF94A3B8),
+  'home': Color(0xFF2DD4BF),
+};
+
+/// Колір між опорними точками шкали (значення, колір).
+Color _ramp(num v, List<(double, Color)> stops) {
+  if (v <= stops.first.$1) return stops.first.$2;
+  for (var i = 1; i < stops.length; i++) {
+    if (v <= stops[i].$1) {
+      final a = stops[i - 1], b = stops[i];
+      return Color.lerp(a.$2, b.$2, (v - a.$1) / (b.$1 - a.$1))!;
+    }
+  }
+  return stops.last.$2;
+}
+
+const _tempStops = [(-10.0, Color(0xFF3B82F6)), (5.0, Color(0xFF22D3EE)), (15.0, kGood), (25.0, kWarn), (33.0, kBad)];
+const _pressStops = [(985.0, Color(0xFF60A5FA)), (1013.0, Color(0xFFA78BFA)), (1035.0, Color(0xFFF472B6))];
+const _windStops = [(0.0, kGood), (20.0, kWarn), (40.0, kBad)];
+const _pollenStops = [(0.0, kGood), (10.0, kWarn), (50.0, Color(0xFFFB923C)), (200.0, kBad)];
+
+/// Колір точки і слово для легенди/підказки.
+(Color, String) mapColor(Map<String, dynamic> r, MapParam p) {
+  if (p.key == 'src') {
+    final s = '${r['src'] ?? 'home'}';
+    return (srcColors[s] ?? kMuted, WhereDecision.titles[s] ?? '');
+  }
+  final v = mapValue(r, p.key);
+  if (v == null) return (kMuted, 'немає даних');
+  if (p.zone != null) {
+    final b = bandOf(p.zone!, v);
+    if (b != null) return (bandColor(b.$3), bandName(p.zone!, b.$3));
+  }
+  return switch (p.key) {
+    'wx.t_out' => (_ramp(v, _tempStops), ''),
+    'wx.p' => (_ramp(v, _pressStops), ''),
+    'wx.wind' => (_ramp(v, _windStops), v < 20 ? 'тихо' : v < 40 ? 'вітряно' : 'сильний вітер'),
+    'wx.pollen' => (_ramp(v, _pollenStops), v < 10 ? 'мало' : v < 50 ? 'помірно' : 'багато'),
+    _ => (kAccent, ''),
+  };
+}
+
+/// Карта треку «Де я»: точки, де був телефон, кольором за вибраним параметром (повітря біля людини, погода
+/// й пил з інтернету, де я був). Тап по точці — час, місце й усі значення. Карта — OpenStreetMap.
+class WhereMapPage extends StatefulWidget {
+  const WhereMapPage({super.key, this.param = 'src'});
+
+  /// Що показати кольором спершу (ключ з [mapParams]).
+  final String param;
+
+  @override
+  State<WhereMapPage> createState() => _WhereMapPageState();
+}
+
+class _WhereMapPageState extends State<WhereMapPage> {
+  int hours = 24;
+  late String param = widget.param;
+  List<Map<String, dynamic>>? rows;
+  Map<String, dynamic>? sel;
+  String? err;
+  final ctl = MapController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      rows = null;
+      sel = null;
+      err = null;
+    });
+    try {
+      final r = await Whereabouts.track(hours: hours, wx: true);
+      if (!mounted) return;
+      setState(() => rows = [for (final x in r) if (x['lat'] is num && x['lon'] is num) x]);
+      _fit();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          rows = [];
+          err = e is WhereException && e.code == 'old_server'
+              ? 'Сервер ще не вміє «Де я» — оновіть його: Керування → Оновлення'
+              : e is WhereException && e.code == 'no_server'
+              ? 'Карта працює через сервер — підключіть його: Керування → Інтернет'
+              : 'Не вдалось завантажити трек: $e';
+        });
+      }
+    }
+  }
+
+  List<LatLng> get _pts => [for (final r in rows ?? const <Map<String, dynamic>>[]) LatLng((r['lat'] as num).toDouble(), (r['lon'] as num).toDouble())];
+
+  void _fit() {
+    final p = _pts;
+    if (p.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      try {
+        ctl.fitCamera(CameraFit.bounds(bounds: LatLngBounds.fromPoints(p), padding: const EdgeInsets.all(48), maxZoom: 16));
+      } catch (_) {}
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = rows;
+    final avail = [
+      for (final p in mapParams)
+        if (p.key == 'src' || (r ?? const []).any((x) => mapValue(x, p.key) != null)) p,
+    ];
+    final cur = avail.firstWhere((p) => p.key == param, orElse: () => mapParams.first);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Карта: де я був'),
+        actions: [IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: 'Оновити')],
+      ),
+      body: Column(children: [
+        SizedBox(
+          height: 48,
+          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), children: [
+            for (final (h, l) in const [(24, 'Доба'), (72, '3 дні'), (168, 'Тиждень'), (720, 'Місяць')])
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(l),
+                  selected: hours == h,
+                  onSelected: (_) {
+                    hours = h;
+                    _load();
+                  },
+                ),
+              ),
+          ]),
+        ),
+        SizedBox(
+          height: 44,
+          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+            for (final p in avail)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(p.title, style: const TextStyle(fontSize: 12)),
+                  selected: p.key == cur.key,
+                  onSelected: (_) => setState(() => param = p.key),
+                ),
+              ),
+          ]),
+        ),
+        Expanded(
+          child: r == null
+              ? const Center(child: CircularProgressIndicator())
+              : r.isEmpty
+              ? _empty()
+              : Stack(children: [
+                  Container(color: const Color(0xFF1B2638)), // поки не підвантажилась карта
+                  FlutterMap(
+                    mapController: ctl,
+                    options: MapOptions(
+                      initialCenter: _pts.last,
+                      initialZoom: 13,
+                      onTap: (_, _) => setState(() => sel = null),
+                    ),
+                    children: [
+                      TileLayer(
+                        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.akustik13.airstation_app',
+                      ),
+                      PolylineLayer(polylines: [Polyline(points: _pts, strokeWidth: 2.5, color: Colors.white.withValues(alpha: 0.55))]),
+                      MarkerLayer(markers: [
+                        for (final (i, x) in r.indexed)
+                          Marker(
+                            point: _pts[i],
+                            width: x == sel ? 26 : (i == r.length - 1 ? 22 : 16),
+                            height: x == sel ? 26 : (i == r.length - 1 ? 22 : 16),
+                            child: GestureDetector(
+                              onTap: () => setState(() => sel = x),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: mapColor(x, cur).$1,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: x == sel || i == r.length - 1 ? Colors.white : Colors.black54, width: 2),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ]),
+                      SimpleAttributionLayer.singleLink(
+                        text: '© OpenStreetMap',
+                        alignment: Alignment.topRight,
+                        onTap: () => launchUrl(Uri.parse('https://www.openstreetmap.org/copyright')),
+                      ),
+                    ],
+                  ),
+                  Positioned(left: 8, right: 8, bottom: 8, child: sel == null ? _legend(r, cur) : _point(sel!)),
+                ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _empty() => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.map_outlined, size: 48, color: kMuted),
+        const SizedBox(height: 12),
+        Text(
+          err ?? 'Немає точок з координатами за цей час.\nУвімкніть геолокацію в «Де я» (Детально → Геолокація).',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: kMuted),
+        ),
+      ]),
+    ),
+  );
+
+  /// Легенда: які кольори є на карті для вибраного параметра (і скільки точок).
+  Widget _legend(List<Map<String, dynamic>> r, MapParam p) {
+    final seen = <String, (Color, int)>{};
+    num? lo, hi;
+    for (final x in r) {
+      final (c, w) = mapColor(x, p);
+      final v = mapValue(x, p.key);
+      if (v != null) {
+        lo = lo == null ? v : min(lo, v);
+        hi = hi == null ? v : max(hi, v);
+      }
+      if (w.isEmpty) continue;
+      final o = seen[w];
+      seen[w] = (c, (o?.$2 ?? 0) + 1);
+    }
+    String f(num v) => v.toStringAsFixed(p.nd);
+    return Card(
+      color: kCard.withValues(alpha: 0.92),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(
+            '${p.title}${lo != null ? ' · ${f(lo)}…${f(hi!)}${p.unit}' : ''} · точок: ${r.length}',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          if (seen.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(spacing: 10, runSpacing: 4, children: [
+              for (final e in seen.entries)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Container(width: 10, height: 10, decoration: BoxDecoration(color: e.value.$1, shape: BoxShape.circle)),
+                  const SizedBox(width: 4),
+                  Text('${e.key} (${e.value.$2})', style: const TextStyle(fontSize: 11, color: kMuted)),
+                ]),
+            ]),
+          ] else if (p.key == 'wx.t_out' || p.key == 'wx.p')
+            const Text('синє — холодніше / нижче, червоне — тепліше / вище', style: TextStyle(fontSize: 11, color: kMuted)),
+          const SizedBox(height: 2),
+          const Text('Тап по точці — подробиці', style: TextStyle(fontSize: 11, color: kMuted)),
+        ]),
+      ),
+    );
+  }
+
+  /// Подробиці точки: коли, де, що було.
+  Widget _point(Map<String, dynamic> x) {
+    final t = DateTime.fromMillisecondsSinceEpoch((x['ts'] as num).toInt() * 1000);
+    final d = WhereDecision.fromJson(x);
+    String hm(DateTime t) =>
+        '${t.day.toString().padLeft(2, '0')}.${t.month.toString().padLeft(2, '0')} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    final vals = [
+      for (final p in mapParams.skip(1))
+        if (mapValue(x, p.key) != null) '${p.title}: ${mapValue(x, p.key)!.toStringAsFixed(p.nd)}${p.unit}',
+    ];
+    return Card(
+      color: kCard.withValues(alpha: 0.95),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(whereIcon(d.src), color: srcColors[d.src] ?? kAccent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${hm(t)} · ${d.title}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (d.why.isNotEmpty) Text(d.why, style: const TextStyle(color: kMuted, fontSize: 12)),
+              const SizedBox(height: 4),
+              Text(vals.isEmpty ? 'Значень немає' : vals.join('\n'), style: const TextStyle(fontSize: 12, height: 1.35)),
+            ]),
+          ),
+          IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => sel = null)),
+        ]),
+      ),
+    );
+  }
+}

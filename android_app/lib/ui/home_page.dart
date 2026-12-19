@@ -30,6 +30,10 @@ import '../services/tag_store.dart';
 import 'app_drawer.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart';
+import 'whereabouts_page.dart';
+import 'where_map_page.dart';
+import '../services/where_demo.dart';
+import '../services/whereabouts.dart';
 import 'gauge.dart';
 import 'home_layouts.dart';
 import 'home_order_page.dart';
@@ -154,6 +158,20 @@ class _HomePageState extends State<HomePage> {
                       'astroset' => AstroSettingsPage(station: widget.station),
                       _ => WidgetsPage(station: widget.station),
                     }));
+          }));
+    } else if (pg == 'where' || pg == 'wheremap') {
+      // ?demo=1&page=where — «Де я — мікроклімат» (Мітки → Де я): брелок і спальня поруч, трек доби;
+      // &page=wheremap&mp=wx.pm25_out — карта треку (кольором за параметром)
+      Whereabouts.fake = whereDemo;
+      Whereabouts.now.value = whereDemoNow();
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () async {
+            await (WhereCfg(on: true)..applyPreset(Uri.base.queryParameters['preset'] ?? 'balanced')).save();
+            if (mounted) {
+              Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => pg == 'wheremap'
+                      ? WhereMapPage(param: Uri.base.queryParameters['mp'] ?? 'src')
+                      : WhereaboutsPage(station: widget.station)));
+            }
           }));
     } else if (pg == 'navmenu') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {

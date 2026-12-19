@@ -10,6 +10,7 @@ import 'services/nav_menu.dart';
 import 'services/astro_loc.dart';
 import 'services/tag_store.dart';
 import 'services/tags_widget.dart';
+import 'services/whereabouts.dart';
 import 'ui/tags_pages.dart';
 import 'services/widget_prefs.dart';
 import 'ui/allergy_page.dart';
@@ -83,6 +84,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       HomeWidgetSync.attach(station);
       TagSync.attach(station); // журнали BLE-міток, коли телефон поруч, а станція їх не чує
       TagsWidgetSync.attach(station); // віджет «Мітки»: дані й чи на зв'язку
+      Whereabouts.attach(station); // «Де я»: брелок, кімнати, станція → мікроклімат людини для щоденника
       HomeWidgetSync.schedule().then((_) => PhotoToday.schedule());
       SendQueue.init(station); // недосланих з минулого разу — дошле
       Diary.flush().then((_) => DiaryWidgetSync.push()).catchError((_) {}); // записи віджета без мережі

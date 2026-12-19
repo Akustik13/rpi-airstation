@@ -11,15 +11,20 @@
     <!-- Android 11 і старші -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
     <!-- Хмара (MQTT) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Астро «для місця телефону»: достатньо приблизного місця -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- «Де я»: точне місце й трек (за вибором людини; Android 11 і старші — ще й для пошуку Bluetooth) -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- «Де я» у фоні раз на ~15 хв з місцем — лише якщо людина дозволить «Завжди» -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Сповіщення про якість повітря (Android 13+) -->
     <!-- тримати Bluetooth-зв'язок зі станцією, коли додаток згорнуто -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <!-- «Де я» постійно у фоні з треком: служба з типом location -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
@@ -61,7 +66,7 @@
         </activity>
         <service
             android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
-            android:foregroundServiceType="connectedDevice"
+            android:foregroundServiceType="connectedDevice|location"
             android:exported="false"
             android:stopWithTask="true" />
         <!-- Don't delete the meta-data below.

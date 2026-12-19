@@ -26,6 +26,7 @@ import 'screens.dart';
 import 'sensor_help_page.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart';
+import 'whereabouts_page.dart';
 import 'updates_page.dart';
 import 'widgets_page.dart';
 import 'wifi_page.dart';
@@ -352,6 +353,12 @@ class SettingsHome extends StatelessWidget {
           'Датчики міток',
           '${has ? 'Прив\'язка до станції · ' : ''}як часто міряти, потужність, батарея',
           () => openTagSettings(context, station, null),
+        ),
+        (
+          Icons.my_location,
+          'Де я: мікроклімат людини',
+          'Брелок, спальня, станція → щоденник бере повітря там, де ви',
+          () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WhereaboutsPage(station: station))),
         ),
         (
           Icons.help_outline,

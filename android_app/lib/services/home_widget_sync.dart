@@ -23,6 +23,7 @@ import 'send_queue.dart';
 import 'tag_sync.dart';
 import 'tags_widget.dart';
 import 'weather_widget.dart';
+import 'whereabouts.dart';
 import 'widget_charts.dart';
 import 'widget_prefs.dart';
 
@@ -381,6 +382,9 @@ void widgetBackground() {
       _ => WeatherSync.refreshAstroBackground().then((_) => HomeWidgetSync.refreshFromCloud()).then((ok) async {
         await PhotoToday.ensureBackground(); // «Спогад дня» не порожній одразу після додавання
         await DiaryWidgetSync.background(); // щоденник: дослати записи віджета, свіжа порада
+        try {
+          await Whereabouts.background(); // «Де я»: що чує телефон (брелок, кімнати, станція) → сервер
+        } catch (_) {}
         try {
           await TagSync.run(background: true); // журнали BLE-міток поруч → сервер (без дублів)
         } catch (_) {}
