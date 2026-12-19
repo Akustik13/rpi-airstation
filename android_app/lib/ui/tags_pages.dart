@@ -145,7 +145,14 @@ class _TagPageState extends State<TagPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([TagStore.tags, TagStore.heard, TagStore.sent, OutdoorWind.now, widget.station]),
+    listenable: Listenable.merge([
+      TagStore.tags,
+      TagStore.heard,
+      TagStore.sent,
+      TagStore.swaps,
+      OutdoorWind.now,
+      widget.station,
+    ]),
     builder: (context, _) {
       final macs = orderedMacs();
       final v = TagStore.view(widget.station, _mac);
@@ -305,6 +312,7 @@ class _TagBodyState extends State<_TagBody> {
     final unbound = !v.station && st.state?['ext'] is List;
     final seen = PhoneSeen.of(v.mac);
     final sent = TagStore.sent.value[v.mac];
+    final swap = TagStore.swapOf(v.mac);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -370,6 +378,16 @@ class _TagBodyState extends State<_TagBody> {
                     label: const Text('Надіслати'),
                   ),
                 ),
+            ],
+            // датчик на мітці замінили — телефон це помітив і прибрав старі значення
+            if (swap != null) ...[
+              const SizedBox(height: 8),
+              _note(
+                Icons.swap_horiz,
+                kAccent,
+                'Датчик замінено (${sinceText(swap.at)}): ${swap.from} → ${swap.to}. '
+                'Показую лише те, що міряє новий датчик.',
+              ),
             ],
             const SizedBox(height: 10),
             const Text('Хто чує мітку', style: TextStyle(color: kMuted, fontSize: 12)),

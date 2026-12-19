@@ -179,7 +179,37 @@ class SensorSeen {
   bool airsensor = false;
   final Map<String, dynamic> vals = {};
 
+  /// Коли телефон востаннє чув самоопис мітки (який датчик і що він міряє); null — ще не чув.
+  DateTime? descAt;
+
   String get title => name.isNotEmpty ? name : mac;
+}
+
+/// Ключі вимірювань, які мітка оголошує бітами caps (усе, що вона взагалі може міряти).
+final Set<String> capKeys = {for (final p in capParams) p.$2};
+
+/// Чи лишати значення [k], коли самоопис мітки каже, що вона зараз міряє [params]: вимірювання — лише ті, що
+/// в списку; службові й невідомі ключі — завжди.
+bool keepParam(String k, List params) => params.contains(k) || !capKeys.contains(k);
+
+/// Новий пакет мітки → [s]. Мітка шле значення частинами (кілька реклам по черзі), тож їх зливаємо; але самоопис
+/// каже, що вона міряє зараз, — решту прибираємо: після заміни датчика (BME680 → BMP280) старі вологість і газ
+/// інакше висіли б до перезапуску додатка. Інший датчик — старих значень не лишаємо зовсім. true — датчик змінився.
+bool mergeTagPacket(SensorSeen s, Map<String, dynamic>? bthome, Map<String, dynamic>? desc, {DateTime? at}) {
+  var swapped = false;
+  if (desc != null && desc.isNotEmpty) {
+    final was = s.vals['sensor'], now = desc['sensor'];
+    if (was != null && now != null && was != now) {
+      s.vals.clear();
+      swapped = true;
+    }
+    s.vals.addAll(desc);
+    final ps = desc['params'];
+    if (ps is List && ps.isNotEmpty) s.vals.removeWhere((k, _) => !keepParam(k, ps));
+    s.descAt = at ?? DateTime.now();
+  }
+  if (bthome != null) s.vals.addAll(bthome);
+  return swapped;
 }
 
 /// Пошук датчиків телефоном.
@@ -254,8 +284,12 @@ class AirSensorScanner {
       s.seen = r.timeStamp;
       s.airsensor |= isAs;
       try {
-        if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
-        if (isAs) s.vals.addAll(parseDescriptor(md));
+        mergeTagPacket(
+          s,
+          sd == null ? null : (parseBthome(sd)..remove('packet')),
+          isAs ? parseDescriptor(md) : null,
+          at: r.timeStamp,
+        );
       } catch (e) {
         debugPrint('[tags] пакет $mac: $e'); // незрозумілий пакет не має зупиняти решту
       }

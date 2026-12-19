@@ -493,6 +493,20 @@ class TagStore {
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     try {
+      _sensors = (jsonDecode(p.getString('tags_sensor') ?? '{}') as Map).map((k, v) => MapEntry('$k', '$v'));
+      swaps.value = {
+        for (final e in (jsonDecode(p.getString('tags_swaps') ?? '{}') as Map).entries)
+          if (e.value is List && (e.value as List).length == 3)
+            '${e.key}': SensorSwap(
+              '${e.value[0]}',
+              '${e.value[1]}',
+              DateTime.fromMillisecondsSinceEpoch((e.value[2] as num).toInt()),
+            ),
+      };
+    } catch (_) {
+      _sensors = {};
+    }
+    try {
       final raw = p.getString(_key);
       tags.value = raw == null
           ? []
@@ -1095,9 +1109,12 @@ class TagStore {
             final ha = h == null ? null : t0.difference(h.seen).inSeconds;
             final useStation = e != null && (ha == null || (ea != null && ea <= ha));
             final hv = h?.vals ?? const <String, dynamic>{};
+            // датчик щойно замінили: свіжий самоопис, який чув телефон, головніший за те, що пам'ятає станція
+            final fresh = _freshParams(h, t0) != null;
+            final sn = (fresh ? hv['sensor'] : null) ?? e?['sensor'] ?? hv['sensor'];
             return TagView(
               t,
-              vals: useStation ? Map<String, dynamic>.from((e['vals'] as Map?) ?? {}) : Map.of(hv),
+              vals: useStation ? _trim(Map<String, dynamic>.from((e['vals'] as Map?) ?? {}), h, t0) : Map.of(hv),
               age: useStation ? ea : ha,
               rssi: useStation ? (e['rssi'] as num?)?.toInt() : h?.rssi,
               via: useStation ? 'через станцію' : (h != null ? 'телефон поруч' : ''),
@@ -1105,7 +1122,7 @@ class TagStore {
               outdoor: e?['outdoor'] == true,
               fallbackName: '${e?['name'] ?? h?.name ?? ''}',
               info: {
-                if ((e?['sensor'] ?? hv['sensor']) != null) 'sensor': e?['sensor'] ?? hv['sensor'],
+                'sensor': ?sn,
                 if ((e?['fw'] ?? hv['fw']) != null) 'fw': e?['fw'] ?? hv['fw'],
                 if (e?['pwr'] != null) 'pwr': e!['pwr'],
               },
@@ -1295,6 +1312,67 @@ class TagStore {
     }
   }
 
+  /// Датчик, який телефон востаннє чув у самоописі кожної мітки зі списку (prefs tags_sensor), — щоб помітити
+  /// заміну датчика, навіть коли її зробили, поки додаток був закритий.
+  static Map<String, String> _sensors = {};
+
+  /// Заміни датчиків, які помітив телефон: MAC → що було, що стало, коли (prefs tags_swaps).
+  static final swaps = ValueNotifier<Map<String, SensorSwap>>({});
+
+  static void _noteSensor(String mac, Object? sensor) {
+    // «немає» — датчик витягли або він ще не відповів: це не новий датчик, чекаємо, що знайде мітка
+    if (sensor is! String || sensor.isEmpty || sensor == sensorModels[0] || byMac(mac) == null) return;
+    final was = _sensors[mac];
+    if (was == sensor) return;
+    _sensors[mac] = sensor;
+    if (was != null) swaps.value = {...swaps.value, mac: SensorSwap(was, sensor, DateTime.now())};
+    if (inDemo) return;
+    unawaited(
+      SharedPreferences.getInstance().then((p) async {
+        await p.setString('tags_sensor', jsonEncode(_sensors));
+        await p.setString(
+          'tags_swaps',
+          jsonEncode({
+            for (final e in swaps.value.entries) e.key: [e.value.from, e.value.to, e.value.at.millisecondsSinceEpoch],
+          }),
+        );
+      }),
+    );
+  }
+
+  /// Нещодавня (до доби) заміна датчика мітки; null — не було.
+  static SensorSwap? swapOf(String mac, {DateTime? now}) {
+    final s = swaps.value[mac.toUpperCase()];
+    return s == null || (now ?? DateTime.now()).difference(s.at) > const Duration(days: 1) ? null : s;
+  }
+
+  /// Самоопис мітки, який телефон чув за останні 15 хв: що міряє датчик зараз (null — не чув або давно).
+  static List? _freshParams(SensorSeen? h, DateTime now) {
+    final at = h?.descAt, ps = h?.vals['params'];
+    if (at == null || now.difference(at) > const Duration(minutes: 15) || ps is! List || ps.isEmpty) return null;
+    return ps;
+  }
+
+  /// Дані станції без того, чого мітка вже не міряє (датчик замінили, а станція ще пам'ятає старі значення):
+  /// звіряємо зі свіжим самоописом, який чув телефон.
+  static Map<String, dynamic> trimToTag(String mac, Map<String, dynamic> vals, {DateTime? now}) =>
+      _trim(vals, heard.value[mac.toUpperCase()], now ?? DateTime.now());
+
+  static Map<String, dynamic> _trim(Map<String, dynamic> vals, SensorSeen? h, DateTime now) {
+    final ps = _freshParams(h, now);
+    if (ps == null) return vals;
+    return {
+      for (final e in vals.entries)
+        if (keepParam(e.key, ps)) e.key: e.value,
+    };
+  }
+
+  /// Який датчик на мітці зараз — за свіжим самоописом, який чув телефон; null — не чув.
+  static String? sensorNow(String mac, {DateTime? now}) {
+    final h = heard.value[mac.toUpperCase()];
+    return _freshParams(h, now ?? DateTime.now()) == null ? null : h!.vals['sensor'] as String?;
+  }
+
   /// Як телефон чує мітку зараз — за тими самими правилами, що й картки (до 3 пропущених пакетів — «поруч»):
   /// (ok | gaps, вік даних с, дБм); null — не чує.
   static (String, int, int?)? phoneHearing(String mac, {DateTime? now}) =>
@@ -1330,8 +1408,13 @@ class TagStore {
       s.seen = r.timeStamp;
       s.airsensor |= isAs;
       try {
-        if (sd != null) s.vals.addAll(parseBthome(sd)..remove('packet'));
-        if (isAs) s.vals.addAll(parseDescriptor(md));
+        mergeTagPacket(
+          s,
+          sd == null ? null : (parseBthome(sd)..remove('packet')),
+          isAs ? parseDescriptor(md) : null,
+          at: r.timeStamp,
+        );
+        if (isAs) _noteSensor(mac, s.vals['sensor']);
       } catch (e) {
         // незрозумілий пакет не має зупиняти решту: інакше картки не дізнаються, що телефон мітку чує
         debugPrint('[tags] пакет $mac: $e');
@@ -1538,4 +1621,11 @@ class TagStore {
 class _Life with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) => TagStore.lifecycle(s);
+}
+
+/// Заміна датчика на мітці: що було, що стало і коли телефон це помітив.
+class SensorSwap {
+  const SensorSwap(this.from, this.to, this.at);
+  final String from, to;
+  final DateTime at;
 }

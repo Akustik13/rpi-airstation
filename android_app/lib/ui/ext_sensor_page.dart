@@ -333,9 +333,12 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
     final stale = link == 'lost' || link == 'none';
     final chip = _linkChip(link, kind);
     final name = '${b['name'] ?? ''}'.isNotEmpty ? '${b['name']}' : 'Мітка ${mac.replaceAll(':', '').substring(8)}';
+    // датчик на мітці замінили, а станція ще пам'ятає старий і його значення — головніший самоопис, який чув телефон
+    final sensor = TagStore.sensorNow(mac) ?? b['sensor'];
+    final swap = TagStore.swapOf(mac);
     final sub = [
       if (b['outdoor'] == true) 'картка «Надворі»',
-      if (b['sensor'] != null) '${b['sensor']}',
+      if (sensor != null) '$sensor',
       mac.substring(12),
     ].join(' · ');
     final ph = _phoneLine(mac);
@@ -386,8 +389,17 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
             ]),
             Padding(
               padding: const EdgeInsets.fromLTRB(0, 8, 8, 0),
-              child: _valueChips(Map<String, dynamic>.from((b['vals'] as Map?) ?? {}), stale: stale),
+              child: _valueChips(TagStore.trimToTag(mac, Map<String, dynamic>.from((b['vals'] as Map?) ?? {})), stale: stale),
             ),
+            if (swap != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(0, 6, 8, 0),
+                child: Row(children: [
+                  const Icon(Icons.swap_horiz, size: 16, color: kAccent),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text('Датчик замінено: ${swap.from} → ${swap.to}', style: const TextStyle(fontSize: 12))),
+                ]),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(0, 8, 8, 0),
               child: Wrap(spacing: 14, runSpacing: 4, children: [

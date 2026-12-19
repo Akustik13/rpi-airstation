@@ -254,6 +254,14 @@ class TagCard extends StatelessWidget {
                           padding: EdgeInsets.only(left: 4),
                           child: Icon(Icons.battery_alert, size: 15, color: kBad),
                         ),
+                      if (TagStore.swapOf(v.mac) case final sw?)
+                        Tooltip(
+                          message: 'Датчик замінено: ${sw.from} → ${sw.to}',
+                          child: const Padding(
+                            padding: EdgeInsets.only(left: 4),
+                            child: Icon(Icons.swap_horiz, size: 15, color: kAccent),
+                          ),
+                        ),
                       if (rssi != null)
                         Padding(
                           padding: const EdgeInsets.only(left: 4),
