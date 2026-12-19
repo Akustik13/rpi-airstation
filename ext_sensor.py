@@ -387,6 +387,8 @@ def _save_last(force=False):
         import json
         import db
         db.set_setting('ext_last', json.dumps({k: int(v) for k, v in _LAST.items() if k in b}))
+        if _GAS:
+            _gas_save()
         db.set_setting('ext_vals', json.dumps(
             {k: {'vals': e['vals'], 'name': e.get('name') or '', 'ts': int(e.get('ts') or 0)}
              for k, e in SEEN.items() if k in b and e.get('vals')}, default=str))
@@ -517,6 +519,113 @@ def _merge_vals(cur, new):
         cur.pop('gas_resistance', None)     # газ 0 (ще гріється / вимкнено) — не тримати старе
 
 
+# ── Якість повітря з опору газу BME68x (v7.08): своя оцінка, поки немає Bosch BSEC ─────────────────
+# Опір газового шару падає, коли в повітрі більше летких органічних речовин (VOC). «Чисте» повітря для
+# конкретного датчика — найбільший опір за останні дні (базова лінія: максимум погодинних максимумів за
+# 72 год). Оцінка якості: 75 % — газ відносно базової лінії (√ відношення), 25 % — вологість відносно 40 %.
+#   iaq  — індекс 0…500 (0–50 добре, 51–100 помірно, 101–150 погірш., 151–200 погано, 201–300 дуже погано, >300 шкідливо)
+#   eco2 — еквівалент CO₂, ppm (оцінка з VOC, не справжній CO₂!)
+#   iaq_acc — точність: 0 калібрується (<30 хв), 1 низька (<12 год), 2 середня (<72 год), 3 висока
+# Шкала й назви як у Bosch BSEC, щоб пізніше його можна було підставити замість цієї оцінки.
+_GAS = {}               # mac -> {'s': сенсор, 't0': початок, 'h': [[година, макс. опір], ...]}
+_GAS_IO = {'loaded': False}
+GAS_HOURS = 72
+
+
+def _gas_load():
+    if _GAS_IO['loaded']:
+        return
+    _GAS_IO['loaded'] = True
+    try:
+        import json
+        d = json.loads(remote_api.get_setting('ext_gas', '') or '{}')
+        for k, v in (d.items() if isinstance(d, dict) else ()):
+            if MAC_RE.match(str(k)) and isinstance(v, dict) and isinstance(v.get('h'), list):
+                _GAS.setdefault(str(k), v)
+    except Exception:
+        pass
+
+
+def _gas_save():
+    try:
+        import json
+        import db
+        b = set(bound())
+        db.set_setting('ext_gas', json.dumps({k: v for k, v in _GAS.items() if k in b}))
+    except Exception:
+        pass
+
+
+# Ідентифікатори чипів, які відповідають на 0x76/0x77 (регістр 0xD0), — підказка, що за плата насправді.
+_CHIPS = {0x55: 'BMP180/BMP085 (старий барометр, прошивка його не підтримує)',
+          0x56: 'BMP280 (рання партія)', 0x57: 'BMP280 (рання партія)', 0x58: 'BMP280',
+          0x60: 'BME280', 0x61: 'BME680/688', 0x50: 'BMP388', 0x00: 'нічого (шина мовчить або чип у режимі SPI)'}
+
+
+def chip_hint(chip, i2c=None):
+    """Пояснення, чому датчик не знайдено, за тим, що відповіло на шині."""
+    try:
+        c = int(str(chip), 16)
+    except (TypeError, ValueError):
+        return None
+    if c == 0 and (not i2c or str(i2c) in ('0x00', '0')):
+        return 'Жоден датчик не відповідає на шині I2C: перевірте живлення, SDA/SCL і на BMP280 з 6 виводами — CSB на VCC (інакше чип у режимі SPI).'
+    name = _CHIPS.get(c)
+    return (f'На {i2c} відповідає чип 0x{c:02X}' + (f' — {name}' if name else ' — невідомий') +
+            '. Якщо це BMP280, а прошивка його не взяла — оновіть мітку до 2.0.')
+
+
+def iaq_estimate(gas, base, hum):
+    """(iaq 0…500, eco2 ppm) з опору газу, базової лінії й вологості."""
+    gas_score = min(1.0, gas / base) ** 0.5 * 75.0 if base > 0 else 0.0   # √: половина опору — помірно, не «погано»
+    if hum is None:
+        hum_score = 25.0
+    elif 38.0 <= hum <= 42.0:
+        hum_score = 25.0
+    elif hum < 38.0:
+        hum_score = 25.0 * max(0.0, hum) / 40.0
+    else:
+        hum_score = 25.0 * max(0.0, 100.0 - hum) / 60.0
+    iaq = max(0.0, min(500.0, (100.0 - gas_score - hum_score) * 5.0))
+    eco2 = 400.0 + 3.2 * iaq + 0.012 * iaq * iaq
+    return int(round(iaq)), int(round(eco2 / 10.0) * 10)
+
+
+def _air_quality(mac, v):
+    """Додати до значень мітки iaq / eco2 / iaq_acc (лише прив'язані мітки з газовим датчиком)."""
+    gas = v.get('gas_resistance')
+    if mac not in bound() or not isinstance(gas, (int, float)) or gas <= 0:
+        for k in ('iaq', 'eco2', 'iaq_acc'):
+            v.pop(k, None)
+        return
+    _gas_load()
+    now = time.time()
+    sens = str(v.get('sensor') or '')
+    g = _GAS.get(mac)
+    if not g or (sens and g.get('s') and g['s'] != sens):
+        g = _GAS[mac] = {'s': sens, 't0': int(now), 'h': []}   # новий датчик — калібрування з нуля
+    elif sens and not g.get('s'):
+        g['s'] = sens
+    hr = int(now // 3600)
+    h = g['h']
+    if h and h[-1][0] == hr:
+        h[-1][1] = max(h[-1][1], float(gas))
+    else:
+        h.append([hr, float(gas)])
+        del h[:-GAS_HOURS]
+        _gas_save()
+    h[:] = [x for x in h if x[0] > hr - GAS_HOURS]
+    run = now - g['t0']
+    if run < 1800:
+        for k in ('iaq', 'eco2'):
+            v.pop(k, None)
+        v['iaq_acc'] = 0
+        return
+    base = max(x[1] for x in h)
+    v['iaq'], v['eco2'] = iaq_estimate(float(gas), base, v.get('humidity'))
+    v['iaq_acc'] = 1 if run < 12 * 3600 else (2 if run < GAS_HOURS * 3600 else 3)
+
+
 def _on_adv(dev, adv, st):
     vals = parse_adv(adv)
     md = adv.manufacturer_data.get(AS_COMPANY)
@@ -530,6 +639,8 @@ def _on_adv(dev, adv, st):
     e.update(name=name or e.get('name', ''), rssi=adv.rssi, ts=time.time())
     e['airsensor'] = e['airsensor'] or is_as
     _merge_vals(e['vals'], vals)
+    if 'gas_resistance' in vals or 'params' in vals:
+        _air_quality(mac, e['vals'])
     if mac not in bound():
         return
     _load_last()
@@ -851,6 +962,10 @@ def summary():
         fv = fw_image()[0]
         if fv:                              # прошивка для оновлення по Bluetooth (мітки ≥ 1.9)
             d['fw_avail'] = fv
+        if info.get('chip'):                # прошивка ≥ 2.0: що відповіло на шині (діагностика датчика)
+            d['chip'], d['i2c'] = info.get('chip'), info.get('i2c')
+            if (d.get('sensor') or 'none') == 'none':
+                d['chip_hint'] = chip_hint(info.get('chip'), info.get('i2c'))
         if info.get('pwr'):                 # прошивка ≥ 1.5: живлення і причина перезапуску
             d['pwr'], d['rst'] = info.get('pwr'), info.get('rst')
         try:

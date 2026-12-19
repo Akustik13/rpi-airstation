@@ -411,10 +411,10 @@ void BLE_UpdateInfo(const MeasList_t *m, uint16_t avail)
     static char j[INFO_MAX_LEN];
     int n = snprintf(j, sizeof(j),
         "{\"dev\":\"AirSensor\",\"fw\":\"%u.%u\",\"fmt\":\"bthome2\",\"name\":\"%s\",\"sensor\":\"%s\","
-        "\"i2c\":\"0x%02X\",\"period\":%u,\"adv_ms\":%u,\"tx\":%u,\"avail\":%u,\"mask\":%u,"
+        "\"i2c\":\"0x%02X\",\"chip\":\"0x%02X\",\"period\":%u,\"adv_ms\":%u,\"tx\":%u,\"avail\":%u,\"mask\":%u,"
         "\"log\":{\"per\":%u,\"n\":%lu,\"cap\":%lu,\"clk\":%u},"
         "\"pwr\":\"%s\",\"rst\":[\"%s\",%u,%u,%u],\"params\":[",
-        FW_VERSION_MAJOR, FW_VERSION_MINOR, s_name, Sensor_Name(), g_sens_addr,
+        FW_VERSION_MAJOR, FW_VERSION_MINOR, s_name, Sensor_Name(), g_sens_addr, g_sens_chip_id,
         g_cfg.meas_period_s, g_cfg.adv_interval_ms, g_cfg.tx_power, avail, g_cfg.send_mask,
         g_cfg.log_period_min, (unsigned long)(Log_Next() - Log_First()), (unsigned long)Log_Capacity(),
         Log_Unix() ? 1U : 0U, Health_PowerName(), Health_CauseName(Health_Cause()),
