@@ -487,6 +487,27 @@ def set_meta(mac, room=None, kind=None):
     return dict(mac=mac, **meta(mac), ext_mac=_ext_mac())
 
 
+def _cap_base(k):
+    """'temperature_2' -> 'temperature'."""
+    b, _, n = k.rpartition('_')
+    return b if b and n.isdigit() else k
+
+
+def _merge_vals(cur, new):
+    """Злити частини пакетів мітки. Мітка змінила сенсор або набір параметрів (дескриптор 'AS':
+    sensor/params) — старі значення скидаються, а виміри, яких у params немає, прибираються:
+    інакше після заміни BME280 на BMP280 «залипали» б вологість і «відчувається як»."""
+    if ('sensor' in new and cur.get('sensor') not in (None, new['sensor'])) or             ('params' in new and cur.get('params') not in (None, new['params'])):
+        cur.clear()
+    cur.update(new)
+    params = cur.get('params')
+    if isinstance(params, list):
+        for k in [k for k in cur if _cap_base(k) in CAPS and _cap_base(k) not in params]:
+            del cur[k]
+    if 'params' in new and 'gas_resistance' in params and 'gas_resistance' not in new:
+        cur.pop('gas_resistance', None)     # газ 0 (ще гріється / вимкнено) — не тримати старе
+
+
 def _on_adv(dev, adv, st):
     vals = parse_adv(adv)
     md = adv.manufacturer_data.get(AS_COMPANY)
@@ -499,7 +520,7 @@ def _on_adv(dev, adv, st):
     e = SEEN.setdefault(mac, {'vals': {}, 'airsensor': False})
     e.update(name=name or e.get('name', ''), rssi=adv.rssi, ts=time.time())
     e['airsensor'] = e['airsensor'] or is_as
-    e['vals'].update(vals)
+    _merge_vals(e['vals'], vals)
     if mac not in bound():
         return
     _load_last()

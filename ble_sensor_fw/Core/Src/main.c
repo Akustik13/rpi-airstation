@@ -53,6 +53,7 @@ static uint8_t    s_conn_window_open;
 static volatile uint8_t s_reed_irq;
 static uint8_t    s_info_sent, s_info_dirty, s_batt_pct;
 static uint16_t   s_info_caps;
+static uint8_t    s_info_sens = 0xFFU;   /* sensor type the info JSON was built for */
 static uint32_t   s_next_rotate;
 static uint32_t   s_last_log_s;
 static uint8_t    s_logged_once;
@@ -212,9 +213,10 @@ static void _publish(void)
     BLE_UpdateLive(&s_last, s_vdd_mv);
     uint16_t avail = Meas_Caps(&all) | (g_sens_type == SENS_BME680 || g_sens_type == SENS_BME688 ||
                                         g_sens_type == SENS_BME690 ? CAP_GAS_RES : 0U);
-    if (!s_info_sent || s_info_caps != avail || s_info_dirty) {   /* sensor set or settings changed */
+    /* sensor swapped (same caps too: BME680/688/690, BMP280/388/581) or settings changed */
+    if (!s_info_sent || s_info_caps != avail || s_info_sens != (uint8_t)g_sens_type || s_info_dirty) {
         BLE_UpdateInfo(&m, avail);
-        s_info_sent = 1U; s_info_caps = avail; s_info_dirty = 0U;
+        s_info_sent = 1U; s_info_caps = avail; s_info_sens = (uint8_t)g_sens_type; s_info_dirty = 0U;
     }
 }
 
