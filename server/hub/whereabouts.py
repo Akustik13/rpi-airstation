@@ -10,6 +10,7 @@
   1. вночі телефон чує мітку спальні            → спальня (найпривілейованіше);
   2. телефон біля станції                        → станція (точніші CO₂, VOC, пил);
   3. телефон чує мітку кімнати                   → ця кімната (найсильніший сигнал);
+     якщо це кімната, де стоїть станція (v7.04, state.room), — станція: людина в тій самій кімнаті;
   4. телефон чує мітку спальні вдень             → спальня;
   5. телефон чує брелок                          → брелок (температура й вологість біля людини);
   6. телефон далеко від дому                     → «не вдома»: погода з інтернету там, де телефон,
@@ -31,6 +32,7 @@ HOME_R = 300           # м: далі від дому — «не вдома»
 MAC = re.compile(r'^[0-9A-F]{2}(:[0-9A-F]{2}){5}$')
 KEY = re.compile(r'^[a-z0-9_]{1,30}$')
 KINDS = ('room', 'outdoor', 'carry', '')
+ROOM_LEN = 24          # назва кімнати (як station_room і кімнати міток на станції)
 
 SRC_NAME = {
     'bed': 'Спальня',
@@ -78,6 +80,14 @@ def clean_cfg(body):
     return out
 
 
+def _room(v):
+    return ' '.join(v.split())[:ROOM_LEN] if isinstance(v, str) else ''
+
+
+def same_room(a, b):
+    return bool(a) and bool(b) and a.casefold() == b.casefold()
+
+
 def clean_row(r, now=None):
     """Один запис телефона → dict або None. {ts, tz, st, lat, lon, acc, heard: {MAC: {r, k, n, v}}}."""
     now = now or time.time()
@@ -89,7 +99,8 @@ def clean_row(r, now=None):
         return None
     if not now - 14 * 86400 < ts < now + 600:
         return None
-    out = {'ts': ts, 'tz': 0, 'st': 1 if r.get('st') else 0, 'lat': None, 'lon': None, 'acc': None, 'heard': {}}
+    out = {'ts': ts, 'tz': 0, 'st': 1 if r.get('st') else 0, 'lat': None, 'lon': None, 'acc': None, 'heard': {},
+           'sr': _room(r.get('sr'))}
     try:
         out['tz'] = max(-840, min(int(r.get('tz') or 0), 840))
     except (TypeError, ValueError):
@@ -112,6 +123,8 @@ def clean_row(r, now=None):
                 e['k'] = h['k']
             if isinstance(h.get('n'), str) and h['n']:
                 e['n'] = h['n'][:40]
+            if _room(h.get('g')):
+                e['g'] = _room(h['g'])
             v = h.get('v')
             if isinstance(v, dict):
                 e['v'] = {str(k): float(x) for k, x in list(v.items())[:20]
@@ -142,9 +155,14 @@ def decide(row, cfg=None, home=None):
     fob = max(wear, key=lambda m: heard[m].get('r', -200)) if wear else None
     night = is_night(row['ts'], row.get('tz') or 0)
 
-    def out(src, mac, why):
-        name = (heard.get(mac) or {}).get('n', '') if mac else ''
-        return {'src': src, 'mac': mac, 'name': name, 'why': why, 'extra': fob if fob != mac else None}
+    sr = row.get('sr') or ''
+
+    def out(src, mac, why, room=None):
+        h = (heard.get(mac) or {}) if mac else {}
+        if room is None:
+            room = h.get('g') or ('Спальня' if src == 'bed' else (sr if src == 'station' else ''))
+        return {'src': src, 'mac': mac, 'name': h.get('n', ''), 'why': why, 'extra': fob if fob != mac else None,
+                'room': room}
 
     if bed and bed in heard and night:
         return out('bed', bed, 'вночі телефон чує мітку спальні')
@@ -155,6 +173,8 @@ def decide(row, cfg=None, home=None):
         m = max(rooms, key=lambda x: heard[x].get('r', -200))
         if m == bed:
             return out('bed', m, 'телефон чує мітку спальні')
+        if same_room(heard[m].get('g'), sr):
+            return out('station', None, f'телефон чує мітку кімнати станції ({sr})', room=sr)
         return out('room', m, 'телефон чує мітку в кімнаті')
     if fob:
         return out('keyfob', fob, 'телефон чує брелок, інших міток поруч немає')
@@ -175,6 +195,8 @@ class Where:
                 lat REAL, lon REAL, acc REAL, heard TEXT, PRIMARY KEY(dev, person, ts)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
         ''')
+        if 'sr' not in [c[1] for c in self.c.execute('PRAGMA table_info(where_log)')]:
+            self.c.execute("ALTER TABLE where_log ADD COLUMN sr TEXT DEFAULT ''")   # v7.04: кімната станції
         self.c.commit()
         self._pruned = 0
 
@@ -198,9 +220,10 @@ class Where:
             r = clean_row(raw, now)
             if r is None:
                 continue
-            self.c.execute('INSERT OR REPLACE INTO where_log VALUES(?,?,?,?,?,?,?,?,?)',
+            self.c.execute('INSERT OR REPLACE INTO where_log(dev, person, ts, tz, st, lat, lon, acc, heard, sr) '
+                           'VALUES(?,?,?,?,?,?,?,?,?,?)',
                            (dev, person or '', r['ts'], r['tz'], r['st'], r['lat'], r['lon'], r['acc'],
-                            json.dumps(r['heard'], ensure_ascii=False)))
+                            json.dumps(r['heard'], ensure_ascii=False), r['sr']))
             n += 1
             for mac, h in r['heard'].items():
                 p = prefix(mac)
@@ -219,18 +242,18 @@ class Where:
     @staticmethod
     def _row(r):
         return {'ts': r[0], 'tz': r[1], 'st': r[2], 'lat': r[3], 'lon': r[4], 'acc': r[5],
-                'heard': json.loads(r[6] or '{}')}
+                'heard': json.loads(r[6] or '{}'), 'sr': (r[7] if len(r) > 7 else '') or ''}
 
     def at(self, dev, person, ts, near=NEAR):
         """Найближчий до ts запис телефона (±near с) або None."""
-        r = self.c.execute('SELECT ts, tz, st, lat, lon, acc, heard FROM where_log WHERE dev=? AND person=? '
+        r = self.c.execute('SELECT ts, tz, st, lat, lon, acc, heard, sr FROM where_log WHERE dev=? AND person=? '
                            'AND ts BETWEEN ? AND ? ORDER BY ABS(ts-?) LIMIT 1',
                            (dev, person or '', int(ts - near), int(ts + near), int(ts))).fetchone()
         return self._row(r) if r else None
 
     def track(self, dev, person, t0, t1, limit=5000):
         return [self._row(r) for r in self.c.execute(
-            'SELECT ts, tz, st, lat, lon, acc, heard FROM where_log WHERE dev=? AND person=? AND ts BETWEEN ? AND ? '
+            'SELECT ts, tz, st, lat, lon, acc, heard, sr FROM where_log WHERE dev=? AND person=? AND ts BETWEEN ? AND ? '
             'ORDER BY ts LIMIT ?', (dev, person or '', int(t0), int(t1), limit))]
 
     def forget(self, dev, person):
