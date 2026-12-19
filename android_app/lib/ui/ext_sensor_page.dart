@@ -668,7 +668,12 @@ class _SensorDetailState extends State<_SensorDetail> {
   }
 
   Widget _fwCard(SensorState s) {
-    final avail = _fwAvail();
+    var avail = _fwAvail();
+    // станція ще зі старим образом (не оновлена), а в додатку новіша — оновити напряму з телефона
+    final viaPhone = widget.link is AirSensorViaStation &&
+        fwNum(tagFwBundled) > s.fw &&
+        (avail == null || fwNum(tagFwBundled) > fwNum(avail));
+    if (viaPhone) avail = tagFwBundled;
     final newer = avail != null && fwNum(avail) > s.fw;
     final cur = '${s.info?['fw'] ?? '?'}';
     final String note;
@@ -678,7 +683,7 @@ class _SensorDetailState extends State<_SensorDetail> {
       note = 'Прошивка $cur, є $avail. Оновлення по Bluetooth працює з прошивки 1.9: її один раз ставлять кабелем (ST-Link).';
     } else {
       note = 'Прошивка $cur, є нова $avail. Оновлення займає до хвилини, журнал і налаштування мітки лишаються. '
-          'Тримайте ${widget.link is AirSensorViaStation ? 'станцію' : 'телефон'} поруч з міткою.';
+          '${viaPhone ? 'Станція ще не має цієї версії, тож оновлює телефон: тримайте його поруч з міткою.' : 'Тримайте ${widget.link is AirSensorViaStation ? 'станцію' : 'телефон'} поруч з міткою.'}';
     }
     return Card(
       child: Padding(
@@ -690,7 +695,7 @@ class _SensorDetailState extends State<_SensorDetail> {
             FilledButton.tonalIcon(
               icon: const Icon(Icons.system_update_alt, size: 18),
               label: Text('Оновити прошивку до $avail'),
-              onPressed: _busy != null ? null : () => _updateFw(avail),
+              onPressed: _busy != null ? null : () => _updateFw(avail!, viaPhone: viaPhone),
             ),
           ],
         ]),
@@ -698,7 +703,7 @@ class _SensorDetailState extends State<_SensorDetail> {
     );
   }
 
-  Future<void> _updateFw(String to) async {
+  Future<void> _updateFw(String to, {bool viaPhone = false}) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -713,7 +718,14 @@ class _SensorDetailState extends State<_SensorDetail> {
     );
     if (ok != true || !mounted) return;
     await _run('Оновлюю прошивку…', () async {
-      _set(await widget.link.updateFirmware((phase, part) {
+      var link = widget.link;
+      if (viaPhone) {
+        if (mounted) setState(() => _busy = 'Шукаю мітку поруч з телефоном…');
+        final dev = widget.seen.device ?? await AirSensorBle.findNearby(widget.seen.mac);
+        if (dev == null) throw Exception('Телефон не чує мітку: піднесіть його ближче і спробуйте ще раз');
+        link = AirSensorBle(dev);
+      }
+      _set(await link.updateFirmware((phase, part) {
         if (mounted) setState(() => _busy = phase == 'Передаю' ? 'Передаю ${(part * 100).round()}%' : phase);
       }));
     }, done: 'Прошивку оновлено');

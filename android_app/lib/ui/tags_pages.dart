@@ -692,7 +692,16 @@ class _TagBodyState extends State<_TagBody> {
               Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => SensorHelpPage(current: '${v.info['sensor'] ?? ''}'))),
         ),
-        _row('Прошивка', '${v.info['fw'] ?? '—'}'),
+        if (v.info['fw'] != null && fwNum('${v.info['fw']}') >= tagFwOtaMin && fwNum(tagFwBundled) > fwNum('${v.info['fw']}'))
+          ListTile(
+            dense: true,
+            title: const Text('Прошивка', style: TextStyle(color: kMuted)),
+            subtitle: Text('є нова $tagFwBundled — оновити', style: const TextStyle(color: kAccent)),
+            trailing: Text('${v.info['fw']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            onTap: () => openTagSettings(context, widget.station, v.mac),
+          )
+        else
+          _row('Прошивка', '${v.info['fw'] ?? '—'}'),
         _row('Адреса', v.mac),
         _row(
           'Звідки дані',

@@ -683,6 +683,10 @@ class AirSensorBle implements AirSensorLink {
     await _cmd!.write([_cmdCodes[cmd]!]);
   }
 
+  /// Мітка поруч з телефоном (коротке сканування за адресою) або null.
+  static Future<BluetoothDevice?> findNearby(String mac, {Duration t = const Duration(seconds: 8)}) =>
+      AirSensorScanner.hold(() => _find(mac.toUpperCase(), t));
+
   static Future<BluetoothDevice?> _find(String id, Duration t) async {
     BluetoothDevice? found;
     final sub = FlutterBluePlus.onScanResults.listen((rs) {
