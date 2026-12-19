@@ -267,6 +267,7 @@ SETTINGS = {
     # v6.66
     'photo_sensors':   _v_photo_sensors,
     'photo_tag_vals':  _v_photo_tag_vals,
+    'photo_style':     _v_choice('classic', 'mini'),
     'photo_wx':        _v_bool,
     'photo_layout':    _v_choice('big', 'row', 'col', 'card'),
     'photo_data_pos':  _v_choice('auto', 'bl', 'br', 'tl', 'tr'),
@@ -306,7 +307,7 @@ DEFAULTS = {
     'metric_style': 'bars', 'box1_style': '', 'box2_style': '', 'box3_style': '',
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
-    'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_tag_vals': 'temperature,feels', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
+    'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_tag_vals': 'temperature,feels', 'photo_style': 'classic', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
     'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_caption_pos': 'tc', 'photo_clock': '1', 'photo_time_fmt': '24', 'photo_date_fmt': 'full', 'photo_clock_size': 'm', 'photo_geo': '1', 'photo_mem_days': '1',
     'station_room': '',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
@@ -590,6 +591,7 @@ SCHEMA = [
     _S('photo_fit_port', 'Фоторамка', 'Вертикальні фото', 'choice', options=[['fit', 'Повністю'], ['cover', 'На весь екран (сильно обріже)']], hint='коли розміщення «окремо»'),
     _S('photo_info', 'Фоторамка', 'Поверх фото', 'choice', options=[['0', 'Нічого'], ['1', 'Годинник'], ['2', 'Годинник + датчики']]),
     _S('photo_sensors', 'Фоторамка', 'Які дані показувати', 'csv', hint='temperature, humidity, pressure, co2, voc_index, nox_index, pm2_5, pm10, outdoor, tag_<MAC>'),
+    _S('photo_style', 'Фоторамка', 'Стиль написів', 'choice', options=[['classic', 'Звичайний'], ['mini', 'Фоторамка: великий годинник, під ним дата й погода']]),
     _S('photo_tag_vals', 'Фоторамка', 'Мітки на рамці показують', 'csv', hint='temperature, feels (відчувається як, лише надворі), humidity, pressure'),
     _S('photo_wx', 'Фоторамка', 'Погода з інтернету', 'bool'),
     _S('photo_layout', 'Фоторамка', 'Компоновка даних', 'choice', options=[['big', 'Температура велика, решта дрібно'], ['row', 'Усе в один рядок'], ['col', 'Стовпчиком'], ['card', 'Стовпчиком на панелі']]),
@@ -692,7 +694,7 @@ ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
 SIMPLE_KEYS = {
     'start_mode', 'station_room', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
     'slideshow', 'slideshow_sec', 'carousel', 'bright_mode', 'bright_day', 'bright_night', 'bright_from',
-    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_tag_vals', 'photo_wx', 'photo_layout',
+    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_tag_vals', 'photo_style', 'photo_wx', 'photo_layout',
     'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos', 'photo_caption', 'photo_caption_pos',
     'photo_clock', 'photo_time_fmt', 'photo_date_fmt', 'photo_clock_size',
     'kp_source', 'astro_astrology',
