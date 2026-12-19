@@ -491,7 +491,7 @@ const nm=k=>{const x=xtag(k);return x?x[0]+' · '+(NAMES[x[1]]||[x[1]])[0]:(NAME
 // BLE-мітки: коди потужності PA → дБм (PROTOCOL.md §7)
 const TXDBM={0:-40,1:-20,6:-15,10:-10,15:-5,25:0,27:2,29:4,31:6};
 const PNAME={battery:'батарея',temperature:'температура',humidity:'вологість',pressure:'тиск',voltage:'напруга',
-  gas_resistance:'газ',battery_low:'прапорець розряду',co2:'CO₂',tvoc:'TVOC',pm2_5:'PM2.5',pm10:'PM10',illuminance:'світло',dewpoint:'точка роси'};
+  gas_resistance:'газ',iaq:'якість повітря (IAQ)',eco2:'eCO₂',iaq_acc:'точність IAQ',battery_low:'прапорець розряду',co2:'CO₂',tvoc:'TVOC',pm2_5:'PM2.5',pm10:'PM10',illuminance:'світло',dewpoint:'точка роси'};
 const RSTN={power:'увімкнення або просідання живлення',wdg:'сторож (мітка зависла)',wwdg:'сторож',lowpwr:'збій живлення',cmd:'команда або перепрошивка',
   fault:'збій програми',pin:'кнопка reset',ble:'Bluetooth не запустився',sensor:'датчик',ob:'налаштування чипа'};
 const RSTI=[,'power','wdg','wwdg','lowpwr','cmd','fault','pin','ble','sensor','ob'];
@@ -510,14 +510,16 @@ function linkPill(t){const a=t.age!=null?fmtDt(t.age):'';
     t.link==='gaps'?[`пропуски: ${t.miss} пак.`,'warn']:t.link==='none'?['ще не чула','muted']:['на зв\'язку','ok'];
   return `<span class="pill ${col}" title="Станція чує мітку приблизно раз на ${t.pkt_s??'?'} с">${esc(txt)}</span>`}
 function extCard(t){const v=t.vals||{},c=t.cfg,live=t.link?(t.link==='ok'||t.link==='gaps'):(t.age!=null&&t.age<600);
-  const vals=[['temperature','°C',1],['humidity','%',0],['pressure','hPa',1],['battery','%',0],['voltage','В',2],['gas_resistance','Ом',0],['co2','ppm',0]]
+  const vals=[['temperature','°C',1],['humidity','%',0],['pressure','hPa',1],['battery','%',0],['voltage','В',2],['gas_resistance','Ом',0],['co2','ppm',0],['iaq','IAQ',0],['eco2','ppm eCO₂',0]]
     .filter(([k])=>v[k]!=null).map(([k,u,d])=>`<b>${typeof v[k]==='number'?v[k].toFixed(d):esc(v[k])}</b> ${u}`).join(' · ');
-  const kv=[['MAC',t.mac],['Сенсор',t.sensor||'—'],
+  const kv=[['MAC',t.mac],['Сенсор',(t.sensor&&t.sensor!=='none'?t.sensor:'не знайдено')+(t.chip?` <span class="muted">(чип ${esc(t.chip)} на ${esc(t.i2c||'?')})</span>`:'')+(t.chip_hint?`<br><span class="muted">${esc(t.chip_hint)}</span>`:''),1],
     ['Сигнал до станції',t.rssi!=null&&live?t.rssi+' дБм · '+(t.rssi>=-60?'відмінний':t.rssi>=-70?'добрий':t.rssi>=-80?'середній':t.rssi>=-90?'слабкий':'дуже слабкий'):'—'],['Дані',live?(t.age<60?'щойно':fmtDt(t.age)+' тому'):(t.age!=null?'застарілі — '+fmtDt(t.age)+' тому':'немає')],
     ['Кімната',`<input list="roomlist" data-extroom="${esc(t.mac)}" value="${esc(t.room||'')}" placeholder="${esc(roomOf(t))}" maxlength="24" style="max-width:14em">`,1],
     ['Тип',`<select data-extkind="${esc(t.mac)}">${Object.entries(KINDN).map(([k,n])=>`<option value="${k}"${k===(t.kind||'room')?' selected':''}>${n}</option>`).join('')}</select>`,1],
     ["Зв'язок",t.link?`станція чує пакет ~раз на ${t.pkt_s} с${t.miss?` · пропущено ${t.miss}`:''}${t.last?` · востаннє ${tfmt(t.last)}`:''}`:'—'],
     ['Передає',(t.params||[]).map(p=>PNAME[p]||p).join(', ')||'—']];
+  if(v.iaq_acc!=null){const q=v.iaq,W=[[50,'добре'],[100,'помірно'],[150,'гірше'],[200,'погано'],[300,'дуже погано'],[501,'шкідливо']];
+    kv.push(['Якість повітря',q==null?'калібрується (перші 30 хв)':`${(W.find(w=>q<=w[0])||W[5])[1]} · індекс ${q} з 500, eCO₂ ~${v.eco2} ppm · точність ${['—','низька','середня','висока'][v.iaq_acc]} <span class="muted">(оцінка станції з опору газу)</span>`,1]);}
   if(c){const PR=[[1,'Швидкий — вимір 10 с, пакет 1 с'],[2,'Звичайний — вимір 1 хв, пакет 2 с'],[3,'Економний — вимір 5 хв, пакет 5 с, газ вимк.'],[4,'Макс. автономність — вимір 10 хв, пакет 10 с']];
     kv.push(['Режим роботи',`<select data-extcfg="${esc(t.mac)}" data-k="profile">${(c.profile?[]:[[0,'свої налаштування']]).concat(PR)
       .map(([v,n])=>`<option value="${v}"${v==(c.profile||0)?' selected':''}>${n}</option>`).join('')}</select>`,1]);
