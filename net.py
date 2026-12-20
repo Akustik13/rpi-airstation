@@ -65,6 +65,7 @@ def _fetch_om(lat, lon, model=None):
            "wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,pressure_msl,precipitation"
            "&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,"
            "precipitation_probability_max,precipitation_sum"
+           "&hourly=temperature_2m,weather_code,is_day&forecast_hours=27"
            "&timezone=auto&forecast_days=7&wind_speed_unit=kmh")
     if model:
         url += f"&models={model}"
@@ -79,11 +80,23 @@ def _fetch_om(lat, lon, model=None):
         daily.append({'date': col('time', i), 'code': col('weather_code', i), 'hi': col('temperature_2m_max', i),
                       'lo': col('temperature_2m_min', i), 'uv': col('uv_index_max', i),
                       'pop': col('precipitation_probability_max', i), 'rain': col('precipitation_sum', i)})
+    hr = j.get('hourly', {}) or {}
+    hourly = []
+    for i, t in enumerate(hr.get('time') or []):
+        def hc(k):
+            v = hr.get(k) or []
+            return v[i] if i < len(v) else None
+        try:
+            ts = time.mktime(time.strptime(t[:16], '%Y-%m-%dT%H:%M'))   # timezone=auto → місцевий час
+        except Exception:
+            continue
+        hourly.append({'ts': ts, 'temp': hc('temperature_2m'), 'code': hc('weather_code'), 'day': hc('is_day')})
     return {'temp': cur.get('temperature_2m'), 'hum': cur.get('relative_humidity_2m'),
             'feels': cur.get('apparent_temperature'), 'code': cur.get('weather_code'),
             'wind_kmh': cur.get('wind_speed_10m'), 'wind_dir': cur.get('wind_direction_10m'),
             'gust_kmh': cur.get('wind_gusts_10m'), 'uv': cur.get('uv_index'),
-            'pressure': cur.get('pressure_msl'), 'precip': cur.get('precipitation'), 'daily': daily}
+            'pressure': cur.get('pressure_msl'), 'precip': cur.get('precipitation'), 'daily': daily,
+            'hourly': hourly}
 
 
 _METNO_WMO = [('thunder', 95), ('heavysnow', 75), ('snow', 71), ('sleet', 66), ('heavyrain', 65),
@@ -108,6 +121,13 @@ def _fetch_metno(lat, lon):
     det = ts[0]['data']['instant']['details']
     nxt = ts[0]['data'].get('next_1_hours') or ts[0]['data'].get('next_6_hours') or {}
     days = {}
+    hourly = []
+    for t in ts[:27]:
+        n1 = t['data'].get('next_1_hours') or t['data'].get('next_6_hours') or {}
+        hourly.append({'ts': calendar.timegm(time.strptime(t['time'], '%Y-%m-%dT%H:%M:%SZ')),
+                       'temp': t['data']['instant']['details'].get('air_temperature'),
+                       'code': _metno_code((n1.get('summary') or {}).get('symbol_code')),
+                       'day': 0 if 'night' in ((n1.get('summary') or {}).get('symbol_code') or '') else 1})
     for t in ts:
         tt = time.localtime(calendar.timegm(time.strptime(t['time'], '%Y-%m-%dT%H:%M:%SZ')))
         key = time.strftime('%Y-%m-%d', tt)
@@ -146,7 +166,7 @@ def _fetch_metno(lat, lon):
             'wind_kmh': round(ws * 3.6, 1) if ws is not None else None, 'wind_dir': det.get('wind_from_direction'),
             'gust_kmh': round(gs * 3.6, 1) if gs is not None else None,
             'uv': det.get('ultraviolet_index_clear_sky'), 'pressure': det.get('air_pressure_at_sea_level'),
-            'precip': (nxt.get('details') or {}).get('precipitation_amount'), 'daily': daily}
+            'precip': (nxt.get('details') or {}).get('precipitation_amount'), 'daily': daily, 'hourly': hourly}
 
 
 def fetch_provider(key, lat, lon):
@@ -313,7 +333,8 @@ def _worker(get_latlon):
                     w = fetch_provider(prov, lat, lon)     # запасне джерело
                 with _LOCK:
                     DATA.update({'wind_kmh': w.get('wind_kmh'), 'wind_dir': w.get('wind_dir'), 'uv': w.get('uv'),
-                                 'daily': w.get('daily') or [], 'ts': time.time(),
+                                 'daily': w.get('daily') or [], 'hourly': w.get('hourly') or [],
+                                 'ts': time.time(),
                                  'cur': {k: w.get(k) for k in ('temp', 'hum', 'feels', 'code', 'gust_kmh',
                                                                'pressure', 'precip')},
                                  'provider': prov, 'wx_error': err, 'latlon': (lat, lon)})
