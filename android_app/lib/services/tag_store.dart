@@ -165,7 +165,10 @@ String sinceText(DateTime t, {DateTime? now}) {
 }
 
 /// Службові поля в даних мітки — не показуємо як значення.
-const _metaKeys = {'params', 'parts', 'period', 'fw', 'sensor', 'packet', 'rssi', 'count'};
+const _metaKeys = {'params', 'parts', 'period', 'fw', 'sensor', 'packet', 'rssi', 'count', 'iaq_acc'};
+
+/// Що рахує станція з даних мітки (мітка цього не шле): беремо від станції, навіть коли телефон чує мітку свіжіше.
+const _stationDerived = ['iaq', 'eco2', 'iaq_acc', 'iaq_cal'];
 
 /// Є хоч одне вимірювання (не службові поля).
 bool _hasData(Map<String, dynamic> vals) =>
@@ -178,6 +181,7 @@ const tagPriority = [
   'co2',
   'iaq',
   'eco2',
+  'iaq_cal',
   'pm2_5',
   'tvoc',
   'pressure',
@@ -437,6 +441,7 @@ class TagView {
   if (key == 'feels') return ('Відчувається', '°C');
   if (key == 'iaq') return ('Якість повітря', '');
   if (key == 'eco2') return ('eCO₂ (оцінка)', 'ppm');
+  if (key == 'iaq_cal') return ('Калібрування IAQ', '%');
   for (final (_, k, n, u) in capParams) {
     if (k == key) return (n, u);
   }
@@ -447,6 +452,7 @@ String fmtParam(String key, Object? v) {
   if (v is! num) return v == null ? '—' : '$v';
   if (key == 'iaq') return '${v.toInt()} · ${iaqWord(v)}';
   if (key == 'eco2') return '~${v.toInt()} ppm';
+  if (key == 'iaq_cal') return '${v.toInt()}%';
   if (key == 'gas_resistance') return '${(v / 1000).toStringAsFixed(v < 10000 ? 1 : 0)} кОм';
   final (_, u) = paramName(key);
   final d = switch (key) {
@@ -1123,7 +1129,10 @@ class TagStore {
             // датчик щойно замінили: свіжий самоопис, який чув телефон, головніший за те, що пам'ятає станція
             final fresh = _freshParams(h, t0) != null;
             final sn = (fresh ? hv['sensor'] : null) ?? e?['sensor'] ?? hv['sensor'];
-            final vals = useStation ? _trim(Map<String, dynamic>.from((e['vals'] as Map?) ?? {}), h, t0) : Map.of(hv);
+            final sv = (e?['vals'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+            final vals = useStation
+                ? _trim(Map<String, dynamic>.from(sv), h, t0)
+                : {...hv, for (final k in _stationDerived) if (sv[k] != null && hv['gas_resistance'] != null) k: sv[k]};
             // зараз значень немає (станція після перезапуску їх не пам'ятає, телефон не чує) — останні відомі
             // (TagLast), через той самий фільтр самоопису, щоб після заміни датчика старі значення не верталися
             final known = _hasData(vals) ? null : TagLast.of(t.mac);

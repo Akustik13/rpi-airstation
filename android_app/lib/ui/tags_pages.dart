@@ -595,7 +595,7 @@ class _TagBodyState extends State<_TagBody> {
   }
 
   Widget _history(TagView v) {
-    final keys = _keys(v);
+    final keys = _keys(v)..remove('iaq_cal'); // хід калібрування — не вимірювання
     final pts = _pts;
     final k = _key;
     return Card(

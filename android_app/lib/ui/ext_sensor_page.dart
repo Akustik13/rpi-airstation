@@ -291,7 +291,7 @@ class _ExtSensorPageState extends State<ExtSensorPage> {
     final items = [
       for (final k in ['temperature', 'humidity', 'pressure', 'co2', 'iaq', 'eco2', 'gas_resistance', 'battery'])
         if (v[k] != null) _fmt(k, v[k]),
-      if (v['iaq'] == null && v['iaq_acc'] == 0) 'IAQ калібрується',
+      if (v['iaq_cal'] != null) 'IAQ калібрується ${v['iaq_cal']}%' else if (v['iaq'] == null && v['iaq_acc'] == 0) 'IAQ калібрується',
       if (v['battery_low'] == 1) '⚠ батарея',
     ];
     if (items.isEmpty) return const SizedBox.shrink();

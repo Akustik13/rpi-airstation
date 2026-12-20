@@ -115,6 +115,7 @@ IconData paramIcon(String key) => switch (key) {
   'co2' => Icons.co2,
   'tvoc' || 'gas_resistance' || 'eco2' => Icons.air,
   'iaq' => Icons.eco_outlined,
+  'iaq_cal' => Icons.hourglass_bottom,
   'pm2_5' || 'pm10' => Icons.grain,
   'illuminance' => Icons.light_mode_outlined,
   'feels' => Icons.accessibility_new,
