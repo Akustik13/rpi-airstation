@@ -7,6 +7,7 @@ import '../services/feels.dart';
 import '../station.dart';
 import 'albums_page.dart';
 import 'common.dart';
+import 'frame_grid.dart';
 
 /// Готові набори «що показувати поверх фото» — від найпростішого.
 const framePresets = <(String, String, IconData, Map<String, String>)>[
@@ -54,6 +55,7 @@ const framePresets = <(String, String, IconData, Map<String, String>)>[
 
 /// Який набір зараз діє (або null — налаштовано вручну).
 String? currentPreset(Map<String, String> s) {
+  if (s['photo_style'] == 'grid') return 'grid';
   for (final (id, _, _, m) in framePresets) {
     if (m.entries.every((e) => (s[e.key] ?? _def[e.key]) == e.value)) return id;
   }
@@ -104,6 +106,7 @@ const frameTagVals = [('temperature', 't°'), ('feels', 'Відчуваєтьс�
 /// Короткий підсумок для плитки «Що на рамці».
 String frameSummary(Map<String, String> s) {
   final p = currentPreset(s);
+  if (p == 'grid') return s['photo_info'] == '0' ? 'Лише фото' : 'Своя розкладка';
   if (p != null) return framePresets.firstWhere((e) => e.$1 == p).$2;
   final v = {..._def, ...s};
   return [
@@ -160,6 +163,14 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
     if (mounted) setState(() {});
   }
 
+  /// Станція 7.12+ уміє «Свою розкладку» (photo_grid).
+  bool get _gridOk => st.settings.containsKey('photo_grid');
+
+  Future<void> _openGrid() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => FrameGridPage(station: st, bg: _bg)));
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final v = s;
@@ -168,6 +179,7 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
     final sep = st.settings.containsKey('photo_clock');
     final clockOn = info != '0' && (!sep || v['photo_clock'] != '0');
     final preset = currentPreset(st.settings);
+    final grid = v['photo_style'] == 'grid';
     return Scaffold(
       appBar: AppBar(title: const Text('Що показувати на рамці')),
       body: ListenableBuilder(
@@ -201,14 +213,65 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: _PresetTile(label: label, icon: icon, selected: preset == id, onTap: () => _set(m)),
+                        child: _PresetTile(
+                          label: label,
+                          icon: icon,
+                          selected: preset == id,
+                          // зі «Своєї» набір повертає стиль «Фоторамка»; розкладка лишається на потім
+                          onTap: () => _set({...m, if (grid) 'photo_style': 'mini'}),
+                        ),
+                      ),
+                    ),
+                  if (_gridOk)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: _PresetTile(
+                          label: 'Своя',
+                          icon: Icons.grid_view_rounded,
+                          selected: grid,
+                          onTap: _openGrid,
+                        ),
                       ),
                     ),
                 ],
               ),
               const SizedBox(height: 16),
+              if (grid) ...[
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.grid_view_rounded, color: kAccent),
+                            SizedBox(width: 12),
+                            Expanded(child: Text('Своя розкладка', style: TextStyle(fontSize: 16))),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          info == '0'
+                              ? 'Зараз на рамці лише фото.'
+                              : '${parseGrid(v['photo_grid']).length} елементів. Кожен можна перетягнути, '
+                                    'збільшити чи зменшити і вибрати, звідки брати дані — з мітки чи з інтернету.',
+                          style: const TextStyle(color: kMuted, fontSize: 12),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton.icon(
+                          onPressed: _openGrid,
+                          icon: const Icon(Icons.open_with),
+                          label: const Text('Розставити на рамці'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               // ── Годинник ──
-              _Section(
+              if (!grid) _Section(
                 icon: Icons.schedule,
                 title: 'Годинник і дата',
                 on: clockOn,
@@ -226,8 +289,8 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
                       _label('Стиль'),
                       _Choice(
                         value: v['photo_style']!,
-                        options: const [('classic', 'Звичайний'), ('mini', 'Фоторамка')],
-                        onChanged: (x) => _set({'photo_style': x}),
+                        options: [('classic', 'Звичайний'), ('mini', 'Фоторамка'), if (_gridOk) ('grid', 'Своя')],
+                        onChanged: (x) => x == 'grid' ? _openGrid() : _set({'photo_style': x}),
                       ),
                       if (v['photo_style'] == 'mini')
                         const Padding(
@@ -285,7 +348,7 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
                 ),
               ),
               // ── Дані ──
-              _Section(
+              if (!grid) _Section(
                 icon: Icons.thermostat,
                 title: 'Дані датчиків',
                 on: info == '2',
@@ -357,7 +420,7 @@ class _FrameOverlayPageState extends State<FrameOverlayPage> {
                 ),
               ),
               // ── Попередження ──
-              _Section(
+              if (!grid) _Section(
                 icon: Icons.warning_amber_rounded,
                 title: 'Попередження',
                 subtitle: 'Лише коли щось не в нормі: CO₂, пил, VOC, вологість, t°',
@@ -1006,9 +1069,16 @@ class FrameOverlayPreview extends StatelessWidget {
                   ),
                 ),
               ),
-            if (s['photo_style'] == 'mini' && info != '0')
+            if (s['photo_style'] == 'grid' && info != '0')
+              Positioned.fill(
+                child: FrameGridView(
+                  items: parseGrid(s['photo_grid']),
+                  data: GridData(settings: s, sensors: sensors, tags: tags),
+                ),
+              )
+            else if (s['photo_style'] == 'mini' && info != '0')
               at(cpos, _mini(s, items, val, now, cpos[1] == 'r'))
-            else if (info != '0' && s['photo_clock'] != '0')
+            else if (info != '0' && s['photo_clock'] != '0' && s['photo_style'] != 'grid')
               at(
                 cpos,
                 Column(
@@ -1039,9 +1109,9 @@ class FrameOverlayPreview extends StatelessWidget {
                   ],
                 ),
               ),
-            if (s['photo_style'] != 'mini' && info == '2' && (items.isNotEmpty || s['photo_wx'] != '0'))
+            if (s['photo_style'] != 'mini' && s['photo_style'] != 'grid' && info == '2' && (items.isNotEmpty || s['photo_wx'] != '0'))
               at(dpos, data()),
-            if (s['photo_alerts'] != '0') at(apos, alert()),
+            if (s['photo_alerts'] != '0' && s['photo_style'] != 'grid') at(apos, alert()),
           ],
         ),
       ),
