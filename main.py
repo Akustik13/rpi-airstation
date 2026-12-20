@@ -13553,17 +13553,9 @@ def _ota_apply(what='all'):
             if not (ok and what == 'all'):
                 _ota.update(busy=False, job='')
                 return
-            _ota['status'] = 'Оновлено ✓ Перезавантаження…'   # busy лишається до перезапуску
+            _ota['status'] = 'Оновлено ✓ Перезапуск…'   # busy лишається до перезапуску
         time.sleep(1.5)
-        try:
-            poller.stop()
-        except Exception:
-            pass
-        try:
-            pygame.quit()
-        except Exception:
-            pass
-        updater.reboot()
+        _after_update()
     threading.Thread(target=_w, daemon=True).start()
     return True
 
@@ -15045,6 +15037,62 @@ def _outdoor_live():
         return not m or bool(m.outdoor_mac())
     except Exception:
         return True
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.17 — після оновлення перезапускається лише програма (кілька секунд), а не весь Raspberry Pi.
+#  Налаштування ota_after: restart (типово) | reboot. Дія 'restart' — «Перезапустити програму станції».
+#  execv лишає той самий процес (PID), тож run.py-охоронець не бачить падіння.
+# ════════════════════════════════════════════════════════════════════════════
+def _restart_app():
+    try:
+        poller.stop()
+    except Exception:
+        pass
+    try:
+        pygame.quit()
+    except Exception:
+        pass
+    try:
+        sys.stdout.flush(); sys.stderr.flush()
+    except Exception:
+        pass
+    try:
+        here = os.path.abspath(__file__)
+        os.execv(sys.executable, [sys.executable, '-X', 'faulthandler', here] + sys.argv[1:])
+    except Exception as e:
+        _log(f'перезапуск не вдався ({e}) — перезавантажую Pi')
+        updater.reboot()
+
+
+def _after_update():
+    if (db.get_setting('ota_after', 'restart') or 'restart') == 'reboot':
+        try:
+            poller.stop()
+        except Exception:
+            pass
+        try:
+            pygame.quit()
+        except Exception:
+            pass
+        updater.reboot()
+    else:
+        _restart_app()
+
+
+_hook_action_v717 = HOOKS.get('action')
+
+
+def _hook_action(name):
+    if name == 'restart':
+        import threading
+        threading.Timer(1.5, _restart_app).start()
+        return 'restarting'
+    return _hook_action_v717(name) if _hook_action_v717 else None
+
+
+HOOKS['action'] = _hook_action
 
 
 if __name__ == '__main__':

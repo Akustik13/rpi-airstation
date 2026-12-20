@@ -300,6 +300,7 @@ SETTINGS = {
     # v6.65: що показувати після запуску і рівень меню станції
     'start_mode':      _v_choice('station', 'photo'),
     'menu_level':      _v_choice('simple', 'advanced'),
+    'ota_after':       _v_choice('restart', 'reboot'),
     # v7.15: простий режим (екрани «Повітря» / «Метеостанція») і нічний годинник
     'simple_mode':     _v_bool,
     'simple_rot_s':    _v_int(10, 3600),
@@ -353,7 +354,7 @@ DEFAULTS = {
     'metric_style': 'bars', 'box1_style': '', 'box2_style': '', 'box3_style': '',
     'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index', 'auto_hide': '1',
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
-    'start_mode': 'station', 'menu_level': 'simple', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_tag_vals': 'temperature,feels', 'photo_style': 'classic', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
+    'start_mode': 'station', 'menu_level': 'simple', 'ota_after': 'restart', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_tag_vals': 'temperature,feels', 'photo_style': 'classic', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
     'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_caption_pos': 'tc', 'photo_clock': '1', 'photo_time_fmt': '24', 'photo_date_fmt': 'full', 'photo_clock_size': 'm', 'photo_geo': '1', 'photo_mem_days': '1',
     'station_room': '', 'simple_mode': '0', 'simple_rot_s': '30', 'night_clock': '1', 'night_from': '22:30',
     'night_to': '06:30',
@@ -743,7 +744,11 @@ SCHEMA = [
     # Система
     _S('menu_level', 'Система', 'Меню на станції', 'choice', options=[['simple', 'Просте'], ['advanced', 'Розширене']]),
     _S('ota_check', 'Система', 'Перевірити оновлення станції', 'action'),
-    _S('ota_apply', 'Система', 'Оновити станцію і перезавантажити', 'action', confirm=True),
+    _S('ota_apply', 'Система', 'Оновити станцію', 'action', confirm=True,
+       hint='після оновлення програма сама перезапуститься за кілька секунд'),
+    _S('ota_after', 'Система', 'Після оновлення', 'choice',
+       options=[['restart', 'Перезапустити програму (швидко)'], ['reboot', 'Перезавантажити Raspberry Pi']]),
+    _S('restart', 'Система', 'Перезапустити програму станції', 'action', confirm=True),
     _S('reboot', 'Система', 'Перезавантажити Raspberry Pi', 'action', confirm=True),
 ]
 ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
@@ -758,7 +763,7 @@ SIMPLE_KEYS = {
     'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos', 'photo_caption', 'photo_caption_pos',
     'photo_clock', 'photo_time_fmt', 'photo_date_fmt', 'photo_clock_size',
     'kp_source', 'astro_astrology',
-    'ble_name', 'remote_pin', 'wx_refresh', 'ota_check', 'ota_apply', 'menu_level',
+    'ble_name', 'remote_pin', 'wx_refresh', 'ota_check', 'ota_apply', 'ota_after', 'restart', 'menu_level',
 }
 
 
