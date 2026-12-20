@@ -56,6 +56,7 @@ import 'charts_page.dart';
 import 'photos_page.dart';
 import 'screens.dart';
 import 'settings_home.dart';
+import 'simple_pages.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.station});
@@ -65,7 +66,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  String _tab = _allIds[(int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0).clamp(0, 3)];
+  String _tab = Uri.base.queryParameters['stab'] ?? _allIds[(int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0).clamp(0, 3)];
   final _scaffold = GlobalKey<ScaffoldState>();
   PageController? _pc;
   String? _ids;
@@ -317,10 +318,65 @@ class _HomePageState extends State<HomePage> {
 
   /// Вкладки внизу — як людина склала (затиснути меню — переставити, прибрати, додати), лише доречні зараз:
   /// «Фото» — коли є фоторамка, «Мітки» — коли є мітки, «Графіки» й «Керування» — зі станцією.
-  List<DrawerTab> _tabs(Station st) => [
+  List<DrawerTab> _tabs(Station st) => AppMode.simple.value
+      ? [
+          for (final id in _simpleIds(st)) DrawerTab(id, _simpleItems[id]!.$1, _simpleItems[id]!.$2),
+        ]
+      : [
         for (final id in NavMenu.ids.value)
           if (navAvailable(id, st)) DrawerTab(id, navItems[id]!.$1, navItems[id]!.$2),
       ];
+
+  static const _simpleItems = <String, (IconData, String)>{
+    'air': (Icons.air, 'Повітря'),
+    'rooms': (Icons.meeting_room_outlined, 'Кімнати'),
+    'wx': (Icons.wb_sunny_outlined, 'Погода'),
+    'photo': (Icons.photo_library_outlined, 'Фото'),
+    'more': (Icons.more_horiz, 'Ще'),
+  };
+
+  /// Простий режим: Повітря · Кімнати · Погода · Фото · Ще — лише те, що є.
+  List<String> _simpleIds(Station st) => [
+        if (AppMode.hasStation(st) && !AppMode.tagsOnly(st)) 'air',
+        if (AppMode.showTags(st) || AppMode.tagsOnly(st) || AppMode.hasStation(st)) 'rooms',
+        'wx',
+        if (AppMode.showFrame(st)) 'photo',
+        'more',
+      ];
+
+  Widget _simplePage(String id, Station st) {
+    final nav = Navigator.of(context);
+    void push(String title, Widget Function() b) => nav.push(MaterialPageRoute(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: Text(title)),
+            body: ListenableBuilder(listenable: st, builder: (_, _) => b()),
+          ),
+        ));
+    final has = AppMode.hasStation(st) && !AppMode.tagsOnly(st);
+    return switch (id) {
+      'air' => SimpleAirPage(
+          station: st,
+          onChart: _openChart,
+          onRooms: () => _tabs(st).any((t) => t.id == 'rooms') ? _go('rooms') : openTagsAll(context, st),
+        ),
+      'rooms' => SimpleRoomsPage(station: st, onTag: (v) => openTag(context, st, v.meta.mac), onChart: _openChart),
+      'wx' => SimpleWeatherPage(station: st),
+      _ => SimpleMorePage(items: [
+          if (has) (Icons.show_chart, 'Графіки', 'історія всіх даних станції', () => _openChart(_chartKey)),
+          if (has) (Icons.dashboard_outlined, 'Усі датчики', 'кожне значення окремо', _openSensors),
+          if (has) (Icons.tune, 'Керування станцією', 'екран, яскравість, розклад', _openControl),
+          if (AppMode.showTags(st) || AppMode.tagsOnly(st))
+            (Icons.sensors, 'Мітки', 'усі мітки по кімнатах і пошук нових', () => openTagsAll(context, st)),
+          (Icons.nightlight_outlined, 'Астро', 'небо, Місяць, магнітні бурі', () => push('Астро', () => AstroTab(station: st))),
+          (Icons.favorite_outline, 'Самопочуття', 'щоденник самопочуття',
+              () => nav.push(MaterialPageRoute(builder: (_) => const DiaryPage()))),
+          (Icons.settings_outlined, 'Налаштування', 'станція, мітки, додаток',
+              () => openSettings(context, st, initial: has ? 'station' : 'app')),
+          (Icons.info_outline, 'Про додаток', 'версія, оновлення, довідка',
+              () => nav.push(MaterialPageRoute(builder: (_) => const AboutPage()))),
+        ]),
+    };
+  }
 
   /// Перейти на вкладку (кнопкою внизу, з бокової панелі, з Головної): сусідню — гортанням, дальню — одразу.
   void _go(String id) {
@@ -381,6 +437,18 @@ class _HomePageState extends State<HomePage> {
   /// Одна вкладка: своя шапка і плашки зв'язку — гортається разом зі сторінкою.
   Widget _page(String id, Station st) {
     if (id == 'well') return const DiaryPage(); // має свою шапку
+    if (AppMode.simple.value && _simpleItems.containsKey(id) && id != 'photo') {
+      return Scaffold(
+        appBar: _appBar(st),
+        body: Column(
+          children: [
+            if (st.offline) _OfflineBanner(station: st),
+            if (st.stationOffline) _StationDownBanner(station: st),
+            Expanded(child: _simplePage(id, st)),
+          ],
+        ),
+      );
+    }
     if (id == 'tags') {
       return Scaffold(
         appBar: _appBar(st),
@@ -444,11 +512,11 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final st = widget.station;
     return ListenableBuilder(
-      listenable: Listenable.merge([st, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags, HomeLayout.layout, HomeLayout.tiles, NavMenu.ids]),
+      listenable: Listenable.merge([st, AppMode.simple, AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags, HomeLayout.layout, HomeLayout.tiles, NavMenu.ids]),
       builder: (context, _) {
         final tabs = _tabs(st);
         final ids = [for (final t in tabs) t.id];
-        if (!ids.contains(_tab)) _tab = 'home';
+        if (!ids.contains(_tab)) _tab = ids.first;
         final pc = _pc ??= PageController(initialPage: ids.indexOf(_tab));
         // склад вкладок змінився (сховали «Фото») — лишаємось на тій самій вкладці
         final sig = ids.join(',');
@@ -465,8 +533,8 @@ class _HomePageState extends State<HomePage> {
             if (didPop) return;
             if (_scaffold.currentState?.isDrawerOpen == true) {
               _scaffold.currentState?.closeDrawer();
-            } else if (_tab != 'home') {
-              _go('home');
+            } else if (_tab != ids.first) {
+              _go(ids.first);
             } else {
               BleKeeper.minimize();
             }
@@ -482,7 +550,7 @@ class _HomePageState extends State<HomePage> {
               onChart: () => _openChart(_chartKey),
               onControl: _openControl,
               onSensors: _openSensors,
-              onEditMenu: () => showNavMenuEditor(context, st),
+              onEditMenu: AppMode.simple.value ? null : () => showNavMenuEditor(context, st),
             ),
             // свайп уліво/вправо — сусідня вкладка; управо на Головній — бокова панель
             body: NotificationListener<OverscrollNotification>(
@@ -505,7 +573,7 @@ class _HomePageState extends State<HomePage> {
             ),
             // затиснути меню — налаштувати під себе: переставити, прибрати, додати вкладки
             bottomNavigationBar: GestureDetector(
-              onLongPress: () => showNavMenuEditor(context, st),
+              onLongPress: AppMode.simple.value ? null : () => showNavMenuEditor(context, st),
               child: NavigationBar(
                 selectedIndex: ids.indexOf(_tab),
                 onDestinationSelected: (i) => _go(ids[i]),

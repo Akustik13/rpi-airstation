@@ -17,6 +17,10 @@ class AppMode {
   /// Що показувати першим на Головній, коли є і станція, і мітки: station | tags.
   static final homeFirst = ValueNotifier<String>('station');
 
+  /// «Простий» вигляд: вкладки Повітря · Кімнати · Погода (+ Фото) · Ще, усе інше в «Ще».
+  /// Новий додаток стартує простим, у кого вже були налаштування — лишається повний.
+  static final simple = ValueNotifier<bool>(false);
+
   static const names = {
     'auto': 'Авто — визначити самому',
     'full': 'Станція і мітки',
@@ -32,6 +36,7 @@ class AppMode {
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
+    simple.value = p.getBool('app_simple') ?? p.getKeys().isEmpty;
     mode.value = p.getString('app_mode') ?? 'auto';
     frame.value = p.getBool('app_frame') ?? true;
     homeFirst.value = p.getString('home_first') ?? 'station';
@@ -40,6 +45,11 @@ class AppMode {
   static Future<void> setMode(String m) async {
     mode.value = m;
     await (await SharedPreferences.getInstance()).setString('app_mode', m);
+  }
+
+  static Future<void> setSimple(bool v) async {
+    simple.value = v;
+    await (await SharedPreferences.getInstance()).setBool('app_simple', v);
   }
 
   static Future<void> setFrame(bool v) async {

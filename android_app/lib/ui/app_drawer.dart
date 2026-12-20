@@ -104,6 +104,17 @@ class AppDrawer extends StatelessWidget {
                 ),
             ],
             _label('Налаштування'),
+            ValueListenableBuilder(
+              valueListenable: AppMode.simple,
+              builder: (_, on, _) => SwitchListTile(
+                dense: true,
+                value: on,
+                onChanged: AppMode.setSimple,
+                secondary: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('Простий режим'),
+                subtitle: const Text('Повітря · Кімнати · Погода · Ще', style: TextStyle(color: kMuted, fontSize: 12)),
+              ),
+            ),
             if (has)
               _item(Icons.router_outlined, 'Станція', onTap: () => go(() => nav.push(settingsRoute(st, 'station')))),
             if (tags) _item(Icons.sensors, 'Мітки', onTap: () => go(() => nav.push(settingsRoute(st, 'tags')))),
