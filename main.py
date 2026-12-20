@@ -13623,5 +13623,368 @@ def _ext_vals_line(v):
         extra.append(f"газ {v['gas_resistance'] / 1000:.0f} кОм" if uk else f"gas {v['gas_resistance'] / 1000:.0f} kΩ")
     return '  '.join(t for t in [s] + extra if t)
 
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  v7.12 — «Своя розкладка» фоторамки (photo_style=grid). Екран — сітка 32×18 клітинок
+#  (40×40 px); photo_grid — JSON-список віджетів, кожен у своєму прямокутнику сітки:
+#    {"k":"clock"|"date"|"wx"|"val"|"alerts", "x":0..31, "y":0..17, "w":1..32, "h":1..18,
+#     "v": ключ даних (val): temperature, humidity, pressure, co2, voc_index, nox_index, pm2_5, pm10,
+#          outdoor, tag_<MAC>;
+#     "f": що з «Надворі»/мітки: t | feels | hum | p;
+#     "s": джерело «Надворі» й погоди: auto (мітка, інакше інтернет) | tag | net | icon (лише значок);
+#     "l": 0/1 підпис, "a": l|c|r вирівнювання (без нього — за місцем), "p": 0/1 напівпрозора панель}
+#  Розмір тексту — за розміром прямокутника: більший прямокутник = більші цифри. Розставляє
+#  (перетягуванням) додаток; станція лише малює. Підпис фото — як і раніше, photo_caption_pos.
+# ══════════════════════════════════════════════════════════════════════════════
+import json as _json_v712
+
+PG_COLS, PG_ROWS = 32, 18
+PG_DEFAULT = ('[{"k":"clock","x":1,"y":1,"w":8,"h":3},{"k":"date","x":1,"y":4,"w":5,"h":1},'
+              '{"k":"wx","s":"auto","x":6,"y":4,"w":3,"h":1},'
+              '{"k":"val","v":"temperature","x":26,"y":15,"w":5,"h":2,"l":1},'
+              '{"k":"val","v":"co2","x":20,"y":15,"w":6,"h":2,"l":1},'
+              '{"k":"alerts","x":6,"y":15,"w":14,"h":2}]')
+_PG_F = {'t': 'temperature', 'feels': 'feels', 'hum': 'humidity', 'p': 'pressure'}
+_PG_ERR = [0.0]
+
+
+def _pf_style():
+    s = db.get_setting('photo_style', 'classic')
+    return s if s in ('mini', 'grid') else 'classic'
+
+
+def _pg_widgets():
+    raw = db.get_setting('photo_grid', '') or PG_DEFAULT
+    try:
+        lst = _json_v712.loads(raw)
+    except Exception:
+        lst = _json_v712.loads(PG_DEFAULT)
+    out = []
+    for w in lst if isinstance(lst, list) else []:
+        if not isinstance(w, dict) or w.get('k') not in ('clock', 'date', 'wx', 'val', 'alerts'):
+            continue
+        try:
+            x = max(0, min(PG_COLS - 1, int(w.get('x', 0))))
+            y = max(0, min(PG_ROWS - 1, int(w.get('y', 0))))
+            ww = max(1, min(PG_COLS - x, int(w.get('w', 4))))
+            hh = max(1, min(PG_ROWS - y, int(w.get('h', 2))))
+        except (TypeError, ValueError):
+            continue
+        out.append(dict(w, x=x, y=y, w=ww, h=hh))
+    return out
+
+
+def _pg_area(x0):
+    """Прямокутник, на який лягає сітка. Коли збоку відкрита панель керування — праворуч від неї."""
+    if x0 > 60:                 # між верхнім і нижнім рядами кнопок, зменшено
+        return pygame.Rect(x0 + 16, 146, C.W - x0 - 32, C.H - 146 - 96)
+    return pygame.Rect(0, 0, C.W, C.H)
+
+
+def _pg_rect(w, area):
+    cw, ch = area.w / PG_COLS, area.h / PG_ROWS
+    r = pygame.Rect(round(area.x + w['x'] * cw), round(area.y + w['y'] * ch),
+                    round(w['w'] * cw), round(w['h'] * ch))
+    return r.inflate(-8, -4)
+
+
+def _pg_align(w):
+    a = w.get('a')
+    if a in ('l', 'c', 'r'):
+        return a
+    c = w['x'] + w['w'] / 2
+    return 'l' if c < PG_COLS / 3 else ('r' if c > PG_COLS * 2 / 3 else 'c')
+
+
+def _pg_font(txt, maxw, maxh, bold=False):
+    """Найбільший шрифт, з яким txt вміщається в maxw × maxh."""
+    size = max(10, int(maxh / 1.2))
+    f = _wf(size, bold)
+    while size > 10 and (f.size(txt)[0] > maxw or f.get_height() > maxh * 1.08):
+        size = max(10, int(size * min(0.94, maxw / max(1, f.size(txt)[0]))))
+        f = _wf(size, bold)
+    return f
+
+
+def _pg_x(r, tw, a):
+    return r.x if a == 'l' else (r.right - tw if a == 'r' else r.centerx - tw // 2)
+
+
+def _pg_deg(v):
+    return f'{wx.temp_convert(v, db.get_setting("temp_unit", "c")):.0f}°'.replace('-', '−')
+
+
+def _pg_outdoor(src):
+    """(t, h, p, feels) надворі: мітка «Надворі» або погода з інтернету; None — немає даних."""
+    if src in ('auto', 'tag') and _outdoor_live():
+        t, h = _outdoor.get('temperature'), _outdoor.get('humidity')
+        return t, h, _outdoor.get('pressure'), feels_like(t, h, _wind_kmh())
+    if src in ('auto', 'net', 'icon'):
+        ic = _inet_cur()
+        if ic:
+            c = ic[0]
+            t, h = c.get('temp'), c.get('hum')
+            f = c.get('feels') if c.get('feels') is not None else feels_like(t, h, _wind_kmh())
+            return t, h, c.get('pressure'), f
+    return None
+
+
+def _pg_val(w):
+    """(підпис, значення, колір) для віджета val або None, коли даних нема."""
+    uk = _uk()
+    v, fld = w.get('v', 'temperature'), w.get('f', 't')
+    if v == 'outdoor' or (isinstance(v, str) and v.startswith('tag_')):
+        if v == 'outdoor':
+            name = 'Надворі' if uk else 'Outdoor'
+            d = _pg_outdoor(w.get('s', 'auto'))
+            if not d:
+                return None
+            t, h, p, fe = d
+            outdoor = True
+        else:
+            m = _ext_mod()
+            tg = next((x for x in (m.live_tags() if m else []) if _tag_key(x['mac']) == v), None)
+            if not tg:
+                return None
+            vals = tg.get('vals') or {}
+            t, h, p = vals.get('temperature'), vals.get('humidity'), vals.get('pressure')
+            name = _pf_tag_name(tg, tg.get('name') or '', tg['mac'], uk)
+            outdoor = tg.get('kind') == 'outdoor'
+            fe = feels_like(t, h, _wind_kmh()) if outdoor else None
+        tu = db.get_setting('temp_unit', 'c')
+        if fld == 'feels':
+            if fe is None:
+                return None
+            return (('Відчувається' if uk else 'Feels like') if v == 'outdoor'
+                    else f'{name} · ' + ('відчув.' if uk else 'feels')), _pg_deg(fe), _feels_col(fe)
+        if fld == 'hum':
+            return (None if h is None else (f'{name} · ' + ('вологість' if uk else 'humidity'), f'{h:.0f}%', C.CYAN))
+        if fld == 'p':
+            if p is None:
+                return None
+            try:
+                pv = wx.pressure_convert(p, db.get_setting('pressure_unit', 'hpa'))
+            except Exception:
+                pv = p
+            return f'{name} · ' + ('тиск' if uk else 'pressure'), f'{pv:.0f} {pressure_unit_lbl()}', C.BLUE
+        if t is None:
+            return None
+        return name, f'{wx.temp_convert(t, tu):.1f}{temp_unit()}', C.ORANGE if outdoor else C.WHITE
+    if v not in PF_SENSOR_KEYS:
+        return None
+    g = globals()
+    keep = g['_pf_sel_keys']
+    g['_pf_sel_keys'] = lambda: [v]
+    try:
+        got = _pf_items_v66()
+    finally:
+        g['_pf_sel_keys'] = keep
+    if not got:
+        return None
+    _k, lab, val, col = got[0]
+    return lab, val, col
+
+
+def _pg_panel(r):
+    sf = pygame.Surface(r.inflate(16, 8).size, pygame.SRCALPHA)
+    pygame.draw.rect(sf, (8, 12, 22, 150), sf.get_rect(), border_radius=14)
+    screen.blit(sf, (r.x - 8, r.y - 4))
+
+
+def _pg_text_line(r, parts, a):
+    """Один рядок із частин [(текст, колір, відносний розмір, жирний)] у прямокутнику r."""
+    gap = 0.3
+    size = max(10, int(r.h / 1.2))
+    for _ in range(30):
+        fs = [_wf(max(9, int(size * rel)), b) for _t, _c, rel, b in parts]
+        sp = int(size * gap)
+        tw = sum(f.size(t)[0] for f, (t, _c, _r, _b) in zip(fs, parts)) + sp * (len(parts) - 1)
+        if (tw <= r.w and fs[0].get_height() <= r.h * 1.08) or size <= 10:
+            break
+        size = max(10, int(size * min(0.94, r.w / max(1, tw))))
+    x = _pg_x(r, tw, a)
+    out = []
+    for f, (t, c, _rel, _b) in zip(fs, parts):
+        out.append(_soft_text(t, f, c, x, r.centery + 1, 'ml'))
+        x += f.size(t)[0] + sp
+    return out
+
+
+def _pg_draw_val(w, r, a):
+    it = _pg_val(w)
+    if not it:
+        return []
+    lab, val, col = it
+    show_lab = str(w.get('l', 1)) != '0' and lab
+    if show_lab and w['h'] >= 3:
+        lh = max(12, int(r.h * 0.28))
+        lr = pygame.Rect(r.x, r.y, r.w, lh)
+        vr = pygame.Rect(r.x, r.y + lh, r.w, r.h - lh)
+        lf = _pg_font(lab, lr.w, lr.h)
+        vf = _pg_font(val, vr.w, vr.h, True)
+        return [_soft_text(lab, lf, C.TEXT, _pg_x(lr, lf.size(lab)[0], a), lr.bottom, 'bl'),
+                _soft_text(val, vf, col, _pg_x(vr, vf.size(val)[0], a), vr.centery, 'ml')]
+    if show_lab:
+        return _pg_text_line(r, [(lab, C.TEXT, 0.62, False), (val, col, 1.0, True)], a)
+    f = _pg_font(val, r.w, r.h, True)
+    return [_soft_text(val, f, col, _pg_x(r, f.size(val)[0], a), r.centery, 'ml')]
+
+
+def _pg_draw_wx(w, r, a):
+    src = w.get('s', 'auto')
+    ic = _inet_cur()
+    icon = wx.wmo_icon(ic[0].get('code')) if ic else None
+    tt = ''
+    if src != 'icon':
+        d = _pg_outdoor(src)
+        if d and d[0] is not None:
+            tt = _pg_deg(d[0])
+    if not icon and not tt:
+        return []
+    isz = r.h if not tt else min(r.h, int(r.w * 0.45))
+    f = _pg_font(tt, max(10, r.w - (isz + 8 if icon else 0)), r.h, True) if tt else None
+    tw = (isz if icon else 0) + ((f.size(tt)[0] + (8 if icon else 0)) if tt else 0)
+    x = _pg_x(r, tw, a)
+    out = []
+    if icon:
+        GUI.wx_icon(screen, x + isz // 2, r.centery, int(isz * 0.55), icon)
+        out.append(pygame.Rect(x, r.centery - isz // 2, isz, isz))
+        x += isz + 8
+    if tt:
+        out.append(_soft_text(tt, f, C.WHITE, x, r.centery + 1, 'ml'))
+    return out
+
+
+def _pg_draw_alerts(r, a):
+    al = _pf_alerts3()
+    if not al:
+        return []
+    f = _wf(max(14, min(28, int(PG_ROW_PX() * 0.5))), True)
+    hgt = f.get_height() + 16
+    out, x, y, row = [], r.x, r.y, []
+    items = [(full if f.size(full)[0] + hgt + 18 <= r.w else short, col) for short, full, col in al]
+    rows, cur, cw = [], [], 0
+    for t, c in items:
+        tw = f.size(t)[0] + hgt + 18
+        if cur and cw + 10 + tw > r.w:
+            rows.append((cur, cw)); cur, cw = [], 0
+        cur.append((t, c, tw)); cw += (10 if cw else 0) + tw
+    if cur:
+        rows.append((cur, cw))
+    for cur, cw in rows:
+        if y + hgt > r.bottom + 4 and out:
+            break
+        x = _pg_x(r, cw, a)
+        for t, c, tw in cur:
+            out.append(_pf_pill2(t, c, x, y, f, 'l', True))
+            x += tw + 10
+        y += hgt + 6
+    return out
+
+
+def PG_ROW_PX():
+    return C.H / PG_ROWS
+
+
+def _pg_draw(x0):
+    area = _pg_area(x0)
+    now = datetime.now()
+    rects, clock_r = [], []
+    for w in _pg_widgets():
+        r = _pg_rect(w, area)
+        a = _pg_align(w)
+        k = w['k']
+        try:
+            panel = str(w.get('p', 0)) == '1'
+            if panel:                      # панель — під текстом: малюємо, лише коли є що показати
+                if (k == 'val' and not _pg_val(w)) or (k == 'alerts' and not _pf_alerts3()):
+                    continue
+                _pg_panel(r)
+            if k == 'clock':
+                t = _pf_time_str(now)
+                f = _pg_font(t, r.w, r.h * 1.12, True)
+                got = [_soft_text(t, f, C.WHITE, _pg_x(r, f.size(t)[0], a), r.centery, 'ml')]
+                clock_r += got
+            elif k == 'date':
+                t = _pf_mini_date(now) if db.get_setting('photo_date_fmt', 'full') != 'off' else \
+                    f'{now.day} {_PF_MON[0 if _uk() else 1][now.month - 1]}'
+                f = _pg_font(t, r.w, r.h, True)
+                got = [_soft_text(t, f, C.WHITE, _pg_x(r, f.size(t)[0], a), r.centery, 'ml')]
+                clock_r += got
+            elif k == 'wx':
+                got = _pg_draw_wx(w, r, a)
+            elif k == 'val':
+                got = _pg_draw_val(w, r, a)
+            else:
+                got = _pg_draw_alerts(r, a)
+            rects += got
+        except Exception as e:
+            if time.time() - _PG_ERR[0] > 60:
+                _PG_ERR[0] = time.time()
+                print('photo grid:', k, e)
+    return clock_r, rects
+
+
+_pf_info_v712 = _pf_info
+
+
+def _pf_info(x0=40):
+    if _pf_style() != 'grid':
+        return _pf_info_v712(x0)
+    try:
+        _lp_reg('pf_all', (0, 0, C.W, C.H))
+    except Exception:
+        pass
+    try:
+        cr, rr = _pg_draw(x0) if db.get_setting('photo_info', '1') != '0' else ([], [])
+    except Exception as e:
+        print('photo grid:', e)
+        cr, rr = [], []
+    _PF['busy'] = [pygame.Rect(r) for r in rr]
+    if x0 <= 60:
+        try:
+            _pa_draw_caption()
+        except Exception as e:
+            print('photo caption:', e)
+
+
+# меню → Фоторамка → картка «Годинник»: третій стиль «Своя» (розкладку задають у додатку)
+_draw_menu_photo_v712 = _draw_menu_photo
+
+
+def _draw_menu_photo():
+    _draw_menu_photo_v712()
+    uk = _uk()
+    x, y, w = 150 + 540, 154, 1100 - 540
+    _menu_buttons_v14[:] = [b for b in _menu_buttons_v14 if not b[0].startswith(('set:photo_info_pos:',
+                                                                                   'set:photo_style:'))]
+    fill_rect(screen, C.BG, pygame.Rect(x - 4, y - 4, w + 8, 112))
+    _v12_card((x, y, w, 104), 'Годинник' if uk else 'Clock', C.PURPLE)
+    st = _pf_style()
+    _seg_toggle(x + 18, y + 48, 336, 44, [('classic', 'Звичайний' if uk else 'Classic'),
+                                         ('mini', 'Фоторамка' if uk else 'Frame'),
+                                         ('grid', 'Своя' if uk else 'Custom')], st, 'set:photo_style')
+    if st == 'grid':
+        text_at(screen, 'Розставляйте в додатку' if uk else 'Arrange in the app', GUI.fit_font(
+            'Розставляйте в додатку', w - 380, 18, False, minsize=11), C.MUTED, x + 364, y + 70, 'ml')
+    else:
+        _seg_toggle(x + 364, y + 48, w - 374, 44, [('tl', '↖'), ('tr', '↗'), ('bl', '↙'), ('br', '↘')],
+                    _pf_pos(), 'set:photo_info_pos')
+
+
+_pf_lp_rows_v712 = _pf_lp_rows
+
+
+def _pf_lp_rows(eid):
+    sp = _pf_lp_rows_v712(eid)
+    if eid not in ('pf_clock', 'pf_all') or not sp:
+        return sp
+    uk = _uk()
+    title, rows = sp
+    rows = [(lab, key, (opts + [('grid', 'Своя' if uk else 'Custom')] if key == 'photo_style' else opts),
+             (_pf_style() if key == 'photo_style' else cur)) for lab, key, opts, cur in rows]
+    return title, rows
+
+
 if __name__ == '__main__':
     main()

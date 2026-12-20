@@ -167,6 +167,45 @@ def _v_photo_tag_vals(v):
     return ','.join(k for k in PHOTO_TAG_VALS if k in keys)   # порядок завжди однаковий
 
 
+# v7.12: «Своя розкладка» фоторамки — віджети на сітці 32×18 (опис полів — у main.py, розділ v7.12)
+_PG_KINDS = ('clock', 'date', 'wx', 'val', 'alerts')
+_PG_VALS = ('temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index', 'pm2_5', 'pm10', 'outdoor')
+
+
+def _v_photo_grid(v):
+    import json
+    lst = json.loads(v) if isinstance(v, str) and v.strip() else (v if isinstance(v, list) else [])
+    if not isinstance(lst, list) or len(lst) > 24:
+        raise ValueError('list of up to 24 widgets')
+    out = []
+    for w in lst:
+        if not isinstance(w, dict) or w.get('k') not in _PG_KINDS:
+            raise ValueError('k: ' + '|'.join(_PG_KINDS))
+        x, y = int(w.get('x', 0)), int(w.get('y', 0))
+        if not (0 <= x < 32 and 0 <= y < 18):
+            raise ValueError('x 0..31, y 0..17')
+        e = {'k': w['k'], 'x': x, 'y': y, 'w': max(1, min(32 - x, int(w.get('w', 4)))),
+             'h': max(1, min(18 - y, int(w.get('h', 2))))}
+        if w['k'] == 'val':
+            val = str(w.get('v', 'temperature'))
+            if val.lower().startswith('tag_'):
+                val = 'tag_' + val[4:].upper()
+            if val not in _PG_VALS and not _TAG_KEY.match(val):
+                raise ValueError('v: unknown ' + val)
+            e['v'] = val
+            if w.get('f') in ('t', 'feels', 'hum', 'p'):
+                e['f'] = w['f']
+        if w.get('s') in ('auto', 'tag', 'net', 'icon'):
+            e['s'] = w['s']
+        for key in ('l', 'p'):
+            if key in w:
+                e[key] = 1 if str(w[key]) in ('1', 'True', 'true') else 0
+        if w.get('a') in ('l', 'c', 'r'):
+            e['a'] = w['a']
+        out.append(e)
+    return json.dumps(out, ensure_ascii=False, separators=(',', ':'))
+
+
 SETTINGS = {
     'bright_mode':     _v_choice('const', 'daynight', 'schedule'),
     'bright_day':      _v_int(5, 100),
@@ -267,7 +306,8 @@ SETTINGS = {
     # v6.66
     'photo_sensors':   _v_photo_sensors,
     'photo_tag_vals':  _v_photo_tag_vals,
-    'photo_style':     _v_choice('classic', 'mini'),
+    'photo_style':     _v_choice('classic', 'mini', 'grid'),
+    'photo_grid':      lambda v: _v_photo_grid(v),
     'photo_wx':        _v_bool,
     'photo_layout':    _v_choice('big', 'row', 'col', 'card'),
     'photo_data_pos':  _v_choice('auto', 'bl', 'br', 'tl', 'tr'),
@@ -591,7 +631,7 @@ SCHEMA = [
     _S('photo_fit_port', 'Фоторамка', 'Вертикальні фото', 'choice', options=[['fit', 'Повністю'], ['cover', 'На весь екран (сильно обріже)']], hint='коли розміщення «окремо»'),
     _S('photo_info', 'Фоторамка', 'Поверх фото', 'choice', options=[['0', 'Нічого'], ['1', 'Годинник'], ['2', 'Годинник + датчики']]),
     _S('photo_sensors', 'Фоторамка', 'Які дані показувати', 'csv', hint='temperature, humidity, pressure, co2, voc_index, nox_index, pm2_5, pm10, outdoor, tag_<MAC>'),
-    _S('photo_style', 'Фоторамка', 'Стиль написів', 'choice', options=[['classic', 'Звичайний'], ['mini', 'Фоторамка: великий годинник, під ним дата й погода']]),
+    _S('photo_style', 'Фоторамка', 'Стиль написів', 'choice', options=[['classic', 'Звичайний'], ['mini', 'Фоторамка: великий годинник, під ним дата й погода'], ['grid', 'Своя розкладка (розставляється в додатку)']]),
     _S('photo_tag_vals', 'Фоторамка', 'Мітки на рамці показують', 'csv', hint='temperature, feels (відчувається як, лише надворі), humidity, pressure'),
     _S('photo_wx', 'Фоторамка', 'Погода з інтернету', 'bool'),
     _S('photo_layout', 'Фоторамка', 'Компоновка даних', 'choice', options=[['big', 'Температура велика, решта дрібно'], ['row', 'Усе в один рядок'], ['col', 'Стовпчиком'], ['card', 'Стовпчиком на панелі']]),
@@ -694,7 +734,7 @@ ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
 SIMPLE_KEYS = {
     'start_mode', 'station_room', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
     'slideshow', 'slideshow_sec', 'carousel', 'bright_mode', 'bright_day', 'bright_night', 'bright_from',
-    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_tag_vals', 'photo_style', 'photo_wx', 'photo_layout',
+    'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_tag_vals', 'photo_style', 'photo_grid', 'photo_wx', 'photo_layout',
     'photo_data_pos', 'photo_alerts', 'photo_alert_style', 'photo_alert_pos', 'photo_caption', 'photo_caption_pos',
     'photo_clock', 'photo_time_fmt', 'photo_date_fmt', 'photo_clock_size',
     'kp_source', 'astro_astrology',
