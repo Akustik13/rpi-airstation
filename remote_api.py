@@ -304,6 +304,7 @@ SETTINGS = {
     # v7.15: простий режим (екрани «Повітря» / «Метеостанція») і нічний годинник
     'simple_mode':     _v_bool,
     'simple_rot_s':    _v_int(10, 3600),
+    'amb_strip':       _v_choice('bars', 'blocks'),
     'night_clock':     _v_bool,
     'night_from':      _v_hhmm,
     'night_to':        _v_hhmm,
@@ -356,7 +357,7 @@ DEFAULTS = {
     'hide_sec': '10', 'show_header': '1', 'show_net_mark': '1', 'outdoor_src': 'ble', 'time_mode': 'network',
     'start_mode': 'station', 'menu_level': 'simple', 'ota_after': 'restart', 'photo_frame': '0', 'photo_sec': '20', 'photo_fit': 'auto', 'photo_info_pos': 'bl', 'photo_info': '1', 'photo_sensors': 'temperature,humidity,co2', 'photo_tag_vals': 'temperature,feels', 'photo_style': 'classic', 'photo_wx': '1', 'photo_layout': 'big', 'photo_alerts': '1', 'photo_data_pos': 'auto', 'photo_alert_style': 'compact', 'photo_alert_pos': 'auto', 'photo_fit_land': 'cover', 'photo_fit_port': 'fit', 'photo_order': 'seq', 'photo_fx': 'fade',
     'photo_src': 'all', 'photo_occasion': '1', 'photo_theme_every': '20', 'photo_caption': '1', 'photo_caption_pos': 'tc', 'photo_clock': '1', 'photo_time_fmt': '24', 'photo_date_fmt': 'full', 'photo_clock_size': 'm', 'photo_geo': '1', 'photo_mem_days': '1',
-    'station_room': '', 'simple_mode': '0', 'simple_rot_s': '30', 'night_clock': '1', 'night_from': '22:30',
+    'station_room': '', 'simple_mode': '0', 'simple_rot_s': '30', 'amb_strip': 'bars', 'night_clock': '1', 'night_from': '22:30',
     'night_to': '06:30',
     'i2c_bus': '1', 'altitude_m': '520', 'loc_name': 'Munich, Bavaria', 'lat': '48.14', 'lon': '11.68',
 }
@@ -589,6 +590,8 @@ SCHEMA = [
     _S('simple_mode', 'Головні', 'Простий режим', 'bool',
        hint='Екрани «Повітря» і «Метеостанція» по черзі, вночі — тьмяний годинник'),
     _S('simple_rot_s', 'Головні', 'Простий режим: змінювати екран кожні', 'int', min=10, max=3600, step=5, unit='с'),
+    _S('amb_strip', 'Головні', 'Простий режим: якість повітря за добу', 'choice',
+       options=[['bars', 'Стовпчики'], ['blocks', 'Квадратики']]),
     _S('night_clock', 'Екран', 'Нічний годинник (у простому режимі)', 'bool'),
     _S('night_from', 'Екран', 'Нічний годинник з', 'time'),
     _S('night_to', 'Екран', 'Нічний годинник до', 'time'),
@@ -756,7 +759,7 @@ ACTIONS = {d['key'] for d in SCHEMA if d['type'] == 'action'}
 
 # v6.65: «просте» меню (додаток і станція) — основне для користувача; решта — «розширене»
 SIMPLE_KEYS = {
-    'simple_mode', 'simple_rot_s', 'night_clock', 'night_from', 'night_to',
+    'simple_mode', 'simple_rot_s', 'amb_strip', 'night_clock', 'night_from', 'night_to',
     'start_mode', 'station_room', 'lang', 'temp_unit', 'pressure_unit', 'loc_name', 'gauge_style', 'main_graph',
     'slideshow', 'slideshow_sec', 'carousel', 'bright_mode', 'bright_day', 'bright_night', 'bright_from',
     'bright_to', 'screen_off', 'screen_off_from', 'screen_off_to', 'photo_frame', 'photo_sec', 'photo_info', 'photo_info_pos', 'photo_sensors', 'photo_tag_vals', 'photo_style', 'photo_grid', 'photo_wx', 'photo_layout',

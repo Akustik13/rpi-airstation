@@ -14383,7 +14383,7 @@ def draw_amb_air():
         xx = _chips([parts], xx, cy)
     # кімнати з міток — один рядок
     rl = _rooms_line(uk)
-    yb = C.H - 168
+    yb = C.H - (192 if (db.get_setting('amb_strip', 'bars') or 'bars') == 'bars' else 168)
     if rl:
         xx = _atext('Кімнати: ' if uk else 'Rooms: ', 20, (221, 239, 234), 56, yb, 'tl').right
         for i, (nm, tv, _hv, note, col) in enumerate(rl[:4]):
@@ -14394,15 +14394,30 @@ def draw_amb_air():
                 xx = _atext(' ' + note, 20, col or sub, xx, yb, 'tl').right
             if xx > C.W - 120:
                 break
-    # смужка якості повітря за добу
-    _atext('Якість повітря за добу' if uk else 'Air quality, 24 h', 18, dim, 56, C.H - 118, 'tl')
-    lv = _air_strip()
-    n = len(lv); x0, x1 = 56, C.W - 56; gap = 3
-    cw = (x1 - x0 - gap * (n - 1)) / n
-    for i, l in enumerate(lv):
-        col = (60, 72, 80) if l is None else _lvl_col(l)
-        pygame.draw.rect(screen, col, (int(x0 + i * (cw + gap)), C.H - 92, max(2, int(cw)), 16), border_radius=3)
-    MAIN_RECTS['co2#strip'] = pygame.Rect(x0, C.H - 100, x1 - x0, 32)
+    # смужка якості повітря за добу: стовпчики (v7.19, висота = наскільки гірше норми) або квадратики
+    bars = (db.get_setting('amb_strip', 'bars') or 'bars') == 'bars'
+    _atext('Якість повітря за добу' if uk else 'Air quality, 24 h', 18, dim, 56, C.H - (150 if bars else 118), 'tl')
+    x0, x1 = 56, C.W - 56; gap = 3
+    if bars:
+        sc = _air_strip_score()
+        n = len(sc); cw = (x1 - x0 - gap * (n - 1)) / n
+        base, hmax = C.H - 76, 52
+        for i, e in enumerate(sc):
+            x = int(x0 + i * (cw + gap)); w = max(2, int(cw))
+            if e is None:
+                pygame.draw.rect(screen, (60, 72, 80), (x, base - 4, w, 4), border_radius=2)
+                continue
+            l, val = e
+            h = int(6 + (hmax - 6) * min(3.0, val) / 3.0)
+            pygame.draw.rect(screen, _lvl_col(l), (x, base - h, w, h), border_radius=3)
+        MAIN_RECTS['co2#strip'] = pygame.Rect(x0, base - hmax - 6, x1 - x0, hmax + 12)
+    else:
+        lv = _air_strip()
+        n = len(lv); cw = (x1 - x0 - gap * (n - 1)) / n
+        for i, l in enumerate(lv):
+            col = (60, 72, 80) if l is None else _lvl_col(l)
+            pygame.draw.rect(screen, col, (int(x0 + i * (cw + gap)), C.H - 92, max(2, int(cw)), 16), border_radius=3)
+        MAIN_RECTS['co2#strip'] = pygame.Rect(x0, C.H - 100, x1 - x0, 32)
     t0 = datetime.fromtimestamp(time.time() - 24 * 3600)
     for k, lab in enumerate([t0.strftime('%H:00'), '', '', '', 'зараз' if uk else 'now']):
         xx = x0 + (x1 - x0) * k / 4
@@ -15093,6 +15108,46 @@ def _hook_action(name):
 
 
 HOOKS['action'] = _hook_action
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.19 — смужка «Якість повітря за добу» стовпчиками (налаштування amb_strip: bars | blocks)
+# ════════════════════════════════════════════════════════════════════════════
+_STRIP2 = {'t': 0.0, 'v': []}
+
+
+def _air_strip_score(n=48, hours=24):
+    """Для кожного слоту: (рівень 0/1/2, бал 0…3) або None. Бал 0…1 — норма, 1…2 — гірше, 2…3 — погано."""
+    if time.time() - _STRIP2['t'] < 60 and len(_STRIP2['v']) == n:
+        return _STRIP2['v']
+    now = time.time(); t0 = now - hours * 3600; step = hours * 3600 / n
+    sc = [None] * n
+    for key in ('co2', 'pm2_5', 'voc_index'):
+        th = _ZONE_THRESHOLDS.get(key)
+        if not th:
+            continue
+        try:
+            off = _cal(key) if '_cal' in globals() else 0.0
+            a, b = float(th[0]), float(th[1])
+            lo = 400.0 if key == 'co2' else 0.0          # 400 ppm — свіже повітря надворі
+            for ts, v in db.query(key, hours):
+                if v is None or ts < t0:
+                    continue
+                v = v + off
+                i = min(n - 1, int((ts - t0) // step))
+                if v < a:
+                    x = max(0.0, (v - lo) / max(1.0, a - lo))
+                elif v < b:
+                    x = 1 + (v - a) / max(1e-6, b - a)
+                else:
+                    x = min(3.0, 2 + (v - b) / max(1e-6, b - a))
+                sc[i] = x if sc[i] is None else max(sc[i], x)
+        except Exception:
+            pass
+    out = [None if x is None else ((0 if x < 1 else (1 if x < 2 else 2)), x) for x in sc]
+    _STRIP2.update(t=time.time(), v=out)
+    return out
 
 
 if __name__ == '__main__':
