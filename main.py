@@ -14090,7 +14090,7 @@ def _chips(items, x, y, size=21, gap=12, maxw=None):
 
 def _clock_big(col=(255, 255, 255)):
     now = datetime.now()
-    r = _atext(now.strftime('%H:%M'), 92, col, C.W - 56, 30, 'tr', light=True)
+    r = _atext(now.strftime('%H:%M'), 140, col, C.W - 50, 14, 'tr', light=True)   # v7.18: крупніший
     MAIN_RECTS['__amb_clock__'] = r
     return r
 
@@ -14336,23 +14336,23 @@ def draw_amb_air():
         MAIN_RECTS['humidity'] = hr_
     o = _out_tag()
     if o and o.get('t') is not None:
-        card = _glass((56, hr_.bottom + 22, 340, 104), 24, 20)
+        card = _glass((56, hr_.bottom + 18, 450, 138), 26, 20)
         lab = ('Надворі · ' + (f'мітка «{o["name"]}»' if o['name'] else ('мітка' if o['src'] == 'tag' else 'інтернет'))) if uk \
             else ('Outdoor · ' + (o['name'] or ('tag' if o['src'] == 'tag' else 'internet')))
         if o['src'] == 'tag':
-            _tag_icon(card.x + 26, card.y + 26, dim)
-        _atext(lab, 17, dim, card.x + 42, card.y + 18, 'tl')
-        vr = _atext(_deg(o['t']), 44, (238, 242, 250), card.x + 22, card.y + 42, 'tl')
+            _tag_icon(card.x + 26, card.y + 28, dim)
+        _atext(lab, 20, dim, card.x + 44, card.y + 16, 'tl')
+        vr = _atext(_deg(o['t']), 72, (238, 242, 250), card.x + 20, card.y + 44, 'tl')
         bits = []
         if o.get('h') is not None:
             bits.append(f"{o['h']:.0f}%")
         if o.get('feels') is not None:
             bits.append(('відч. ' if uk else 'feels ') + _deg(o['feels'], dig=0))
-        _atext(' · '.join(bits), 20, sub, vr.right + 14, vr.bottom - 10, 'bl')
+        _atext(' · '.join(bits), 24, sub, vr.right + 14, vr.bottom - 14, 'bl')
         MAIN_RECTS['__amb_out__'] = card
     # права колонка: вердикт, пояснення, пігулки
     x = 520
-    hr2 = _atext(head, 64, (238, 242, 250), x, 190, 'tl', bold=True)
+    hr2 = _atext(head, 64, (238, 242, 250), x, 196, 'tl', bold=True)
     yy = hr2.bottom + 8
     for ln in _amb_wrap(l1, 27, C.W - x - 60):
         _atext(ln, 27, sub, x, yy, 'tl'); yy += 36
@@ -14645,8 +14645,8 @@ def draw_amb_wx():
         yy = tr.bottom + 4
         if o.get('feels') is not None:
             _atext((f'відчувається як {_deg(o["feels"], dig=0)}' if uk else f'feels like {_deg(o["feels"], dig=0)}'),
-                   26, sub, 56, yy, 'tl')
-            yy += 50
+                   30, sub, 56, yy, 'tl')
+            yy += 52
         lo, lot, hi, src = _out_minmax(o)
         if lo is not None and hi is not None:
             if src == 'tag':
@@ -14655,13 +14655,13 @@ def draw_amb_wx():
             else:
                 s = (f'Прогноз на сьогодні: {_deg(lo, dig=0)} … {_deg(hi, True, 0)}' if uk else
                      f'Today: {_deg(lo, dig=0)} … {_deg(hi, True, 0)}')
-            _atext(s, 19, sub, 56, yy, 'tl'); yy += 30
+            _atext(s, 22, sub, 56, yy, 'tl'); yy += 34
         if o['src'] == 'tag':
             bits = ['з мітки' if uk else 'from tag', (f'{_ago_s(o["age"], uk)} тому' if uk else f'{_ago_s(o["age"], uk)} ago')]
             if o.get('batt') is not None:
                 bits.append((f'батарея {o["batt"]:.0f}%' if uk else f'battery {o["batt"]:.0f}%'))
-            _tag_icon(64, yy + 12, dim)
-            _atext(' · '.join(bits), 17, dim, 80, yy, 'tl')
+            _tag_icon(64, yy + 13, dim)
+            _atext(' · '.join(bits), 19, dim, 80, yy, 'tl')
         else:
             _atext('з інтернету' if uk else 'from internet', 17, dim, 56, yy, 'tl')
     else:
@@ -14669,14 +14669,14 @@ def draw_amb_wx():
         _atext('Немає мітки надворі й погоди з інтернету' if uk else 'No outdoor tag or internet weather', 22, sub, 56, 330, 'tl')
     # права колонка: стан погоди + речення прогнозу + пігулки + «Вдома»
     x = 590
-    yy = 122
+    yy = 176                                   # під великим годинником
     if code is not None:
-        _wx_ico(x + 30, yy + 44, 64, code, day)
-        _atext(_wmo_text(code, uk), 60, W_, x + 80, yy + 8, 'tl', bold=True)
-    yy += 100
+        _wx_ico(x + 28, yy + 34, 56, code, day)
+        _atext(_wmo_text(code, uk), 50, W_, x + 74, yy + 6, 'tl', bold=True)
+    yy += 80
     for ln in _fc_sentence(uk):
         _atext(ln, 25, sub, x, yy, 'tl'); yy += 34
-    yy = max(yy + 12, 280)
+    yy = max(yy + 10, 300)
     chips = []
     hh = o.get('h') if o else None
     if hh is not None:
@@ -14692,7 +14692,7 @@ def draw_amb_wx():
         chips.append([('Роса ' if uk else 'Dew ', sub, False), (_deg(dp, dig=0), W_, True)])
     _chips(chips, x, yy, size=19, gap=8, maxw=C.W - 36)
     # «Вдома»: станція + кімнати з міток
-    yy += 66
+    yy += 62
     t_in, h_in = cget('temperature'), cget('humidity')
     if t_in is not None:
         lvl, head, _a, _b = _air_verdict(uk)
