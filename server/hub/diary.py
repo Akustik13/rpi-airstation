@@ -91,6 +91,17 @@ PLACES = [  # «Де були останні години?»
     ('p_work', 'На роботі', '🏢'),
     ('p_road', 'У дорозі', '🚗'),
 ]
+MEDS = [  # «Приймали ліки?» — щоб таблетка не ховала симптом в аналізі
+    ('m_pain', 'Від болю', '💊'),
+    ('m_pressure', 'Від тиску', '🩺'),
+    ('m_allergy', 'Від алергії', '🌿'),
+    ('m_sleep', 'Снодійне, заспокійливе', '🌙'),
+    ('m_other', 'Інші ліки', '💉'),
+]
+# прийняли ліки — отже симптом був, навіть якщо після таблетки полегшало: оцінку цих шкал в аналізі
+# беремо не кращу за поріг симптому, а сам симптом вважаємо відміченим
+MED_MASK = {'m_pain': ('headache', 'joints'), 'm_pressure': ('pressure',),
+            'm_allergy': ('runny', 'eyes', 'breath'), 'm_sleep': ('sleep',)}
 DURATIONS = [  # «Коли турбувало?» — до симптомів, одна відповідь
     ('d_now', 'Щойно', '⏱️'),
     ('d_morning', 'Зранку', '🌅'),
@@ -193,6 +204,11 @@ def clean_profile(body):
             out[k] = [str(x) for x in v]
     # нагадування й звіти (виконує додаток): нагадати, якщо записів не було remind_h годин;
     # звіт — щотижня/щомісяця сповіщенням
+    if body.get('cycle') is not None:      # дні місячних (лише для жінок, приватно)
+        cyc = body['cycle']
+        if not isinstance(cyc, list) or len(cyc) > 800 or any(not DATE_RE.match(str(x)) for x in cyc):
+            raise ValueError('cycle: list of YYYY-MM-DD')
+        out['cycle'] = sorted(set(str(x) for x in cyc))
     if 'rate' in out:
         out['rate'] = [k for k in dict.fromkeys(out['rate']) if k in RATE_KEYS][:RATE_MAX]
     if 'remind' in body:
@@ -235,6 +251,90 @@ def mode_of(prof):
     return 'proactive' if prof.get('smart') else 'passive'
 
 
+DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+CYCLE_DEF, PERIOD_DEF = 28, 5
+
+
+def cycle_info(days):
+    """Календар місячних: дні → початки, середня тривалість циклу й місячних, прогноз наступних і дні овуляції."""
+    import datetime as dt
+    ds = sorted({dt.date.fromisoformat(d) for d in days or () if DATE_RE.match(str(d))})
+    if not ds:
+        return {'starts': [], 'len': CYCLE_DEF, 'period': PERIOD_DEF, 'known': False}
+    starts, runs, cur = [], [], None
+    for d in ds:
+        if cur and (d - cur[-1]).days <= 2:     # пропуск дня не розриває місячні
+            cur.append(d)
+        else:
+            cur = [d]
+            runs.append(cur)
+    starts = [r[0] for r in runs]
+    gaps = [(b - a).days for a, b in zip(starts, starts[1:]) if 18 <= (b - a).days <= 45][-6:]
+    ln = round(sum(gaps) / len(gaps)) if gaps else CYCLE_DEF
+    per = round(sum((r[-1] - r[0]).days + 1 for r in runs[-6:]) / len(runs[-6:])) if runs else PERIOD_DEF
+    nxt = starts[-1] + dt.timedelta(days=ln)
+    today = dt.date.today()
+    while nxt + dt.timedelta(days=per) < today:
+        nxt += dt.timedelta(days=ln)
+    ov = nxt - dt.timedelta(days=14)
+    return {'starts': [d.isoformat() for d in starts], 'len': ln, 'period': per, 'known': bool(gaps),
+            'next': nxt.isoformat(), 'next_end': (nxt + dt.timedelta(days=per - 1)).isoformat(),
+            'ovul': [(ov - dt.timedelta(days=2)).isoformat(), (ov + dt.timedelta(days=2)).isoformat()]}
+
+
+def cycle_phase(days, ts, tz=0):
+    """Фаза циклу на момент запису: mens | foll | ovul | lut | pms, або None (немає даних / давно)."""
+    import datetime as dt
+    info = cycle_info(days)
+    if not info['starts']:
+        return None
+    d = dt.datetime.fromtimestamp(ts + (tz or 0) * 60, dt.timezone.utc).date()
+    marked = {dt.date.fromisoformat(x) for x in days}
+    if d in marked:
+        return 'mens'
+    starts = [dt.date.fromisoformat(x) for x in info['starts']]
+    prev = [x for x in starts if x <= d]
+    if not prev:
+        return None
+    day = (d - prev[-1]).days            # 0 — перший день
+    ln = info['len']
+    if day > ln + 10:
+        return None                      # давно не відмічали — не вгадуємо
+    nxt = next((x for x in starts if x > d), prev[-1] + dt.timedelta(days=ln))
+    to_next = (nxt - d).days
+    if day < info['period']:
+        return 'mens'
+    if to_next <= 5:
+        return 'pms'
+    if abs(day - (ln - 14)) <= 2:
+        return 'ovul'
+    return 'foll' if day < ln - 14 else 'lut'
+
+
+def cycle_of(prof):
+    """Дні місячних для аналізу — лише якщо в анкеті жінка і вона веде календар."""
+    prof = prof or {}
+    return prof.get('cycle') if prof.get('sex') == 'f' and prof.get('cycle') else None
+
+
+def _apply_meds(rows):
+    """Таблетка ховає симптом: з ліками оцінка відповідних шкал — не краща за поріг симптому, симптом відмічено."""
+    out = []
+    for e in rows:
+        meds = [m for m in e.get('tags') or () if m in MED_MASK]
+        if not meds:
+            out.append(e)
+            continue
+        sc, tags = dict(e.get('scores') or {}), set(e.get('tags') or ())
+        for m in meds:
+            for k in MED_MASK[m]:
+                if k in sc and sc[k] > SCORE[k][3]:
+                    sc[k] = SCORE[k][3]
+                tags.add(k)
+        out.append(dict(e, scores=sc, tags=sorted(tags)))
+    return out
+
+
 def effective_off(prof):
     """Вимкнені групи факторів: те, що людина зняла, плюс групи «за потреби», якщо вони їй не потрібні."""
     prof = prof or {}
@@ -259,7 +359,7 @@ def focus_of(prof):
 
 # причини «не від погоди»: без цих днів перевіряємо погоду ще раз
 OTHER_CAUSES = {'c_stress', 'c_sleep', 'c_ill', 'c_tired', 'c_food'}
-CTX_PREFIX = ('c_', 'p_', 'x_', 'd_')
+CTX_PREFIX = ('c_', 'p_', 'x_', 'd_', 'm_')
 TAG_RE = re.compile(r'^[\w-]{1,24}$', re.U)
 PERSON_RE = re.compile(r'^[\w .-]{0,30}$', re.U)
 
@@ -309,6 +409,8 @@ CATS = {
     'weekend': ('Вихідні', {1: 'у вихідні', 0: 'у будні'}),
     'part': ('Пора доби', {'morning': 'зранку', 'day': 'вдень', 'evening': 'увечері', 'night': 'вночі'}),
     'p_fall': ('Різке падіння тиску (≥ 4 гПа за 3 год)', {1: 'при різкому падінні тиску', 0: 'без різкого падіння'}),
+    'cycle_phase': ('Фаза циклу', {'mens': 'під час місячних', 'foll': 'після місячних', 'ovul': 'в овуляцію',
+                                   'lut': 'у другій половині циклу', 'pms': 'за кілька днів до місячних'}),
 }
 PLANETS_RETRO = ('mercury', 'venus', 'mars', 'jupiter', 'saturn')
 
@@ -929,6 +1031,7 @@ async def _get_json(http, url):
 
 # ── аналіз ──────────────────────────────────────────────────────────────────
 MIN_ENTRIES = 14
+MIN_DAYS = 14        # днів із записами до перших висновків
 MIN_GROUP = 4
 Q_MAX = 0.3
 
@@ -957,20 +1060,30 @@ def _strength(p, q, n, small):
 STRENGTH_UK = {'strong': 'впевнено', 'medium': 'помітно', 'weak': 'можливо — треба більше записів'}
 
 
-def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=None, track_off=None):
+def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=None, track_off=None, cycle=None):
     """Повертає {'n', 'ready', 'need', 'summary', 'findings':[...], 'beliefs':[...]} для записів із factors.
     beliefs — ключі BELIEFS, у які вірить людина: для кожного — чи підтверджують записи."""
     off = set()
     for g in track_off or ():
         off.update(GROUP_FACTORS.get(g, ()))
-    rows = [e for e in entries if e.get('factors')]
+    rows = _apply_meds([e for e in entries if e.get('factors')])
+    if cycle:   # фаза циклу як ще один фактор (лише якщо жінка веде календар)
+        rows = [dict(e, factors={**e['factors'], 'cycle_phase': cycle_phase(cycle, e['ts'], e.get('tz'))})
+                for e in rows]
     if off:   # вимкнені людиною групи факторів не аналізуємо
         rows = [dict(e, factors={k: v for k, v in e['factors'].items() if k not in off}) for e in rows]
     rows, targets = _with_scores(rows)
     n = len(rows)
-    out = {'n': n, 'need': min_entries, 'ready': n >= min_entries, 'findings': [], 'summary': _summary(rows, targets),
+    # перші висновки — після ~2 тижнів спостережень (днів із записами), а не 14 відміток: протягом дня
+    # самопочуття й настрій можуть мінятися, і кожна відмітка рахується, але статистиці потрібні різні дні
+    days = len({time.strftime('%Y-%m-%d', time.gmtime(e['ts'] + (e.get('tz') or 0) * 60)) for e in rows if 'ts' in e}
+               ) if all('ts' in e for e in rows) else n
+    need_days = MIN_DAYS if min_entries >= MIN_ENTRIES else min_entries
+    ready = n >= min_entries and days >= need_days
+    out = {'n': n, 'need': min_entries, 'days': days, 'need_days': need_days, 'ready': ready, 'findings': [],
+           'summary': _summary(rows, targets),
            'causes_text': causes_text(rows), 'sens': sensitivity(rows, beliefs, track_off)}
-    if n < min_entries:
+    if not ready:
         return out
     tests = []    # (p, finding)
 
@@ -1318,6 +1431,8 @@ def meta():
         'places': [{'key': k, 'name': n, 'emoji': e} for k, n, e in PLACES],
         'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
         'durations': [{'key': k, 'name': n, 'emoji': e} for k, n, e in DURATIONS],
+        'meds': [{'key': k, 'name': n, 'emoji': e} for k, n, e in MEDS],
+        'cycle_phases': CATS['cycle_phase'][1],
         'beliefs': [{'key': k, 'name': n, 'emoji': e} for k, n, e, _ in BELIEFS],
         'conditions': [{'key': k, 'name': n, 'emoji': e, 'symptoms': list(s), 'beliefs': list(b)}
                        for k, n, e, s, b in CONDITIONS],
