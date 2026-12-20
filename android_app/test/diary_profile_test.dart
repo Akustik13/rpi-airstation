@@ -226,4 +226,17 @@ void main() {
     }
     expect(got?.mode, 'active');
   });
+
+  test('widget: pills taken today, in time order', () {
+    final now = DateTime(2026, 12, 20, 21, 0);
+    DiaryEntry e(DateTime t, List<String> tags) =>
+        DiaryEntry({'ts': t.millisecondsSinceEpoch ~/ 1000, 'tags': tags});
+    final m = DiaryWidgetSync.todayMeds([
+      e(DateTime(2026, 12, 20, 19, 5), ['m_pain', 'headache']),
+      e(DateTime(2026, 12, 20, 8, 30), ['m_allergy']),
+      e(DateTime(2026, 12, 19, 22, 0), ['m_sleep']),
+    ], now: now);
+    expect(m['day'], '2026-12-20');
+    expect([for (final i in m['items'] as List) '${i['k']} ${i['t']}'], ['m_allergy 08:30', 'm_pain 19:05']);
+  });
 }

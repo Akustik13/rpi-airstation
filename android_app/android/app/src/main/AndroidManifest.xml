@@ -64,6 +64,15 @@
                 <data android:mimeType="image/*"/>
             </intent-filter>
         </activity>
+        <!-- Швидка відмітка з віджета «Як ви?»: повзунки, ліки, час — вікном поверх робочого столу -->
+        <activity
+            android:name=".DiaryQuickActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar"
+            android:windowSoftInputMode="stateHidden" />
         <service
             android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
             android:foregroundServiceType="connectedDevice|location"

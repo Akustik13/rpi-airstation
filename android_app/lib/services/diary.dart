@@ -774,8 +774,8 @@ class Diary {
   }
 }
 
-/// Віджет «Як ви?» (DiaryWidget.kt): 5 смайлів самопочуття + 5 настрою.
-/// Kotlin сам відправляє POST на сервер (d_url, d_auth), без мережі — пише в d_queue.
+/// Віджет «Як ви?» (DiaryWidget.kt): смужки оцінок за сьогодні + ліки; тап — вікно з повзунками
+/// (DiaryQuickActivity.kt). Kotlin сам відправляє POST на сервер (d_url, d_auth), без мережі — пише в d_queue.
 class DiaryWidgetSync {
   static const android = 'com.akustik13.airstation_app.DiaryWidget';
 
@@ -792,12 +792,28 @@ class DiaryWidgetSync {
     return out;
   }
 
+  /// Ліки за сьогодні для віджета → d_meds_day {"day":"2026-12-20","items":[{"k","e","n","t"}]}, за часом.
+  static Map<String, dynamic> todayMeds(List<DiaryEntry> mine, {DateTime? now}) {
+    final n = now ?? DateTime.now();
+    final day = DateTime(n.year, n.month, n.day);
+    String two(int x) => x.toString().padLeft(2, '0');
+    final items = <Map<String, dynamic>>[];
+    final list = [...mine.where((e) => !e.time.isBefore(day))]..sort((a, b) => a.time.compareTo(b.time));
+    for (final e in list) {
+      for (final m in diaryMeds.where((m) => e.tags.contains(m.$1))) {
+        items.add({'k': m.$1, 'e': m.$3, 'n': m.$2, 't': '${two(e.time.hour)}:${two(e.time.minute)}'});
+      }
+    }
+    return {'day': '${day.year}-${two(day.month)}-${two(day.day)}', 'items': items};
+  }
+
   static Future<void> saveToday(List<DiaryEntry> mine) async {
     if (kIsWeb) return;
     final v = todayValues(mine);
     try {
       await HomeWidget.saveWidgetData<String>(
           'd_today', v.isEmpty ? '' : jsonEncode({...v, 't': DateTime.now().millisecondsSinceEpoch}));
+      await HomeWidget.saveWidgetData<String>('d_meds_day', jsonEncode(todayMeds(mine)));
     } catch (_) {}
   }
 
@@ -845,6 +861,8 @@ class DiaryWidgetSync {
         final sc = diaryScale(rows[i]);
         await HomeWidget.saveWidgetData<String>('d_l$i', '${sc.$2} ${sc.$1}');
       }
+      // ліки для вікна віджета: «m_pain|💊|Від болю»
+      await HomeWidget.saveWidgetData<String>('d_meds_list', [for (final m in diaryMeds) '${m.$1}|${m.$3}|${m.$2}'].join('\n'));
       if (tip != null) await HomeWidget.saveWidgetData<String>('d_tip', tip);
       await HomeWidget.updateWidget(qualifiedAndroidName: android);
     } catch (e) {
