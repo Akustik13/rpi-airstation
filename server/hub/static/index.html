@@ -170,6 +170,24 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
 #dgsetup.wiz .dgst.cur::before{content:attr(data-t);font-size:20px;font-weight:700}
 #dgsetup.wiz .dgwhy{display:block;padding:10px 12px;border-radius:10px;background:var(--accd);font-size:14px;line-height:1.4}
 #dgsetup.wiz .dgst.cur{min-height:220px}
+/* своя розкладка фоторамки */
+#pg{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;padding:12px 16px;gap:10px}
+#pg .pgtop{display:flex;align-items:center;gap:10px}#pg .pgtop h3{margin:0;flex:1}
+#pg .pgbody{flex:1;display:flex;gap:16px;min-height:0}
+#pgwrap{flex:1.7;min-width:0;display:flex;align-items:flex-start;justify-content:center}
+#pgcv{position:relative;width:100%;max-height:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;touch-action:none;user-select:none;
+ background:linear-gradient(#5b86c5,#e8a47c 55%,#2e4636 56%);background-size:cover;background-position:center}
+#pgcv:before{content:'';position:absolute;inset:0;pointer-events:none;
+ background-image:linear-gradient(90deg,#ffffff1c 1px,transparent 1px),linear-gradient(#ffffff1c 1px,transparent 1px);background-size:calc(100%/32) calc(100%/18)}
+#pgpanel{flex:1;min-width:280px;max-width:440px;overflow:auto;padding-bottom:30px}
+#pgpanel .h{color:var(--mute);font-size:12px;margin:12px 0 6px}#pgpanel .pgrow{margin:4px 0;flex-wrap:nowrap}
+.pgi{position:absolute;outline:1px solid #ffffff55;border-radius:3px;cursor:grab;overflow:visible}
+.pgi.sel{outline:2px solid var(--acc);z-index:2}.pgi.pan{background:#080c1696}
+.pgr{position:relative;width:100%;overflow:visible;pointer-events:none}
+.pgs{position:absolute;white-space:nowrap;line-height:1.1;text-shadow:0 2px 12px #000a}
+.pgs b.pill{display:inline-block;padding:14px 40px;border-radius:60px;border:6px solid var(--warn);background:#0a0c14be}
+.pgh{position:absolute;right:-9px;bottom:-9px;width:18px;height:18px;border-radius:50%;background:var(--acc);border:2px solid #fff;cursor:nwse-resize;z-index:3}
+@media(max-width:820px){#pg .pgbody{flex-direction:column}#pgwrap{flex:none}#pgpanel{max-width:none;min-width:0}}
 </style>
 </head>
 <body>
@@ -472,6 +490,9 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
   </section>
 </main>
 <div id="lb" class="hide"><img alt=""><div class="row"><button id="lbprev">◀</button><button id="lbshow" class="pri">Показати на рамці</button><button id="lbdl">Завантажити</button><button id="lbdel" class="bad">Видалити</button><button id="lbnext">▶</button><button id="lbclose">✕</button></div><div class="muted" id="lbcap"></div></div>
+<div id="pg" class="hide"><div class="pgtop"><h3>Своя розкладка фоторамки</h3><span id="pgmsg" class="muted"></span>
+  <button id="pgundo" disabled title="Скасувати">↶ Скасувати</button><button id="pgx" class="pri">Готово</button></div>
+  <div class="pgbody"><div id="pgwrap"><div id="pgcv"></div></div><div id="pgpanel"></div></div></div>
 <div id="toast"></div><div id="tip"></div>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -1007,7 +1028,11 @@ function renderSets(){if(!schema)return;const q=$('#sq').value.trim().toLowerCas
   $('#sgroups').innerHTML=groups.map(g=>`<button data-g="${esc(g)}" class="${!q&&g===sgroup?'act':''}">${esc(g)}</button>`).join('');
   $$('#sgroups button').forEach(b=>b.onclick=()=>{sgroup=b.dataset.g;$('#sq').value='';renderSets()});
   const list=q?vis.filter(it=>(it.title+' '+(it.hint||'')+' '+it.key+' '+it.group).toLowerCase().includes(q)):vis.filter(it=>it.group===sgroup);
-  renderSetList($('#sets'),list,!!q)}
+  renderSetList($('#sets'),list,!!q);
+  const ps=schema.find(it=>it.key==='photo_style');
+  if(!q&&sgroup==='Фоторамка'&&ps&&(ps.options||[]).some(o=>o[0]==='grid')){const d=document.createElement('div');d.style.gridColumn='1/-1';
+    d.innerHTML=`<div class="card" style="margin-bottom:8px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>Своя розкладка</b>${ps.value==='grid'?' <span class="chip on">увімкнена</span>':''}<br><small class="muted">Розставте годинник і дані мишею: перетягнути, змінити розмір, вибрати — з мітки чи з інтернету.</small></div><button class="pri" id="pgopen">Розставити на рамці…</button></div>`;
+    $('#sets').prepend(d);$('#pgopen').onclick=pgOpen}}
 function inputFor(it,i){const v=it.value??'';
   if(it.type==='action')return`<button data-act="${it.key}" data-confirm="${esc(it.confirm?it.title+'?':'')}">${esc(it.title)}</button>`;
   if(it.type==='bool')return`<input type="checkbox" data-i="${i}" ${v==='1'||v===true?'checked':''}>`;
@@ -1026,6 +1051,142 @@ function renderSetList(box,list,showGroup){let html='',grp='';
 async function save(it,val){try{const r=await cmd('settings_set',{values:{[it.key]:val}});const rej=(r.rejected||{})[it.key];
   if(rej){toast(`${it.title}: ${rej}`);return}it.value=val;toast(`Збережено: ${it.title}`+(it.restart?' (після перезапуску)':''));if(tab==='disp')setTimeout(shot,600)}catch(e){toast(e.message)}}
 async function doAction(b){if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;await busy(b,async()=>{const r=await cmd('action',{name:b.dataset.act});toast('Виконано');return r})}
+
+// ── «Своя розкладка» фоторамки (станція 7.12+): сітка 32×18, тягнути, куточок — розмір ──
+const PG={C:32,R:18,items:[],sel:-1,undo:[],set:{},t:null,
+  DEF:'[{"k":"clock","x":1,"y":1,"w":8,"h":3},{"k":"date","x":1,"y":4,"w":5,"h":1},{"k":"wx","s":"auto","x":6,"y":4,"w":3,"h":1},{"k":"val","v":"temperature","x":26,"y":15,"w":5,"h":2,"l":1},{"k":"val","v":"co2","x":20,"y":15,"w":6,"h":2,"l":1},{"k":"alerts","x":6,"y":15,"w":14,"h":2}]'};
+const PG_VALS={temperature:'Вдома t°',humidity:'Вологість',pressure:'Тиск',co2:'CO₂',voc_index:'VOC',nox_index:'NOx',pm2_5:'PM2.5',pm10:'PM10',outdoor:'Надворі'};
+const PG_CAT=[['clock',null,null,'🕘 Годинник'],['date',null,null,'📅 Дата'],['wx',null,null,'⛅ Погода'],['val','outdoor','t','🌲 Надворі t°'],
+  ['val','outdoor','feels','🌬 Відчувається'],['val','outdoor','hum','💧 Надворі %'],['val','temperature',null,'🌡 Вдома t°'],['val','humidity',null,'💧 Вологість'],
+  ['val','pressure',null,'Тиск'],['val','co2',null,'CO₂'],['val','voc_index',null,'VOC'],['val','nox_index',null,'NOx'],['val','pm2_5',null,'PM2.5'],
+  ['val','pm10',null,'PM10'],['alerts',null,null,'⚠ Попередження']];
+const PG_SIZE={clock:[8,3],date:[5,1],wx:[3,1],alerts:[14,2],val:[5,2]};
+const PG_TPL=[['Лише фото',()=>[]],['Годинник',()=>[{k:'clock',x:1,y:1,w:8,h:3},{k:'date',x:1,y:4,w:6,h:1}]],
+  ['Годинник + t°',()=>[{k:'clock',x:1,y:1,w:8,h:3},{k:'date',x:1,y:4,w:5,h:1},{k:'wx',s:'auto',x:6,y:4,w:3,h:1}]],
+  ['Великі цифри',()=>[{k:'clock',x:20,y:1,w:11,h:4,a:'r'},{k:'date',x:22,y:5,w:9,h:1,a:'r'},{k:'wx',s:'icon',x:1,y:1,w:5,h:3},
+    {k:'val',v:'outdoor',s:'auto',x:1,y:4,w:7,h:3,l:1},{k:'val',v:'outdoor',f:'feels',s:'auto',x:1,y:7,w:7,h:1,l:1},
+    {k:'val',v:'temperature',x:1,y:14,w:7,h:3,l:1,p:1},{k:'val',v:'co2',x:25,y:15,w:6,h:2,l:1}]],
+  ['Усе',()=>JSON.parse(PG.DEF)]];
+const pgTags=()=>(state?.ext||[]).filter(e=>e&&e.mac);
+const pgTagKey=mac=>'tag_'+String(mac).toUpperCase().replace(/:/g,'');
+const pgTagName=e=>(e.room||'').trim()||(e.kind==='outdoor'?'Надворі':(e.name||'').trim()||'Мітка '+String(e.mac).replace(/:/g,'').slice(-4));
+function pgClamp(i){i.w=Math.max(1,Math.min(PG.C,i.w|0));i.h=Math.max(1,Math.min(PG.R,i.h|0));i.x=Math.max(0,Math.min(PG.C-i.w,i.x|0));i.y=Math.max(0,Math.min(PG.R-i.h,i.y|0));return i}
+function pgName(i){if(i.k!=='val')return{clock:'Годинник',date:'Дата',wx:i.s==='icon'?'Погода (значок)':'Погода',alerts:'Попередження'}[i.k];
+  const v=i.v||'temperature';let n=PG_VALS[v]||(pgTags().find(e=>pgTagKey(e.mac)===v)?pgTagName(pgTags().find(e=>pgTagKey(e.mac)===v)):'Мітка');
+  if(v==='outdoor'||v.startsWith('tag_'))n+={feels:' · відчувається',hum:' · вологість',p:' · тиск'}[i.f]||(v==='outdoor'?' t°':' · t°');return n}
+function pgAlign(i){return i.a||((i.x+i.w/2)<PG.C/3?'l':(i.x+i.w/2)>PG.C*2/3?'r':'c')}
+function pgOut(src){const t=pgTags().find(e=>e.outdoor),v=t?.vals||{};
+  if(src!=='net'&&src!=='icon'&&v.temperature!=null)return[v.temperature,v.humidity,v.pressure];if(src==='tag')return[null,null,null];
+  const o=state?.outdoor;return o&&o.temperature!=null&&src!=='tag'?[o.temperature,o.humidity,o.pressure]:[3,81,1012]}
+function pgFeels(t,h){if(t==null||h==null)return null;const e=h/100*6.105*Math.exp(17.27*t/(237.7+t));return t+0.33*e-4}
+const pgDeg=(x,d)=>x.toFixed(d).replace('-','−')+'°';
+function pgZone(k,v){const z={co2:[800,1200],voc_index:[150,250],nox_index:[100,200],pm2_5:[12,35],pm10:[20,50]}[k];return!z?'#fff':v<=z[0]?'#34d399':v<=z[1]?'#fbbf24':'#f87171'}
+function pgVal(i){const v=i.v||'temperature',s=state?.sensors||{};
+  if(v==='outdoor'||v.startsWith('tag_')){let t,h,p,name,out;
+    if(v==='outdoor'){[t,h,p]=pgOut(i.s||'auto');name='Надворі';out=true}
+    else{const e=pgTags().find(x=>pgTagKey(x.mac)===v),vv=e?.vals||{};t=vv.temperature??20.5;h=vv.humidity??45;p=vv.pressure;name=e?pgTagName(e):'Мітка';out=e?.kind==='outdoor'}
+    if(i.f==='feels'){const f=out?pgFeels(t,h):null;return f==null?null:[v==='outdoor'?'Відчувається':name+' · відчув.',pgDeg(f,0),f<0?'#60a5fa':f<9?'#22d3ee':f<26?'#34d399':'#fbbf24']}
+    if(i.f==='hum')return h==null?null:[name+' · вологість',Math.round(h)+'%','#22d3ee'];
+    if(i.f==='p')return p==null?null:[name+' · тиск',Math.round(p)+' гПа','#60a5fa'];
+    return t==null?null:[name,(+t).toFixed(1)+'°C',out?'#fb923c':'#fff']}
+  const n=s[v];return{temperature:['Вдома',(n??21.8).toFixed(1)+'°C','#fff'],humidity:['Вологість',Math.round(n??44)+'%','#22d3ee'],
+    pressure:['Тиск',Math.round(n??1013)+' гПа','#60a5fa'],co2:['CO₂',Math.round(n??640),pgZone('co2',n??640)],voc_index:['VOC',Math.round(n??100),pgZone('voc_index',n??100)],
+    nox_index:['NOx',Math.round(n??1),pgZone('nox_index',n??1)],pm2_5:['PM2.5',Math.round(n??5)+' µg/m³',pgZone('pm2_5',n??5)],pm10:['PM10',Math.round(n??7)+' µg/m³',pgZone('pm10',n??7)]}[v]||null}
+function pgTime(){const d=new Date(),p=x=>String(x).padStart(2,'0');return PG.set.photo_time_fmt==='12'?`${(d.getHours()+11)%12+1}:${p(d.getMinutes())}`:`${p(d.getHours())}:${p(d.getMinutes())}`}
+function pgDate(){const d=new Date(),mon=['січ.','лют.','бер.','квіт.','трав.','черв.','лип.','серп.','вер.','жовт.','лист.','груд.'],ab=['Нд','Пн','Вт','Ср','Чт','Пт','Сб'],p=x=>String(x).padStart(2,'0');
+  const f=PG.set.photo_date_fmt;return f==='date'?`${p(d.getDate())}.${p(d.getMonth()+1)}.${d.getFullYear()}`:f==='short'?`${d.getDate()} ${mon[d.getMonth()]}`:`${ab[d.getDay()]}, ${d.getDate()} ${mon[d.getMonth()]}`}
+// вміст елемента: рядки [[текст, колір, відн. розмір, жирний]]; кожен рядок вписується у свою частку висоти
+function pgContent(i){if(i.k==='clock')return[[[pgTime(),'#fff',1,1]]];if(i.k==='date')return[[[pgDate(),'#fff',1,1]]];
+  if(i.k==='wx'){const t=i.s==='icon'?null:pgOut(i.s||'auto')[0];return[[['⛅','#fff',1,0]].concat(t==null?[]:[[pgDeg(+t,0),'#fff',1,1]])]}
+  if(i.k==='alerts')return[[['● CO₂ 1350 ppm — провітріть','#fff',1,1,'pill']]];
+  const r=pgVal(i);if(!r)return[[['—','#fff8',1,1]]];const[lab,val,col]=r,l=i.l!==0;
+  if(l&&i.h>=3)return[[[lab,'#e2e8f0',1,0]],[[String(val),col,1,1]]];return l?[[[lab,'#e2e8f0',.62,0],[String(val),col,1,1]]]:[[[String(val),col,1,1]]]}
+function pgRender(){const cv=$('#pgcv');if(!cv)return;const cw=cv.clientWidth/PG.C,ch=cv.clientHeight/PG.R;
+  cv.querySelectorAll('.pgi').forEach(e=>e.remove());
+  const order=PG.items.map((_,k)=>k).filter(k=>k!==PG.sel);if(PG.sel>=0)order.push(PG.sel);
+  for(const k of order){const i=PG.items[k],d=document.createElement('div');d.className='pgi'+(k===PG.sel?' sel':'')+(i.p?' pan':'');d.dataset.k=k;
+    Object.assign(d.style,{left:i.x*cw+'px',top:i.y*ch+'px',width:i.w*cw+'px',height:i.h*ch+'px'});
+    const rows=pgContent(i),a=pgAlign(i),fl=[.28,.72];
+    rows.forEach((row,ri)=>{const box=document.createElement('div');box.className='pgr';box.style.height=(rows.length>1?fl[ri]*100:100)+'%';
+      const sp=document.createElement('span');sp.className='pgs';sp.innerHTML=row.map(([t,c,rel,b,pill])=>`<b style="color:${c};font-size:${rel*100}px;font-weight:${b?700:500}"${pill?' class="pill"':''}>${esc(t)}</b>`).join(' ');
+      box.appendChild(sp);d.appendChild(box);
+      requestAnimationFrame(()=>{const bw=box.clientWidth-2,bh=box.clientHeight,w=sp.offsetWidth,h=sp.offsetHeight;const s=Math.min(bw/w,bh/h);
+        sp.style.transform=`scale(${s})`;sp.style.transformOrigin=a==='l'?'left center':a==='r'?'right center':'center center';
+        sp.style.left=a==='l'?'1px':a==='r'?'auto':`calc(50% - ${w/2}px)`;sp.style.right=a==='r'?'1px':'auto';sp.style.top=`calc(50% - ${h/2}px)`})});
+    if(k===PG.sel){const hd=document.createElement('div');hd.className='pgh';d.appendChild(hd)}
+    cv.appendChild(d)}}
+function pgPush(){PG.undo.push(JSON.stringify(PG.items));if(PG.undo.length>40)PG.undo.shift();$('#pgundo').disabled=false}
+function pgChanged(){pgRender();pgPanel();clearTimeout(PG.t);PG.t=setTimeout(pgSave,700)}
+async function pgSave(){clearTimeout(PG.t);PG.t=null;const items=PG.items.map(i=>{const o={k:i.k,x:i.x,y:i.y,w:i.w,h:i.h};
+    if(i.k==='val'){o.v=i.v||'temperature';if(i.f&&i.f!=='t')o.f=i.f;o.l=i.l===0?0:1}if(i.s&&(i.k==='wx'||i.v==='outdoor'))o.s=i.s;if(i.a)o.a=i.a;if(i.p)o.p=1;return o});
+  const vals={photo_grid:JSON.stringify(items),photo_style:'grid',photo_info:'2'};if(items.some(i=>i.k==='alerts'))vals.photo_alerts='1';
+  try{const r=await cmd('settings_set',{values:vals});const rej=Object.keys(r.rejected||{});if(rej.length)throw new Error(rej.map(k=>k+': '+r.rejected[k]).join(', '));
+    $('#pgmsg').textContent='Збережено на станції';for(const[k,v]of Object.entries(vals)){const it=(schema||[]).find(x=>x.key===k);if(it)it.value=v}}catch(e){$('#pgmsg').textContent='Не збережено: '+e.message}}
+function pgAdd(k,v,f){pgPush();const[w,h]=PG_SIZE[k];const i={k,x:0,y:0,w,h};if(v)i.v=v;if(f)i.f=f;if(k==='wx'||v==='outdoor')i.s='auto';if(k==='val')i.l=1;
+  let done=false;for(let y=1;y<=PG.R-h-1&&!done;y++)for(let x=1;x<=PG.C-w-1&&!done;x++)if(PG.items.every(e=>x+w<=e.x||e.x+e.w<=x||y+h<=e.y||e.y+e.h<=y)){i.x=x;i.y=y;done=true}
+  if(!done){i.x=(PG.C-w)>>1;i.y=(PG.R-h)>>1}PG.items.push(i);PG.sel=PG.items.length-1;pgChanged()}
+const pgChips=(opts,cur,attr)=>`<div class="chips">${opts.map(([v,l])=>`<span class="chip ${String(cur)===String(v)?'on':''}" data-${attr}="${esc(v)}">${esc(l)}</span>`).join('')}</div>`;
+function pgPanel(){const P=$('#pgpanel');if(!P)return;const i=PG.items[PG.sel];
+  if(!i){P.innerHTML=`<p class="muted">Тягніть елемент мишею чи пальцем, синій куточок змінює розмір (більший — більші цифри). Клацніть елемент, щоб вибрати, що й звідки він показує.</p>
+    <div class="h">Додати на рамку</div><div class="chips">${PG_CAT.map(([k,v,f,l],n)=>`<span class="chip" data-add="${n}">${esc(l)}</span>`).join('')}
+    ${pgTags().filter(e=>!e.outdoor).map(e=>`<span class="chip" data-addtag="${esc(pgTagKey(e.mac))}">📡 ${esc(pgTagName(e))}</span>`).join('')}</div>
+    <div class="h">Почати з готової</div><div class="chips">${PG_TPL.map(([l],n)=>`<span class="chip" data-tpl="${n}">${esc(l)}</span>`).join('')}</div>
+    <div class="h">На рамці зараз</div>${PG.items.map((x,n)=>`<div class="row pgrow"><span class="chip" data-pick="${n}" style="flex:1">${esc(pgName(x))} <span class="muted">${x.w}×${x.h}</span></span><button data-del="${n}" title="Прибрати">🗑</button></div>`).join('')||'<span class="muted">порожньо — лише фото</span>'}`;}
+  else{const tags=pgTags(),out=i.v==='outdoor',tag=i.k==='val'&&(i.v||'').startsWith('tag_')?tags.find(e=>pgTagKey(e.mac)===i.v):null,isTag=i.k==='val'&&(i.v||'').startsWith('tag_');
+    P.innerHTML=`<div class="row"><b style="flex:1;font-size:17px">${esc(pgName(i))}</b><button data-op="copy" title="Копія">⧉</button><button data-op="del" title="Прибрати">🗑</button><button data-op="done" class="pri">Готово</button></div>
+    ${i.k==='val'?`<div class="h">Що показувати</div>${pgChips(Object.entries(PG_VALS).concat(tags.filter(e=>!e.outdoor).map(e=>[pgTagKey(e.mac),'📡 '+pgTagName(e)])),i.v||'temperature','v')}`:''}
+    ${out||isTag?`<div class="h">Показник</div>${pgChips([['t','t°']].concat(out||tag?.kind==='outdoor'?[['feels','Відчувається']]:[]).concat([['hum','Вологість'],['p','Тиск']]),i.f||'t','f')}`:''}
+    ${i.k==='wx'||out?`<div class="h">Звідки дані</div>${pgChips([['auto','Мітка, а як нема — інтернет'],['tag','Лише з мітки'],['net','З інтернету']].concat(i.k==='wx'?[['icon','Лише значок погоди']]:[]),i.s||'auto','s')}`:''}
+    ${i.k==='clock'?`<div class="h">Час</div>${pgChips([['24','14:05'],['12','2:05']],PG.set.photo_time_fmt||'24','tf')}`:''}
+    ${i.k==='date'?`<div class="h">Дата</div>${pgChips([['full','Нд, 20 груд.'],['short','20 груд.'],['date','20.12.2026']],(PG.set.photo_date_fmt||'full')==='off'?'full':PG.set.photo_date_fmt||'full','df')}`:''}
+    ${i.k==='alerts'?'<p class="muted">З\'являються лише тоді, коли щось не в нормі. Тут — приклад.</p>':''}
+    <div class="h">Вигляд</div><div class="chips">${i.k==='val'?`<span class="chip ${i.l!==0?'on':''}" data-tog="l">Підпис</span>`:''}<span class="chip ${i.p?'on':''}" data-tog="p">Темна підкладка</span></div>
+    <div class="h">Вирівнювання</div>${pgChips([['','Авто'],['l','Ліворуч'],['c','По центру'],['r','Праворуч']],i.a||'','a')}
+    <div class="h">Розмір: ${i.w}×${i.h} клітинок</div><div class="row"><button data-op="smaller">− Менше</button><button data-op="bigger">+ Більше</button><span class="muted">або тягніть синій куточок</span></div>`}
+  P.querySelectorAll('[data-add]').forEach(c=>c.onclick=()=>{const[k,v,f]=PG_CAT[+c.dataset.add];pgAdd(k,v,f)});
+  P.querySelectorAll('[data-addtag]').forEach(c=>c.onclick=()=>pgAdd('val',c.dataset.addtag,'t'));
+  P.querySelectorAll('[data-tpl]').forEach(c=>c.onclick=()=>{pgPush();PG.items=PG_TPL[+c.dataset.tpl][1]();PG.sel=-1;pgChanged()});
+  P.querySelectorAll('[data-pick]').forEach(c=>c.onclick=()=>{PG.sel=+c.dataset.pick;pgRender();pgPanel()});
+  P.querySelectorAll('[data-del]').forEach(c=>c.onclick=()=>{pgPush();PG.items.splice(+c.dataset.del,1);PG.sel=-1;pgChanged()});
+  if(!i)return;const ch=f=>{pgPush();f();pgChanged()};
+  P.querySelectorAll('[data-v]').forEach(c=>c.onclick=()=>ch(()=>{i.v=c.dataset.v;if(i.v==='outdoor'){i.f=i.f||'t';i.s=i.s||'auto'}else if(i.v.startsWith('tag_')){i.f=i.f||'t';delete i.s}else{delete i.f;delete i.s}}));
+  P.querySelectorAll('[data-f]').forEach(c=>c.onclick=()=>ch(()=>i.f=c.dataset.f));
+  P.querySelectorAll('[data-s]').forEach(c=>c.onclick=()=>ch(()=>i.s=c.dataset.s));
+  P.querySelectorAll('[data-a]').forEach(c=>c.onclick=()=>ch(()=>{if(c.dataset.a)i.a=c.dataset.a;else delete i.a}));
+  P.querySelectorAll('[data-tog]').forEach(c=>c.onclick=()=>ch(()=>{const t=c.dataset.tog;i[t]=t==='l'?(i.l===0?1:0):(i.p?0:1)}));
+  const fmt=(key,val)=>async()=>{try{await cmd('settings_set',{values:{[key]:val}});PG.set[key]=val;pgRender();pgPanel()}catch(e){toast(e.message)}};
+  P.querySelectorAll('[data-tf]').forEach(c=>c.onclick=fmt('photo_time_fmt',c.dataset.tf));
+  P.querySelectorAll('[data-df]').forEach(c=>c.onclick=fmt('photo_date_fmt',c.dataset.df));
+  P.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>{const op=b.dataset.op;
+    if(op==='done'){PG.sel=-1;pgRender();pgPanel()}
+    else if(op==='del')ch(()=>{PG.items.splice(PG.sel,1);PG.sel=-1});
+    else if(op==='copy')ch(()=>{PG.items.push(pgClamp({...i,x:i.x+1,y:i.y+1}));PG.sel=PG.items.length-1});
+    else ch(()=>{const k=op==='bigger'?1.25:.8,cx=i.x+i.w/2,cy=i.y+i.h/2;let w=Math.round(i.w*k),h=Math.round(i.h*k);
+      if(k>1){w=Math.max(w,i.w+1);h=Math.max(h,i.h+(i.h>=2?1:0))}else{w=Math.min(w,i.w-1);h=Math.min(h,i.h-(i.h>2?1:0))}
+      Object.assign(i,{w,h,x:Math.round(cx-w/2),y:Math.round(cy-h/2)});pgClamp(i)})})}
+async function pgOpen(){$('#pg').classList.remove('hide');$('#pgmsg').textContent='завантажую зі станції…';PG.undo=[];$('#pgundo').disabled=true;PG.sel=-1;
+  try{PG.set=await cmd('settings_get',{keys:['photo_grid','photo_style','photo_time_fmt','photo_date_fmt','photo_info']});
+    let raw=PG.set.photo_grid;try{PG.items=JSON.parse(raw&&raw.trim()?raw:PG.DEF)}catch(e){PG.items=JSON.parse(PG.DEF)}PG.items.forEach(pgClamp);
+    $('#pgmsg').textContent=PG.set.photo_style==='grid'?'':'Зараз на рамці інший стиль — перша зміна ввімкне «Свою розкладку»'}catch(e){$('#pgmsg').textContent=e.message;PG.items=JSON.parse(PG.DEF)}
+  try{const r=await cmd('photo_list');if(r.current)$('#pgcv').style.backgroundImage=`url("/api/${dev}/station_photos/${encodeURIComponent(r.current)}"),linear-gradient(#5b86c5,#e8a47c 55%,#2e4636 56%)`}catch(e){}
+  pgRender();pgPanel()}
+function pgClose(){if(PG.t)pgSave();$('#pg').classList.add('hide');if(tab==='set')renderSets()}
+(function pgInit(){const cv=$('#pgcv');let drag=null;
+  cv.addEventListener('pointerdown',e=>{const it=e.target.closest('.pgi');if(!it){PG.sel=-1;pgRender();pgPanel();return}
+    const k=+it.dataset.k,i=PG.items[k];PG.sel=k;e.preventDefault();cv.setPointerCapture(e.pointerId);pgPush();
+    drag={i,mode:e.target.classList.contains('pgh')?'size':'move',x0:e.clientX,y0:e.clientY,r:{...i}};pgRender();pgPanel()});
+  cv.addEventListener('pointermove',e=>{if(!drag)return;const cw=cv.clientWidth/PG.C,dx=Math.round((e.clientX-drag.x0)/cw),dy=Math.round((e.clientY-drag.y0)/cw),i=drag.i,r=drag.r;
+    if(drag.mode==='move'){i.x=r.x+dx;i.y=r.y+dy}else{i.w=Math.max(1,Math.min(PG.C-i.x,r.w+dx));i.h=Math.max(1,Math.min(PG.R-i.y,r.h+dy))}pgClamp(i);pgRender()});
+  const end=()=>{if(!drag)return;const ch=JSON.stringify(drag.r)!==JSON.stringify(drag.i);drag=null;if(ch)pgChanged();else{PG.undo.pop();$('#pgundo').disabled=!PG.undo.length}};
+  cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+  $('#pgundo').onclick=()=>{if(!PG.undo.length)return;PG.items=JSON.parse(PG.undo.pop());PG.sel=-1;$('#pgundo').disabled=!PG.undo.length;pgChanged()};
+  $('#pgx').onclick=pgClose;addEventListener('resize',()=>{if(!$('#pg').classList.contains('hide'))pgRender()});
+  addEventListener('keydown',e=>{if($('#pg').classList.contains('hide'))return;const i=PG.items[PG.sel];
+    if(e.key==='Escape'){if(i){PG.sel=-1;pgRender();pgPanel()}else pgClose();return}
+    if(!i||/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName||''))return;
+    const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+    if(d){e.preventDefault();pgPush();if(e.shiftKey){i.w+=d[0];i.h+=d[1]}else{i.x+=d[0];i.y+=d[1]}pgClamp(i);pgChanged()}
+    else if(e.key==='Delete'){pgPush();PG.items.splice(PG.sel,1);PG.sel=-1;pgChanged()}})})();
 
 // ── система ──
 async function loadSys(){loadHub();if(!dev)return;const st=state?.status||{};
