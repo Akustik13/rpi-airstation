@@ -15023,5 +15023,29 @@ def _hook_set_screen(name):
 HOOKS['set_screen'] = _hook_set_screen
 
 
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.16 — мітку «Надворі» перенесли в кімнату: станція більше не показує її як «Надворі»
+#  (ext_sensor.outdoor_mac() враховує ext_meta kind; дані надворі — з інтернету, поки немає іншої мітки надворі)
+# ════════════════════════════════════════════════════════════════════════════
+def _clear_outdoor():
+    _outdoor.clear()
+
+
+HOOKS['clear_outdoor'] = _clear_outdoor
+
+_outdoor_live_v716 = _outdoor_live
+
+
+def _outdoor_live():
+    if not _outdoor_live_v716():
+        return False
+    try:
+        m = _ext_mod()
+        return not m or bool(m.outdoor_mac())
+    except Exception:
+        return True
+
+
 if __name__ == '__main__':
     main()

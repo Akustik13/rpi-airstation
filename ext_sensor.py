@@ -467,6 +467,12 @@ def meta(mac):
     return {'room': str(m.get('room') or '')[:24], 'kind': kind}
 
 
+def outdoor_mac():
+    """Мітка, що справді «Надворі»: ext_mac, якщо її не перенесли в кімнату чи «з собою» (v7.16)."""
+    main = _ext_mac()
+    return main if main and meta(main)['kind'] == 'outdoor' else ''
+
+
 def _save_meta(allm):
     import json
     remote_api.set_setting('ext_meta', json.dumps(allm, ensure_ascii=False))
@@ -495,6 +501,8 @@ def set_meta(mac, room=None, kind=None):
         other = next((x for x in bound() if x != mac and allm[x]['kind'] == 'outdoor'), None)
         if other:
             bind(other, outdoor=True)
+        else:
+            remote_api.clear_outdoor()      # надворі мітки більше немає — не показувати кімнату як «Надворі»
     return dict(mac=mac, **meta(mac), ext_mac=_ext_mac())
 
 
@@ -651,7 +659,7 @@ def _on_adv(dev, adv, st):
         return
     _load_last()
     _heard(e, mac, time.time())
-    if mac != _ext_mac():
+    if mac != outdoor_mac():
         return
     if not vals or (pkt is not None and pkt == st['pkt']):
         return
@@ -973,7 +981,7 @@ def summary():
         c = CFG_CACHE.get(mac) or {}
         cfg = dict(c.get('cfg') or {})
         info = c.get('info') or {}
-        d = {'mac': mac, 'name': e.get('name') or cfg.get('name') or '', 'outdoor': mac == _ext_mac(),
+        d = {'mac': mac, 'name': e.get('name') or cfg.get('name') or '', 'outdoor': mac == outdoor_mac(),
              'sensor': v.pop('sensor', None) or info.get('sensor'), 'fw': v.pop('fw', None) or info.get('fw'),
              'rssi': e.get('rssi'),
              'vals': {k: x for k, x in v.items() if k not in ('params', 'parts', 'period')},
@@ -1008,13 +1016,13 @@ def summary():
 def live_tags(max_age=600):
     """Прив'язані мітки з даними за max_age (для картки «Надворі» по черзі):
     [{mac, name, outdoor, vals, ts, link, room, kind}]; ts — коли станція востаннє чула мітку."""
-    now, main, out = time.time(), _ext_mac(), []
+    now, outm, out = time.time(), outdoor_mac(), []
     for mac in bound():
         e = SEEN.get(mac) or {}
         if e.get('ts') and now - e['ts'] < max_age and e.get('vals'):
             c = (CFG_CACHE.get(mac) or {}).get('cfg') or {}
             ln = link(mac, now)
-            out.append(dict(meta(mac), mac=mac, name=e.get('name') or c.get('name') or '', outdoor=mac == main,
+            out.append(dict(meta(mac), mac=mac, name=e.get('name') or c.get('name') or '', outdoor=mac == outm,
                             vals=dict(e['vals']), ts=e['ts'], link=ln['link'], miss=ln['miss']))
     return out
 

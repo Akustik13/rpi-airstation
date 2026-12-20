@@ -426,6 +426,12 @@ def set_outdoor(d):
     _hook('set_outdoor', dict(d))
 
 
+def clear_outdoor():
+    """Мітку «Надворі» перенесли в кімнату (v7.16): забути її дані «надворі»."""
+    _outdoor.update(data=None, ts=0.0)
+    _hook('clear_outdoor')
+
+
 def _num(v):
     try:
         x = float(v)
