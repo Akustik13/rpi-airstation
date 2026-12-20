@@ -1245,6 +1245,7 @@ async def _diary_now(request, dev, person, prof):
         log.warning('diary now: %s', ex)
     f_now = d.compute_factors(dev, {'ts': now, 'tz': 0, 'person': person if person is not None else ''}, loc)
     ins = diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
+                                 cycle=diary_mod.cycle_of(prof),
                              track_off=diary_mod.effective_off(prof))
     return now, ents, f_now, ins
 
@@ -1292,6 +1293,7 @@ async def diary_insights(request):
         log.warning('diary refresh: %s', ex)
     prof = d.profile(dev, person) or {}
     return web.json_response(diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
+                                 cycle=diary_mod.cycle_of(prof),
                                                  track_off=diary_mod.effective_off(prof)))
 
 
@@ -1303,7 +1305,8 @@ async def diary_profile_get(request):
     # профіль приватний: з акаунтами — лише свій (навіть якщо щоденником поділились)
     prof = request.app['diary'].profile(dev, _diary_person(request, request.query.get('person'))) or {}
     # off_eff — які групи факторів фактично не аналізуються (з урахуванням «за потреби», напр. алергія)
-    return web.json_response({**prof, 'off_eff': diary_mod.effective_off(prof)} if prof else {})
+    return web.json_response({**prof, 'off_eff': diary_mod.effective_off(prof),
+                              'cycle_info': diary_mod.cycle_info(prof.get('cycle'))} if prof else {})
 
 
 @routes.put('/api/{dev}/diary/profile')
@@ -1314,8 +1317,29 @@ async def diary_profile_put(request):
     except (ValueError, TypeError, AttributeError) as ex:
         raise web.HTTPBadRequest(text=f'bad profile: {ex}')
     person = _diary_person(request, request.query.get('person'))
+    old = request.app['diary'].profile(dev, person) or {}
+    if 'cycle' not in prof and old.get('cycle'):
+        prof['cycle'] = old['cycle']      # календар веде окремий запит — анкета його не стирає
     prof = request.app['diary'].set_profile(dev, person, prof)
-    return web.json_response({**prof, 'off_eff': diary_mod.effective_off(prof)})
+    return web.json_response({**prof, 'off_eff': diary_mod.effective_off(prof),
+                              'cycle_info': diary_mod.cycle_info(prof.get('cycle'))})
+
+
+@routes.put('/api/{dev}/diary/cycle')
+async def diary_cycle_put(request):
+    """Календар місячних: {days: ['2026-12-01', …]} — замінює відмічені дні; приватно, як і анкета."""
+    dev = _dev(request)
+    try:
+        body = await request.json()
+        days = diary_mod.clean_profile({'cycle': (body or {}).get('days') or []}).get('cycle', [])
+    except (ValueError, TypeError, AttributeError) as ex:
+        raise web.HTTPBadRequest(text=f'bad cycle: {ex}')
+    person = _diary_person(request, request.query.get('person'))
+    d = request.app['diary']
+    prof = dict(d.profile(dev, person) or {})
+    prof['cycle'] = days
+    d.set_profile(dev, person, prof)
+    return web.json_response({'cycle': days, 'cycle_info': diary_mod.cycle_info(days)})
 
 
 # ── «де я»: з чийого повітря брати мікроклімат людини (v7.02, whereabouts.py) ──
