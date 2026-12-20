@@ -51,6 +51,15 @@ const diaryPlaces = [
   ('p_work', 'На роботі', '🏢'),
   ('p_road', 'У дорозі', '🚗'),
 ];
+/// Приймали ліки (кілька відповідей, тег m_*): таблетка ховає симптом — сервер це враховує в аналізі.
+const diaryMeds = [
+  ('m_pain', 'Від болю', '💊'),
+  ('m_pressure', 'Від тиску', '🩺'),
+  ('m_allergy', 'Від алергії', '🌿'),
+  ('m_sleep', 'Снодійне, заспокійливе', '🌙'),
+  ('m_other', 'Інші ліки', '💉'),
+];
+
 /// Коли турбувало (для симптомів): одна відповідь, тег d_*.
 const diaryDurations = [
   ('d_now', 'Щойно', '⏱️'),
@@ -138,6 +147,10 @@ class DiaryProfile {
   bool get done => j['done'] != null;
   String get age => '${j['age'] ?? ''}';
   String get sex => '${j['sex'] ?? ''}';
+
+  /// Календар місячних: відмічені дні 'YYYY-MM-DD' і розрахунок сервера (лише для жінок, приватно).
+  List<String> get cycle => ((j['cycle'] as List?) ?? const []).map((e) => '$e').toList();
+  DiaryCycle get cycleInfo => DiaryCycle(((j['cycle_info'] as Map?) ?? const {}).cast<String, dynamic>());
   List<String> get conditions => _l('conditions');
 
   /// Симптоми, які показувати одразу; порожньо — усі.
@@ -232,6 +245,21 @@ class DiaryRisk {
   /// Шкала норми: значення зараз, зони норма/помірно/погано, наскільки поза нормою (null — без числа, напр. Місяць).
   DiaryGauge? get gauge => j['gauge'] is Map ? DiaryGauge((j['gauge'] as Map).cast<String, dynamic>()) : null;
   List<String> get symptoms => ((j['symptoms'] as List?) ?? const []).map((e) => '$e').toList();
+}
+
+/// Розрахунок циклу: середня тривалість, прогноз наступних місячних і днів овуляції.
+class DiaryCycle {
+  DiaryCycle(this.j);
+  final Map<String, dynamic> j;
+  int get len => (j['len'] as num?)?.toInt() ?? 28;
+  int get period => (j['period'] as num?)?.toInt() ?? 5;
+
+  /// true — тривалість уже порахована з відмічених циклів, false — поки типова (28).
+  bool get known => j['known'] == true;
+  DateTime? _d(Object? v) => v == null ? null : DateTime.tryParse('$v');
+  DateTime? get next => _d(j['next']);
+  DateTime? get nextEnd => _d(j['next_end']);
+  List<DateTime> get ovul => ((j['ovul'] as List?) ?? const []).map((e) => DateTime.parse('$e')).toList();
 }
 
 class DiaryGauge {
@@ -361,7 +389,7 @@ int diaryScoreThreshold(String key) => const {'sleep', 'fatigue', 'irritable'}.c
 }
 
 String symptomLabel(String k) {
-  for (final s in [...diarySymptoms, ...diaryCauses, ...diaryPlaces, ...diaryExtras, ...diaryDurations]) {
+  for (final s in [...diarySymptoms, ...diaryCauses, ...diaryPlaces, ...diaryExtras, ...diaryDurations, ...diaryMeds]) {
     if (s.$1 == k) return '${s.$3} ${s.$2}';
   }
   return k;
@@ -437,6 +465,10 @@ class DiaryInsights {
   final Map<String, dynamic> j;
   int get n => (j['n'] as num?)?.toInt() ?? 0;
   int get need => (j['need'] as num?)?.toInt() ?? 14;
+
+  /// Днів із записами і скільки треба до перших висновків (~2 тижні; старий сервер — лише записи).
+  int get days => (j['days'] as num?)?.toInt() ?? n;
+  int get needDays => (j['need_days'] as num?)?.toInt() ?? need;
   bool get ready => j['ready'] == true;
   int get tested => (j['tested'] as num?)?.toInt() ?? 0;
   double? get avgWell => ((j['summary'] as Map?)?['well'] as num?)?.toDouble();
@@ -537,6 +569,16 @@ class Diary {
       debugPrint('[diary] profile: $e');
       return cachedProfile();
     }
+  }
+
+  /// Зберегти дні місячних; повертає профіль із новим розрахунком.
+  static Future<DiaryProfile> saveCycle(DiaryProfile p, List<String> days) async {
+    final n = await myName();
+    final r = await _req('PUT', '/api/{dev}/diary/cycle', body: {'days': days}, q: {'person': ?(n.isEmpty ? null : n)});
+    final m = ((r as Map?) ?? const {}).cast<String, dynamic>();
+    final out = DiaryProfile({...p.j, 'cycle': m['cycle'] ?? days, 'cycle_info': m['cycle_info'] ?? const {}});
+    await _cacheProfile(out);
+    return out;
   }
 
   static Future<DiaryProfile> saveProfile(DiaryProfile p) async {
@@ -830,7 +872,7 @@ class DiaryWidgetSync {
   }
 
   static String tipText(DiaryInsights ins) {
-    if (!ins.ready) return 'Записів: ${ins.n} з ${ins.need} — далі покажу закономірності';
+    if (!ins.ready) return 'Днів спостережень: ${ins.days} з ${ins.needDays} — далі покажу закономірності';
     final f = ins.findings.where((f) => f.strength != 'weak').toList();
     if (f.isEmpty) return 'Записів: ${ins.n}. Помітних закономірностей поки немає';
     return f.first.text;

@@ -496,3 +496,188 @@ class _ZonePainter extends CustomPainter {
   @override
   bool shouldRepaint(_ZonePainter old) => old.g.j != g.j;
 }
+
+String _iso(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+const _monthsUk = [
+  'Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
+  'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень',
+];
+const _monthsGen = [
+  'січня', 'лютого', 'березня', 'квітня', 'травня', 'червня',
+  'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня',
+];
+const _kPeriod = Color(0xFFF472B6);
+
+/// Календар місячних (лише для жінок): торкніться днів місячних — щоденник порахує цикл,
+/// покаже прогноз наступних і дні овуляції, а фазу циклу додасть до пошуку закономірностей.
+class DiaryCycleCard extends StatefulWidget {
+  const DiaryCycleCard({super.key, required this.profile, required this.onSave});
+  final DiaryProfile profile;
+  final Future<void> Function(List<String> days) onSave;
+  @override
+  State<DiaryCycleCard> createState() => _DiaryCycleCardState();
+}
+
+class _DiaryCycleCardState extends State<DiaryCycleCard> {
+  late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  late final Set<String> _days = {...widget.profile.cycle};
+  bool _saving = false;
+
+  @override
+  void didUpdateWidget(DiaryCycleCard old) {
+    super.didUpdateWidget(old);
+    if (!_saving) {
+      _days
+        ..clear()
+        ..addAll(widget.profile.cycle);
+    }
+  }
+
+  Future<void> _toggle(DateTime d) async {
+    final k = _iso(d);
+    setState(() {
+      _days.contains(k) ? _days.remove(k) : _days.add(k);
+      _saving = true;
+    });
+    await widget.onSave(_days.toList()..sort());
+    if (mounted) setState(() => _saving = false);
+  }
+
+  bool _inRange(DateTime d, DateTime? a, DateTime? b) => a != null && b != null && !d.isBefore(a) && !d.isAfter(b);
+
+  @override
+  Widget build(BuildContext context) {
+    final ci = widget.profile.cycleInfo;
+    final today = DateUtils.dateOnly(DateTime.now());
+    final first = _month;
+    final lead = (first.weekday + 6) % 7; // понеділок — перший
+    final inMonth = DateUtils.getDaysInMonth(first.year, first.month);
+    final ov = ci.ovul;
+    final next = ci.next, nextEnd = ci.nextEnd;
+    String nextText() {
+      if (widget.profile.cycle.isEmpty) return 'Відмітьте дні останніх місячних — далі прогноз порахується сам.';
+      if (next == null) return '';
+      final dd = next.difference(today).inDays;
+      final when = dd <= 0 ? 'мають бути зараз' : dd == 1 ? 'завтра' : 'через $dd дн.';
+      return 'Наступні ≈ ${next.day} ${_monthsGen[next.month - 1]} ($when)';
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Expanded(
+                child: Text('🌸 Календар циклу', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+            if (_saving) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+          ]),
+          const SizedBox(height: 4),
+          Text(nextText(), style: const TextStyle(fontSize: 14)),
+          if (widget.profile.cycle.isNotEmpty)
+            Text(
+                ci.known
+                    ? 'Цикл ≈ ${ci.len} дн. · місячні ≈ ${ci.period} дн.'
+                    : 'Поки беру типовий цикл 28 дн. — точніше після 2–3 відмічених циклів',
+                style: const TextStyle(color: kMuted, fontSize: 12)),
+          const SizedBox(height: 10),
+          Row(children: [
+            IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.chevron_left),
+                onPressed: () => setState(() => _month = DateTime(_month.year, _month.month - 1))),
+            Expanded(
+                child: Text('${_monthsUk[first.month - 1]} ${first.year}',
+                    textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w600))),
+            IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.chevron_right),
+                onPressed: () => setState(() => _month = DateTime(_month.year, _month.month + 1))),
+          ]),
+          Row(children: [
+            for (final w in const ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'])
+              Expanded(
+                  child: Text(w, textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 11))),
+          ]),
+          const SizedBox(height: 4),
+          for (var row = 0; row * 7 < lead + inMonth; row++)
+            Row(children: [
+              for (var col = 0; col < 7; col++)
+                Expanded(child: () {
+                  final n = row * 7 + col - lead + 1;
+                  if (n < 1 || n > inMonth) return const SizedBox(height: 40);
+                  final d = DateTime(first.year, first.month, n);
+                  final marked = _days.contains(_iso(d));
+                  final predicted = !marked && _inRange(d, next, nextEnd);
+                  final fertile = ov.length == 2 && _inRange(d, ov[0], ov[1]);
+                  final isToday = d == today;
+                  final future = d.isAfter(today);
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: future ? null : () => _toggle(d),
+                    child: SizedBox(
+                      height: 40,
+                      child: Center(
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: marked ? _kPeriod : null,
+                            border: predicted
+                                ? Border.all(color: _kPeriod, width: 1.5)
+                                : isToday
+                                    ? Border.all(color: kAccent, width: 1.5)
+                                    : null,
+                          ),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            Text('$n',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: marked || isToday ? FontWeight.w700 : FontWeight.w400,
+                                  color: marked ? Colors.white : future && !predicted ? kMuted : null,
+                                )),
+                            if (fertile)
+                              Container(
+                                  width: 4,
+                                  height: 4,
+                                  decoration: const BoxDecoration(color: kCyan, shape: BoxShape.circle)),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  );
+                }()),
+            ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 12, runSpacing: 4, children: [
+            _legend(Container(
+                width: 10, height: 10, decoration: const BoxDecoration(color: _kPeriod, shape: BoxShape.circle)),
+                'місячні'),
+            _legend(Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: _kPeriod, width: 1.5))),
+                'прогноз'),
+            _legend(Container(
+                width: 6, height: 6, decoration: const BoxDecoration(color: kCyan, shape: BoxShape.circle)),
+                'овуляція (≈)'),
+          ]),
+          const SizedBox(height: 8),
+          const Text(
+              'Торкніться дня, щоб відмітити чи зняти. Фазу циклу щоденник додає до пошуку закономірностей — '
+              'напр. «перед місячними частіше болить голова». Бачите лише ви. Прогноз приблизний, не для контрацепції.',
+              style: TextStyle(color: kMuted, fontSize: 12)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _legend(Widget dot, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
+        dot,
+        const SizedBox(width: 4),
+        Text(t, style: const TextStyle(color: kMuted, fontSize: 11.5)),
+      ]);
+}

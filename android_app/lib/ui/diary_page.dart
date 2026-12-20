@@ -302,6 +302,11 @@ class _DiaryPageState extends State<DiaryPage> {
             if (mine && _nudge != null && _edit == null) _nudgeCard(_nudge!),
             if (_ask != null) _askCard(_ask!),
             if (mine) _entryCard(l),
+            if (mine && _prof.sex == 'f')
+              DiaryCycleCard(
+                profile: _prof,
+                onSave: _saveCycle,
+              ),
             if (_queued > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -337,6 +342,15 @@ class _DiaryPageState extends State<DiaryPage> {
 
   Widget _scale(String title, int? v, ValueChanged<int?> set, [List<String> words = diaryWords]) =>
       DiaryRateSlider(title: title, value: v, onChanged: set, words: words);
+
+  Future<void> _saveCycle(List<String> days) async {
+    try {
+      final p = await Diary.saveCycle(_prof, days);
+      if (mounted) setState(() => _prof = p);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
 
   /// Є відмічений симптом (чіпом або шкалою «помірно» і гірше) — тоді питаємо, коли турбувало.
   bool get _hasSymptom =>
@@ -381,6 +395,10 @@ class _DiaryPageState extends State<DiaryPage> {
                     ),
                 ]),
               ],
+              const SizedBox(height: 12),
+              const Text('Приймали ліки? (якщо так)', style: TextStyle(color: kMuted, fontSize: 13)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [for (final m in diaryMeds) _chip(m, _tags)]),
               if (diaryLow(_well, _mood, _scores) && (_prof.askWhy || _prof.askPlace)) ...[
                 const SizedBox(height: 10),
                 _whyBox(_tags),
@@ -595,9 +613,11 @@ class _DiaryPageState extends State<DiaryPage> {
       body = Text(_err ?? 'Немає даних', style: const TextStyle(color: kWarn));
     } else if (!ins.ready) {
       body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Записів: ${ins.n} з ${ins.need} потрібних для перших висновків.'),
+        Text('Спостерігаємо днів: ${ins.days} з ${ins.needDays} потрібних для перших висновків '
+            '(записів: ${ins.n}). Відмічайте скільки завгодно разів на день — рахуються дні.'),
         const SizedBox(height: 8),
-        LinearProgressIndicator(value: min(1, ins.n / max(1, ins.need)), minHeight: 6, borderRadius: BorderRadius.circular(4)),
+        LinearProgressIndicator(
+            value: min(1, ins.days / max(1, ins.needDays)), minHeight: 6, borderRadius: BorderRadius.circular(4)),
         const SizedBox(height: 8),
         const Text(
             'Відмічайте щодня, а краще двічі — вранці й увечері. Тиск, погоду, магнітні бурі й Місяць сервер додасть сам. '

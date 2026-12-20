@@ -72,6 +72,11 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
     if (body?['entries'] == true) _demo.clear();
     return {'ok': true, 'deleted': n};
   }
+  if (path.endsWith('/cycle')) {
+    final days = ((body?['days'] as List?) ?? const []).map((e) => '$e').toList()..sort();
+    _prof = {..._prof, 'cycle': days, 'cycle_info': _cycleInfo(days)};
+    return {'cycle': days, 'cycle_info': _cycleInfo(days)};
+  }
   if (path.endsWith('/profile')) {
     if (method == 'PUT') _prof = {...?body, 'done': 1}..remove('off_eff');
     return _prof;
@@ -136,7 +141,25 @@ Map<String, dynamic> _prof = Uri.base.queryParameters['setup'] == '1'
         'symptoms': ['pressure', 'fatigue'],
         'beliefs': ['pressure', 'moon'],
         'smart': true,
+        // `&f=1` — жінка з календарем циклу (картка «Календар циклу»)
+        if (Uri.base.queryParameters['f'] == '1') ...{
+          'sex': 'f',
+          'cycle': _demoCycle(),
+          'cycle_info': _cycleInfo(_demoCycle()),
+        },
       };
+
+List<String> _demoCycle() {
+  final now = DateTime.now();
+  final out = <String>[];
+  for (final back in [44, 16]) {
+    final s = DateTime(now.year, now.month, now.day - back);
+    for (var i = 0; i < 5; i++) {
+      out.add(s.add(Duration(days: i)).toIso8601String().substring(0, 10));
+    }
+  }
+  return out;
+}
 
 Map<String, dynamic> _f(int i, double dp) => {
       'dp24': dp,
@@ -166,3 +189,24 @@ final List<Map<String, dynamic>> _demo = () {
       }(),
   ];
 }();
+
+/// Демо-розрахунок циклу (на сервері — diary.cycle_info): старт — перший день після перерви, цикл 28 днів.
+Map<String, dynamic> _cycleInfo(List<String> days) {
+  if (days.isEmpty) return {'starts': [], 'len': 28, 'period': 5, 'known': false};
+  final ds = days.map(DateTime.parse).toList()..sort();
+  final starts = <DateTime>[ds.first];
+  for (var i = 1; i < ds.length; i++) {
+    if (ds[i].difference(ds[i - 1]).inDays > 2) starts.add(ds[i]);
+  }
+  String iso(DateTime d) => d.toIso8601String().substring(0, 10);
+  var next = starts.last.add(const Duration(days: 28));
+  while (next.add(const Duration(days: 5)).isBefore(DateTime.now())) {
+    next = next.add(const Duration(days: 28));
+  }
+  final ov = next.subtract(const Duration(days: 14));
+  return {
+    'starts': starts.map(iso).toList(), 'len': 28, 'period': 5, 'known': starts.length > 1,
+    'next': iso(next), 'next_end': iso(next.add(const Duration(days: 4))),
+    'ovul': [iso(ov.subtract(const Duration(days: 2))), iso(ov.add(const Duration(days: 2)))],
+  };
+}
