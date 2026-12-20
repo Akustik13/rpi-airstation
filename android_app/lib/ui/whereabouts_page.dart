@@ -157,8 +157,8 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
         'Дозволити',
         () => _askLocation(c),
       ),
-      'no_server' => ('Сервер не підключено: щоденник не знатиме, де ви. Керування → Інтернет', null, null),
-      'old_server' => ('Сервер ще не вміє «Де я» — оновіть його: Керування → Оновлення', null, null),
+      'no_server' => ('Сервер не підключено: щоденник не знатиме, де ви. Налаштування › Додаток › Підключення', null, null),
+      'old_server' => ('Сервер ще не вміє «Де я» — оновіть його: Налаштування › Додаток › Оновлення', null, null),
       _ => ('', null, null),
     };
     if (text.isEmpty) return const SizedBox.shrink();

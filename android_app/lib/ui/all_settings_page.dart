@@ -10,14 +10,14 @@ import 'updates_page.dart';
 /// тож нові налаштування з'являються в додатку без його оновлення.
 /// Якщо станція схеми ще не має — показує всі ключі з settings_get як текстові поля.
 class AllSettingsPage extends StatefulWidget {
-  const AllSettingsPage({super.key, required this.station, this.groups, this.title, this.header, this.simpleOnly = false});
+  const AllSettingsPage({super.key, required this.station, this.groups, this.keys, this.title, this.header});
   final Station station;
-
-  /// Просте меню: лише пункти з `level: 'simple'` (якщо станція їх позначає).
-  final bool simpleOnly;
 
   /// Показати лише ці групи схеми (null — усі).
   final List<String>? groups;
+
+  /// Показати лише ці параметри — одним списком, у цьому порядку (сторінки «Простий екран», «Корекція»…).
+  final List<String>? keys;
   final String? title;
 
   /// Додаткові віджети зверху (напр. пояснення).
@@ -65,12 +65,16 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
               listenable: widget.station,
               builder: (context, _) {
                 final groups = <String, List<Map<String, dynamic>>>{};
-                final only = widget.groups;
-                final marked = sc.any((it) => it['level'] != null);
-                for (final it in sc) {
-                  if (only != null && !only.contains('${it['group']}')) continue;
-                  if (widget.simpleOnly && marked && it['level'] != 'simple') continue;
-                  groups.putIfAbsent('${it['group'] ?? 'Інше'}', () => []).add(it);
+                final only = widget.groups, keys = widget.keys;
+                if (keys != null) {
+                  final byKey = {for (final it in sc) '${it['key']}': it};
+                  final l = [for (final k in keys) ?byKey[k]];
+                  if (l.isNotEmpty) groups[''] = l;
+                } else {
+                  for (final it in sc) {
+                    if (only != null && !only.contains('${it['group']}')) continue;
+                    groups.putIfAbsent('${it['group'] ?? 'Інше'}', () => []).add(it);
+                  }
                 }
                 return ListView(padding: const EdgeInsets.all(16), children: [
                   ...?widget.header,
@@ -79,8 +83,17 @@ class _AllSettingsPageState extends State<AllSettingsPage> {
                         'Після оновлення станції тут будуть зручні перемикачі.',
                         style: TextStyle(color: kMuted)),
                   if (_err != null) Text(_err!, style: const TextStyle(color: kBad)),
+                  if (groups.isEmpty)
+                    const Card(
+                      child: ListTile(
+                        leading: Icon(Icons.system_update_alt, color: kMuted),
+                        title: Text('Ця станція ще не має цих налаштувань'),
+                        subtitle: Text('Оновіть станцію: Налаштування › Станція › Оновлення.',
+                            style: TextStyle(color: kMuted, fontSize: 12)),
+                      ),
+                    ),
                   for (final g in groups.entries) ...[
-                    if (groups.length > 1 || widget.groups == null) SectionTitle(g.key),
+                    if (g.key.isNotEmpty && (groups.length > 1 || widget.groups == null)) SectionTitle(g.key),
                     Card(child: Column(children: [for (final it in g.value) _item(context, it)])),
                   ],
                 ]);

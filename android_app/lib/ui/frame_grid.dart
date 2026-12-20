@@ -612,7 +612,7 @@ class _FrameGridPageState extends State<FrameGridPage> {
                   color: Color(0x33FBBF24),
                   child: Padding(
                     padding: EdgeInsets.all(12),
-                    child: Text('Станція ще не вміє свою розкладку — оновіть її до 7.12 (Керування → Оновлення).'),
+                    child: Text('Станція ще не вміє свою розкладку — оновіть її до 7.12 (Налаштування › Станція › Оновлення).'),
                   ),
                 ),
               ..._cur == null ? _addPanel() : _itemPanel(_cur!, data),

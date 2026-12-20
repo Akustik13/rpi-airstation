@@ -57,6 +57,7 @@ import 'photos_page.dart';
 import 'screens.dart';
 import 'settings_home.dart';
 import 'simple_pages.dart';
+import 'app_menu.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.station});
@@ -190,6 +191,11 @@ class _HomePageState extends State<HomePage> {
                 ? openRooms(context, widget.station)
                 : openRoom(context, widget.station, Uri.base.queryParameters['name'] ?? 'Вітальня');
           }));
+    } else if (pg == 'pult') {
+      // ?demo=1&page=pult — «Пульт станції»
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) _openControl();
+          }));
     } else if (pg == 'navmenu') {
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
             if (mounted) showNavMenuEditor(context, widget.station);
@@ -289,7 +295,7 @@ class _HomePageState extends State<HomePage> {
   void _openControl() => Navigator.of(context).push(
     MaterialPageRoute(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('Керування')),
+        appBar: AppBar(title: const Text('Пульт станції')),
         body: ListenableBuilder(
           listenable: widget.station,
           builder: (_, _) => ControlTab(station: widget.station),
@@ -317,7 +323,7 @@ class _HomePageState extends State<HomePage> {
   static const _allIds = ['home', 'photo', 'astro', 'well'];
 
   /// Вкладки внизу — як людина склала (затиснути меню — переставити, прибрати, додати), лише доречні зараз:
-  /// «Фото» — коли є фоторамка, «Мітки» — коли є мітки, «Графіки» й «Керування» — зі станцією.
+  /// «Фото» — коли є фоторамка, «Мітки» — коли є мітки, «Графіки» й «Пульт» — зі станцією.
   List<DrawerTab> _tabs(Station st) => AppMode.simple.value
       ? [
           for (final id in _simpleIds(st)) DrawerTab(id, _simpleItems[id]!.$1, _simpleItems[id]!.$2),
@@ -345,14 +351,6 @@ class _HomePageState extends State<HomePage> {
       ];
 
   Widget _simplePage(String id, Station st) {
-    final nav = Navigator.of(context);
-    void push(String title, Widget Function() b) => nav.push(MaterialPageRoute(
-          builder: (_) => Scaffold(
-            appBar: AppBar(title: Text(title)),
-            body: ListenableBuilder(listenable: st, builder: (_, _) => b()),
-          ),
-        ));
-    final has = AppMode.hasStation(st) && !AppMode.tagsOnly(st);
     return switch (id) {
       'air' => SimpleAirPage(
           station: st,
@@ -361,20 +359,17 @@ class _HomePageState extends State<HomePage> {
         ),
       'rooms' => SimpleRoomsPage(station: st, onTag: (v) => openTag(context, st, v.meta.mac), onChart: _openChart),
       'wx' => SimpleWeatherPage(station: st),
-      _ => SimpleMorePage(items: [
-          if (has) (Icons.show_chart, 'Графіки', 'історія всіх даних станції', () => _openChart(_chartKey)),
-          if (has) (Icons.dashboard_outlined, 'Усі датчики', 'кожне значення окремо', _openSensors),
-          if (has) (Icons.tune, 'Керування станцією', 'екран, яскравість, розклад', _openControl),
-          if (AppMode.showTags(st) || AppMode.tagsOnly(st))
-            (Icons.sensors, 'Мітки', 'усі мітки по кімнатах і пошук нових', () => openTagsAll(context, st)),
-          (Icons.nightlight_outlined, 'Астро', 'небо, Місяць, магнітні бурі', () => push('Астро', () => AstroTab(station: st))),
-          (Icons.favorite_outline, 'Самопочуття', 'щоденник самопочуття',
-              () => nav.push(MaterialPageRoute(builder: (_) => const DiaryPage()))),
-          (Icons.settings_outlined, 'Налаштування', 'станція, мітки, додаток',
-              () => openSettings(context, st, initial: has ? 'station' : 'app')),
-          (Icons.info_outline, 'Про додаток', 'версія, оновлення, довідка',
-              () => nav.push(MaterialPageRoute(builder: (_) => const AboutPage()))),
-        ]),
+      // «Ще» — те саме меню, що й бокова панель у повному вигляді (app_menu.dart)
+      _ => MenuCards(
+          sections: appMenu(
+            context,
+            st,
+            tabs: _simpleIds(st).toSet(),
+            onChart: () => _openChart(_chartKey),
+            onSensors: _openSensors,
+            onPult: _openControl,
+          ),
+        ),
     };
   }
 
@@ -394,12 +389,16 @@ class _HomePageState extends State<HomePage> {
   }
 
   AppBar _appBar(Station st) => AppBar(
-        leading: IconButton(
-          tooltip: 'Меню',
-          icon: const Icon(Icons.menu),
-          onPressed: () => _scaffold.currentState?.openDrawer(),
-        ),
-        titleSpacing: 0,
+        // простий вигляд: меню — вкладка «Ще», бокової панелі немає
+        automaticallyImplyLeading: false,
+        leading: AppMode.simple.value
+            ? null
+            : IconButton(
+                tooltip: 'Меню',
+                icon: const Icon(Icons.menu),
+                onPressed: () => _scaffold.currentState?.openDrawer(),
+              ),
+        titleSpacing: AppMode.simple.value ? null : 0,
         title: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -421,15 +420,17 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
         actions: [
-          // уже є вкладкою внизу — у шапці не дублюємо
-          if (!NavMenu.ids.value.contains('charts'))
-            IconButton(tooltip: 'Графіки', onPressed: () => _openChart(_chartKey), icon: const Icon(Icons.show_chart)),
-          if (!NavMenu.ids.value.contains('control'))
-            IconButton(tooltip: 'Керування станцією', onPressed: _openControl, icon: const Icon(Icons.tune)),
+          // швидкі кнопки лише в повному вигляді й лише те, чого немає вкладкою внизу
+          if (!AppMode.simple.value && AppMode.hasStation(st)) ...[
+            if (!NavMenu.ids.value.contains('charts'))
+              IconButton(tooltip: 'Графіки', onPressed: () => _openChart(_chartKey), icon: const Icon(Icons.show_chart)),
+            if (!NavMenu.ids.value.contains('control'))
+              IconButton(tooltip: 'Пульт станції', onPressed: _openControl, icon: const Icon(Icons.settings_remote_outlined)),
+          ],
           IconButton(
             tooltip: 'Налаштування',
             icon: const Icon(Icons.settings_outlined),
-            onPressed: () => openSettings(context, st, initial: 'station'),
+            onPressed: () => openSettings(context, st, initial: AppMode.hasStation(st) ? 'station' : 'app'),
           ),
         ],
       );
@@ -542,7 +543,9 @@ class _HomePageState extends State<HomePage> {
           child: Scaffold(
             key: _scaffold,
             drawerEdgeDragWidth: 28,
-            drawer: AppDrawer(
+            drawer: AppMode.simple.value
+                ? null
+                : AppDrawer(
               station: st,
               tabs: tabs,
               current: _tab,
@@ -550,7 +553,7 @@ class _HomePageState extends State<HomePage> {
               onChart: () => _openChart(_chartKey),
               onControl: _openControl,
               onSensors: _openSensors,
-              onEditMenu: AppMode.simple.value ? null : () => showNavMenuEditor(context, st),
+              onEditMenu: () => showNavMenuEditor(context, st),
             ),
             // свайп уліво/вправо — сусідня вкладка; управо на Головній — бокова панель
             body: NotificationListener<OverscrollNotification>(
@@ -560,6 +563,7 @@ class _HomePageState extends State<HomePage> {
                     n.overscroll < -6 &&
                     n.dragDetails != null &&
                     ids.indexOf(_tab) == 0 &&
+                    !AppMode.simple.value &&
                     _scaffold.currentState?.isDrawerOpen != true) {
                   _scaffold.currentState?.openDrawer();
                 }
@@ -730,7 +734,7 @@ class DashboardTab extends StatelessWidget {
   /// Тап по блоку «Самопочуття» на Головній.
   final VoidCallback? onWell;
 
-  /// Сторінка «Керування» (для кнопок станції на Головній).
+  /// Сторінка «Пульт станції» (для кнопок станції на Головній).
   final VoidCallback? onControl;
 
   /// Вигляд Головної; null — як вибрала людина (HomeLayout).
@@ -1572,7 +1576,7 @@ class _OutdoorCard extends StatelessWidget {
   }
 }
 
-// ─────────────────────────────── Керування ───────────────────────────────
+// ─────────────────────── Пульт станції (було «Керування») ───────────────────────
 class ControlTab extends StatefulWidget {
   const ControlTab({super.key, required this.station});
   final Station station;
@@ -1640,28 +1644,8 @@ class _ControlTabState extends State<ControlTab> {
                     if (mounted) setState(() => _drag = null);
                   },
                 ),
-                const Text('Ручне значення вмикає режим «постійна». Розклад — нижче.', style: TextStyle(color: kMuted, fontSize: 12)),
+                const Text('Ручне значення вмикає режим «постійна». Розклад — у налаштуваннях станції (внизу).', style: TextStyle(color: kMuted, fontSize: 12)),
               ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.schedule, color: kAccent),
-            title: const Text('Розклад яскравості та екрана'),
-            subtitle: Text(_schedSummary(st.settings), style: const TextStyle(color: kMuted)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => Scaffold(
-                  appBar: AppBar(title: const Text('Розклад')),
-                  body: ListenableBuilder(
-                    listenable: st,
-                    builder: (_, _) => ScheduleTab(station: st),
-                  ),
-                ),
-              ),
             ),
           ),
         ),
@@ -1693,56 +1677,6 @@ class _ControlTabState extends State<ControlTab> {
               ChoiceChip(label: Text(screenName(s)), selected: s == cur, onSelected: (_) => st.command('screen', {'to': s})),
           ],
         ),
-        const SizedBox(height: 10),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.people_outline, color: kAccent),
-            title: const Text('Люди і акаунт'),
-            subtitle: const Text('Хто має доступ до станції, запросити людину', style: TextStyle(color: kMuted)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AccountPage(station: st))),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.system_update_alt, color: kAccent),
-            title: const Text('Оновлення'),
-            subtitle: const Text('Додаток, сервер і станція — перевірити й оновити', style: TextStyle(color: kMuted)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => UpdatesPage(station: st))),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.wifi, color: kAccent),
-            title: const Text('Wi-Fi станції'),
-            subtitle: const Text('Підключити станцію до нової мережі (по Bluetooth)', style: TextStyle(color: kMuted)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WifiPage(station: st))),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: ListTile(
-            leading: const Icon(Icons.view_carousel_outlined, color: kAccent),
-            title: const Text('Керувати екранами'),
-            subtitle: const Text('Мініатюри, приховані екрани, порядок', style: TextStyle(color: kMuted)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => Scaffold(
-                  appBar: AppBar(title: const Text('Екрани станції')),
-                  body: ListenableBuilder(
-                    listenable: st,
-                    builder: (_, _) => ScreensPage(station: st),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
         const SectionTitle('Автопрокрутка'),
         Card(
           child: SwitchListTile(
@@ -1751,6 +1685,18 @@ class _ControlTabState extends State<ControlTab> {
             subtitle: Text('кожні ${st.settings['slideshow_sec'] ?? '15'} с'),
             value: st.settings['slideshow'] == '1',
             onChanged: (v) => st.saveSettings({'slideshow': v ? '1' : '0'}),
+          ),
+        ),
+        const SizedBox(height: 16),
+        // усе, що налаштовується надовго (розклад, екрани, вигляд, Wi-Fi, оновлення), — в одному місці
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.settings_outlined, color: kAccent),
+            title: const Text('Налаштування станції'),
+            subtitle: Text('Розклад: ${_schedSummary(st.settings)} · екрани, вигляд, Wi-Fi',
+                style: const TextStyle(color: kMuted, fontSize: 12)),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => openSettings(context, st, initial: 'station'),
           ),
         ),
       ],

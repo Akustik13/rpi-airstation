@@ -2,10 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/alerts.dart';
-import '../services/update_check.dart';
 import 'common.dart';
 
-/// Налаштування самого додатка: сповіщення, автопідключення, оновлення.
+/// Налаштування самого додатка: сповіщення, автопідключення, Bluetooth у фоні (оновлення — на сторінці «Оновлення»).
 class AppSettingsCard extends StatefulWidget {
   const AppSettingsCard({super.key});
   @override
@@ -14,8 +13,6 @@ class AppSettingsCard extends StatefulWidget {
 
 class _AppSettingsCardState extends State<AppSettingsCard> {
   bool _auto = true, _keep = true, _offline = true;
-  String _updMsg = '';
-  bool _checking = false;
 
   @override
   void initState() {
@@ -25,20 +22,6 @@ class _AppSettingsCardState extends State<AppSettingsCard> {
           _keep = p.getBool('keep_ble') ?? true;
           _offline = p.getBool('notify_offline') ?? true;
         }));
-  }
-
-  Future<void> _checkUpdate() async {
-    setState(() {
-      _checking = true;
-      _updMsg = '';
-    });
-    try {
-      final u = await Updater.check(force: true);
-      _updMsg = u == null ? 'У вас найновіша версія' : 'Є нова збірка ${u.build} — кнопка «Оновити» вгорі';
-    } catch (e) {
-      _updMsg = 'Не вдалося перевірити: $e';
-    }
-    if (mounted) setState(() => _checking = false);
   }
 
   @override
@@ -124,18 +107,6 @@ class _AppSettingsCardState extends State<AppSettingsCard> {
             setState(() => _keep = v);
             (await SharedPreferences.getInstance()).setBool('keep_ble', v);
           },
-        ),
-        ListTile(
-          leading: const Icon(Icons.system_update_outlined),
-          title: const Text('Перевірити оновлення'),
-          subtitle: Text(
-            [if (Updater.current.isNotEmpty) 'Встановлено: ${Updater.current}', if (_updMsg.isNotEmpty) _updMsg].join('\n'),
-            style: const TextStyle(color: kMuted),
-          ),
-          trailing: _checking
-              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.chevron_right),
-          onTap: _checking ? null : _checkUpdate,
         ),
       ]),
     );

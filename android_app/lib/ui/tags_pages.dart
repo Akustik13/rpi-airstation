@@ -1282,7 +1282,7 @@ class AppModePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Режим роботи')),
+    appBar: AppBar(title: const Text('Що у вас є')),
     body: ListenableBuilder(
       listenable: Listenable.merge([AppMode.mode, AppMode.frame, AppMode.homeFirst, TagStore.tags, station]),
       builder: (context, _) {
@@ -1344,38 +1344,17 @@ class AppModePage extends StatelessWidget {
                 ),
               ),
             ),
-            const SectionTitle('Головна'),
+            const SectionTitle('Фоторамка'),
             Card(
-              child: Column(
-                children: [
-                  SwitchListTile(
-                    secondary: const Icon(Icons.photo_library_outlined, color: kAccent),
-                    title: const Text('Фоторамка'),
-                    subtitle: const Text(
-                      'Вкладка «Фото» і налаштування рамки. Вимкніть, якщо рамкою не користуєтесь',
-                      style: TextStyle(color: kMuted, fontSize: 12),
-                    ),
-                    value: AppMode.frame.value,
-                    onChanged: canFrame ? AppMode.setFrame : null,
-                  ),
-                  const Divider(height: 1, indent: 56),
-                  ListTile(
-                    leading: const Icon(Icons.vertical_align_top, color: kAccent),
-                    title: const Text('Першими на Головній'),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: SegmentedButton<String>(
-                        showSelectedIcon: false,
-                        segments: const [
-                          ButtonSegment(value: 'station', label: Text('Станція')),
-                          ButtonSegment(value: 'tags', label: Text('Мітки')),
-                        ],
-                        selected: {AppMode.homeFirst.value},
-                        onSelectionChanged: (s) => AppMode.setHomeFirst(s.first),
-                      ),
-                    ),
-                  ),
-                ],
+              child: SwitchListTile(
+                secondary: const Icon(Icons.photo_library_outlined, color: kAccent),
+                title: const Text('Користуюсь фоторамкою'),
+                subtitle: const Text(
+                  'Вкладка «Фото» і налаштування рамки. Вимкніть, якщо рамкою не користуєтесь',
+                  style: TextStyle(color: kMuted, fontSize: 12),
+                ),
+                value: AppMode.frame.value,
+                onChanged: canFrame ? AppMode.setFrame : null,
               ),
             ),
           ],

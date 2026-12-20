@@ -529,12 +529,12 @@ class Diary {
   static Future<Object?> _req(String method, String path, {Map<String, dynamic>? body, Map<String, String>? q}) async {
     if (fake != null) return fake!(method, path, body);
     final x = await ctx();
-    if (x == null) throw DiaryException('Щоденник працює через сервер — підключіть його: Керування → Інтернет');
+    if (x == null) throw DiaryException('Щоденник працює через сервер — підключіть його: Налаштування › Додаток › Підключення');
     final u = x.$1.replace(path: path.replaceAll('{dev}', x.$3), queryParameters: q);
     final rq = http.Request(method, u)..headers.addAll(x.$2);
     if (body != null) rq.body = jsonEncode(body);
     final r = await http.Response.fromStream(await rq.send().timeout(const Duration(seconds: 30)));
-    if (r.statusCode == 404 && path.contains('diary')) throw DiaryException('Сервер ще не вміє щоденник — оновіть його (Керування → Оновлення)');
+    if (r.statusCode == 404 && path.contains('diary')) throw DiaryException('Сервер ще не вміє щоденник — оновіть його (Налаштування › Додаток › Оновлення)');
     if (r.statusCode == 401) throw DiaryException('Сервер не прийняв пароль');
     if (r.statusCode == 403) throw DiaryException('Немає доступу до цього щоденника');
     if (r.statusCode != 200) throw DiaryException('Сервер: HTTP ${r.statusCode} ${r.body.length < 120 ? r.body : ''}');

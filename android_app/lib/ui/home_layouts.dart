@@ -282,7 +282,7 @@ class HomeBody extends StatelessWidget {
       ...group('Якість повітря', metrics.where((m) => m.group != Group.climate)),
       ...group('Клімат', metrics.where((m) => m.group == Group.climate)),
       if (tags && !tagsFirst) TagsList(station: st),
-      if (st.connected) ...[const SectionTitle('Керування станцією'), _ControlGroup(station: st, onControl: onControl)],
+      if (st.connected) ...[const SectionTitle('Пульт станції'), _ControlGroup(station: st, onControl: onControl)],
     ];
   }
 
@@ -682,7 +682,7 @@ class _StationTiles extends StatelessWidget {
                 style: TextStyle(color: kMuted, fontSize: 11.5),
               ),
               const SizedBox(height: 4),
-              if (s.open != null) item(Icons.open_in_new, s.id.startsWith('m:') ? 'Графік' : 'Усе керування', s.open!),
+              if (s.open != null) item(Icons.open_in_new, s.id.startsWith('m:') ? 'Графік' : 'Пульт станції', s.open!),
               item(Icons.remove_circle_outline, 'Прибрати з Головної', () => HomeLayout.remove(s.id)),
               item(Icons.add, 'Додати плитку', () => _addSheet(context)),
               item(Icons.restart_alt, 'Плитки як спочатку', HomeLayout.reset),
@@ -1067,8 +1067,8 @@ class _ControlGroup extends StatelessWidget {
         ),
       if (onControl != null)
         ListTile(
-          leading: const Icon(Icons.tune, color: kMuted),
-          title: const Text('Усе керування'),
+          leading: const Icon(Icons.settings_remote_outlined, color: kMuted),
+          title: const Text('Пульт станції'),
           trailing: const Icon(Icons.chevron_right),
           onTap: onControl,
         ),
@@ -1620,7 +1620,7 @@ class _Preview extends StatelessWidget {
           if (!only) ...[
             const Icon(Icons.show_chart),
             const SizedBox(width: 20),
-            const Icon(Icons.tune),
+            const Icon(Icons.settings_remote_outlined),
             const SizedBox(width: 20),
           ],
           const Icon(Icons.settings_outlined),

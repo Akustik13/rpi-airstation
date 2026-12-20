@@ -1,17 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_mode.dart';
-import '../services/home_layout.dart';
-import '../services/tag_store.dart';
 import '../station.dart';
-import 'about_page.dart';
+import 'app_menu.dart';
 import 'common.dart';
-import 'home_layouts.dart';
-import 'home_order_page.dart';
-import 'rooms_page.dart';
-import 'tags_pages.dart';
-import 'tags_ui.dart';
-import 'updates_page.dart';
 
 /// Вкладка внизу (і пункт бокової панелі).
 class DrawerTab {
@@ -20,9 +12,9 @@ class DrawerTab {
   final IconData icon;
 }
 
-/// Бокова панель (свайп від лівого краю або ☰): усе, що не влізло в нижнє меню.
-/// Вкладки · Станція (графіки, датчики, керування) · Мітки по кімнатах · Налаштування окремо
-/// для станції, міток і додатка · оновлення й довідка. Показує лише те, що у вас є.
+/// Бокова панель (свайп від лівого краю або ☰) у повному вигляді: вкладки, а нижче — те саме меню,
+/// що й на вкладці «Ще» в простому вигляді (app_menu.dart): Станція · Дім і мітки · Самопочуття і небо ·
+/// Налаштування (Станція, Мітки, Додаток) · Довідка. Те, що вже є вкладкою внизу, не повторюється.
 class AppDrawer extends StatelessWidget {
   const AppDrawer({
     super.key,
@@ -47,19 +39,24 @@ class AppDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final st = station;
     final nav = Navigator.of(context);
-    final only = AppMode.tagsOnly(st);
-    final has = AppMode.hasStation(st) && !only;
-    final tags = only || AppMode.showTags(st);
-    final views = TagStore.views(st, includeHidden: true);
-    final rooms = TagStore.groups().where((g) => g.isNotEmpty).toList();
-    void go(VoidCallback f) {
-      nav.pop();
-      f();
-    }
-
-    void page(Widget Function() b) => go(() => nav.push(MaterialPageRoute(builder: (_) => b())));
+    // пункт закриває панель, потім відкриває своє (з контексту сторінки під панеллю)
+    VoidCallback? closeThen(VoidCallback? f) => f == null
+        ? null
+        : () {
+            nav.pop();
+            f();
+          };
+    final sections = appMenu(
+      nav.context,
+      station,
+      tabs: {for (final t in tabs) t.id},
+      onChart: onChart,
+      onSensors: onSensors,
+      onPult: onControl,
+      onConnectStation: onConnectStation,
+      roomRows: true,
+    );
     return Drawer(
       child: SafeArea(
         child: ListView(
@@ -71,75 +68,15 @@ class AppDrawer extends StatelessWidget {
                 t.icon,
                 t.label,
                 selected: t.id == current,
-                onTap: () => go(() => onTab(t.id)),
-                onLongPress: onEditMenu == null ? null : () => go(onEditMenu!),
+                onTap: closeThen(() => onTab(t.id)),
+                onLongPress: closeThen(onEditMenu),
               ),
-            if (has || tags)
-              _item(Icons.meeting_room_outlined, 'Кімнати дому', onTap: () => page(() => RoomsPage(station: st))),
-            if (has && (onChart != null || onSensors != null || onControl != null)) ...[
-              _label('Станція'),
-              // те, що вже є вкладкою вгорі списку, не дублюємо
-              if (onChart != null && !tabs.any((t) => t.id == 'charts'))
-                _item(Icons.show_chart, 'Графіки', onTap: () => go(onChart!)),
-              if (onSensors != null) _item(Icons.dashboard_outlined, 'Усі датчики', onTap: () => go(onSensors!)),
-              if (onControl != null && !tabs.any((t) => t.id == 'control'))
-                _item(Icons.tune, 'Керування екраном', onTap: () => go(onControl!)),
-            ],
-            if (tags) ...[
-              _label('Мітки'),
-              _item(Icons.bluetooth_searching, 'Шукати мітки', onTap: () => go(() => openTagsSearch(nav.context, st))),
-              _item(
-                Icons.grid_view,
-                'Усі мітки',
-                trailing: views.isEmpty ? null : '${views.length}',
-                onTap: () => page(() => TagsAllPage(station: st)),
-              ),
-              for (final g in rooms)
-                _item(
-                  roomIcon(g),
-                  g,
-                  dense: true,
-                  trailing: '${views.where((v) => v.group == g).length}',
-                  onTap: () => page(() => TagsAllPage(station: st, room: g)),
-                ),
-            ],
-            _label('Налаштування'),
-            ValueListenableBuilder(
-              valueListenable: AppMode.simple,
-              builder: (_, on, _) => SwitchListTile(
-                dense: true,
-                value: on,
-                onChanged: AppMode.setSimple,
-                secondary: const Icon(Icons.auto_awesome_outlined),
-                title: const Text('Простий режим'),
-                subtitle: const Text('Повітря · Кімнати · Погода · Ще', style: TextStyle(color: kMuted, fontSize: 12)),
-              ),
-            ),
-            if (has)
-              _item(Icons.router_outlined, 'Станція', onTap: () => go(() => nav.push(settingsRoute(st, 'station')))),
-            if (tags) _item(Icons.sensors, 'Мітки', onTap: () => go(() => nav.push(settingsRoute(st, 'tags')))),
-            _item(Icons.smartphone, 'Додаток', onTap: () => go(() => nav.push(settingsRoute(st, 'app')))),
-            if (onEditMenu != null) _item(Icons.call_to_action_outlined, 'Нижнє меню', onTap: () => go(onEditMenu!)),
-            _item(
-              Icons.view_quilt_outlined,
-              'Вигляд Головної',
-              trailing: HomeLayout.names[HomeLayout.layout.value]?.toLowerCase(),
-              onTap: () => page(() => HomeLookPage(station: st)),
-            ),
-            _item(Icons.swap_vert, 'Картки Головної', onTap: () => go(() => showHomeOrderEditor(nav.context))),
-            _item(
-              Icons.dashboard_customize_outlined,
-              'Режим роботи',
-              trailing: AppMode.mode.value == 'auto' ? 'авто' : null,
-              onTap: () => page(() => AppModePage(station: st)),
-            ),
-            if (onConnectStation != null)
-              AppMode.hasStation(st)
-                  ? _item(Icons.dashboard_outlined, 'Показати й станцію', onTap: () => go(onConnectStation!))
-                  : _item(Icons.link, 'Підключити станцію', onTap: () => go(onConnectStation!)),
-            const Divider(height: 24, indent: 16, endIndent: 16),
-            _item(Icons.system_update_alt, 'Оновлення', onTap: () => page(() => UpdatesPage(station: st))),
-            _item(Icons.info_outline, 'Про додаток і довідка', onTap: () => page(() => const AboutPage())),
+            for (final s in sections)
+              if (s.items.isNotEmpty) ...[
+                if (s.title.isEmpty) const Divider(height: 24, indent: 16, endIndent: 16) else _label(s.title),
+                for (final e in s.items)
+                  _item(e.icon, e.title, dense: e.dense, trailing: e.trailing, onTap: closeThen(e.onTap)),
+              ],
           ],
         ),
       ),

@@ -26,7 +26,6 @@ import 'services/keep_alive.dart';
 import 'services/photo_today.dart';
 import 'services/send_queue.dart';
 import 'services/share_in.dart';
-import 'ui/settings_home.dart' show loadMenuLevel;
 import 'services/update_check.dart';
 import 'station.dart';
 import 'transport/demo_transport.dart';
@@ -43,7 +42,6 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Alerts.init();
   PhotoToday.init();
-  loadMenuLevel();
   HomeCards.load();
   // режим роботи і список міток — до першого кадру, щоб одразу показати потрібне
   await Future.wait([AppMode.load().then((_) => HomeOrder.load()), TagStore.load(), Rooms.load(), TagLast.load(), HomeLayout.load(), NavMenu.load()]).catchError((_) => <void>[]);
@@ -71,6 +69,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     // Веб-перегляд: ?demo=1 одразу відкриває демо-режим, ?offline=1 — архівний режим.
     if (q['mode'] != null) AppMode.mode.value = q['mode']!; // ?mode=tags — для скріншотів
     if (q['layout'] != null) HomeLayout.layout.value = q['layout']!; // ?layout=tiles|list|big — для скріншотів
+    if (q['simple'] != null) AppMode.simple.value = q['simple'] == '1'; // ?simple=0|1 — повний чи простий вигляд
     if (q.containsKey('demo')) {
       connector.stop();
       station.connect(DemoTransport()).then((_) async {

@@ -28,6 +28,13 @@ class DemoTransport implements Transport {
     'remote_pin': '', 'ble_ctl': '1', 'ble_name': 'AirStation', 'carousel': 'air,wx1,wx2,wx4,wx',
     'main_graph': 'co2', 'main_graph_style': 'bars', 'box1': 'co2', 'box2': 'voc_index', 'box3': 'nox_index',
     'box1_style': '', 'box2_style': '', 'box3_style': '', 'env_t_style': 'line', 'env_h_style': 'line', 'env_p_style': 'gauge', 'screen_id': 'air', 'start_mode': 'station',
+    'simple_mode': '0', 'simple_rot_s': '30', 'amb_strip': 'bars', 'night_clock': '1', 'night_from': '22:00',
+    'night_to': '07:00', 'lang': 'uk', 'temp_unit': 'c', 'pressure_mode': 'sea', 'graph_hours': '24',
+    'wx_provider': 'om_best', 'outdoor_src': 'ble', 'cal_temperature': '-0.4', 'cal_humidity': '0', 'cal_pressure': '0',
+    'cal_co2': '0', 'cal_voc_index': '0', 'cal_nox_index': '0', 'tag_show': '', 'tag_rotate_s': '8', 'ext_gap_n': '3',
+    'ext_lost_n': '10', 'ext_macs': '', 'pm_clean_days': '7', 'pm_clean_hour': '3', 'pm_clean_settle': '60',
+    'poll_sec': '5', 'temp_source': 'bmp280', 'i2c_bus': '1', 'time_mode': 'network', 'ota_after': 'restart',
+    'menu_level': 'simple',
   };
   static const _screens = ['air', 'wx1', 'wx2', 'wx4', 'wx', 'grid:astro_grid'];
 
