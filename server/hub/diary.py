@@ -626,14 +626,16 @@ class Diary:
             if not 1 <= v <= 5:
                 raise ValueError(f'{k} must be 1..5')
             out['scores'][k] = v
-        if out['well'] is None and out['mood'] is None and not out['scores']:
-            raise ValueError('well, mood or scores required')
         tags = body.get('tags') or []
         if isinstance(tags, str):
             tags = [t for t in tags.split(',') if t]
         tags = [str(t).strip() for t in tags][:16]
         if any(not TAG_RE.match(t) for t in tags):
             raise ValueError('bad tag')
+        # відмітка лише про ліки («💊 о 13:10» з віджета) — теж запис: таблетка = симптом був
+        if out['well'] is None and out['mood'] is None and not out['scores'] \
+                and not any(t.startswith('m_') for t in tags):
+            raise ValueError('well, mood, scores or medication required')
         # оцінка «головний біль: сильно» — це ще й відмітка симптому (для аналізу частоти)
         for k, v in out['scores'].items():
             if v <= SCORE[k][3]:
