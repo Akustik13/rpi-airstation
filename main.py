@@ -13618,7 +13618,8 @@ def _ext_vals_line(v):
         if v.get('eco2') is not None:
             extra.append(f"eCO₂ ~{int(v['eco2'])} ppm")
     elif v.get('iaq_acc') == 0:
-        extra.append('IAQ калібрується' if uk else 'IAQ calibrating')
+        c = v.get('iaq_cal') or 0
+        extra.append(f'IAQ калібрується {c}%' if uk else f'IAQ calibrating {c}%')
     if v.get('gas_resistance') is not None:
         extra.append(f"газ {v['gas_resistance'] / 1000:.0f} кОм" if uk else f"gas {v['gas_resistance'] / 1000:.0f} kΩ")
     return '  '.join(t for t in [s] + extra if t)
@@ -13988,7 +13989,7 @@ def _pf_lp_rows(eid):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  v7.13 — «Простий режим» (дизайн «Амбієнт», обговорено з користувачем 2026-12-20):
+#  v7.15 — «Простий режим» (дизайн «Амбієнт», обговорено з користувачем 2026-12-20):
 #  • бокова панель: Головна · Налаштування · Фоторамка · Простий режим · Про пристрій
 #    (Графіки, Дані, «Підключити телефон» і «Вийти» прибрано; QR — Меню → Додаток,
 #    графік — тап по числу, «Вийти» — у «Про пристрій» з підтвердженням);

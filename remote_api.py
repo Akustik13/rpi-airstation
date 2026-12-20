@@ -300,7 +300,7 @@ SETTINGS = {
     # v6.65: що показувати після запуску і рівень меню станції
     'start_mode':      _v_choice('station', 'photo'),
     'menu_level':      _v_choice('simple', 'advanced'),
-    # v7.13: простий режим (екрани «Повітря» / «Метеостанція») і нічний годинник
+    # v7.15: простий режим (екрани «Повітря» / «Метеостанція») і нічний годинник
     'simple_mode':     _v_bool,
     'simple_rot_s':    _v_int(10, 3600),
     'night_clock':     _v_bool,
