@@ -592,10 +592,11 @@ def iaq_estimate(gas, base, hum):
 
 
 def _air_quality(mac, v):
-    """Додати до значень мітки iaq / eco2 / iaq_acc (лише прив'язані мітки з газовим датчиком)."""
+    """Додати до значень мітки iaq / eco2 / iaq_acc / iaq_cal (лише прив'язані мітки з газовим датчиком).
+    iaq_cal — скільки відсотків калібрування позаду (72 год = 100 %, тоді поля немає)."""
     gas = v.get('gas_resistance')
     if mac not in bound() or not isinstance(gas, (int, float)) or gas <= 0:
-        for k in ('iaq', 'eco2', 'iaq_acc'):
+        for k in ('iaq', 'eco2', 'iaq_acc', 'iaq_cal'):
             v.pop(k, None)
         return
     _gas_load()
@@ -616,6 +617,11 @@ def _air_quality(mac, v):
         _gas_save()
     h[:] = [x for x in h if x[0] > hr - GAS_HOURS]
     run = now - g['t0']
+    cal = min(100, int(run * 100 // (GAS_HOURS * 3600)))
+    if cal < 100:
+        v['iaq_cal'] = cal
+    else:
+        v.pop('iaq_cal', None)
     if run < 1800:
         for k in ('iaq', 'eco2'):
             v.pop(k, None)
