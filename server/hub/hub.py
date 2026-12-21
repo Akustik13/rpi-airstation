@@ -30,6 +30,7 @@ from aiohttp import web
 from PIL import Image, ImageOps
 
 import diary as diary_mod
+import diary_report
 import whereabouts
 import accounts
 import mqtt_guard
@@ -462,11 +463,14 @@ def role_of(request):
 
 
 PUBLIC_PATHS = {'/', '/healthz', '/mqtt', '/api/auth/enter', '/api/auth/logout'}
+REPORT_LINKS = {}   # одноразові посилання на звіт щоденника: token → (dev, person, days, до коли)
 
 
 @web.middleware
 async def auth_mw(request, handler):
     path = request.path
+    if path.startswith('/r/'):       # звіт щоденника за тимчасовим посиланням (відкривається в браузері телефона)
+        return await handler(request)
     if path in PUBLIC_PATHS or path in PUBLIC_FILES:
         if path.startswith('/api/auth/'):
             _who(request)             # «створити акаунт» зі старим паролем = адміністратор
@@ -1244,8 +1248,10 @@ async def _diary_now(request, dev, person, prof):
     except Exception as ex:
         log.warning('diary now: %s', ex)
     f_now = d.compute_factors(dev, {'ts': now, 'tz': 0, 'person': person if person is not None else ''}, loc)
+    f_now.update(diary_mod.health_factors(d.health(dev, person), now, 0))
     ins = diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
-                                 cycle=diary_mod.cycle_of(prof),
+                                 cycle=diary_mod.cycle_of(prof), health=d.health(dev, person),
+                                 names=diary_mod.own_names(prof),
                              track_off=diary_mod.effective_off(prof))
     return now, ents, f_now, ins
 
@@ -1293,7 +1299,8 @@ async def diary_insights(request):
         log.warning('diary refresh: %s', ex)
     prof = d.profile(dev, person) or {}
     return web.json_response(diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
-                                 cycle=diary_mod.cycle_of(prof),
+                                 cycle=diary_mod.cycle_of(prof), health=d.health(dev, person),
+                                 names=diary_mod.own_names(prof),
                                                  track_off=diary_mod.effective_off(prof)))
 
 
@@ -1320,6 +1327,9 @@ async def diary_profile_put(request):
     old = request.app['diary'].profile(dev, person) or {}
     if 'cycle' not in prof and old.get('cycle'):
         prof['cycle'] = old['cycle']      # календар веде окремий запит — анкета його не стирає
+    for k in ('own', 'checkins'):         # старі версії додатка не знають цих полів — не стирати
+        if k not in prof and k in old:
+            prof[k] = old[k]
     prof = request.app['diary'].set_profile(dev, person, prof)
     return web.json_response({**prof, 'off_eff': diary_mod.effective_off(prof),
                               'cycle_info': diary_mod.cycle_info(prof.get('cycle'))})
@@ -1340,6 +1350,85 @@ async def diary_cycle_put(request):
     prof['cycle'] = days
     d.set_profile(dev, person, prof)
     return web.json_response({'cycle': days, 'cycle_info': diary_mod.cycle_info(days)})
+
+
+@routes.get('/api/{dev}/diary/health')
+async def diary_health_get(request):
+    """Дані браслета (Health Connect): {days: {day: {sleep_h, steps, rhr, active_min}}} — лише свої."""
+    dev = _dev(request)
+    person = _diary_person(request, request.query.get('person'))
+    return web.json_response({'days': request.app['diary'].health(dev, person)})
+
+
+@routes.put('/api/{dev}/diary/health')
+async def diary_health_put(request):
+    """Телефон надсилає сон, кроки, пульс спокою по днях: {days: [{day, sleep_h, steps, rhr}]} — дописує."""
+    dev = _dev(request)
+    try:
+        body = await request.json()
+        days = diary_mod.clean_health((body or {}).get('days'))
+    except (ValueError, TypeError, AttributeError) as ex:
+        raise web.HTTPBadRequest(text=f'bad health: {ex}')
+    person = _diary_person(request, str((body or {}).get('person') or request.query.get('person') or '')[:30])
+    h = request.app['diary'].merge_health(dev, person, days)
+    return web.json_response({'ok': True, 'n': len(days), 'total': len(h)})
+
+
+async def _report_html(request, dev, person, days):
+    d = request.app['diary']
+    now = time.time()
+    ents = d.entries(dev, now - days * 86400, now + 600, person)
+    try:
+        await d.refresh(request.app['http'], dev, ents, await _diary_loc(request, dev))
+    except Exception as ex:
+        log.warning('diary report refresh: %s', ex)
+    prof = d.profile(dev, person) or {}
+    health = d.health(dev, person)
+    ins = diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
+                             cycle=diary_mod.cycle_of(prof), health=health, names=diary_mod.own_names(prof),
+                             track_off=diary_mod.effective_off(prof))
+    name = person if person and not str(person).startswith('u_') else ''
+    return diary_report.build(ents, prof, ins, health, name, days, now)
+
+
+def _report_days(q):
+    try:
+        return max(7, min(int(q.get('days', 30)), 365))
+    except (TypeError, ValueError):
+        return 30
+
+
+@routes.get('/api/{dev}/diary/report')
+async def diary_report_get(request):
+    """Звіт для лікаря (HTML для друку / PDF) за ?days=30."""
+    dev = _dev(request)
+    html_ = await _report_html(request, dev, _diary_reader(request, dev), _report_days(request.query))
+    return web.Response(text=html_, content_type='text/html', charset='utf-8')
+
+
+@routes.post('/api/{dev}/diary/report_link')
+async def diary_report_link(request):
+    """Тимчасове посилання на звіт (1 год) — щоб відкрити в браузері телефона без пароля і зберегти PDF."""
+    dev = _dev(request)
+    person = _diary_reader(request, dev)
+    now = time.time()
+    for k in [k for k, v in REPORT_LINKS.items() if v[3] < now]:
+        REPORT_LINKS.pop(k, None)
+    tok = base64.urlsafe_b64encode(os.urandom(18)).decode().rstrip('=')
+    REPORT_LINKS[tok] = (dev, person, _report_days(request.query), now + 3600)
+    return web.json_response({'path': f'/r/{tok}', 'url': (PUBLIC_URL + f'/r/{tok}') if PUBLIC_URL else None,
+                              'expires': int(now + 3600)})
+
+
+@routes.get('/r/{tok}')
+async def diary_report_public(request):
+    v = REPORT_LINKS.get(request.match_info['tok'])
+    if not v or v[3] < time.time():
+        raise web.HTTPNotFound(text='Посилання застаріло — створіть звіт ще раз')
+    dev, person, days, _ = v
+    html_ = await _report_html(request, dev, person, days)
+    return web.Response(text=html_, content_type='text/html', charset='utf-8',
+                        headers={'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex'})
 
 
 # ── «де я»: з чийого повітря брати мікроклімат людини (v7.02, whereabouts.py) ──

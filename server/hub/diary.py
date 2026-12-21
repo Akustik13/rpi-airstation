@@ -132,7 +132,7 @@ EXTRAS = [  # «Детальніше» — лише якщо людина сам
     ('x_screen', 'Довго за екраном', '💻'),
     ('x_cycle', 'Менструальний цикл', '🩸'),
 ]
-for _k, _n, _e in CAUSES + PLACES + EXTRAS + ACTIVITIES:
+for _k, _n, _e in CAUSES + PLACES + EXTRAS + ACTIVITIES + MEDS + DURATIONS:
     SYM_NAME[_k] = _n
 # Одноразове налаштування (профіль): «що, на вашу думку, на вас впливає?» — потім
 # аналіз чесно каже, підтверджують це записи чи ні.
@@ -164,6 +164,9 @@ TRACK_GROUPS = [  # (ключ, назва, емодзі, опис, фактор�
     ('allergy', 'Пилок і пил (алергія)', '🌼',
      'пилок дерев, трав, бур\'янів і пил надворі (з інтернету, Європа); пил PM1, PM2.5, PM10 у кімнаті (датчик станції). '
      'Вмикається для алергії', ('pollen_tree', 'pollen_grass', 'pollen_weed', 'pm25_out', 'pm10_out', 'pm1_in', 'pm25_in', 'pm10_in')),
+    ('body', 'Браслет: сон, кроки, пульс', '⌚',
+     'скільки спали минулої ночі, скільки кроків напередодні, пульс спокою (з телефона: Health Connect — '
+     'Garmin, Samsung, Fitbit…). Лише якщо дозволили в додатку', ('sleep_h', 'steps_prev', 'rhr')),
 ]
 # Групи, які аналізуються лише коли людині це потрібно (інакше зайві перевірки дають випадкові «збіги»)
 OPT_IN_GROUPS = {'allergy': ({'allergy', 'asthma'}, {'pollen', 'dust'})}
@@ -197,6 +200,7 @@ LIFESTYLE = [
     ('life_coffee', 'Кава', [('no', 'Не п\'ю'), ('1-2', '1–2 чашки'), ('3+', '3 і більше')], 'x_coffee'),
 ]
 LIFE = {k: {v for v, _ in opts} for k, _, opts, _ in LIFESTYLE}
+OWN_RE = re.compile(r'^[ma]_u\d{1,3}$')
 PROFILE_KEYS = {'symptoms': list, 'extras': list, 'beliefs': list, 'conditions': list, 'track_off': list,
                 'rate': list, 'track_on': list, 'smart': bool, 'warn': bool,
                 'ask_why': bool, 'ask_place': bool}
@@ -224,6 +228,26 @@ def clean_profile(body):
         out['cycle'] = sorted(set(str(x) for x in cyc))
     if 'rate' in out:
         out['rate'] = [k for k in dict.fromkeys(out['rate']) if k in RATE_KEYS][:RATE_MAX]
+    if body.get('checkins') is not None:   # «як ви?» у звичні години (додаток), щоб були й добрі дні
+        try:
+            hs = sorted({int(h) for h in body['checkins']})
+        except (TypeError, ValueError):
+            raise ValueError('checkins: hours')
+        if len(hs) > 4 or any(not 0 <= h <= 23 for h in hs):
+            raise ValueError('checkins: up to 4 hours 0..23')
+        out['checkins'] = hs
+    if body.get('own') is not None:        # свої ліки й заняття: [{key: m_u1|a_u1, name, emoji}]
+        own = body['own']
+        if not isinstance(own, list) or len(own) > 20:
+            raise ValueError('own: list')
+        out['own'] = []
+        for x in own:
+            if not isinstance(x, dict) or not OWN_RE.match(str(x.get('key', ''))):
+                raise ValueError('own: key m_u<N> or a_u<N>')
+            name = str(x.get('name') or '').strip()[:30]
+            if not name:
+                raise ValueError('own: name')
+            out['own'].append({'key': x['key'], 'name': name, 'emoji': str(x.get('emoji') or '')[:8]})
     if 'remind' in body:
         out['remind'] = bool(body['remind'])
     if body.get('remind_h') is not None:
@@ -427,6 +451,10 @@ FACTORS = {
     'pm25_in': ('Дрібний пил PM2.5 у кімнаті за 3 год', 'мкг/м³', 0, 'у кімнаті більше дрібного пилу (PM2.5)',
                 'у кімнаті мало дрібного пилу'),
     'pm10_in': ('Пил PM10 у кімнаті за 3 год', 'мкг/м³', 0, 'у кімнаті більше пилу (PM10)', 'у кімнаті мало пилу'),
+    # браслет (Health Connect): сон минулої ночі, кроки напередодні, пульс спокою того дня
+    'sleep_h': ('Сон минулої ночі (браслет)', 'год', 1, 'спали довше', 'спали мало'),
+    'steps_prev': ('Кроки напередодні (браслет)', '', 0, 'напередодні багато ходили', 'напередодні мало рухались'),
+    'rhr': ('Пульс спокою (браслет)', 'уд/хв', 0, 'пульс спокою вищий', 'пульс спокою нижчий'),
 }
 SIGNED = {'dp3', 'dp24', 'dt24'}
 # Категорії: ключ → (назва, {значення: підпис})
@@ -743,6 +771,18 @@ class Diary:
     def set_profile(self, dev, person, prof):
         self.kv_set(f'dprof:{dev}:{person or ""}', prof)
         return prof
+
+    # браслет (Health Connect): {day: {sleep_h, steps, rhr, active_min}} — приватно, як і анкета
+    def health(self, dev, person):
+        return self.kv_get(f'dhealth:{dev}:{person or ""}') or {}
+
+    def merge_health(self, dev, person, days):
+        h = self.health(dev, person)
+        for d, rec in days.items():
+            h[d] = {**h.get(d, {}), **rec}
+        keep = dict(sorted(h.items())[-400:])
+        self.kv_set(f'dhealth:{dev}:{person or ""}', keep)
+        return keep
 
     def reset(self, dev, person, entries=True, profile=True):
         """«Почати заново»: видалити свої записи і/або анкету. Повертає кількість видалених записів."""
@@ -1091,7 +1131,74 @@ def _strength(p, q, n, small):
 STRENGTH_UK = {'strong': 'впевнено', 'medium': 'помітно', 'weak': 'можливо — треба більше записів'}
 
 
-def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=None, track_off=None, cycle=None):
+def own_names(prof):
+    """Назви своїх ліків і занять людини: {m_u1: 'Ібупрофен'}."""
+    return {x['key']: x['name'] for x in (prof or {}).get('own') or () if x.get('key')}
+
+
+def _day(ts, tz):
+    return time.strftime('%Y-%m-%d', time.gmtime(ts + (tz or 0) * 60))
+
+
+def health_factors(health, ts, tz):
+    """Фактори з браслета для моменту ts: сон ночі перед цим днем, кроки напередодні, пульс спокою."""
+    if not health:
+        return {}
+    day, prev = _day(ts, tz), _day(ts - 86400, tz)
+    h, hp = health.get(day) or {}, health.get(prev) or {}
+    out = {}
+    if h.get('sleep_h') is not None:
+        out['sleep_h'] = h['sleep_h']
+    if hp.get('steps') is not None:
+        out['steps_prev'] = hp['steps']
+    if h.get('rhr') is not None:
+        out['rhr'] = h['rhr']
+    return out
+
+
+HEALTH_KEYS = {'sleep_h': (0, 20), 'steps': (0, 150000), 'rhr': (25, 200), 'active_min': (0, 1440)}
+
+
+def clean_health(days):
+    """[{day: 'YYYY-MM-DD', sleep_h, steps, rhr, active_min}] → {day: {...}} (лише відомі поля в межах)."""
+    if not isinstance(days, list) or len(days) > 400:
+        raise ValueError('days: list')
+    out = {}
+    for x in days:
+        if not isinstance(x, dict) or not DATE_RE.match(str(x.get('day', ''))):
+            raise ValueError('day: YYYY-MM-DD')
+        rec = {}
+        for k, (lo, hi) in HEALTH_KEYS.items():
+            v = x.get(k)
+            if v is None or v == '':
+                continue
+            v = float(v)
+            if lo <= v <= hi:
+                rec[k] = round(v, 1) if k == 'sleep_h' else int(round(v))
+        if rec:
+            out[str(x['day'])] = rec
+    return out
+
+
+def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=None, track_off=None, cycle=None,
+             health=None, names=None):
+    """Як _insights; health — дані браслета {day: {...}}, names — назви своїх ліків і занять."""
+    if health:
+        entries = [dict(e, factors={**e['factors'], **health_factors(health, e['ts'], e.get('tz'))})
+                   if e.get('factors') and 'ts' in e else e for e in entries]
+    saved = {k: SYM_NAME.get(k) for k in names or ()}
+    SYM_NAME.update(names or {})
+    try:
+        return _insights(entries, min_entries, p_max, beliefs, focus, track_off, cycle)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                SYM_NAME.pop(k, None)
+            else:
+                SYM_NAME[k] = v
+
+
+def _insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=None, track_off=None, cycle=None):
     """Повертає {'n', 'ready', 'need', 'summary', 'findings':[...], 'beliefs':[...]} для записів із factors.
     beliefs — ключі BELIEFS, у які вірить людина: для кожного — чи підтверджують записи."""
     off = set()
@@ -1512,6 +1619,7 @@ def meta():
         'durations': [{'key': k, 'name': n, 'emoji': e} for k, n, e in DURATIONS],
         'meds': [{'key': k, 'name': n, 'emoji': e} for k, n, e in MEDS],
         'activities': [{'key': k, 'name': n, 'emoji': e} for k, n, e in ACTIVITIES],
+        'checkins_default': [9, 14, 20],
         'cycle_phases': CATS['cycle_phase'][1],
         'beliefs': [{'key': k, 'name': n, 'emoji': e} for k, n, e, _ in BELIEFS],
         'conditions': [{'key': k, 'name': n, 'emoji': e, 'symptoms': list(s), 'beliefs': list(b)}
