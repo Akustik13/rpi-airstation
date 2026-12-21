@@ -41,15 +41,15 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildTheme(),
-        home: Scaffold(body: StormAdviceCard(a: a)),
+        home: Scaffold(body: StormAdviceCard(a: a, at: DateTime(2026, 12, 19, 12))),
       ),
     );
-    expect(find.textContaining('Слабка буря G1'), findsOneWidget);
+    expect(find.text('⚠️ Можлива слабка буря G1 · завтра'), findsOneWidget);
     expect(find.textContaining('Менше кави'), findsNothing);
     final expect1 = tester.widget<Text>(find.textContaining('Можливі головний біль'));
     expect(expect1.maxLines, 1);
 
-    await tester.tap(find.textContaining('Слабка буря G1'));
+    await tester.tap(find.textContaining('слабка буря G1'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('💡 Менше кави'), findsOneWidget);
@@ -58,7 +58,7 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     expect((await tester.runAsync(SharedPreferences.getInstance))!.getBool('astro_open_storm'), isTrue);
 
-    await tester.tap(find.textContaining('Слабка буря G1'));
+    await tester.tap(find.textContaining('слабка буря G1'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('💡 Менше кави'), findsNothing);
     expect(tester.takeException(), isNull);

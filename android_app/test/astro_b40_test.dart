@@ -86,8 +86,8 @@ void main() {
         ],
       },
     };
-    expect(stormTip(a), contains('17.12.2026'));
-    expect(stormTip(a), contains('Більше води'));
+    expect(stormTip(a, at: now), startsWith('🧲 Магнітне поле зараз спокійне, але сьогодні вдень можлива слабка буря G1.'));
+    expect(stormTip(a, at: now), contains('Більше води'));
     final ser = KpTimeline.series((a['kp'] as Map).cast<String, dynamic>(), now: now);
     expect(ser.map((e) => e.$3), [false, false, true, true]);
     expect(
