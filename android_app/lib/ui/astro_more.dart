@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/widget_charts.dart' show nowPos;
 import '../station.dart';
 import '../services/astro_loc.dart';
+import '../services/storm_outlook.dart';
 import 'astro_page.dart';
 import 'common.dart';
 import 'location_picker.dart';
@@ -789,21 +790,33 @@ String firstSentence(String t) {
 }
 
 class StormAdviceCard extends StatelessWidget {
-  const StormAdviceCard({super.key, required this.a});
+  const StormAdviceCard({super.key, required this.a, this.at});
   final Map<String, dynamic> a;
+
+  /// «Зараз» для тестів.
+  final DateTime? at;
   @override
   Widget build(BuildContext context) {
     final storm = (a['storm'] as Map?)?.cast<String, dynamic>();
     final kp = ((a['kp'] as Map?) ?? {}).cast<String, dynamic>();
-    final ahead = [
-      for (final d in _maps(kp['days']))
-        if (d['storm'] is Map) d,
-    ];
-    if (storm == null && ahead.isEmpty) return const SizedBox.shrink();
-    final s = storm ?? (ahead.first['storm'] as Map).cast<String, dynamic>();
-    final when = storm != null ? 'зараз' : NextRetroCard.date('${ahead.first['date']}');
-    final c = '${s['level']}'.startsWith('G') ? kBad : kWarn;
-    final expect = '${s['expect'] ?? ''}', advice = '${s['advice'] ?? ''}';
+    final n = at ?? DateTime.now();
+    final (next, worse) = StormAhead.nearest(kp['days'], at: n);
+    if (storm == null && next == null) return const SizedBox.shrink();
+    final now = (kp['now'] as num?)?.toDouble();
+    final what = storm != null ? '${storm['label'] ?? 'Магнітна буря'}' : next!.what;
+    final title =
+        '${what[0].toUpperCase()}${what.substring(1)} · ${storm != null ? 'зараз' : next!.when(n)}';
+    final c = (storm != null ? '${storm['level']}'.startsWith('G') : next!.isStorm) ? kBad : kWarn;
+    final expect = storm != null ? '${storm['expect'] ?? ''}' : next!.expect;
+    final advice = storm != null ? '${storm['advice'] ?? ''}' : next!.advice;
+    // прогноз: спершу «зараз спокійно», тоді коли й наскільки
+    final brief = storm != null
+        ? ''
+        : [
+            if (now != null && now < 4) 'Зараз спокійно (Kp ${now.toStringAsFixed(1)}).',
+            if (next!.hours.isNotEmpty) '${next.hours} Kp до ${next.max.toStringAsFixed(1)}.',
+            if (worse != null) 'Далі, ${worse.when(n)}, ${worse.what}.',
+          ].join(' ');
     final more = expect.isNotEmpty || advice.isNotEmpty;
     return ValueListenableBuilder<bool>(
       valueListenable: AstroFold.storm,
@@ -825,17 +838,21 @@ class StormAdviceCard extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          '⚠️ ${s['label'] ?? 'Магнітна буря'} · $when',
+                          '⚠️ $title',
                           style: TextStyle(color: c, fontWeight: FontWeight.w700),
                         ),
                       ),
                       if (more) Icon(open ? Icons.expand_less : Icons.expand_more, color: c),
                     ],
                   ),
-                  if (!open && expect.isNotEmpty) ...[
+                  if (open && brief.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(brief, style: const TextStyle(height: 1.3)),
+                  ],
+                  if (!open && (brief.isNotEmpty || expect.isNotEmpty)) ...[
                     const SizedBox(height: 4),
                     Text(
-                      expect,
+                      brief.isNotEmpty ? brief : expect,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: kMuted),
@@ -955,21 +972,24 @@ String? planetKey(String name) {
   return null;
 }
 
-/// Рядок про бурю для «Поради дня»: зараз або найближча в прогнозі.
-String stormTip(Map<String, dynamic> a) {
+/// Рядок про магнітне поле для «Поради дня»: зараз і що далі за прогнозом.
+String stormTip(Map<String, dynamic> a, {DateTime? at}) {
+  final n = at ?? DateTime.now();
   final s = (a['storm'] as Map?)?.cast<String, dynamic>();
   if (s != null && '${s['advice'] ?? ''}'.isNotEmpty) return '🧲 ${s['label'] ?? 'Магнітна буря'}: ${s['advice']}';
   final kp = ((a['kp'] as Map?) ?? {}).cast<String, dynamic>();
-  for (final d in _maps(kp['days'])) {
-    final st = (d['storm'] as Map?)?.cast<String, dynamic>();
-    if (st != null && '${st['level']}'.startsWith('G')) {
-      return '🧲 ${NextRetroCard.date('${d['date']}')} очікується ${'${st['label'] ?? 'буря'}'.toLowerCase()}'
-          '${'${st['advice'] ?? ''}'.isNotEmpty ? ': ${st['advice']}' : ''}';
-    }
-  }
   final now = (kp['now'] as num?)?.toDouble();
-  if (now != null && now < 4) return '🧲 Магнітне поле спокійне.';
-  return '';
+  final calm = now != null && now < 4;
+  final (next, worse) = StormAhead.nearest(kp['days'], at: n);
+  if (next == null) return calm ? '🧲 Магнітне поле спокійне.' : '';
+  final w = next.when(n);
+  return [
+    calm
+        ? '🧲 Магнітне поле зараз спокійне, але $w ${next.what}.'
+        : '🧲 ${w[0].toUpperCase()}${w.substring(1)} ${next.what}.',
+    if (worse != null) 'Далі, ${worse.when(n)}, ${worse.what}.',
+    if (next.isStorm && next.advice.isNotEmpty) next.advice,
+  ].join(' ');
 }
 
 /// Звідки Kp: «NOAA SWPC» / «GFZ Потсдам» / «NOAA (з телефону)».

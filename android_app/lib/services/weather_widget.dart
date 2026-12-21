@@ -15,6 +15,7 @@ import '../transport/cloud_transport.dart';
 import 'astro_loc.dart';
 import 'connector.dart';
 import 'kp_phone.dart';
+import 'storm_outlook.dart';
 import 'widget_charts.dart';
 import 'widget_prefs.dart';
 
@@ -392,6 +393,9 @@ class WeatherSync {
     final today = '${t.year}-${two(t.month)}-${two(t.day)}';
     final next = days.where((d) => '${d['date']}'.compareTo(today) > 0).toList();
     String level(double k) => k >= 7 ? 'severe' : (k >= 5 ? 'storm' : (k >= 4 ? 'active' : 'calm'));
+    // сьогодні ще буде збурення, хоч зараз спокійно
+    final soon = StormAhead.nearest(days, at: t).$1;
+    final soonToday = kp != null && kp < 4 && soon?.from != null && soon!.from!.difference(t).inHours < 12;
     final aur = '${astro['aurora'] ?? ''}';
     // 6.81: буря зараз {level: unsettled|G1..G4, label, expect, advice}
     final sx = (astro['stormx'] as Map?)?.cast<String, dynamic>();
@@ -422,9 +426,11 @@ class WeatherSync {
             },
       'k_bg': kp == null ? 'calm' : lvl(kp),
       'k_note': [
-        if (stormDay != null)
+        if (soonToday)
+          '⚠️ ${soon.when(t)[0].toUpperCase()}${soon.when(t).substring(1)} ${soon.what} (Kp до ${soon.max.toStringAsFixed(1)})',
+        if (stormDay != null && (!soonToday || '${(stormDay['storm'] as Map)['level']}'.startsWith('G')))
           '⚠️ ${_dm('${stormDay['date']}')}: ${(stormDay['storm'] as Map)['label'] ?? 'буря'} (Kp ${((stormDay['max'] as num?) ?? 0).toStringAsFixed(1)})'
-        else if (next.isNotEmpty)
+        else if (!soonToday && next.isNotEmpty)
           'Завтра до Kp ${((next.first['max'] as num?) ?? 0).toStringAsFixed(1)}',
         if (aur.isNotEmpty) aur,
       ].join(' · '),
