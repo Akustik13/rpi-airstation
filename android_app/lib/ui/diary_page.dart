@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/diary.dart';
 import '../services/diary_health.dart';
 import 'common.dart';
+import 'diary_band_help.dart';
 import 'diary_cards.dart';
 import 'diary_help_page.dart';
 import 'diary_setup_page.dart';
@@ -553,19 +554,29 @@ class _DiaryPageState extends State<DiaryPage> {
             Text(
                 on
                     ? 'Останній день: $_band. Сон, кроки й пульс спокою враховуються в аналізі.'
-                    : 'Сон, кроки й пульс спокою з Health Connect — щоб знайти, як вони на вас впливають. '
-                        'У Garmin Connect увімкніть: Налаштування › Health Connect.',
+                    : 'Сон, кроки й пульс спокою з годинника — щоб знайти, як вони на вас впливають.',
                 style: const TextStyle(fontSize: 12, color: kMuted)),
-            if (!on) ...[
-              const SizedBox(height: 8),
-              FilledButton.tonal(
-                  onPressed: _bandSt == 'missing' ? DiaryHealth.install : _bandConnect,
-                  child: Text(_bandSt == 'missing' ? 'Встановити Health Connect' : 'Підключити браслет')),
-            ],
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              if (!on)
+                FilledButton.tonal(
+                    onPressed: _bandSt == 'missing' ? _bandHelp : _bandConnect,
+                    child: Text(_bandSt == 'missing' ? 'Налаштувати' : 'Підключити браслет')),
+              TextButton.icon(
+                  onPressed: _bandHelp,
+                  icon: const Icon(Icons.help_outline, size: 18),
+                  label: const Text('Як підключити годинник')),
+            ]),
           ]),
         ),
       ),
     );
+  }
+
+  Future<void> _bandHelp() async {
+    final go = await Navigator.of(context)
+        .push<bool>(MaterialPageRoute(builder: (_) => DiaryBandHelpPage(connected: _band.isNotEmpty)));
+    if (go == true && mounted) await _bandConnect();
   }
 
   Future<void> _bandConnect() async {
@@ -573,7 +584,8 @@ class _DiaryPageState extends State<DiaryPage> {
       final ok = await DiaryHealth.connect();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok ? 'Браслет підключено' : 'Health Connect не дав дозволу — можна спробувати ще раз')));
+          content: Text(ok ? 'Браслет підключено' : 'Health Connect не дав дозволу — можна спробувати ще раз'),
+          action: ok ? null : SnackBarAction(label: 'Інструкція', onPressed: _bandHelp)));
       await _load();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Health Connect: $e')));
