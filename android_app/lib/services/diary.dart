@@ -612,6 +612,13 @@ class Diary {
     return ((r as Map?)?['n'] as num?)?.toInt() ?? 0;
   }
 
+  /// Що з браслета вже є на сервері (саме це бере аналіз): {day: {sleep_h, steps, rhr}}.
+  static Future<Map<String, dynamic>> healthOnServer() async {
+    final n = await myName();
+    final r = await _req('GET', '/api/{dev}/diary/health', q: {'person': ?(n.isEmpty ? null : n)});
+    return (((r as Map?)?['days'] as Map?) ?? const {}).cast<String, dynamic>();
+  }
+
   static Future<void> _cacheProfile(DiaryProfile p) async {
     _ownNames(p);
     await (await SharedPreferences.getInstance()).setString(profileKey, jsonEncode(p.j));

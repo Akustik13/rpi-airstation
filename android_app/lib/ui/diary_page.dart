@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/diary.dart';
 import '../services/diary_health.dart';
 import 'common.dart';
+import 'diary_band_data.dart';
 import 'diary_band_help.dart';
 import 'diary_cards.dart';
 import 'diary_help_page.dart';
@@ -50,6 +51,7 @@ class _DiaryPageState extends State<DiaryPage> {
   int? _chartDays; // 7 / 30 / 60; null — за замовчуванням (тиждень, поки записів мало)
   String _band = ''; // браслет: '' — не підключено, інакше підсумок останнього дня
   String _bandSt = ''; // available | update | missing
+  List<Map<String, dynamic>> _bandDays = const []; // що отримано з Health Connect (по днях)
 
   @override
   void initState() {
@@ -107,6 +109,7 @@ class _DiaryPageState extends State<DiaryPage> {
     }
     _queued = (await Diary.queue()).length;
     _band = await DiaryHealth.enabled() ? _orOn(await DiaryHealth.lastSummary()) : '';
+    _bandDays = await DiaryHealth.days();
     if (_band.isEmpty && _bandSt.isEmpty) _bandSt = await DiaryHealth.status();
     if (mounted) setState(() => _loading = false);
     // перший візит без анкети — одразу помічник налаштування (один раз; далі — картка «Налаштуйте»)
@@ -533,44 +536,102 @@ class _DiaryPageState extends State<DiaryPage> {
   }
 
   /// Браслет (Garmin, Samsung…) через Health Connect: сон, кроки, пульс спокою — для аналізу.
+  /// Підключено → скільки днів отримано, за який період, міні-графік сну; тап → «Дані браслета».
   Widget _bandCard() {
     final on = _band.isNotEmpty;
+    final none = on && _bandDays.isEmpty;
+    final sleep = [for (final d in _bandDays.skip(_bandDays.length > 14 ? _bandDays.length - 14 : 0)) d['sleep_h'] as num?];
+    String dd(String day) => day.length == 10 ? '${day.substring(8)}.${day.substring(5, 7)}' : day;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Card(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Text('⌚', style: TextStyle(fontSize: 22)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(on ? 'Браслет підключено' : 'Браслет (Garmin, Samsung…)',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-              ),
-              if (on) IconButton(tooltip: 'Оновити зараз', icon: const Icon(Icons.sync), onPressed: _bandSync),
-            ]),
-            const SizedBox(height: 4),
-            Text(
-                on
-                    ? 'Останній день: $_band. Сон, кроки й пульс спокою враховуються в аналізі.'
-                    : 'Сон, кроки й пульс спокою з годинника — щоб знайти, як вони на вас впливають.',
-                style: const TextStyle(fontSize: 12, color: kMuted)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: on ? _bandData : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Text('⌚', style: TextStyle(fontSize: 22)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(on ? 'Браслет' : 'Браслет (Garmin, Samsung…)',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                if (on) IconButton(tooltip: 'Оновити зараз', icon: const Icon(Icons.sync), onPressed: _bandSync),
+                if (on) const Icon(Icons.chevron_right, color: kMuted),
+              ]),
+              const SizedBox(height: 4),
               if (!on)
-                FilledButton.tonal(
-                    onPressed: _bandSt == 'missing' ? _bandHelp : _bandConnect,
-                    child: Text(_bandSt == 'missing' ? 'Налаштувати' : 'Підключити браслет')),
-              TextButton.icon(
-                  onPressed: _bandHelp,
-                  icon: const Icon(Icons.help_outline, size: 18),
-                  label: const Text('Як підключити годинник')),
+                const Text('Сон, кроки й пульс спокою з годинника — щоб знайти, як вони на вас впливають.',
+                    style: TextStyle(fontSize: 12, color: kMuted))
+              else if (none)
+                const Text('Підключено, але даних ще немає. Відкрийте, щоб побачити чому.',
+                    style: TextStyle(fontSize: 13, color: Colors.orange))
+              else ...[
+                Text('Отримано ${_bandDays.length} дн. · ${dd(_bandDays.first['day'] as String)} – ${dd(_bandDays.last['day'] as String)}',
+                    style: const TextStyle(fontSize: 13)),
+                Text('Останнє: $_band', style: const TextStyle(fontSize: 12, color: kMuted)),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 26,
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    const Text('😴 ', style: TextStyle(fontSize: 13)),
+                    for (final v in sleep)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                          child: Container(
+                              height: v == null ? 2 : (3 + 23 * (v / 10)).clamp(3, 26).toDouble(),
+                              decoration: BoxDecoration(
+                                  color: v == null
+                                      ? kMuted.withValues(alpha: .3)
+                                      : v < 6
+                                          ? Colors.redAccent
+                                          : v < 7
+                                              ? Colors.amber
+                                              : Colors.green,
+                                  borderRadius: BorderRadius.circular(2))),
+                        ),
+                      ),
+                  ]),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                if (!on)
+                  FilledButton.tonal(
+                      onPressed: _bandSt == 'missing' ? _bandHelp : _bandConnect,
+                      child: Text(_bandSt == 'missing' ? 'Налаштувати' : 'Підключити браслет')),
+                if (on)
+                  TextButton(onPressed: _bandData, child: const Text('Дані й що бере аналіз'))
+                else
+                  TextButton.icon(
+                      onPressed: _bandHelp,
+                      icon: const Icon(Icons.help_outline, size: 18),
+                      label: const Text('Як підключити годинник')),
+              ]),
             ]),
-          ]),
+          ),
         ),
       ),
     );
+  }
+
+  Future<void> _bandData() async {
+    final me = _list?.me;
+    final mine = [
+      for (final e in _list?.entries ?? const <DiaryEntry>[])
+        if (me == null || e.person == me || e.person.isEmpty || e.person == _query) e
+    ];
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiaryBandDataPage(entries: mine)));
+    await _bandRefresh();
+  }
+
+  Future<void> _bandRefresh() async {
+    _band = await DiaryHealth.enabled() ? _orOn(await DiaryHealth.lastSummary()) : '';
+    _bandDays = await DiaryHealth.days();
+    if (mounted) setState(() {});
   }
 
   Future<void> _bandHelp() async {
@@ -595,9 +656,10 @@ class _DiaryPageState extends State<DiaryPage> {
   Future<void> _bandSync() async {
     final n = await DiaryHealth.sync(force: true);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(n > 0 ? 'Оновлено днів: $n' : 'Нових даних немає')));
-    _band = _orOn(await DiaryHealth.lastSummary());
-    if (mounted) setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(n > 0 ? 'Оновлено днів: $n' : 'Нових даних немає'),
+        action: n > 0 ? null : SnackBarAction(label: 'Чому?', onPressed: _bandData)));
+    await _bandRefresh();
   }
 
   static String _orOn(String s) => s.isEmpty ? 'підключено' : s;

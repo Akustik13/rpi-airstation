@@ -1,7 +1,10 @@
 import 'dart:math';
 
+import 'diary_health.dart';
+
 /// Демо-сервер щоденника для веб-перегляду (`?demo=1&page=diary`) і тестів.
 Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body) async {
+  DiaryHealth.fake ??= demoHealthDays();
   if (method == 'POST') {
     final e = {...?body, 'id': 999, 'factors': _f(0, 0)};
     _demo.add(e);
@@ -76,6 +79,10 @@ Future<Object?> demoDiary(String method, String path, Map<String, dynamic>? body
     final days = ((body?['days'] as List?) ?? const []).map((e) => '$e').toList()..sort();
     _prof = {..._prof, 'cycle': days, 'cycle_info': _cycleInfo(days)};
     return {'cycle': days, 'cycle_info': _cycleInfo(days)};
+  }
+  if (path.endsWith('/diary/health')) {
+    if (method == 'PUT') return {'ok': true, 'n': ((body?['days'] as List?) ?? const []).length};
+    return {'days': {for (final d in demoHealthDays()) d['day']: ({...d}..remove('day')..remove('rhr_est'))}};
   }
   if (path.endsWith('/profile')) {
     if (method == 'PUT') _prof = {...?body, 'done': 1}..remove('off_eff');
@@ -214,4 +221,20 @@ Map<String, dynamic> _cycleInfo(List<String> days) {
     'next': iso(next), 'next_end': iso(next.add(const Duration(days: 4))),
     'ovul': [iso(ov.subtract(const Duration(days: 2))), iso(ov.add(const Duration(days: 2)))],
   };
+}
+
+/// Демо-дані браслета: 20 днів сну, кроків і пульсу спокою (сьогодні — лише сон).
+List<Map<String, dynamic>> demoHealthDays() {
+  final r = Random(7), now = DateTime.now();
+  String k(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  return [
+    for (var i = 19; i >= 0; i--)
+      {
+        'day': k(now.subtract(Duration(days: i))),
+        'sleep_h': double.parse((5.2 + r.nextDouble() * 3).toStringAsFixed(1)),
+        if (i > 0) 'steps': 3000 + r.nextInt(9000),
+        if (i != 3) 'rhr': 54 + r.nextInt(9),
+        if (i < 3) 'rhr_est': true,
+      },
+  ];
 }
