@@ -98,6 +98,19 @@ MEDS = [  # «Приймали ліки?» — щоб таблетка не хо
     ('m_sleep', 'Снодійне, заспокійливе', '🌙'),
     ('m_other', 'Інші ліки', '💉'),
 ]
+ACTIVITIES = [  # «Чим займалися?» — будь-коли, не лише коли погано; діє на записи того ж дня після
+    ('a_gym', 'Спортзал', '🏋️'),
+    ('a_run', 'Біг, велосипед', '🚴'),
+    ('a_walk', 'Прогулянка', '🚶'),
+    ('a_swim', 'Плавання', '🏊'),
+    ('a_yoga', 'Йога, розтяжка', '🧘'),
+    ('a_sauna', 'Сауна, лазня', '🧖'),
+    ('a_physical', 'Фізична робота, сад', '🛠️'),
+    ('a_desk', 'Робота за комп\'ютером', '💻'),
+    ('a_trip', 'Дорога, поїздка', '🚗'),
+    ('a_party', 'Гості, свято', '🎉'),
+]
+ACT_HOURS = 16   # активність «діє» на записи до 16 год після неї (зранку спортзал → увечері)
 # прийняли ліки — отже симптом був, навіть якщо після таблетки полегшало: оцінку цих шкал в аналізі
 # беремо не кращу за поріг симптому, а сам симптом вважаємо відміченим
 MED_MASK = {'m_pain': ('headache', 'joints'), 'm_pressure': ('pressure',),
@@ -119,7 +132,7 @@ EXTRAS = [  # «Детальніше» — лише якщо людина сам
     ('x_screen', 'Довго за екраном', '💻'),
     ('x_cycle', 'Менструальний цикл', '🩸'),
 ]
-for _k, _n, _e in CAUSES + PLACES + EXTRAS:
+for _k, _n, _e in CAUSES + PLACES + EXTRAS + ACTIVITIES:
     SYM_NAME[_k] = _n
 # Одноразове налаштування (профіль): «що, на вашу думку, на вас впливає?» — потім
 # аналіз чесно каже, підтверджують це записи чи ні.
@@ -335,6 +348,22 @@ def _apply_meds(rows):
     return out
 
 
+def _apply_acts(rows):
+    """acts = активності, відмічені в цьому записі або в попередніх за ACT_HOURS (спортзал зранку → увечері)."""
+    done = sorted(((e.get('ts') or 0, t) for e in rows for t in e.get('tags') or () if t.startswith('a_')))
+    if not done:
+        return rows
+    out = []
+    for e in rows:
+        ts = e.get('ts')
+        if ts is None:
+            acts = {t for t in e.get('tags') or () if t.startswith('a_')}
+        else:
+            acts = {t for at, t in done if ts - ACT_HOURS * 3600 <= at <= ts}
+        out.append(dict(e, acts=sorted(acts)))
+    return out
+
+
 def effective_off(prof):
     """Вимкнені групи факторів: те, що людина зняла, плюс групи «за потреби», якщо вони їй не потрібні."""
     prof = prof or {}
@@ -359,7 +388,7 @@ def focus_of(prof):
 
 # причини «не від погоди»: без цих днів перевіряємо погоду ще раз
 OTHER_CAUSES = {'c_stress', 'c_sleep', 'c_ill', 'c_tired', 'c_food'}
-CTX_PREFIX = ('c_', 'p_', 'x_', 'd_', 'm_')
+CTX_PREFIX = ('c_', 'p_', 'x_', 'd_', 'm_', 'a_')
 TAG_RE = re.compile(r'^[\w-]{1,24}$', re.U)
 PERSON_RE = re.compile(r'^[\w .-]{0,30}$', re.U)
 
@@ -634,8 +663,8 @@ class Diary:
             raise ValueError('bad tag')
         # відмітка лише про ліки («💊 о 13:10» з віджета) — теж запис: таблетка = симптом був
         if out['well'] is None and out['mood'] is None and not out['scores'] \
-                and not any(t.startswith('m_') for t in tags):
-            raise ValueError('well, mood, scores or medication required')
+                and not any(t.startswith(('m_', 'a_')) for t in tags):
+            raise ValueError('well, mood, scores, medication or activity required')
         # оцінка «головний біль: сильно» — це ще й відмітка симптому (для аналізу частоти)
         for k, v in out['scores'].items():
             if v <= SCORE[k][3]:
@@ -1223,6 +1252,54 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
                 'mean_in': round(_mean(a), 2), 'n_in': len(a), 'mean_out': round(_mean(b), 2), 'n_out': len(b),
                 'text': text}))
 
+    # 4b) активності («після спортзалу») ↔ оцінки й симптоми того ж дня
+    rows = _apply_acts(rows)
+    act_counts = {}
+    for e in rows:
+        for t in e.get('acts') or ():
+            act_counts[t] = act_counts.get(t, 0) + 1
+    for act, cnt in act_counts.items():
+        if cnt < MIN_GROUP or n - cnt < MIN_GROUP:
+            continue
+        nm = SYM_NAME.get(act, act).lower()
+        for tk, tname in targets.items():
+            a = [e[tk] for e in rows if e.get(tk) is not None and act in e['acts']]
+            b = [e[tk] for e in rows if e.get(tk) is not None and act not in e['acts']]
+            if len(a) < MIN_GROUP or len(b) < MIN_GROUP:
+                continue
+            diff, p = mann_whitney(a, b)
+            if diff is None:
+                continue
+            text = (f'Після «{nm}» (того ж дня) — {tname} в середньому {_fmt(_mean(a), 1)} проти '
+                    f'{_fmt(_mean(b), 1)} в інші дні ({len(a)} записів проти {len(b)})')
+            tests.append((p, {
+                'kind': 'act', 'target': tk, 'factor': act, 'label': SYM_NAME.get(act, act),
+                'p': round(p, 4), 'n': len(a) + len(b), 'effect': round(diff, 2),
+                'mean_in': round(_mean(a), 2), 'n_in': len(a), 'mean_out': round(_mean(b), 2), 'n_out': len(b),
+                'text': text}))
+        inn = [e for e in rows if act in e['acts']]
+        out_ = [e for e in rows if act not in e['acts']]
+        for tag, tc in tag_counts.items():
+            if tc < MIN_GROUP or tag.startswith(CTX_PREFIX):
+                continue
+            k1 = sum(1 for e in inn if tag in e['tags'])
+            k2 = sum(1 for e in out_ if tag in e['tags'])
+            p1, p2 = k1 / len(inn), k2 / len(out_)
+            pp = (k1 + k2) / (len(inn) + len(out_))
+            se = math.sqrt(pp * (1 - pp) * (1 / len(inn) + 1 / len(out_)))
+            if se <= 0 or p1 == p2:
+                continue
+            z = (p1 - p2) / se
+            p = math.erfc(abs(z) / math.sqrt(2))
+            word = 'частіше' if p1 > p2 else 'рідше'
+            text = (f'{SYM_NAME.get(tag, tag)} {word} після «{nm}»: у {round(p1 * 100)}% записів того ж дня '
+                    f'проти {round(p2 * 100)}% в інший час')
+            tests.append((p, {
+                'kind': 'actsym', 'target': tag, 'factor': act, 'label': SYM_NAME.get(act, act),
+                'p': round(p, 4), 'n': len(inn) + len(out_), 'effect': round(p1 - p2, 3),
+                'rate_in': round(p1, 3), 'n_in': len(inn), 'rate_out': round(p2, 3), 'n_out': len(out_),
+                'text': text}))
+
     # 5) погода «у чистому вигляді»: без днів, коли людина сама назвала іншу причину
     clean = [e for e in rows if not (set(e['tags']) & OTHER_CAUSES)]
     if MIN_ENTRIES <= len(clean) < n:
@@ -1271,7 +1348,7 @@ def insights(entries, min_entries=MIN_ENTRIES, p_max=0.1, beliefs=None, focus=No
     rank = {'strong': 0, 'medium': 1, 'weak': 2}
     focus = set(focus or ())
     for f in found:
-        f['focus'] = (f['kind'] in ('sym', 'symcat') and f['target'] in focus) or f['target'][2:] in focus
+        f['focus'] = (f['kind'] in ('sym', 'symcat', 'actsym') and f['target'] in focus) or f['target'][2:] in focus
     # спершу те, що людина відстежує (з профілю), далі — за силою
     found.sort(key=lambda f: (rank[f['strength']] - (1 if f['focus'] and f['strength'] != 'weak' else 0), f['p']))
     # не повторювати той самий фактор для того самого показника (напр. Kp і Kp-попередня)
@@ -1434,6 +1511,7 @@ def meta():
         'extras': [{'key': k, 'name': n, 'emoji': e} for k, n, e in EXTRAS],
         'durations': [{'key': k, 'name': n, 'emoji': e} for k, n, e in DURATIONS],
         'meds': [{'key': k, 'name': n, 'emoji': e} for k, n, e in MEDS],
+        'activities': [{'key': k, 'name': n, 'emoji': e} for k, n, e in ACTIVITIES],
         'cycle_phases': CATS['cycle_phase'][1],
         'beliefs': [{'key': k, 'name': n, 'emoji': e} for k, n, e, _ in BELIEFS],
         'conditions': [{'key': k, 'name': n, 'emoji': e, 'symptoms': list(s), 'beliefs': list(b)}
