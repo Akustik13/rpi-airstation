@@ -710,8 +710,11 @@ Color _bodyZone(String z) => z == 'bad' ? kBad : z == 'warn' ? kWarn : kGood;
 
 /// «Поради»: що робити, з ваших же висновків (поріг — з ваших даних) і чому. Поки висновків немає — загальні.
 class DiaryAdviceCard extends StatefulWidget {
-  const DiaryAdviceCard(this.items, {super.key});
+  const DiaryAdviceCard(this.items, {super.key, this.onAction});
   final List<DiaryAdvice> items;
+
+  /// Натиснули кнопку під порадою (напр. 'warn' — увімкнути попередження).
+  final void Function(String action)? onAction;
 
   @override
   State<DiaryAdviceCard> createState() => _DiaryAdviceCardState();
@@ -763,6 +766,14 @@ class _DiaryAdviceCardState extends State<DiaryAdviceCard> {
                                   ? 'Чому: ${x.why}${x.strengthText.isEmpty ? '' : ' · ${x.strengthText}'}'
                                   : 'Чому так? ›',
                               style: const TextStyle(fontSize: 12, color: kMuted)),
+                        ),
+                      if (x.action.isNotEmpty && widget.onAction != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: FilledButton.tonalIcon(
+                              onPressed: () => widget.onAction!(x.action),
+                              icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                              label: Text(x.actionLabel)),
                         ),
                     ]),
                   ),

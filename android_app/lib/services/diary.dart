@@ -543,6 +543,10 @@ class DiaryAdvice {
   String get why => '${j['why'] ?? ''}';
   String get strengthText => '${j['strength_text'] ?? ''}';
   bool get general => j['general'] == true;
+
+  /// Кнопка під порадою: 'warn' — увімкнути попередження (сервер дає її, лише коли вони вимкнені).
+  String get action => '${(j['action'] as Map?)?['key'] ?? ''}';
+  String get actionLabel => '${(j['action'] as Map?)?['label'] ?? ''}';
 }
 
 class DiaryBodyLinks {

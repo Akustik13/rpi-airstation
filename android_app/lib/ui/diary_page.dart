@@ -326,7 +326,7 @@ class _DiaryPageState extends State<DiaryPage> {
                 child: Text('Не відправлено: $_queued — дошлю, щойно буде зв\'язок із сервером',
                     style: const TextStyle(color: kWarn, fontSize: 13)),
               ),
-            if ((_ins?.advice ?? const []).isNotEmpty) DiaryAdviceCard(_ins!.advice),
+            if ((_ins?.advice ?? const []).isNotEmpty) DiaryAdviceCard(_ins!.advice, onAction: _adviceAction),
             const SectionTitle('Результати: що помічено у ваших записах'),
             _insightsCard(),
             if ((_ins?.sens ?? const []).isNotEmpty) _sensCard(_ins!.sens),
@@ -619,6 +619,19 @@ class _DiaryPageState extends State<DiaryPage> {
     );
   }
 
+  Future<void> _adviceAction(String a) async {
+    if (a != 'warn') return;
+    try {
+      _prof = await Diary.saveProfile(DiaryProfile({..._prof.j, 'warn': true}));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Попередження увімкнено')));
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   Future<void> _bandData() async {
     final me = _list?.me;
     final mine = [
@@ -656,10 +669,18 @@ class _DiaryPageState extends State<DiaryPage> {
 
   Future<void> _bandSync() async {
     final n = await DiaryHealth.sync(force: true);
+    final err = (await DiaryHealth.diag())['err'] != null;
+    final have = (await DiaryHealth.days()).isNotEmpty;
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(n > 0 ? 'Оновлено днів: $n' : 'Нових даних немає'),
-        action: n > 0 ? null : SnackBarAction(label: 'Чому?', onPressed: _bandData)));
+        content: Text(n > 0
+            ? 'Оновлено днів: $n'
+            : err
+                ? 'Не вдалося оновити дані браслета'
+                : have
+                    ? 'Дані браслета актуальні'
+                    : 'Даних з браслета немає'),
+        action: n > 0 || (have && !err) ? null : SnackBarAction(label: 'Чому?', onPressed: _bandData)));
     await _bandRefresh();
   }
 
