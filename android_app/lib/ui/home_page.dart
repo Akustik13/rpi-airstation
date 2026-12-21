@@ -58,6 +58,8 @@ import 'screens.dart';
 import 'settings_home.dart';
 import 'simple_pages.dart';
 import 'app_menu.dart';
+import 'messages_page.dart';
+import '../services/notif_log.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.station});
@@ -190,6 +192,31 @@ class _HomePageState extends State<HomePage> {
             pg == 'rooms'
                 ? openRooms(context, widget.station)
                 : openRoom(context, widget.station, Uri.base.queryParameters['name'] ?? 'Вітальня');
+          }));
+    } else if (pg == 'msgs') {
+      // ?demo=1&page=msgs — «Повідомлення»: як після тапу по сповіщенню (верхнє — повністю)
+      final n = DateTime.now();
+      NotifLog.fake = [
+        NotifEntry(key: 'd1', at: n.subtract(const Duration(minutes: 3)), channel: 'diary', target: 'diary',
+            title: '⚡ Сьогодні магнітна буря',
+            body: 'Kp до 6 після обіду — у вас у такі дні частіше болить голова (5 з 7 разів). '
+                'Пийте більше води, не плануйте важкого на вечір і провітрюйте кімнату. '
+                'Також: сухе повітря в спальні (вологість 28 %), тиск падає.'),
+        NotifEntry(key: 'd2', at: n.subtract(const Duration(hours: 20)), channel: 'diary', target: 'diary',
+            title: 'Тиждень самопочуття',
+            body: '6 записів, у середньому 3.8 з 5 (минулого тижня 3.4). Найчастіше: втома (3 рази). '
+                'Схоже, гірше, коли CO₂ у кімнаті вище 1200 ppm — середня сила зв\'язку.'),
+        NotifEntry(key: 'a1', at: n.subtract(const Duration(days: 2)), channel: 'air_alerts',
+            title: 'AirStation: якість повітря погіршилась', body: 'CO₂ 1350 ppm (поріг 1200). Провітріть приміщення.'),
+        NotifEntry(key: 's1', at: n.subtract(const Duration(days: 3)), channel: 'station',
+            title: 'AirStation офлайн',
+            body: 'Станція не на зв\'язку 25 хв. Сервер працює — перевірте живлення і Wi-Fi станції.'),
+      ];
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (mounted) {
+              Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => MessagesPage(station: widget.station, focus: Uri.base.queryParameters['focus'] ?? 'd1')));
+            }
           }));
     } else if (pg == 'pult') {
       // ?demo=1&page=pult — «Пульт станції»

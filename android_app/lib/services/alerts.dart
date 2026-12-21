@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'notif_log.dart';
 import 'photo_today.dart';
 
 /// Пороги сповіщень (за замовчуванням), ключ -> значення.
@@ -23,9 +24,18 @@ class Alerts {
 
   /// Тап по сповіщенню з власним payload (напр. 'diary' — відкрити «Самопочуття»).
   static void Function(String payload)? onPayload;
+
+  /// Тап по сповіщенню з журналу ([NotifLog]): ключ запису (повний текст) і куди вести далі.
+  static void Function(String key, String target)? onMessage;
+
   static void _onTap(NotificationResponse r) {
     if (PhotoToday.handle(r)) return;
-    final p = r.payload;
+    final m = NotifLog.parse(r.payload);
+    if (m != null && onMessage != null) {
+      onMessage!(m.$1, m.$2);
+      return;
+    }
+    final p = m?.$2 ?? r.payload;
     if (p != null && p.isNotEmpty) onPayload?.call(p);
   }
 
@@ -95,17 +105,21 @@ class Alerts {
     final body = k == 'co2'
         ? 'CO₂ ${v.round()}$unit (поріг ${lim.round()}). Провітріть приміщення.'
         : '${alertNames[k]} ${v.toStringAsFixed(0)}$unit — вище порогу ${lim.toStringAsFixed(0)}.';
+    const title = 'AirStation: якість повітря погіршилась';
+    final e = await NotifLog.add(title, body, channel: 'air_alerts');
     await _plugin.show(
       id: k.hashCode & 0x7fffffff,
-      title: 'AirStation: якість повітря погіршилась',
+      title: title,
       body: body,
-      notificationDetails: const NotificationDetails(
+      payload: NotifLog.payloadFor(e),
+      notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           'air_alerts',
           'Якість повітря',
           channelDescription: 'Сповіщення, коли CO₂, пил чи VOC перевищують поріг',
           importance: Importance.high,
           priority: Priority.high,
+          styleInformation: _big(title, body),
         ),
       ),
     );
@@ -134,7 +148,12 @@ class Alerts {
     'diary': ('Самопочуття', 'Нагадування відмітитись і звіти щоденника (вмикаються в його налаштуваннях)'),
   };
 
+  /// Довгий текст розгортається в шторці повністю (а не обрізається одним рядком).
+  static BigTextStyleInformation _big(String title, String body) =>
+      BigTextStyleInformation(body, contentTitle: title);
+
   /// Звичайне сповіщення (результат відправки фото, ранковий альбом…).
+  /// Текст зберігається в журналі «Повідомлення»: тап відкриває його повністю (див. [onMessage]).
   static Future<void> notify(
     int id,
     String title,
@@ -145,17 +164,21 @@ class Alerts {
     if (!await _ensure()) return;
     final (name, desc) = _channels[channel] ?? (channel, '');
     try {
+      final e = await NotifLog.add(title, body, channel: channel, target: payload ?? '');
+      // ранковий альбом відкриває свою сторінку — там і так усе видно
+      final pl = channel == 'photo_today' ? payload : NotifLog.payloadFor(e);
       await _plugin.show(
         id: id,
         title: title,
         body: body,
-        payload: payload,
+        payload: pl,
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             channel,
             name,
             channelDescription: desc,
             importance: Importance.defaultImportance,
+            styleInformation: _big(title, body),
           ),
         ),
       );

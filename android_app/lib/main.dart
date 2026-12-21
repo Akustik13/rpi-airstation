@@ -37,6 +37,7 @@ import 'package:home_widget/home_widget.dart';
 import 'ui/day_album_page.dart';
 import 'ui/connect_page.dart';
 import 'ui/home_page.dart';
+import 'ui/messages_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -118,6 +119,9 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     Alerts.onPayload = (p) {
       if (p == 'diary') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage()));
     };
+    // тап по сповіщенню → його повний текст («Повідомлення»), звідти — кнопка на потрібну сторінку
+    Alerts.onMessage = (key, _) =>
+        nav.currentState?.push(MaterialPageRoute(builder: (_) => MessagesPage(station: station, focus: key)));
     station.addListener(_photoToday);
     WidgetsBinding.instance.addObserver(this);
     Updater.check(force: true).catchError((_) => null); // холодний старт — завжди
