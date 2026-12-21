@@ -268,12 +268,18 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
     <div class="dgst" data-t="Що система враховує сама"><div class="dgwhy">💡 Погода, тиск, бурі, Місяць, повітря в кімнаті додаються автоматично — вам нічого вводити не треба. Зніміть те, що не цікаво.</div>
     <div><div class="muted">Що система враховує сама (зніміть, щоб не аналізувати)</div><div id="dgtrack" style="display:flex;flex-direction:column;gap:4px;margin-top:4px"></div></div>
     </div>
+    <div class="dgst" data-t="Свої ліки й заняття"><div class="dgwhy">💡 Якщо у списку немає вашого (напр. «Ібупрофен» чи «Басейн») — додайте. З'явиться у формі запису й у віджеті.</div>
+    <div><div class="muted">Свої ліки й заняття</div><div id="dgown" style="display:flex;flex-direction:column;gap:6px;margin-top:4px"></div>
+      <div class="row" style="margin-top:6px"><button id="dgownm">＋ ліки</button><button id="dgowna">＋ заняття</button></div></div>
+    </div>
     <div class="dgst" data-t="Коли погано"><div class="dgwhy">💡 Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу. Можна пропускати.</div>
     <label class="row"><input type="checkbox" id="dgaskwhy"> Коли погано — питати, з чим пов'язуєте</label>
     <label class="row"><input type="checkbox" id="dgaskplace"> Коли погано — питати, де були</label>
     </div>
     <div class="dgst" data-t="Сповіщення"><div class="dgwhy">💡 Що й коли повідомляти на телефоні. Усе лише вдень і не частіше, ніж раз на день на подію.</div>
     <label class="row"><input type="checkbox" id="dgwarn"> Попередження в додатку: магнітна буря чи інший імовірний ризик для вас сьогодні (раз на день)</label>
+    <div><div class="muted">«Як ви?» у звичні години (сповіщення на телефоні з відміткою одним дотиком) — щоб у щоденнику були й добрі дні, тоді висновки чесніші</div>
+      <label class="row"><input type="checkbox" id="dgchk"> Питати о <select id="dgchk0"></select> <select id="dgchk1"></select> <select id="dgchk2"></select></label></div>
     <div><div class="muted">Нагадування й звіти (у додатку на телефоні)</div>
       <label class="row"><input type="checkbox" id="dgremind"> Нагадати відмітитись, якщо записів не було <select id="dgremh"><option value="12">12 год</option><option value="24">доби</option><option value="48">2 діб</option><option value="72">3 діб</option></select></label>
       <label class="row">Звіт про самопочуття <select id="dgreport"><option value="off">не надсилати</option><option value="day">щовечора</option><option value="week">щотижня</option><option value="month">щомісяця</option></select></label></div>
@@ -414,9 +420,12 @@ body.nav-icons nav button .tx{display:none}body.nav-icons nav button{padding:7px
         <p class="muted" style="margin-bottom:0">Це статистика ваших записів, а не діагноз: збіг не означає причину. Що більше записів (краще щодня, у різний час), то надійніші висновки.</p>
       </div>
     </div>
+    <div class="card hide" id="dgcyc" style="margin-top:12px"><h3 style="display:flex;align-items:center">🩸 Календар циклу <span class="sp"></span><button id="dgcycp" style="padding:2px 9px">‹</button><span id="dgcycm" style="margin:0 8px"></span><button id="dgcycn" style="padding:2px 9px">›</button></h3>
+      <div id="dgcycg" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center"></div>
+      <div class="muted" id="dgcyci" style="margin-top:8px"></div></div>
     <div class="card" style="margin-top:12px"><h3>Останні 60 днів</h3><canvas id="dgchart" class="chart" style="height:230px;cursor:default"></canvas>
       <div class="muted">Лінії — самопочуття і настрій (середнє за день, 1–5). Стовпчики знизу — магнітна активність Kp, ○/● — фаза Місяця.</div></div>
-    <div class="card" style="margin-top:12px"><h3 style="display:flex">Записи <span class="sp"></span><a id="dgcsv" href="#" download>⬇ CSV</a></h3>
+    <div class="card" style="margin-top:12px"><h3 style="display:flex;gap:12px">Записи <span class="sp"></span><a id="dgrep" href="#" target="_blank" title="Сторінка для друку: оцінки, симптоми, ліки з часом, закономірності — «Друк → Зберегти як PDF»">📄 Звіт для лікаря</a><a id="dgcsv" href="#" download>⬇ CSV</a></h3>
       <div class="tbl"><table id="dglist"></table></div></div>
   </section>
 
@@ -1289,7 +1298,7 @@ async function loadDiary(force){if(!dev)return;
     const ps=l.persons||[];$('#dgperson').classList.toggle('hide',ps.length<2);
     $('#dgperson').innerHTML=ps.map(p=>`<option value="${esc(p)}">${p===l.me?'Мій щоденник':esc(p||'(без імені)')}</option>`).join('');
     $('#dgperson').value=l.person??who;
-    $('#dgcsv').href=`/api/${dev}/diary.csv?${pq.slice(1)}`;dgDraw()}catch(e){$('#dgins').textContent=e.message}}
+    $('#dgcsv').href=`/api/${dev}/diary.csv?${pq.slice(1)}`;$('#dgrep').href=`/api/${dev}/diary/report?days=30${pq}`;dgOwnChips();dgCycle();dgDraw()}catch(e){$('#dgins').textContent=e.message}}
 // ── профіль (одноразове налаштування): показувати лише важливе ──
 let dgProf={},dgAll=false;
 // прогноз на сьогодні: що зараз може вплинути і на що прислухатися
@@ -1346,9 +1355,40 @@ function dgSetup(wiz){const M=dgMeta,P=dgProf;if(!M)return;dgWiz(wiz===true||(wi
     k.symptoms.slice(0,1).forEach(s=>{if($$('#dgrate .chip.on').length<(M.rate_max||4))$(`#dgrate .chip[data-k="${s}"]`)?.classList.add('on')});k.beliefs.forEach(b=>$(`#dgbel .chip[data-k="${b}"]`)?.classList.add('on'));
     if(k.beliefs.some(b=>b==='pollen'||b==='dust')){const x=$('#dgtrack input[data-k="allergy"]');if(x)x.checked=true}}));
   $('#dgtrack').innerHTML=(M.track||[]).map(t=>`<label style="display:block;line-height:1.5"><input type="checkbox" style="vertical-align:middle;margin-right:6px" data-k="${t.key}" data-opt="${t.opt_in?1:''}" ${(P.off_eff||P.track_off||(t.opt_in?[t.key]:[])).includes(t.key)?'':'checked'}> ${t.emoji} <b>${esc(t.name)}</b> <span class="muted">— ${esc(t.desc)}</span></label>`).join('');
-  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgmode').value=P.mode||(P.done&&!P.smart?'passive':'proactive');$('#dgwarn').checked=P.warn!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;$('#dgsetup').classList.remove('hide')}
+  $('#dgaskwhy').checked=P.ask_why!==false;$('#dgmode').value=P.mode||(P.done&&!P.smart?'passive':'proactive');$('#dgwarn').checked=P.warn!==false;$('#dgremind').checked=!!P.remind;$('#dgremh').value=String(P.remind_h||24);$('#dgreport').value=P.report||'off';$('#dgaskplace').checked=P.ask_place!==false;
+  dgOwnList=JSON.parse(JSON.stringify(P.own||[]));dgOwnDraw();$('#dgownm').onclick=()=>dgOwnAdd('m');$('#dgowna').onclick=()=>dgOwnAdd('a');
+  const ck=P.checkins||[],hs=[...Array(24).keys()].map(h=>`<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('');
+  $('#dgchk').checked=ck.length>0;[0,1,2].forEach(i=>{const el=$('#dgchk'+i);el.innerHTML='<option value="">—</option>'+hs;el.value=String((ck.length?ck:(dgMeta.checkins_default||[9,14,20]))[i]??'')});
+  $('#dgsetup').classList.remove('hide')}
+let dgOwnList=[];
+function dgOwnDraw(){$('#dgown').innerHTML=dgOwnList.map((x,i)=>`<div class="row"><span class="muted" style="width:62px">${x.key.startsWith('m_')?'ліки':'заняття'}</span><input data-i="${i}" data-f="emoji" value="${esc(x.emoji||'')}" maxlength="8" style="width:46px;text-align:center"><input data-i="${i}" data-f="name" value="${esc(x.name)}" maxlength="30" placeholder="назва" style="flex:1"><button data-del="${i}" style="padding:2px 9px">✕</button></div>`).join('')||'<span class="muted">поки немає</span>';
+  $$('#dgown input').forEach(el=>el.oninput=()=>{dgOwnList[+el.dataset.i][el.dataset.f]=el.value});$$('#dgown [data-del]').forEach(b=>b.onclick=()=>{dgOwnList.splice(+b.dataset.del,1);dgOwnDraw()})}
+function dgOwnAdd(kind){if(dgOwnList.length>=20)return;let n=1;while(dgOwnList.some(x=>x.key===`${kind}_u${n}`))n++;dgOwnList.push({key:`${kind}_u${n}`,name:'',emoji:kind==='m'?'💊':'⭐'});dgOwnDraw();$$('#dgown input[data-f="name"]').pop()?.focus()}
+// свої ліки й заняття — у формі запису поруч зі стандартними
+function dgOwnChips(){$$('#dgmeds .own,#dgacts .own').forEach(x=>x.remove());(dgProf.own||[]).forEach(x=>{const box=$(x.key.startsWith('m_')?'#dgmeds':'#dgacts');if(!box)return;
+  box.insertAdjacentHTML('beforeend',`<span class="chip own" data-k="${x.key}">${esc(x.emoji||'')} ${esc(x.name)}</span>`);const c=box.lastElementChild;c.classList.toggle('on',dgSel.tags.has(x.key));
+  c.onclick=()=>{const k=c.dataset.k;dgSel.tags.has(k)?dgSel.tags.delete(k):dgSel.tags.add(k);c.classList.toggle('on',dgSel.tags.has(k))}});
+  if(dgMeta)(dgProf.own||[]).forEach(x=>{const l=x.key.startsWith('m_')?dgMeta.meds:dgMeta.activities;if(l&&!l.some(y=>y.key===x.key))l.push({key:x.key,name:x.name,emoji:x.emoji||'',own:1})})}
+// календар місячних (лише якщо в анкеті «жінка»): тап по дню — відмітити / зняти
+let dgCycM=null;
+function dgCycle(){const P=dgProf||{};const on=P.sex==='f';$('#dgcyc').classList.toggle('hide',!on);if(!on)return;
+  if(!dgCycM){const t=new Date();dgCycM=new Date(t.getFullYear(),t.getMonth(),1)}
+  const days=new Set(P.cycle||[]),ci=P.cycle_info||{},iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const inR=(x,a,b)=>a&&b&&x>=a&&x<=b,today=iso(new Date());
+  $('#dgcycm').textContent=dgCycM.toLocaleDateString('uk-UA',{month:'long',year:'numeric'});
+  const first=(dgCycM.getDay()+6)%7,n=new Date(dgCycM.getFullYear(),dgCycM.getMonth()+1,0).getDate();
+  let h=['Пн','Вт','Ср','Чт','Пт','Сб','Нд'].map(x=>`<div class="muted" style="font-size:12px">${x}</div>`).join('')+'<div></div>'.repeat(first);
+  for(let i=1;i<=n;i++){const d=iso(new Date(dgCycM.getFullYear(),dgCycM.getMonth(),i));const m=days.has(d),pr=!m&&inR(d,ci.next,ci.next_end),ov=!m&&inR(d,(ci.ovul||[])[0],(ci.ovul||[])[1]);
+    h+=`<button data-d="${d}" style="padding:6px 0;border-radius:8px;${m?'background:#c62828;color:#fff;':pr?'border:1px dashed #ef9a9a;':ov?'background:#4a5a8a;':''}${d===today?'font-weight:700;outline:1px solid var(--acc);':''}">${i}</button>`}
+  $('#dgcycg').innerHTML=h;
+  $('#dgcyci').textContent=ci.starts&&ci.starts.length?`Цикл ≈ ${ci.len} дн., місячні ≈ ${ci.period} дн.${ci.known?'':' (поки за замовчуванням — відмітьте кілька циклів)'} · наступні ≈ ${ci.next?new Date(ci.next).toLocaleDateString('uk-UA'):'—'} · пунктир — прогноз, синій — овуляція. Видно лише вам.`:'Відмітьте дні місячних — щоденник порахує цикл, підкаже наступні й перевірить, чи впливає фаза на самопочуття. Видно лише вам.';
+  $$('#dgcycg button').forEach(b=>b.onclick=async()=>{const d=b.dataset.d,s=new Set(P.cycle||[]);s.has(d)?s.delete(d):s.add(d);
+    try{const r=await api(`/api/${dev}/diary/cycle`,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({days:[...s]})});P.cycle=r.cycle;P.cycle_info=r.cycle_info;dgCycle()}catch(e){toast(e.message)}});
+  $('#dgcycp').onclick=()=>{dgCycM=new Date(dgCycM.getFullYear(),dgCycM.getMonth()-1,1);dgCycle()};$('#dgcycn').onclick=()=>{dgCycM=new Date(dgCycM.getFullYear(),dgCycM.getMonth()+1,1);dgCycle()}}
 async function dgSetSave(){const on=id=>$$(id+' .chip.on').map(c=>c.dataset.k),seg=id=>$(id+' button.act')?.dataset.v||'';
   const body={age:seg('#dgage'),sex:seg('#dgsex'),conditions:on('#dgcond'),rate:on('#dgrate'),symptoms:on('#dgpsym'),beliefs:on('#dgbel'),ask_why:$('#dgaskwhy').checked,mode:$('#dgmode').value,warn:$('#dgwarn').checked,remind:$('#dgremind').checked,remind_h:+$('#dgremh').value,report:$('#dgreport').value,track_off:$$('#dgtrack input').filter(i=>!i.checked).map(i=>i.dataset.k),track_on:$$('#dgtrack input').filter(i=>i.checked&&i.dataset.opt).map(i=>i.dataset.k),ask_place:$('#dgaskplace').checked,
+    own:dgOwnList.filter(x=>(x.name||'').trim()).map(x=>({key:x.key,name:x.name.trim(),emoji:x.emoji||''})),
+    checkins:$('#dgchk').checked?[0,1,2].map(i=>$('#dgchk'+i).value).filter(v=>v!=='').map(Number):[],
     extras:body0Extras()};
   (dgMeta.lifestyle||[]).forEach(q=>{const v=seg('#dgl-'+q.key);body[q.key]=v;if(q.extra&&v&&v!==q.options[0].key)body.extras.push(q.extra)});
   const who=dgPerson??(localStorage.dgname||'');
