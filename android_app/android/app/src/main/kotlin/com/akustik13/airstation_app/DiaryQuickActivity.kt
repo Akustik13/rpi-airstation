@@ -88,6 +88,7 @@ class DiaryQuickActivity : Activity() {
         for ((r, key) in rows.withIndex()) col.addView(rateRow(DiaryWidget.label(d, r, key), key, today.optInt(key, 0)))
 
         if (!medsFirst) col.addView(medsBox)
+        col.addView(actsSection(d))
 
         // кнопки
         val btns = LinearLayout(this).apply {
@@ -218,6 +219,58 @@ class DiaryQuickActivity : Activity() {
         return box
     }
 
+    /** «Чим займалися?» — згорнуто, тап по заголовку розгортає чипи (щоб вікно не було довгим). */
+    private fun actsSection(d: android.content.SharedPreferences): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(10))
+            background = round(0x1FFFFFFF, 16)
+        }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = dp(8)
+        box.layoutParams = lp
+        val head = text("🏃 Чим займалися?  ▾", 14f)
+        box.addView(head)
+        val chips = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        chips.addView(text("Спортзал, прогулянка… — подивлюся, як це впливає того ж дня", 12f, 0x99FFFFFF.toInt()).apply {
+            setPadding(0, dp(4), 0, 0)
+        })
+        val acts = DiaryWidget.acts(d)
+        var line: LinearLayout? = null
+        for ((i, m) in acts.withIndex()) {
+            if (i % 2 == 0) {
+                line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                chips.addView(line)
+            }
+            val chip = text("${m.second} ${m.third}", 13f).apply {
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                background = round(0x26FFFFFF, 18, 0x40FFFFFF)
+            }
+            chip.setOnClickListener {
+                if (!chosenMeds.remove(m.first)) chosenMeds.add(m.first)
+                val on = chosenMeds.contains(m.first)
+                chip.background = if (on) round(0xFF2E7D5B.toInt(), 18, 0xFFA5D6A7.toInt()) else round(0x26FFFFFF, 18, 0x40FFFFFF)
+                updateSave()
+            }
+            val clp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            clp.setMargins(0, dp(6), if (i % 2 == 0) dp(6) else 0, 0)
+            line?.addView(chip, clp)
+        }
+        if (acts.size % 2 == 1) line?.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        box.addView(chips)
+        head.setOnClickListener {
+            val open = chips.visibility != View.VISIBLE
+            chips.visibility = if (open) View.VISIBLE else View.GONE
+            head.text = if (open) "🏃 Чим займалися?  ▴" else "🏃 Чим займалися?  ▾"
+        }
+        return box
+    }
+
     private fun showTime() {
         timeView.text = if (atMs == 0L) "🕐 Зараз, ${hhmm(System.currentTimeMillis())} ▾" else "🕐 ${hhmm(atMs)} ▾"
     }
@@ -245,7 +298,7 @@ class DiaryQuickActivity : Activity() {
 
     private fun save() {
         if (values.isEmpty() && chosenMeds.isEmpty()) {
-            Toast.makeText(this, "Потягніть повзунок або оберіть ліки", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Потягніть повзунок, оберіть ліки чи заняття", Toast.LENGTH_SHORT).show()
             return
         }
         val d = HomeWidgetPlugin.getData(this)
