@@ -323,6 +323,10 @@ class DiaryToday {
   List<DiaryRisk> get risks =>
       ((j['risks'] as List?) ?? const []).map((e) => DiaryRisk((e as Map).cast<String, dynamic>())).toList();
   List<String> get watch => ((j['watch'] as List?) ?? const []).map((e) => '$e').toList();
+  List<DiaryBodyItem> get body => ((((j['body'] as Map?)?['items']) as List?) ?? const [])
+      .map((e) => DiaryBodyItem((e as Map).cast<String, dynamic>()))
+      .toList();
+  List<DiaryAdvice> get advice => diaryAdviceList(j['advice']);
 
   /// Що людина відстежує (сон, головний біль…) і що зараз теоретично може це порушити.
   List<(String, List<String>, String)> get focus => ((j['focus'] as List?) ?? const []).map((e) {
@@ -517,6 +521,52 @@ class DiaryInsights {
       ((j['sens'] as List?) ?? const []).map((e) => DiarySens((e as Map).cast<String, dynamic>())).toList();
   List<DiaryFinding> get findings =>
       ((j['findings'] as List?) ?? const []).map((e) => DiaryFinding((e as Map).cast<String, dynamic>())).toList();
+
+  /// Поради з власних висновків (або загальні, поки висновків немає).
+  List<DiaryAdvice> get advice => diaryAdviceList(j['advice']);
+
+  /// Сон і пульс спокою: з чим пов'язані (браслет). null — браслета немає або старий сервер.
+  DiaryBodyLinks? get body => j['body'] is Map ? DiaryBodyLinks((j['body'] as Map).cast<String, dynamic>()) : null;
+}
+
+List<DiaryAdvice> diaryAdviceList(Object? v) =>
+    ((v as List?) ?? const []).map((e) => DiaryAdvice((e as Map).cast<String, dynamic>())).toList();
+
+/// Порада: що робити (з порогом із ваших даних) і чому (висновок, на якому вона стоїть).
+class DiaryAdvice {
+  DiaryAdvice(this.j);
+  final Map<String, dynamic> j;
+  String get key => '${j['key'] ?? ''}';
+  String get emoji => '${j['emoji'] ?? ''}';
+  String get title => '${j['title'] ?? ''}';
+  String get text => '${j['text'] ?? ''}';
+  String get why => '${j['why'] ?? ''}';
+  String get strengthText => '${j['strength_text'] ?? ''}';
+  bool get general => j['general'] == true;
+}
+
+class DiaryBodyLinks {
+  DiaryBodyLinks(this.j);
+  final Map<String, dynamic> j;
+  int get n => (j['n'] as num?)?.toInt() ?? 0;
+  int get need => (j['need'] as num?)?.toInt() ?? 14;
+  bool get ready => j['ready'] == true;
+  List<DiaryFinding> get links =>
+      ((j['links'] as List?) ?? const []).map((e) => DiaryFinding((e as Map).cast<String, dynamic>())).toList();
+}
+
+/// Браслет сьогодні відносно вашої норми: плитки сон / пульс спокою / кроки вчора.
+class DiaryBodyItem {
+  DiaryBodyItem(this.j);
+  final Map<String, dynamic> j;
+  String get emoji => '${j['emoji'] ?? ''}';
+  String get label => '${j['label'] ?? ''}';
+  String get text => '${j['text'] ?? ''}';
+  String get norm => '${j['norm'] ?? ''}';
+  String get note => '${j['note'] ?? ''}';
+
+  /// good | warn | bad
+  String get zone => '${j['zone'] ?? 'good'}';
 }
 
 class DiaryList {
@@ -1058,7 +1108,9 @@ class DiaryNudges {
     var (title, body) = reportText(l.entries, ins, days: days, now: t, rate: prof.rate);
     if (days == 1) {
       try {
-        body = '${(await Diary.today()).summary} $body';
+        final td = await Diary.today();
+        final tip = td.advice.isEmpty ? '' : ' 💡 ${td.advice.first.title}: ${td.advice.first.text}';
+        body = '${td.summary} $body$tip';
       } catch (_) {}
     }
     await p.setInt(lastReportKey, t.millisecondsSinceEpoch);

@@ -71,6 +71,30 @@ class _DiaryTodayCardState extends State<DiaryTodayCard> {
             const Expanded(child: Text('Сьогодні', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
             _pill(_dayWord[top], _levelColor[top]),
           ]),
+          if (d.body.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _caption('Браслет: як ви відпочили'),
+            Row(children: [
+              for (final b in d.body)
+                Expanded(
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .5),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border(top: BorderSide(color: _bodyZone(b.zone), width: 3)),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${b.emoji} ${b.label}', maxLines: 2, style: const TextStyle(fontSize: 11, color: kMuted)),
+                      Text(b.text, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                      Text(b.note.isNotEmpty && b.note != 'як зазвичай' ? b.note : b.norm,
+                          maxLines: 2, style: TextStyle(fontSize: 11, color: b.zone == 'good' ? kMuted : _bodyZone(b.zone))),
+                    ]),
+                  ),
+                ),
+            ]),
+          ],
           if (d.risks.isEmpty) ...[
             const SizedBox(height: 10),
             Row(children: [
@@ -680,4 +704,73 @@ class _DiaryCycleCardState extends State<DiaryCycleCard> {
         const SizedBox(width: 4),
         Text(t, style: const TextStyle(color: kMuted, fontSize: 11.5)),
       ]);
+}
+
+Color _bodyZone(String z) => z == 'bad' ? kBad : z == 'warn' ? kWarn : kGood;
+
+/// «Поради»: що робити, з ваших же висновків (поріг — з ваших даних) і чому. Поки висновків немає — загальні.
+class DiaryAdviceCard extends StatefulWidget {
+  const DiaryAdviceCard(this.items, {super.key});
+  final List<DiaryAdvice> items;
+
+  @override
+  State<DiaryAdviceCard> createState() => _DiaryAdviceCardState();
+}
+
+class _DiaryAdviceCardState extends State<DiaryAdviceCard> {
+  final _open = <String>{};
+
+  @override
+  Widget build(BuildContext context) {
+    final a = widget.items;
+    final general = a.isNotEmpty && a.first.general;
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Text('💡', style: TextStyle(fontSize: 20)),
+            const SizedBox(width: 8),
+            const Expanded(child: Text('Поради', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+            _pill(general ? 'загальні' : 'з ваших записів', general ? kMuted : kGood),
+          ]),
+          if (general)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('Ваших висновків ще немає — поки поради для всіх. Далі будуть саме ваші.',
+                  style: TextStyle(fontSize: 12, color: kMuted)),
+            ),
+          const SizedBox(height: 6),
+          for (final x in a)
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: x.why.isEmpty ? null : () => setState(() => _open.contains(x.key) ? _open.remove(x.key) : _open.add(x.key)),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(width: 28, child: Text(x.emoji, style: const TextStyle(fontSize: 18))),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(x.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(x.text, style: const TextStyle(fontSize: 13, height: 1.35)),
+                      if (x.why.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(
+                              _open.contains(x.key)
+                                  ? 'Чому: ${x.why}${x.strengthText.isEmpty ? '' : ' · ${x.strengthText}'}'
+                                  : 'Чому так? ›',
+                              style: const TextStyle(fontSize: 12, color: kMuted)),
+                        ),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
 }

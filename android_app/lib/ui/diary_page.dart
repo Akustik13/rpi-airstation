@@ -326,6 +326,7 @@ class _DiaryPageState extends State<DiaryPage> {
                 child: Text('Не відправлено: $_queued — дошлю, щойно буде зв\'язок із сервером',
                     style: const TextStyle(color: kWarn, fontSize: 13)),
               ),
+            if ((_ins?.advice ?? const []).isNotEmpty) DiaryAdviceCard(_ins!.advice),
             const SectionTitle('Результати: що помічено у ваших записах'),
             _insightsCard(),
             if ((_ins?.sens ?? const []).isNotEmpty) _sensCard(_ins!.sens),
@@ -624,7 +625,7 @@ class _DiaryPageState extends State<DiaryPage> {
       for (final e in _list?.entries ?? const <DiaryEntry>[])
         if (me == null || e.person == me || e.person.isEmpty || e.person == _query) e
     ];
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiaryBandDataPage(entries: mine)));
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiaryBandDataPage(entries: mine, links: _ins?.body)));
     await _bandRefresh();
   }
 

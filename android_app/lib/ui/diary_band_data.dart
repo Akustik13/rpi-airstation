@@ -8,7 +8,10 @@ import 'diary_band_help.dart';
 /// «Дані браслета»: що прийшло з Health Connect (по днях), за який період, чи дійшло на сервер
 /// і що з цього бере аналіз. Якщо даних немає — чому (дозвіл, Garmin нічого не передав, помилка).
 class DiaryBandDataPage extends StatefulWidget {
-  const DiaryBandDataPage({super.key, this.entries = const []});
+  const DiaryBandDataPage({super.key, this.entries = const [], this.links});
+
+  /// З чим пов'язані сон і пульс (з аналізу на сервері).
+  final DiaryBodyLinks? links;
 
   /// Свої записи — щоб поруч із даними браслета показати самопочуття того дня.
   final List<DiaryEntry> entries;
@@ -177,6 +180,44 @@ class _DiaryBandDataPageState extends State<DiaryBandDataPage> {
         ),
       );
 
+  Widget _links() {
+    final b = widget.links;
+    if (b == null || b.n == 0) return const SizedBox.shrink();
+    final col = {'strong': kGood, 'medium': Colors.lightBlue, 'weak': kMuted};
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('З чим пов\'язані ваш сон і пульс', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          if (!b.ready)
+            Text(
+                'Днів з даними: ${b.n} з ${b.need}. Шукаємо зв\'язки з повітрям у спальні вночі (CO₂, температура, '
+                'вологість), тиском, бурями, кроками й заняттями напередодні.',
+                style: const TextStyle(fontSize: 13, color: kMuted, height: 1.35))
+          else if (b.links.isEmpty)
+            Text('Днів: ${b.n}. Поки нічого помітного — сон і пульс не залежать від повітря, погоди чи занять більше, ніж випадково.',
+                style: const TextStyle(fontSize: 13, color: kMuted, height: 1.35))
+          else
+            for (final l in b.links)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+                decoration: BoxDecoration(
+                    border: Border(left: BorderSide(color: col[l.strength] ?? kMuted, width: 3)),
+                    color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .4),
+                    borderRadius: BorderRadius.circular(6)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(l.text, style: const TextStyle(fontSize: 13)),
+                  Text('${l.strengthText} · ${l.n} днів', style: const TextStyle(fontSize: 11, color: kMuted)),
+                ]),
+              ),
+        ]),
+      ),
+    );
+  }
+
   Widget _chart(String title, String k, Color Function(num) col, String Function(num) label) {
     final last = _days.length > 21 ? _days.sublist(_days.length - 21) : _days;
     final vals = [for (final d in last) d[k] as num?];
@@ -250,6 +291,7 @@ class _DiaryBandDataPageState extends State<DiaryBandDataPage> {
         onRefresh: _sync,
         child: ListView(padding: const EdgeInsets.fromLTRB(12, 8, 12, 24), children: [
           _status(),
+          _links(),
           _uses(),
           if (_days.isNotEmpty) ...[
             Card(
