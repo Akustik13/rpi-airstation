@@ -1437,11 +1437,13 @@ function dgBody(b){if(!b||!(b.items||[]).length)return'';const Z={good:'#3fb950'
 // поради за вашими закономірностями + з чим пов'язані сон і пульс
 function dgAdvice(ins){const a=ins.advice||[],b=ins.body;
   if(a.length)$('#dgins').insertAdjacentHTML('afterbegin',`<div style="margin:0 0 12px"><h3 style="margin:0 0 6px">💡 Поради ${a[0].general?'<span class="muted" style="font-size:12px;font-weight:400">— загальні, поки ваших висновків немає</span>':'— з ваших записів'}</h3>`+
-    a.map(x=>`<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--card2)"><b>${x.emoji} ${esc(x.title)}</b><div style="margin-top:2px">${esc(x.text)}</div>${x.why?`<div class="muted" style="font-size:12px;margin-top:3px">Чому: ${esc(x.why)}${x.strength_text?' · '+esc(x.strength_text):''}</div>`:''}</div>`).join('')+'</div>');
+    a.map(x=>`<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--card2)"><b>${x.emoji} ${esc(x.title)}</b><div style="margin-top:2px">${esc(x.text)}</div>${x.why?`<div class="muted" style="font-size:12px;margin-top:3px">Чому: ${esc(x.why)}${x.strength_text?' · '+esc(x.strength_text):''}</div>`:''}${x.action?.key==='warn'?`<button style="margin-top:6px" onclick="dgWarnOn()">🔔 ${esc(x.action.label)}</button>`:''}</div>`).join('')+'</div>');
   if(b&&b.n){$('#dgins').insertAdjacentHTML('beforeend',`<details style="margin-top:12px"${(b.links||[]).length?' open':''}><summary><b>⌚ Сон і пульс: з чим пов'язані</b></summary>`+
     (!b.ready?`<p class="muted">Днів з даними браслета: ${b.n} з ${b.need}. Шукаємо зв'язки сну й пульсу спокою з повітрям у спальні вночі, тиском, бурями, кроками й заняттями напередодні.</p>`:
      (b.links||[]).length?b.links.map(l=>`<div class="fnd ${l.strength}">${esc(l.text)}<div class="st">${esc(l.strength_text)} · ${l.n} днів</div></div>`).join(''):
      `<p class="muted">Днів: ${b.n}. Поки нічого помітного — сон і пульс не залежать від повітря, погоди чи занять більше, ніж випадково.</p>`)+'</details>')}}
+async function dgWarnOn(){const who=dgPerson??(localStorage.dgname||'');
+  try{dgProf=await api(`/api/${dev}/diary/profile${who&&!dgData?.me?'?person='+encodeURIComponent(who):''}`,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({...dgProf,warn:true})});toast('Попередження увімкнено');loadDiary(true)}catch(e){toast('Не вдалося: '+e.message)}}
 function dgSens(sv){if(!sv.length)return;const C={yes:'var(--bad,#e66)',maybe:'var(--warn,#e9b949)',no:'var(--muted,#889)',unknown:'transparent'};
   const L={yes:'впливає',maybe:'ще не ясно',no:'не впливає',unknown:'мало даних'};
   const known=sv.filter(x=>x.verdict!=='unknown'),unk=sv.filter(x=>x.verdict==='unknown');
