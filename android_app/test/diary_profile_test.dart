@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:airstation_app/services/diary.dart';
+import 'package:airstation_app/services/diary_checkin.dart';
 import 'package:airstation_app/services/diary_demo.dart';
 import 'package:airstation_app/ui/diary_page.dart';
 import 'package:airstation_app/ui/diary_setup_page.dart';
@@ -210,11 +211,11 @@ void main() {
     expect(find.text('Щоденник самопочуття'), findsOneWidget);
     await t.tap(find.text('Почнімо'));
     await t.pumpAndSettle();
-    expect(find.text('Крок 1 з 10'), findsOneWidget);
+    expect(find.text('Крок 1 з 11'), findsOneWidget);
     expect(find.textContaining('проактивний'), findsWidgets);
     await t.tap(find.textContaining('Активний'));
     await t.pump();
-    for (var i = 0; i < 9; i++) {
+    for (var i = 0; i < 10; i++) {
       await t.tap(find.text('Далі'));
       await t.pumpAndSettle();
     }
@@ -238,5 +239,33 @@ void main() {
     ], now: now);
     expect(m['day'], '2026-12-20');
     expect([for (final i in m['items'] as List) '${i['k']} ${i['t']}'], ['m_allergy 08:30', 'm_pain 19:05']);
+  });
+
+  test('check-in: asks once per hour window, not right after an entry', () {
+    final now = DateTime(2026, 12, 21, 14, 20);
+    expect(DiaryCheckin.dueHour(now, [9, 14, 20], lastEntryMs: 0, asked: {}), 14);
+    expect(DiaryCheckin.dueHour(now, [9, 14, 20], lastEntryMs: 0, asked: {'2026-12-21:14'}), isNull);
+    final recent = DateTime(2026, 12, 21, 13, 30).millisecondsSinceEpoch;
+    expect(DiaryCheckin.dueHour(now, [9, 14, 20], lastEntryMs: recent, asked: {}), isNull);
+    expect(DiaryCheckin.dueHour(DateTime(2026, 12, 21, 16, 5), [9, 14, 20], lastEntryMs: 0, asked: {}), isNull);
+    final b = DiaryCheckin.body(4, now, 'Slavik');
+    expect(b['well'], 4);
+    expect(b['src'], 'checkin');
+  });
+
+  test('profile: own meds and activities join the chips and names', () {
+    final p = DiaryProfile({
+      'own': [
+        {'key': 'm_u1', 'name': 'Ібупрофен', 'emoji': '💊'},
+        {'key': 'a_u1', 'name': 'Басейн', 'emoji': '🏊'},
+      ],
+      'checkins': [9, 20],
+    });
+    expect(p.meds.last.$2, 'Ібупрофен');
+    expect(p.acts.last.$2, 'Басейн');
+    expect(p.checkins, [9, 20]);
+    diaryOwnNames['a_u1'] = ('Басейн', '🏊');
+    expect(symptomLabel('a_u1'), '🏊 Басейн');
+    diaryOwnNames.clear();
   });
 }

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../transport/cloud_transport.dart';
 import 'alerts.dart';
 import 'connector.dart';
+import 'diary_checkin.dart';
 import 'photo_send.dart' show hubBase;
 
 /// Щоденник самопочуття (сервер v6.91, server/hub/diary.py).
@@ -120,7 +121,13 @@ const diaryTrack = [
   ('allergy', 'Пилок і пил (алергія)', '🌼',
       'пилок дерев, трав, бур\'янів і пил надворі (з інтернету, Європа); пил PM1, PM2.5, PM10 у кімнаті (датчик станції). '
           'Вмикається для алергії'),
+  ('body', 'Браслет: сон, кроки, пульс', '⌚',
+      'скільки спали минулої ночі, кроків напередодні, пульс спокою — з Health Connect (Garmin, Samsung, Fitbit…). '
+          'Лише якщо підключили браслет'),
 ];
+
+/// Назви своїх ліків і занять людини (m_u1 → «Ібупрофен»); оновлюється разом з анкетою.
+final diaryOwnNames = <String, (String, String)>{};
 
 /// Групи «за потреби»: аналізуються, лише якщо людині це потрібно (алергія, астма або здогадка про пилок/пил).
 const diaryOptInTrack = {'allergy'};
@@ -215,6 +222,19 @@ class DiaryProfile {
   String get report => '${j['report'] ?? 'off'}';
 
   String life(String key) => '${j[key] ?? ''}';
+
+  /// «Як ви?» у звичні години (сповіщення з відміткою одним дотиком); порожньо — вимкнено.
+  List<int> get checkins => ((j['checkins'] as List?) ?? const []).map((e) => (e as num).toInt()).toList();
+
+  /// Свої ліки й заняття: (ключ m_u1|a_u1, назва, емодзі).
+  List<(String, String, String)> get own => [
+        for (final x in (j['own'] as List?) ?? const [])
+          if (x is Map && '${x['key'] ?? ''}'.isNotEmpty) ('${x['key']}', '${x['name'] ?? ''}', '${x['emoji'] ?? ''}'),
+      ];
+
+  /// Ліки й заняття для чипів: стандартні + свої.
+  List<(String, String, String)> get meds => [...diaryMeds, for (final o in own) if (o.$1.startsWith('m_')) o];
+  List<(String, String, String)> get acts => [...diaryActivities, for (final o in own) if (o.$1.startsWith('a_')) o];
 
   Map<String, dynamic> toJson() => {
         ...(Map.of(j)
@@ -404,6 +424,8 @@ int diaryScoreThreshold(String key) => const {'sleep', 'fatigue', 'irritable'}.c
 }
 
 String symptomLabel(String k) {
+  final own = diaryOwnNames[k];
+  if (own != null) return '${own.$2} ${own.$1}'.trim();
   for (final s in [...diarySymptoms, ...diaryCauses, ...diaryPlaces, ...diaryExtras, ...diaryDurations, ...diaryMeds, ...diaryActivities]) {
     if (s.$1 == k) return '${s.$3} ${s.$2}';
   }
@@ -563,14 +585,43 @@ class Diary {
     final s = (await SharedPreferences.getInstance()).getString(profileKey);
     if (s == null || s.isEmpty) return DiaryProfile();
     try {
-      return DiaryProfile((jsonDecode(s) as Map).cast<String, dynamic>());
+      final p = DiaryProfile((jsonDecode(s) as Map).cast<String, dynamic>());
+      _ownNames(p);
+      return p;
     } catch (_) {
       return DiaryProfile();
     }
   }
 
-  static Future<void> _cacheProfile(DiaryProfile p) async =>
-      (await SharedPreferences.getInstance()).setString(profileKey, jsonEncode(p.j));
+  /// Звіт для лікаря: тимчасове посилання (1 год) — відкривається в браузері, «Друк → Зберегти як PDF».
+  static Future<Uri> reportLink({int days = 30}) async {
+    final x = await ctx();
+    if (x == null) throw DiaryException('Щоденник працює через сервер — підключіть його');
+    final n = await myName();
+    final r = await _req('POST', '/api/{dev}/diary/report_link', q: {'days': '$days', 'person': ?(n.isEmpty ? null : n)});
+    final path = '${(r as Map?)?['path'] ?? ''}';
+    if (path.isEmpty) throw DiaryException('Сервер ще не вміє звіт — оновіть його');
+    return x.$1.replace(path: path, queryParameters: null);
+  }
+
+  /// Дані браслета по днях → сервер (сон, кроки, пульс спокою).
+  static Future<int> saveHealth(List<Map<String, dynamic>> days) async {
+    if (days.isEmpty) return 0;
+    final n = await myName();
+    final r = await _req('PUT', '/api/{dev}/diary/health', body: {'days': days, 'person': n});
+    return ((r as Map?)?['n'] as num?)?.toInt() ?? 0;
+  }
+
+  static Future<void> _cacheProfile(DiaryProfile p) async {
+    _ownNames(p);
+    await (await SharedPreferences.getInstance()).setString(profileKey, jsonEncode(p.j));
+  }
+
+  static void _ownNames(DiaryProfile p) {
+    diaryOwnNames
+      ..clear()
+      ..addAll({for (final o in p.own) o.$1: (o.$2, o.$3)});
+  }
 
   /// Свій профіль із сервера (без акаунтів — за іменем «Хто»); без зв'язку — з телефону.
   static Future<DiaryProfile> profile() async {
@@ -815,7 +866,8 @@ class DiaryWidgetSync {
     final items = <Map<String, dynamic>>[];
     final list = [...mine.where((e) => !e.time.isBefore(day))]..sort((a, b) => a.time.compareTo(b.time));
     for (final e in list) {
-      for (final m in diaryMeds.where((m) => e.tags.contains(m.$1))) {
+      final own = [for (final o in diaryOwnNames.entries) if (o.key.startsWith('m_')) (o.key, o.value.$1, o.value.$2)];
+      for (final m in [...diaryMeds, ...own].where((m) => e.tags.contains(m.$1))) {
         items.add({'k': m.$1, 'e': m.$3, 'n': m.$2, 't': '${two(e.time.hour)}:${two(e.time.minute)}'});
       }
     }
@@ -877,9 +929,10 @@ class DiaryWidgetSync {
         await HomeWidget.saveWidgetData<String>('d_l$i', '${sc.$2} ${sc.$1}');
       }
       // ліки для вікна віджета: «m_pain|💊|Від болю»
-      await HomeWidget.saveWidgetData<String>('d_meds_list', [for (final m in diaryMeds) '${m.$1}|${m.$3}|${m.$2}'].join('\n'));
+      final prof = await Diary.cachedProfile();
+      await HomeWidget.saveWidgetData<String>('d_meds_list', [for (final m in prof.meds) '${m.$1}|${m.$3}|${m.$2}'].join('\n'));
       await HomeWidget.saveWidgetData<String>(
-          'd_acts_list', [for (final m in diaryActivities) '${m.$1}|${m.$3}|${m.$2}'].join('\n'));
+          'd_acts_list', [for (final m in prof.acts) '${m.$1}|${m.$3}|${m.$2}'].join('\n'));
       if (tip != null) await HomeWidget.saveWidgetData<String>('d_tip', tip);
       await HomeWidget.updateWidget(qualifiedAndroidName: android);
     } catch (e) {
@@ -978,6 +1031,9 @@ class DiaryNudges {
         await Alerts.notify(7700, 'Як ви сьогодні?', 'Відмітьте за кілька секунд: $rows. Так закономірності знайдуться швидше.',
             channel: 'diary', payload: 'diary');
       }
+    }
+    if (prof.checkins.isNotEmpty && prof.mode != 'off') {
+      await DiaryCheckin.maybe(p, t, prof.checkins, lastEntryMs: await _lastEntry(p));
     }
     if (prof.warn) await _warn(p, t);
     if (prof.smart) await _smart(p, t);

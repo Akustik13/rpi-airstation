@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'diary_checkin.dart';
 import 'notif_log.dart';
 import 'photo_today.dart';
 
@@ -29,6 +30,7 @@ class Alerts {
   static void Function(String key, String target)? onMessage;
 
   static void _onTap(NotificationResponse r) {
+    if (DiaryCheckin.handle(r)) return; // кнопка «як ви?» — записати, нічого не відкривати
     if (PhotoToday.handle(r)) return;
     final m = NotifLog.parse(r.payload);
     if (m != null && onMessage != null) {
@@ -50,6 +52,7 @@ class Alerts {
       await _plugin.initialize(
         settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
         onDidReceiveNotificationResponse: _onTap,
+        onDidReceiveBackgroundNotificationResponse: diaryCheckinBg,
       );
       _ready = true;
       // додаток запустили тапом по сповіщенню «Що за день»
@@ -132,6 +135,7 @@ class Alerts {
       await _plugin.initialize(
         settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
         onDidReceiveNotificationResponse: _onTap,
+        onDidReceiveBackgroundNotificationResponse: diaryCheckinBg,
       );
       _ready = true;
     } catch (e) {
@@ -160,6 +164,7 @@ class Alerts {
     String body, {
     String channel = 'photo_send',
     String? payload,
+    List<AndroidNotificationAction>? actions,
   }) async {
     if (!await _ensure()) return;
     final (name, desc) = _channels[channel] ?? (channel, '');
@@ -179,6 +184,7 @@ class Alerts {
             channelDescription: desc,
             importance: Importance.defaultImportance,
             styleInformation: _big(title, body),
+            actions: actions,
           ),
         ),
       );

@@ -27,6 +27,9 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
   bool _askWhy = true, _askPlace = true, _remind = false, _warn = true, _busy = false, _loading = true;
   int _remindH = 24;
   String _report = 'off';
+  final _own = <(String, String, String)>[]; // свої ліки й заняття: (m_u1|a_u1, назва, емодзі)
+  final _chk = <int>[]; // «як ви?» о цих годинах; порожньо — вимкнено
+  bool _chkOn = false;
   late bool _wizard = widget.wizard;
   int _stepI = 0; // 0 — вступ, далі кроки анкети
 
@@ -58,7 +61,19 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
     _warn = p.warn;
     _remindH = const [12, 24, 48, 72].contains(p.remindH) ? p.remindH : 24;
     _report = p.report;
+    _own.addAll(p.own);
+    _chk.addAll(p.checkins.isEmpty ? const [9, 14, 20] : p.checkins);
+    _chkOn = p.checkins.isNotEmpty;
     if (mounted) setState(() => _loading = false);
+  }
+
+  void _addOwn(String kind) {
+    if (_own.length >= 20) return;
+    var n = 1;
+    while (_own.any((o) => o.$1 == '${kind}_u$n')) {
+      n++;
+    }
+    setState(() => _own.add(('${kind}_u$n', '', kind == 'm' ? '💊' : '⭐')));
   }
 
   /// Вибір стану одразу підказує симптоми, здогадки й шкалу для оцінки.
@@ -113,6 +128,11 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
       'warn': _warn,
       'remind_h': _remindH,
       'report': _report,
+      'own': [
+        for (final o in _own)
+          if (o.$2.trim().isNotEmpty) {'key': o.$1, 'name': o.$2.trim(), 'emoji': o.$3},
+      ],
+      'checkins': _chkOn ? (_chk.toSet().toList()..sort()) : <int>[],
     });
     try {
       final saved = await Diary.saveProfile(p);
@@ -264,6 +284,47 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
           subtitle: Text(t.$4, style: const TextStyle(color: kMuted, fontSize: 12)),
         ),
     ]),
+    ('Свої ліки й заняття', 'Чого немає у списку — додайте: з\'явиться у формі запису й у віджеті', [
+      for (var i = 0; i < _own.length; i++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(children: [
+            SizedBox(
+                width: 64,
+                child: Text(_own[i].$1.startsWith('m_') ? 'ліки' : 'заняття',
+                    style: const TextStyle(color: kMuted, fontSize: 12))),
+            SizedBox(
+              width: 44,
+              child: TextFormField(
+                initialValue: _own[i].$3,
+                maxLength: 8,
+                textAlign: TextAlign.center,
+                decoration: const InputDecoration(counterText: '', isDense: true),
+                onChanged: (v) => _own[i] = (_own[i].$1, _own[i].$2, v),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextFormField(
+                key: ValueKey(_own[i].$1),
+                initialValue: _own[i].$2,
+                maxLength: 30,
+                decoration: const InputDecoration(hintText: 'назва', counterText: '', isDense: true),
+                onChanged: (v) => _own[i] = (_own[i].$1, v, _own[i].$3),
+              ),
+            ),
+            IconButton(
+                tooltip: 'Прибрати',
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () => setState(() => _own.removeAt(i))),
+          ]),
+        ),
+      if (_own.isEmpty) const Text('Поки немає', style: TextStyle(color: kMuted, fontSize: 12)),
+      _wrap([
+        ActionChip(label: const Text('＋ ліки'), onPressed: () => _addOwn('m')),
+        ActionChip(label: const Text('＋ заняття'), onPressed: () => _addOwn('a')),
+      ]),
+    ]),
     ('Коли погано', 'Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу', [
       SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -293,6 +354,35 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
             'коротко, що може відчуватися і що допоможе. Раз на день на кожну подію.',
             style: TextStyle(color: kMuted, fontSize: 12)),
       ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        value: _chkOn,
+        onChanged: (v) async {
+          setState(() => _chkOn = v);
+          if (v) await Alerts.requestPermission();
+        },
+        title: const Text('«Як ви?» у звичні години'),
+        subtitle: const Text(
+            'Сповіщення з кнопками «погано / так собі / добре» — відповідь записується одразу, з часом. '
+            'Так у щоденнику будуть і добрі дні, і висновки будуть чесніші.',
+            style: TextStyle(color: kMuted, fontSize: 12)),
+      ),
+      if (_chkOn) ...[
+        _label('О котрій питати (до 3)'),
+        _wrap([
+          for (final h in const [7, 8, 9, 10, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22])
+            FilterChip(
+              label: Text('$h:00'),
+              selected: _chk.contains(h),
+              onSelected: (on) => setState(() {
+                if (on && _chk.length >= 3) _chk.removeAt(0);
+                on ? _chk.add(h) : _chk.remove(h);
+              }),
+            ),
+        ]),
+        const SizedBox(height: 8),
+      ],
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         dense: true,
@@ -334,6 +424,7 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
         'впливає, ні, чи ще не ясно.',
     'Що система враховує сама': 'Погода, тиск, бурі, Місяць, повітря в кімнаті додаються автоматично — вам нічого '
         'вводити не треба. Вимкніть те, що вам не цікаво.',
+    'Свої ліки й заняття': 'Напр. «Ібупрофен» чи «Басейн». Аналіз рахує їх так само, як стандартні.',
     'Коли погано': 'Одне коротке питання, щоб відрізнити погоду від стресу чи недосипу. Можна пропускати.',
     'Нагадування й звіти': 'Що й коли повідомляти на цьому телефоні. Усе лише вдень і не частіше, ніж раз на день на подію.',
   };

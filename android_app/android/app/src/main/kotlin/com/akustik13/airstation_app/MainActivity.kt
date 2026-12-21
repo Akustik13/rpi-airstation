@@ -1,5 +1,6 @@
 package com.akustik13.airstation_app
 
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 
-class MainActivity : FlutterActivity()
+// FragmentActivity — для вікна дозволів Health Connect (плагін health); решті плагінів байдуже
+class MainActivity : FlutterFragmentActivity()

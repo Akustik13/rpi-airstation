@@ -2,8 +2,10 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/diary.dart';
+import '../services/diary_health.dart';
 import 'common.dart';
 import 'diary_cards.dart';
 import 'diary_help_page.dart';
@@ -44,6 +46,9 @@ class _DiaryPageState extends State<DiaryPage> {
   DiaryToday? _today; // прогноз на сьогодні
   List<DiaryMaybe> _maybe = const []; // «може бути пов'язано» після щойно відміченого симптому
   final _scroll = ScrollController();
+  int? _chartDays; // 7 / 30 / 60; null — за замовчуванням (тиждень, поки записів мало)
+  String _band = ''; // браслет: '' — не підключено, інакше підсумок останнього дня
+  String _bandSt = ''; // available | update | missing
 
   @override
   void initState() {
@@ -79,6 +84,7 @@ class _DiaryPageState extends State<DiaryPage> {
     });
     try {
       await Diary.flush();
+      await DiaryHealth.sync();
       final r = await Future.wait([Diary.list(person: _query), Diary.insights(person: _query), Diary.profile()]);
       _list = r[0] as DiaryList;
       _ins = r[1] as DiaryInsights;
@@ -99,6 +105,8 @@ class _DiaryPageState extends State<DiaryPage> {
       _err = '$e';
     }
     _queued = (await Diary.queue()).length;
+    _band = await DiaryHealth.enabled() ? _orOn(await DiaryHealth.lastSummary()) : '';
+    if (_band.isEmpty && _bandSt.isEmpty) _bandSt = await DiaryHealth.status();
     if (mounted) setState(() => _loading = false);
     // перший візит без анкети — одразу помічник налаштування (один раз; далі — картка «Налаштуйте»)
     if (_err == null && _list != null && !_prof.done && (_list!.me == null || _person == _list!.me)) {
@@ -317,20 +325,17 @@ class _DiaryPageState extends State<DiaryPage> {
             const SectionTitle('Результати: що помічено у ваших записах'),
             _insightsCard(),
             if ((_ins?.sens ?? const []).isNotEmpty) _sensCard(_ins!.sens),
-            if ((l?.entries.length ?? 0) > 1) ...[
-              const SectionTitle('Останні 60 днів'),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 12, 12, 8),
-                  child: Column(children: [
-                    SizedBox(height: 170, child: CustomPaint(painter: _DiaryChart(l!.entries), size: Size.infinite)),
-                    const SizedBox(height: 6),
-                    const Text('Зелена — самопочуття, фіолетова — настрій (середнє за день). Стовпчики знизу — магнітні бурі Kp.',
-                        style: TextStyle(color: kMuted, fontSize: 12)),
-                  ]),
+            if ((l?.entries.length ?? 0) > 0) _chartCard(l!),
+            if (mine) _bandCard(),
+            if (mine && (l?.entries.isNotEmpty ?? false))
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: OutlinedButton.icon(
+                  onPressed: _report,
+                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                  label: const Text('Звіт для лікаря (за 30 днів, PDF)'),
                 ),
               ),
-            ],
             if (l != null && l.entries.isNotEmpty) ...[
               const SectionTitle('Записи'),
               for (final e in l.entries.reversed.take(60)) _entryTile(e, mine),
@@ -396,33 +401,11 @@ class _DiaryPageState extends State<DiaryPage> {
                     ),
                 ]),
               ],
-              const SizedBox(height: 12),
-              const Text('Приймали ліки? (якщо так)', style: TextStyle(color: kMuted, fontSize: 13)),
-              const SizedBox(height: 6),
-              Wrap(spacing: 6, runSpacing: 6, children: [for (final m in diaryMeds) _chip(m, _tags)]),
-              const SizedBox(height: 12),
-              const Text('Чим займалися? (за бажанням)', style: TextStyle(color: kMuted, fontSize: 13)),
-              const Text('Подивлюся, як це впливає на вас того ж дня', style: TextStyle(color: kMuted, fontSize: 11)),
-              const SizedBox(height: 6),
-              Wrap(spacing: 6, runSpacing: 6, children: [for (final a in diaryActivities) _chip(a, _tags)]),
               if (diaryLow(_well, _mood, _scores) && (_prof.askWhy || _prof.askPlace)) ...[
                 const SizedBox(height: 10),
                 _whyBox(_tags),
               ],
-              Theme(
-                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(bottom: 6),
-                  title: const Text('Детальніше (за бажанням)', style: TextStyle(color: kMuted, fontSize: 13)),
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Wrap(spacing: 6, runSpacing: 6, children: [for (final s in diaryExtras) _chip(s, _tags)]),
-                    ),
-                  ],
-                ),
-              ),
+              _moreBox(),
               const SizedBox(height: 10),
               TextField(
                 controller: _note,
@@ -458,6 +441,165 @@ class _DiaryPageState extends State<DiaryPage> {
           ),
         ),
       );
+
+  /// Ліки, заняття й деталі — згорнуто під «＋», щоб анкета була короткою; обране видно в заголовку.
+  Widget _moreBox() {
+    final meds = _prof.meds, acts = _prof.acts;
+    final picked = [
+      for (final s in [...meds, ...acts, ...diaryExtras])
+        if (_tags.contains(s.$1)) '${s.$3} ${s.$2}',
+    ];
+    return Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        key: ValueKey('more${_edit?.id ?? 0}'),
+        initiallyExpanded: picked.isNotEmpty,
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: 6),
+        title: Text(picked.isEmpty ? '＋ Ліки, заняття, деталі' : '＋ ${picked.join(', ')}',
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 13)),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Приймали ліки?', style: TextStyle(color: kMuted, fontSize: 13)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [for (final m in meds) _chip(m, _tags)]),
+              const SizedBox(height: 12),
+              const Text('Чим займалися? (подивлюся, як це впливає того ж дня)', style: TextStyle(color: kMuted, fontSize: 13)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [for (final a in acts) _chip(a, _tags)]),
+              const SizedBox(height: 12),
+              const Text('Детальніше', style: TextStyle(color: kMuted, fontSize: 13)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [for (final s in diaryExtras) _chip(s, _tags)]),
+              const SizedBox(height: 6),
+              Text('Свого немає у списку? Додайте в налаштуваннях › «Свої ліки й заняття»',
+                  style: TextStyle(color: kMuted.withValues(alpha: 0.8), fontSize: 11)),
+            ]),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Графік: тиждень, поки записів мало (видно збіги ще до висновків), далі — місяць; таблетки й заняття — мітками.
+  Widget _chartCard(DiaryList l) {
+    final daysSeen = (_ins?.days ?? 0);
+    final days = _chartDays ?? (daysSeen < 14 ? 7 : 30);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SectionTitle('По днях'),
+      Align(
+        alignment: Alignment.centerRight,
+        child: SegmentedButton<int>(
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          segments: const [
+            ButtonSegment(value: 7, label: Text('7 дн.')),
+            ButtonSegment(value: 30, label: Text('30 дн.')),
+            ButtonSegment(value: 60, label: Text('60 дн.')),
+          ],
+          selected: {days},
+          onSelectionChanged: (s) => setState(() => _chartDays = s.first),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 12, 12, 8),
+          child: Column(children: [
+            SizedBox(height: 190, child: CustomPaint(painter: _DiaryChart(l.entries, days), size: Size.infinite)),
+            const SizedBox(height: 6),
+            const Wrap(spacing: 10, runSpacing: 2, children: [
+              _Legend(kGood, '━ самопочуття'),
+              _Legend(Color(0xFFA78BFA), '━ настрій'),
+              _Legend(Color(0xFF9E9E9E), '┅ тиск'),
+              _Legend(kWarn, '💊 ліки'),
+              _Legend(Color(0xFF4DD0E1), '▲ заняття'),
+              _Legend(kBad, '● симптом'),
+              _Legend(kMuted, '▮ буря Kp'),
+            ]),
+            if (daysSeen < 14)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('Висновки — після 14 днів записів, а збіги видно вже тут: напр. ● симптом там, де ┅ тиск падає.',
+                    style: TextStyle(color: kMuted, fontSize: 12)),
+              ),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  /// Браслет (Garmin, Samsung…) через Health Connect: сон, кроки, пульс спокою — для аналізу.
+  Widget _bandCard() {
+    final on = _band.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Text('⌚', style: TextStyle(fontSize: 22)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(on ? 'Браслет підключено' : 'Браслет (Garmin, Samsung…)',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+              if (on) IconButton(tooltip: 'Оновити зараз', icon: const Icon(Icons.sync), onPressed: _bandSync),
+            ]),
+            const SizedBox(height: 4),
+            Text(
+                on
+                    ? 'Останній день: $_band. Сон, кроки й пульс спокою враховуються в аналізі.'
+                    : 'Сон, кроки й пульс спокою з Health Connect — щоб знайти, як вони на вас впливають. '
+                        'У Garmin Connect увімкніть: Налаштування › Health Connect.',
+                style: const TextStyle(fontSize: 12, color: kMuted)),
+            if (!on) ...[
+              const SizedBox(height: 8),
+              FilledButton.tonal(
+                  onPressed: _bandSt == 'missing' ? DiaryHealth.install : _bandConnect,
+                  child: Text(_bandSt == 'missing' ? 'Встановити Health Connect' : 'Підключити браслет')),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _bandConnect() async {
+    try {
+      final ok = await DiaryHealth.connect();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok ? 'Браслет підключено' : 'Health Connect не дав дозволу — можна спробувати ще раз')));
+      await _load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Health Connect: $e')));
+    }
+  }
+
+  Future<void> _bandSync() async {
+    final n = await DiaryHealth.sync(force: true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(n > 0 ? 'Оновлено днів: $n' : 'Нових даних немає')));
+    _band = _orOn(await DiaryHealth.lastSummary());
+    if (mounted) setState(() {});
+  }
+
+  static String _orOn(String s) => s.isEmpty ? 'підключено' : s;
+
+  Future<void> _report() async {
+    try {
+      final u = await Diary.reportLink(days: 30);
+      if (!await launchUrl(u, mode: LaunchMode.externalApplication) && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не вдалося відкрити браузер')));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
 
   /// Симптоми: спершу обрані в налаштуваннях (без тих, що оцінюються шкалою), решта — під «ще…».
   List<Widget> _symChips() {
@@ -728,16 +870,25 @@ String _fmtTime(DateTime t) {
   return '${p(t.day)}.${p(t.month)} ${p(t.hour)}:${p(t.minute)}';
 }
 
-/// Денні середні самопочуття/настрою + Kp стовпчиками.
+class _Legend extends StatelessWidget {
+  const _Legend(this.color, this.text);
+  final Color color;
+  final String text;
+  @override
+  Widget build(BuildContext context) => Text(text, style: TextStyle(color: color, fontSize: 11));
+}
+
+/// Денні середні самопочуття/настрою, тиск (пунктир), Kp стовпчиками, мітки ліків, занять і симптомів.
 class _DiaryChart extends CustomPainter {
-  _DiaryChart(this.es);
+  _DiaryChart(this.es, [this.days = 60]);
   final List<DiaryEntry> es;
+  final int days;
 
   @override
   void paint(Canvas c, Size s) {
-    const l = 26.0, b = 24.0, t = 6.0;
+    const l = 26.0, b = 40.0, t = 6.0;
     final now = DateTime.now();
-    final t0 = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 60));
+    final t0 = DateTime(now.year, now.month, now.day).subtract(Duration(days: this.days - 1));
     final span = now.difference(t0).inMinutes.toDouble();
     double x(DateTime d) => l + d.difference(t0).inMinutes / span * (s.width - l);
     double y(double v) => t + (5 - v) / 4 * (s.height - t - b);
@@ -765,6 +916,51 @@ class _DiaryChart extends CustomPainter {
       c.drawRect(Rect.fromLTWH(x(d.add(const Duration(hours: 12))) - 2.5, s.height - h, 5, h),
           Paint()..color = kp >= 5 ? kBad : (kp >= 4 ? kWarn : kGood.withValues(alpha: 0.5)));
     }
+    // тиск — пунктиром у власному масштабі
+    final ps = <Offset>[];
+    final pv = <(DateTime, double)>[];
+    for (final d in keys) {
+      final p = days[d]!.map((e) => (e.f['p'] as num?)?.toDouble()).whereType<double>().toList();
+      if (p.isNotEmpty) pv.add((d, p.reduce((a, b) => a + b) / p.length));
+    }
+    if (pv.length >= 2) {
+      final lo = pv.map((e) => e.$2).reduce(min), hi = pv.map((e) => e.$2).reduce(max);
+      final sp = max(hi - lo, 1.0);
+      for (final (d, v) in pv) {
+        ps.add(Offset(x(d.add(const Duration(hours: 12))), t + (hi - v) / sp * (s.height - t - b)));
+      }
+      final paint = Paint()
+        ..color = const Color(0xFF9E9E9E)
+        ..strokeWidth = 1.2;
+      for (var i = 0; i + 1 < ps.length; i++) {
+        final a = ps[i], z = ps[i + 1];
+        const n = 8;
+        for (var k = 0; k < n; k += 2) {
+          c.drawLine(Offset.lerp(a, z, k / n)!, Offset.lerp(a, z, (k + 1) / n)!, paint);
+        }
+      }
+    }
+    // мітки під графіком: ліки (💊), заняття (▲), симптом (●) — у час запису
+    for (final e in es) {
+      if (e.time.isBefore(t0)) continue;
+      final xx = x(e.time);
+      if (e.tags.any((g) => g.startsWith('m_'))) {
+        final tp = TextPainter(text: const TextSpan(text: '💊', style: TextStyle(fontSize: 9)), textDirection: TextDirection.ltr)
+          ..layout();
+        tp.paint(c, Offset(xx - tp.width / 2, s.height - b + 1));
+      }
+      if (e.tags.any((g) => g.startsWith('a_'))) {
+        final p = Path()
+          ..moveTo(xx, s.height - b + 13)
+          ..lineTo(xx - 4, s.height - b + 20)
+          ..lineTo(xx + 4, s.height - b + 20)
+          ..close();
+        c.drawPath(p, Paint()..color = const Color(0xFF4DD0E1));
+      }
+      final sym = e.tags.any((g) => !g.contains('_') && g.isNotEmpty) ||
+          e.scores.entries.any((sc) => sc.value <= diaryScoreThreshold(sc.key));
+      if (sym) c.drawCircle(Offset(xx + 6, s.height - b + 17), 2.5, Paint()..color = kBad);
+    }
     for (final (k, col) in [('well', kGood), ('mood', const Color(0xFFA78BFA))]) {
       final pts = <Offset>[];
       for (final d in keys) {
@@ -785,5 +981,5 @@ class _DiaryChart extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DiaryChart o) => o.es != es;
+  bool shouldRepaint(_DiaryChart o) => o.es != es || o.days != days;
 }

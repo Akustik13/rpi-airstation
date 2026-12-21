@@ -163,6 +163,7 @@ List<String> _demoCycle() {
 
 Map<String, dynamic> _f(int i, double dp) => {
       'dp24': dp,
+      'p': (1013 + 10 * sin(i / 3.1 - 0.4)).roundToDouble(),
       'kp': i % 9 == 0 ? 5.3 : 2.0 + (i % 3) * 0.7,
       'moon_ill': (50 + 50 * cos(i / 29.5 * 2 * pi)).roundToDouble(),
     };
@@ -181,7 +182,11 @@ final List<Map<String, dynamic>> _demo = () {
           'tz': 60,
           'well': i == 45 ? 2 : w,
           'mood': (3 + r.nextInt(3)).clamp(1, 5),
-          'tags': dp < -3 ? ['headache'] : <String>[],
+          'tags': [
+            if (dp < -3) 'headache',
+            if (dp < -4.5) 'm_pain',
+            if (i % 4 == 1) 'a_gym',
+          ],
           'note': i % 11 == 0 ? 'після роботи' : '',
           'person': '',
           'factors': _f(i, double.parse(dp.toStringAsFixed(1))),
