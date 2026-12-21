@@ -8,6 +8,7 @@ import 'allergy_page.dart';
 import 'astro_more.dart' show AstroPage;
 import 'common.dart';
 import 'diary_page.dart';
+import 'messages_page.dart';
 import 'photos_page.dart';
 import 'room_cards.dart';
 import 'tags_pages.dart';
@@ -162,6 +163,12 @@ List<MenuSection> appMenu(
                 onConnectStation,
               )
             : MenuEntry(Icons.link, 'Підключити станцію', 'мітки збиратимуть історію цілодобово', onConnectStation),
+      MenuEntry(
+        Icons.notifications_none,
+        'Повідомлення',
+        'повний текст сповіщень додатка',
+        () => page(() => MessagesPage(station: st)),
+      ),
       MenuEntry(
         Icons.help_outline,
         'Довідка і про додаток',
