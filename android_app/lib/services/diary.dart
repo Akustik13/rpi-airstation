@@ -60,6 +60,21 @@ const diaryMeds = [
   ('m_other', 'Інші ліки', '💉'),
 ];
 
+/// Чим займалися (кілька відповідей, тег a_*): будь-коли, не лише коли погано. Сервер шукає, як це
+/// впливає на самопочуття й симптоми того ж дня (до 16 год після).
+const diaryActivities = [
+  ('a_gym', 'Спортзал', '🏋️'),
+  ('a_run', 'Біг, велосипед', '🚴'),
+  ('a_walk', 'Прогулянка', '🚶'),
+  ('a_swim', 'Плавання', '🏊'),
+  ('a_yoga', 'Йога, розтяжка', '🧘'),
+  ('a_sauna', 'Сауна, лазня', '🧖'),
+  ('a_physical', 'Фізична робота, сад', '🛠️'),
+  ('a_desk', "Робота за комп'ютером", '💻'),
+  ('a_trip', 'Дорога, поїздка', '🚗'),
+  ('a_party', 'Гості, свято', '🎉'),
+];
+
 /// Коли турбувало (для симптомів): одна відповідь, тег d_*.
 const diaryDurations = [
   ('d_now', 'Щойно', '⏱️'),
@@ -389,7 +404,7 @@ int diaryScoreThreshold(String key) => const {'sleep', 'fatigue', 'irritable'}.c
 }
 
 String symptomLabel(String k) {
-  for (final s in [...diarySymptoms, ...diaryCauses, ...diaryPlaces, ...diaryExtras, ...diaryDurations, ...diaryMeds]) {
+  for (final s in [...diarySymptoms, ...diaryCauses, ...diaryPlaces, ...diaryExtras, ...diaryDurations, ...diaryMeds, ...diaryActivities]) {
     if (s.$1 == k) return '${s.$3} ${s.$2}';
   }
   return k;
@@ -863,6 +878,8 @@ class DiaryWidgetSync {
       }
       // ліки для вікна віджета: «m_pain|💊|Від болю»
       await HomeWidget.saveWidgetData<String>('d_meds_list', [for (final m in diaryMeds) '${m.$1}|${m.$3}|${m.$2}'].join('\n'));
+      await HomeWidget.saveWidgetData<String>(
+          'd_acts_list', [for (final m in diaryActivities) '${m.$1}|${m.$3}|${m.$2}'].join('\n'));
       if (tip != null) await HomeWidget.saveWidgetData<String>('d_tip', tip);
       await HomeWidget.updateWidget(qualifiedAndroidName: android);
     } catch (e) {

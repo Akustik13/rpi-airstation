@@ -161,7 +161,8 @@ class _DiaryPageState extends State<DiaryPage> {
   }
 
   Future<void> _save() async {
-    if (_vals.isEmpty) {
+    // лише таблетка чи лише «спортзал» — теж відмітка (зі своїм часом)
+    if (_vals.isEmpty && !_tags.any((t) => t.startsWith('m_') || t.startsWith('a_'))) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Оберіть, як ви почуваєтесь')));
       return;
     }
@@ -399,6 +400,11 @@ class _DiaryPageState extends State<DiaryPage> {
               const Text('Приймали ліки? (якщо так)', style: TextStyle(color: kMuted, fontSize: 13)),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 6, children: [for (final m in diaryMeds) _chip(m, _tags)]),
+              const SizedBox(height: 12),
+              const Text('Чим займалися? (за бажанням)', style: TextStyle(color: kMuted, fontSize: 13)),
+              const Text('Подивлюся, як це впливає на вас того ж дня', style: TextStyle(color: kMuted, fontSize: 11)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [for (final a in diaryActivities) _chip(a, _tags)]),
               if (diaryLow(_well, _mood, _scores) && (_prof.askWhy || _prof.askPlace)) ...[
                 const SizedBox(height: 10),
                 _whyBox(_tags),

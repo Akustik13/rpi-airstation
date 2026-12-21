@@ -49,6 +49,18 @@ class DiaryWidget : HomeWidgetProvider() {
             Triple("m_sleep", "🌙", "Снодійне, заспокійливе"),
             Triple("m_other", "💉", "Інші ліки"),
         )
+        val ACTS = listOf(
+            Triple("a_gym", "🏋️", "Спортзал"),
+            Triple("a_run", "🚴", "Біг, велосипед"),
+            Triple("a_walk", "🚶", "Прогулянка"),
+            Triple("a_swim", "🏊", "Плавання"),
+            Triple("a_yoga", "🧘", "Йога, розтяжка"),
+            Triple("a_sauna", "🧖", "Сауна, лазня"),
+            Triple("a_physical", "🛠️", "Фізична робота, сад"),
+            Triple("a_desk", "💻", "Робота за комп'ютером"),
+            Triple("a_trip", "🚗", "Дорога, поїздка"),
+            Triple("a_party", "🎉", "Гості, свято"),
+        )
 
         fun word(key: String, v: Int): String = when {
             v !in 1..5 -> "—"
@@ -67,13 +79,16 @@ class DiaryWidget : HomeWidgetProvider() {
             return (if (r.isEmpty()) listOf("well", "mood") else r).take(ROWS)
         }
 
-        fun meds(d: SharedPreferences): List<Triple<String, String, String>> {
-            val out = (d.getString("d_meds_list", "") ?: "").split("\n").mapNotNull {
+        fun meds(d: SharedPreferences): List<Triple<String, String, String>> = list(d, "d_meds_list", "m_", MEDS)
+
+        /** Активності («Чим займалися?», a_*): Dart пише d_acts_list у тому ж форматі. */
+        fun acts(d: SharedPreferences): List<Triple<String, String, String>> = list(d, "d_acts_list", "a_", ACTS)
+
+        private fun list(d: SharedPreferences, key: String, prefix: String, def: List<Triple<String, String, String>>) =
+            (d.getString(key, "") ?: "").split("\n").mapNotNull {
                 val p = it.split("|")
-                if (p.size >= 3 && p[0].startsWith("m_")) Triple(p[0], p[1], p[2]) else null
-            }
-            return out.ifEmpty { MEDS }
-        }
+                if (p.size >= 3 && p[0].startsWith(prefix)) Triple(p[0], p[1], p[2]) else null
+            }.ifEmpty { def }
 
         /** Останні оцінки за сьогодні (з додатку й із віджета). */
         fun today(d: SharedPreferences): JSONObject {
@@ -154,7 +169,9 @@ class DiaryWidget : HomeWidgetProvider() {
             scores.length() > 0 -> scores.getInt(scores.keys().next())
             else -> 0
         }
-        val face = if (first in 1..5) FACES[first] else "💊"
+        val tags = body.optJSONArray("tags") ?: JSONArray()
+        val onlyAct = (0 until tags.length()).none { tags.optString(it).startsWith("m_") }
+        val face = if (first in 1..5) FACES[first] else if (onlyAct) "🏃" else "💊"
         var low = first in 1..2
         for (k in scores.keys()) if (scores.getInt(k) <= 2) low = true
         remember(d, body)
