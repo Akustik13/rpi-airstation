@@ -201,6 +201,12 @@ def build(ents, prof, ins, health, person_name, days, now=None):
         need = (ins or {}).get('need_days') or D.MIN_DAYS
         p.append(f'<p class="muted">Поки замало даних: днів спостережень {(ins or {}).get("days", len(dlist))} з {need}.</p>')
 
+    links = ((ins or {}).get('body') or {}).get('links') or []
+    if links:
+        p.append('<h2>Сон і пульс спокою: з чим пов\'язані</h2><ul>' +
+                 ''.join(f'<li>{_esc(x["text"])} <span class="muted">— {_esc(x.get("strength_text", ""))}</span></li>'
+                         for x in links[:6]) + '</ul>')
+
     notes = [e for e in ents if (e.get('note') or '').strip()]
     if notes:
         p.append('<h2>Нотатки</h2><table>')

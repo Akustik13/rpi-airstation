@@ -1153,6 +1153,22 @@ def health_factors(health, ts, tz):
         out['steps_prev'] = hp['steps']
     if h.get('rhr') is not None:
         out['rhr'] = h['rhr']
+    out.update(health_norms(health, ts, tz))
+    return out
+
+
+def health_norms(health, ts, tz=0, days=30, need=5):
+    """«Ваша норма» з браслета — медіана за 30 днів до цього дня: sleep_norm, rhr_norm, steps_norm."""
+    if not health:
+        return {}
+    today, first = _day(ts, tz), _day(ts - days * 86400, tz)
+    rows = [v for d, v in health.items() if first <= d < today]
+    out = {}
+    for k, nk in (('sleep_h', 'sleep_norm'), ('rhr', 'rhr_norm'), ('steps', 'steps_norm')):
+        v = sorted(x[k] for x in rows if x.get(k) is not None)
+        if len(v) >= need:
+            m = v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
+            out[nk] = round(m, 1) if k == 'sleep_h' else int(round(m))
     return out
 
 
@@ -1784,6 +1800,22 @@ def _mx(*v):
     return max(v) if v else None
 
 
+def _sleep_lvl(f):
+    s, n = f.get('sleep_h'), f.get('sleep_norm')
+    if s is None:
+        return 0, ''
+    lvl = 2 if s < 5 or (n and s <= n - 1.5) else 1 if s < 6 or (n and s <= n - 1) else 0
+    return lvl, f'мало сну ({_fmt(s, 1)} год' + (f', зазвичай {_fmt(n, 1)})' if n else ')')
+
+
+def _rhr_lvl(f):
+    r, n = f.get('rhr'), f.get('rhr_norm')
+    if r is None or not n:
+        return 0, ''
+    d = r - n
+    return (2 if d >= 8 else 1 if d >= 4 else 0), f'пульс спокою вищий за звичний ({int(r)} проти {int(n)})'
+
+
 RISKS = [  # (ключ, група факторів, емодзі, f→(рівень 0..2, опис ситуації) , симптоми, стани, фактори, порада)
     ('p_fall', 'pressure', '🌡️',
      lambda f: (2 if (f.get('dp24') or 0) <= -10 or (f.get('dp3') or 0) <= -4 else
@@ -1844,6 +1876,13 @@ RISKS = [  # (ключ, група факторів, емодзі, f→(ріве
          _mx(f.get('pollen_tree'), f.get('pollen_grass'), f.get('pollen_weed')) or 0),
      ('runny', 'eyes', 'breath'), ('allergy', 'asthma'),
      ('pollen_tree', 'pollen_grass', 'pollen_weed'), 'зачиняти вікна вдень, після вулиці вмитися'),
+    # браслет: мало сну минулої ночі і пульс спокою вищий за звичний (норма — медіана за 30 днів, body_norms)
+    ('sleep_short', 'body', '😴', lambda f: _sleep_lvl(f),
+     ('fatigue', 'headache', 'irritable', 'anxiety'), ('sleep', 'migraine'),
+     ('sleep_h',), 'день полегше, без важливих рішень; кава до 14:00, увечері лягти раніше'),
+    ('rhr_up', 'body', '❤️', lambda f: _rhr_lvl(f),
+     ('fatigue', 'headache', 'dizzy'), ('heart', 'hyper'),
+     ('rhr',), 'організм напружений (недосип, стрес, початок застуди) — легше навантаження, більше води й сну'),
     ('retro', 'planets', '🪐',
      lambda f: (1 if f.get('merc_retro') or (f.get('retro_n') or 0) >= 3 else 0,
                 'ретроградний Меркурій' if f.get('merc_retro') else f'ретроградні планети ({f.get("retro_n")})'),
@@ -1875,6 +1914,8 @@ GAUGES = {
             [(0, 150, 'good'), (150, 250, 'warn'), (250, 500, 'bad')]),
     'dust': ('Пил PM2.5', lambda f: _mx(f.get('pm25_in'), f.get('pm25_out')), 'мкг/м³', 0, 0, 100,
              [(0, 15, 'good'), (15, 35, 'warn'), (35, 100, 'bad')]),
+    'sleep_short': ('Сон минулої ночі', lambda f: f.get('sleep_h'), 'год', 1, 3, 10,
+                    [(3, 6, 'bad'), (6, 7, 'warn'), (7, 10, 'good')]),
     'pollen': ('Пилок', lambda f: _mx(f.get('pollen_tree'), f.get('pollen_grass'), f.get('pollen_weed')), 'зерен/м³', 0,
                0, 300, [(0, 30, 'good'), (30, 100, 'warn'), (100, 300, 'bad')]),
 }
@@ -1927,7 +1968,8 @@ SYM_HINTS = {
 RISK_NAME = {'p_fall': 'Падіння тиску', 'p_rise': 'Різке зростання тиску', 'storm': 'Магнітні бурі',
              'moon': 'Повня і молодик', 'cold': 'Різке похолодання', 'heat': 'Спека', 'damp': 'Сирість і холод',
              'dry': 'Сухе повітря в кімнаті', 'stuffy': 'Задуха (CO₂)', 'voc': 'Леткі речовини (VOC)',
-             'dust': 'Пил', 'pollen': 'Пилок', 'retro': 'Ретроградні планети'}
+             'dust': 'Пил', 'pollen': 'Пилок', 'retro': 'Ретроградні планети',
+             'sleep_short': 'Мало сну', 'rhr_up': 'Пульс спокою вищий за звичний'}
 SENS_MIN = 6        # стільки записів «під час» і «без» потрібно, щоб щось казати
 SENS_NO_N = 10      # «не впливає» — лише коли записів під час умови вже достатньо
 
@@ -1965,6 +2007,8 @@ def sensitivity(entries, beliefs=None, track_off=None):
                    or bool(set(e.get('tags') or ()) & set(syms)))
             (ex if lvl else rest).append(bad)
         n1, n0 = len(ex), len(rest)
+        if group == 'body' and not n1 + n0:
+            continue        # браслета немає — не показуємо «мало даних»
         p1 = sum(ex) / n1 if n1 else None
         p0 = sum(rest) / n0 if n0 else None
         item = {'key': key, 'name': RISK_NAME.get(key, key), 'emoji': emo, 'n_in': n1, 'n_out': n0,

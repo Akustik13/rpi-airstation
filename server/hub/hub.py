@@ -11,6 +11,7 @@
 (docs/PROTOCOL.md §5): airstation/<id>/state|status|cmd|resp.
 """
 import asyncio
+import calendar
 import base64
 import hashlib
 import hmac
@@ -30,6 +31,7 @@ from aiohttp import web
 from PIL import Image, ImageOps
 
 import diary as diary_mod
+import diary_advice
 import diary_report
 import whereabouts
 import accounts
@@ -1266,7 +1268,47 @@ async def diary_today(request):
     now, ents, f_now, ins = await _diary_now(request, dev, person, prof)
     out = diary_mod.outlook(prof, f_now, ins)
     out['now'] = {k: v for k, v in f_now.items() if isinstance(v, (int, float, str))}
+    # браслет: сон, пульс спокою, кроки вчора відносно вашої норми — на початок ранкового звіту
+    body = diary_advice.body_today(f_now)
+    if body['items']:
+        out['body'] = body
+        out['summary'] = f"{body['text']} {out['summary']}"
+    out['advice'] = diary_advice.advice(ins, prof)[:2]
     return web.json_response(out)
+
+
+async def _body_links(request, dev, person, ents):
+    """З чим пов'язані сон і пульс спокою: ніч (повітря в спальні о 3:00, тиск, буря, Місяць) і напередодні
+    (кроки, заняття, стрес). Фактори ночей кешуються (минулі ночі не змінюються)."""
+    d = request.app['diary']
+    health = d.health(dev, person)
+    if not health:
+        return {'n': 0, 'need': diary_advice.LINK_NEED, 'ready': False, 'links': []}
+    tz = next((e.get('tz') for e in reversed(ents) if e.get('tz') is not None), 0) or 0
+    days = sorted(health)[-90:]
+    ck = f'dnight:{dev}:{person or ""}'
+    cache = d.kv_get(ck) or {}
+    today = time.strftime('%Y-%m-%d', time.gmtime(time.time() + tz * 60))
+    todo = [x for x in days if x not in cache or x == today]
+    if todo:
+        loc = await _diary_loc(request, dev)
+        http = request.app['http']
+        night = lambda day: (calendar.timegm(time.strptime(day, '%Y-%m-%d')) - tz * 60 + 3 * 3600)
+        try:
+            if http is not None:
+                await d.ensure_kp(http, night(todo[0]), night(todo[-1]))
+                await d.ensure_wx(http, loc, night(todo[0]), night(todo[-1]))
+        except Exception as ex:
+            log.warning('diary body nights: %s', ex)
+        for day in todo:
+            f = d.compute_factors(dev, {'ts': night(day), 'tz': tz, 'person': person or ''}, loc)
+            cache[day] = {k: v for k, v in f.items() if k in diary_advice.NIGHT_FACTORS}
+        d.kv_set(ck, {k: cache[k] for k in sorted(cache)[-120:]})
+    tags = {}
+    for e in ents:
+        day = time.strftime('%Y-%m-%d', time.gmtime(e['ts'] + (e.get('tz') or 0) * 60))
+        tags.setdefault(day, set()).update(e.get('tags') or ())
+    return diary_advice.body_links(health, cache, tags)
 
 
 @routes.get('/api/{dev}/diary/nudge')
@@ -1298,10 +1340,16 @@ async def diary_insights(request):
     except Exception as ex:
         log.warning('diary refresh: %s', ex)
     prof = d.profile(dev, person) or {}
-    return web.json_response(diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
-                                 cycle=diary_mod.cycle_of(prof), health=d.health(dev, person),
-                                 names=diary_mod.own_names(prof),
-                                                 track_off=diary_mod.effective_off(prof)))
+    ins = diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
+                             cycle=diary_mod.cycle_of(prof), health=d.health(dev, person),
+                             names=diary_mod.own_names(prof), track_off=diary_mod.effective_off(prof))
+    try:
+        ins['body'] = await _body_links(request, dev, person, ents)
+    except Exception as ex:
+        log.warning('diary body links: %s', ex)
+        ins['body'] = None
+    ins['advice'] = diary_advice.advice(ins, prof, ins['body'])
+    return web.json_response(ins)
 
 
 @routes.get('/api/{dev}/diary/profile')
@@ -1387,6 +1435,10 @@ async def _report_html(request, dev, person, days):
     ins = diary_mod.insights(ents, beliefs=prof.get('beliefs'), focus=diary_mod.focus_of(prof),
                              cycle=diary_mod.cycle_of(prof), health=health, names=diary_mod.own_names(prof),
                              track_off=diary_mod.effective_off(prof))
+    try:
+        ins['body'] = await _body_links(request, dev, person, ents)
+    except Exception as ex:
+        log.warning('diary report body: %s', ex)
     name = person if person and not str(person).startswith('u_') else ''
     return diary_report.build(ents, prof, ins, health, name, days, now)
 
