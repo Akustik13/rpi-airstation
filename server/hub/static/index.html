@@ -1313,7 +1313,7 @@ function dgGauge(g){if(!g)return'';const W=v=>Math.max(0,Math.min(100,(v-g.min)/
 async function dgToday(pq){const box=$('#dgtoday');if(dgData?.me&&dgPerson!==dgData.me){box.classList.add('hide');return}
   try{const o=await api(`/api/${dev}/diary/today?${pq.slice(1)}`);
     box.innerHTML=`<div style="display:flex;align-items:center"><b>Сьогодні</b><span class="sp"></span><a href="#help" onclick="setTimeout(()=>{const d=[...document.querySelectorAll('#helpbox details')].find(x=>x.textContent.startsWith('Самопочуття'));if(d){d.open=true;d.scrollIntoView()}},300)" class="muted" style="font-size:12px">як це працює?</a></div>
-      <div class="muted" style="margin:4px 0 6px">${esc(o.summary)}</div>`+
+      <div class="muted" style="margin:4px 0 6px">${esc(o.summary)}</div>`+dgBody(o.body)+
       (o.risks||[]).slice(0,5).map(r=>`<div style="margin:4px 0;padding:6px 8px;border-left:3px solid ${DG_LC[r.level]};background:var(--card2);border-radius:6px">${r.emoji} ${esc(r.text)}${dgGauge(r.gauge)}
         <div class="muted" style="font-size:12px">${esc(r.why)}${r.sens!=null?' · ваша чутливість '+r.sens+' %':''}${r.tip?' · '+esc(r.tip):''}</div></div>`).join('')+
       ((o.focus||[]).length?`<div style="margin-top:8px"><div class="muted" style="font-size:12px">Що ви відстежуєте — що зараз може це порушити:</div>`+
@@ -1430,6 +1430,18 @@ function dgEditDone(){dgEdit=null;dgSel={well:null,mood:null,tags:new Set()};dgB
   $('#dgnote').value='';$('#dgts').value=dgLocalNow();$('#dgsave').textContent='Зберегти';$('#dgcancel').classList.add('hide')}
 async function dgDel(id){if(!confirm('Видалити запис?'))return;try{await api(`/api/${dev}/diary/${id}`,{method:'DELETE'});loadDiary(true)}catch(e){toast(e.message)}}
 // Розширений звіт: чутливість до кожної умови — повзунок 0–100 % і висновок (впливає / не впливає / ще з'ясовуємо)
+// браслет: сон, пульс спокою, кроки вчора відносно вашої норми
+function dgBody(b){if(!b||!(b.items||[]).length)return'';const Z={good:'#3fb950',warn:'#e9b949',bad:'#e66'};
+  return `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 6px">`+b.items.map(i=>`<div style="flex:1;min-width:110px;padding:6px 8px;border-radius:8px;background:var(--card2);border-top:3px solid ${Z[i.zone]}">
+    <div class="muted" style="font-size:12px">${i.emoji} ${esc(i.label)}</div><b>${esc(i.text)}</b><div class="muted" style="font-size:11px">${esc(i.note&&i.note!=='як зазвичай'?i.note:(i.norm||''))}</div></div>`).join('')+'</div>'}
+// поради за вашими закономірностями + з чим пов'язані сон і пульс
+function dgAdvice(ins){const a=ins.advice||[],b=ins.body;
+  if(a.length)$('#dgins').insertAdjacentHTML('afterbegin',`<div style="margin:0 0 12px"><h3 style="margin:0 0 6px">💡 Поради ${a[0].general?'<span class="muted" style="font-size:12px;font-weight:400">— загальні, поки ваших висновків немає</span>':'— з ваших записів'}</h3>`+
+    a.map(x=>`<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--card2)"><b>${x.emoji} ${esc(x.title)}</b><div style="margin-top:2px">${esc(x.text)}</div>${x.why?`<div class="muted" style="font-size:12px;margin-top:3px">Чому: ${esc(x.why)}${x.strength_text?' · '+esc(x.strength_text):''}</div>`:''}</div>`).join('')+'</div>');
+  if(b&&b.n){$('#dgins').insertAdjacentHTML('beforeend',`<details style="margin-top:12px"${(b.links||[]).length?' open':''}><summary><b>⌚ Сон і пульс: з чим пов'язані</b></summary>`+
+    (!b.ready?`<p class="muted">Днів з даними браслета: ${b.n} з ${b.need}. Шукаємо зв'язки сну й пульсу спокою з повітрям у спальні вночі, тиском, бурями, кроками й заняттями напередодні.</p>`:
+     (b.links||[]).length?b.links.map(l=>`<div class="fnd ${l.strength}">${esc(l.text)}<div class="st">${esc(l.strength_text)} · ${l.n} днів</div></div>`).join(''):
+     `<p class="muted">Днів: ${b.n}. Поки нічого помітного — сон і пульс не залежать від повітря, погоди чи занять більше, ніж випадково.</p>`)+'</details>')}}
 function dgSens(sv){if(!sv.length)return;const C={yes:'var(--bad,#e66)',maybe:'var(--warn,#e9b949)',no:'var(--muted,#889)',unknown:'transparent'};
   const L={yes:'впливає',maybe:'ще не ясно',no:'не впливає',unknown:'мало даних'};
   const known=sv.filter(x=>x.verdict!=='unknown'),unk=sv.filter(x=>x.verdict==='unknown');
@@ -1447,6 +1459,7 @@ function dgDraw(){const d=dgData;if(!d)return;const ins=d.ins||{};
   const VI={yes:'✅',maybe:'🤔',no:'➖',no_data:'❔',wait:'⏳'};
   if((ins.beliefs||[]).length)$('#dgins').insertAdjacentHTML('beforeend',`<h3 style="margin-top:12px">Ваші здогадки</h3>`+ins.beliefs.map(b=>`<div style="margin:4px 0">${VI[b.verdict]||''} ${esc(b.text)}</div>`).join(''));
   dgSens(ins.sens||[]);
+  dgAdvice(ins);
   const es=d.entries||[];
   $('#dglist').innerHTML='<tr><th>Коли</th><th>Сам.</th><th>Настр.</th><th style="text-align:left">Симптоми / нотатка</th><th>Тиск Δдоба</th><th>Kp</th><th>Місяць</th><th></th></tr>'+
     es.slice().reverse().map(e=>{const f=e.factors||{},sy=[...(dgMeta?.symptoms||[]),...(dgMeta?.causes||[]),...(dgMeta?.places||[]),...(dgMeta?.extras||[]),...(dgMeta?.durations||[]),...(dgMeta?.meds||[]),...(dgMeta?.activities||[])];const scs=Object.entries(e.scores||{}).map(([k,v])=>{const s=(dgMeta?.scores||[]).find(x=>x.key===k);return s?`${s.emoji} ${s.name}: ${s.words[v-1]}`:''}).filter(Boolean);
