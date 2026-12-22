@@ -410,18 +410,20 @@ void BLE_UpdateInfo(const MeasList_t *m, uint16_t avail)
 {
     if (!s_stack_up) return;
     static char j[INFO_MAX_LEN];
+    char pu[28] = "";                     /* powered up again, not answered: supply mV before, after */
+    if (Batt_PowerUpV0()) snprintf(pu, sizeof(pu), ",\"pu\":[%u,%u]", Batt_PowerUpV0(), Batt_PowerUpV1());
     int n = snprintf(j, sizeof(j),
         "{\"dev\":\"AirSensor\",\"fw\":\"%u.%u\",\"fmt\":\"bthome2\",\"name\":\"%s\",\"sensor\":\"%s\","
         "\"i2c\":\"0x%02X\",\"chip\":\"0x%02X\",\"period\":%u,\"adv_ms\":%u,\"tx\":%u,\"avail\":%u,\"mask\":%u,"
         "\"log\":{\"per\":%u,\"n\":%lu,\"cap\":%lu,\"clk\":%u},"
         "\"pwr\":\"%s\",\"rst\":[\"%s\",%u,%u,%u],"
-        "\"batt\":{\"t\":%u,\"cap\":%u,\"used\":%lu,\"ua\":%u,\"days\":%ld},\"params\":[",
+        "\"batt\":{\"t\":%u,\"cap\":%u,\"used\":%lu,\"ua\":%u,\"days\":%ld%s},\"params\":[",
         FW_VERSION_MAJOR, FW_VERSION_MINOR, s_name, Sensor_Name(), g_sens_addr, g_sens_chip_id,
         g_cfg.meas_period_s, g_cfg.adv_interval_ms, g_cfg.tx_power, avail, g_cfg.send_mask,
         g_cfg.log_period_min, (unsigned long)(Log_Next() - Log_First()), (unsigned long)Log_Capacity(),
         Log_Unix() ? 1U : 0U, Health_PowerName(), Health_CauseName(Health_Cause()),
         Health_Count(0), Health_Count(1), Health_Count(2),
-        g_cfg.batt_type, Batt_CapMah(), (unsigned long)Batt_UsedUah(), Batt_AvgUa10(), (long)Batt_DaysLeft());
+        g_cfg.batt_type, Batt_CapMah(), (unsigned long)Batt_UsedUah(), Batt_AvgUa10(), (long)Batt_DaysLeft(), pu);
     for (uint8_t i = 0U; i < m->n && n > 0 && n < (int)sizeof(j); i++) {
         const ParamDef_t *p = Param_Find(m->v[i].id);
         n += snprintf(&j[n], sizeof(j) - (size_t)n, "%s[\"%s\",%u,\"%s\"]",
