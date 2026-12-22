@@ -1400,7 +1400,7 @@ function seg2(id){return $(id+' button.act')?.dataset.v||''}
 // уточнення — лише коли погано (менше 3), щоб не набридати питаннями
 function dgAsk(){const lim=dgMeta?.ask_below||3,low=(dgSel.well&&dgSel.well<lim)||(dgSel.mood&&dgSel.mood<lim)||Object.values(dgScores()).some(v=>v<lim);$('#dgask').classList.toggle('hide',!low);
   if(!low)$$('#dgcause .chip,#dgplace .chip').forEach(c=>{dgSel.tags.delete(c.dataset.k);c.classList.remove('on')})}
-async function dgSave(){const scores=dgScores();if(!dgSel.well&&!dgSel.mood&&!Object.keys(scores).length&&![...dgSel.tags].some(t=>/^[ma]_/.test(t))){toast('Оберіть, як ви почуваєтесь');return}
+async function dgSave(){const scores=dgScores();if(!dgSel.well&&!dgSel.mood&&!Object.keys(scores).length&&![...dgSel.tags].some(t=>/^[ma]_/.test(t)||(dgMeta?.symptoms||[]).some(x=>x.key===t))){toast('Оцініть самопочуття або відмітьте, що турбує');return}
   const name=$('#dgname').value.trim();localStorage.dgname=name;
   const t=$('#dgts').value?new Date($('#dgts').value).getTime()/1000:Date.now()/1000;
   const ed=dgEdit,shown=dgRateKeys(),sc=ed?{...Object.fromEntries(Object.entries(ed.scores||{}).filter(([k])=>!shown.includes(k))),...scores}:scores;
