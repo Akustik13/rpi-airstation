@@ -798,8 +798,10 @@ async function loadScreens(){try{const r=await cmd('screens');scrs=r.all?.length
     if(thumbs[s.id]){el.src=thumbs[s.id];continue}
     try{const t=await cmd('screen_shot',{id:s.id,w:240});thumbs[s.id]=el.src=`data:${t.mime};base64,${t.b64}`}catch(e){}}}catch(e){$('#scrs').textContent=e.message}}
 const DISP_GROUPS=/Екран|Вигляд|Головний|Дисплей|Фоторамка/i;
+// простий режим станції (старі станції тримають його в групі «Головні»)
+const DISP_KEYS=new Set(['simple_mode','simple_rot_s','amb_strip','night_clock','night_from','night_to','night_style']);
 async function loadDisp(){touchCheck();if(!dev)return;shot().then(liveLoop);loadScreens();
-  await ensureSchema();renderSetList($('#dsets'),schema.filter(it=>DISP_GROUPS.test(it.group)&&(adv()||it.level!=='advanced')),true)}
+  await ensureSchema();renderSetList($('#dsets'),schema.filter(it=>(DISP_GROUPS.test(it.group)||DISP_KEYS.has(it.key))&&(adv()||it.level!=='advanced')),true)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tab==='disp')liveLoop()});
 
 // ── архів ──

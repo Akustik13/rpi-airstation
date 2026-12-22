@@ -15278,5 +15278,80 @@ HOOKS['set_setting'] = _hook_set_setting
 HOOKS['action'] = _hook_action
 
 
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.24 — нічний годинник як на годиннику користувача: великі похилі цифри контуром, сині на
+#  чорному, без двокрапки; під ними день тижня й дата, нижче тьмяно — повітря і надворі.
+#  Налаштування night_style: outline (типово) | warm (тонкі теплі цифри, як було).
+# ════════════════════════════════════════════════════════════════════════════
+_NIGHT_CACHE = {'k': None, 'img': None}
+_NIGHT_BLUE = (38, 112, 235)
+
+
+def _outline_digits(txt, size, col, stroke=5):
+    """Похилі жирні цифри контуром: колір по краю, всередині чорне. Кешується до зміни тексту."""
+    k = (txt, size, col, stroke)
+    if _NIGHT_CACHE['k'] == k:
+        return _NIGHT_CACHE['img']
+    f = None
+    for name in ('dejavusans', 'freesans', 'liberationsans'):
+        try:
+            pth = pygame.font.match_font(name, bold=True)
+            if pth:
+                f = pygame.font.Font(pth, size); break
+        except Exception:
+            pass
+    if f is None:
+        f = pygame.font.Font(None, size)
+        f.set_bold(True)
+    f.set_italic(True)
+    inner = f.render(txt, True, (0, 0, 0))
+    outer = f.render(txt, True, col)
+    w, h = inner.get_width() + stroke * 2 + 4, inner.get_height() + stroke * 2 + 4
+    img = pygame.Surface((w, h), pygame.SRCALPHA)
+    steps = 28
+    for i in range(steps):
+        a = 2 * math.pi * i / steps
+        img.blit(outer, (stroke + 2 + round(stroke * math.cos(a)), stroke + 2 + round(stroke * math.sin(a))))
+    img.blit(inner, (stroke + 2, stroke + 2))
+    _NIGHT_CACHE.update(k=k, img=img)
+    return img
+
+
+_draw_amb_night_v724 = draw_amb_night
+
+
+def draw_amb_night():
+    if (db.get_setting('night_style', 'outline') or 'outline') != 'outline':
+        return _draw_amb_night_v724()
+    global MAIN_RECTS
+    MAIN_RECTS = {}
+    uk = _uk()
+    screen.fill((0, 0, 0))
+    blue = _NIGHT_BLUE
+    dim = (24, 62, 128)
+    now = datetime.now()
+    img = _outline_digits(now.strftime('%H%M'), 330, blue, 6)
+    r = img.get_rect(center=(C.W // 2, C.H // 2 - 50))
+    screen.blit(img, r)
+    wd = i18n.weekdays()[now.weekday()]
+    mon_uk = ('січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня',
+              'жовтня', 'листопада', 'грудня')
+    date = f'{wd}, {now.day} {mon_uk[now.month - 1]}' if uk else f"{wd} {now.strftime('%d %b')}"
+    dr = _atext(date, 46, blue, C.W // 2, r.bottom + 6, 'tc')
+    lvl, head, _a, _b = _air_verdict(uk)
+    bits = [('повітря добре' if uk else 'air is good') if lvl == 0 else head.lower()]
+    t = cget('temperature')
+    if t is not None:
+        bits.append(('вдома ' if uk else 'inside ') + _deg(t))
+    o = _out_tag()
+    if o and o.get('t') is not None:
+        bits.append(('надворі ' if uk else 'outside ') + _deg(o['t']))
+    col = dim if lvl == 0 else ((120, 96, 30) if lvl == 1 else (150, 70, 30))
+    _atext(' · '.join(bits), 28, col, C.W // 2, dr.bottom + 18, 'tc')
+    MAIN_RECTS['__night__'] = pygame.Rect(0, 0, C.W, C.H)
+    pygame.display.update()
+
+
 if __name__ == '__main__':
     main()
