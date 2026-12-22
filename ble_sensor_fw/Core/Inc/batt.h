@@ -19,6 +19,10 @@ uint8_t  Batt_Pct(uint16_t mv);
 void     Batt_Tick(uint32_t now_ms, uint8_t connected);   /* every main-loop pass */
 void     Batt_Heater(uint16_t ms);              /* gas heater ran this long */
 void     Batt_New(void);                        /* fresh battery: charge used = 0 */
+void     Batt_SetLeft(uint8_t pct);             /* a used battery put in: about pct % left (fw 2.3) */
+void     Batt_Ack(void);                        /* "the same battery": forget the power-up question */
+uint16_t Batt_PowerUpV0(void);                  /* power-up not answered yet: supply mV before (1 = unknown), 0 = none */
+uint16_t Batt_PowerUpV1(void);                  /* ... and after, mV */
 uint8_t  Batt_Save(uint8_t force);              /* charge used to flash when it moved enough (main loop) */
 uint32_t Batt_UsedUah(void);
 uint16_t Batt_CapMah(void);                     /* 0 = unknown (own) */

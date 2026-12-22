@@ -376,6 +376,11 @@ int main(void)
                 s_info_dirty = 1U;
                 _measure_and_publish();
                 break;
+            case BLE_CMD_BATT_SAME:
+                Batt_Ack();
+                s_info_dirty = 1U;
+                _publish();
+                break;
             case BLE_CMD_IDENTIFY:              /* "find me": 10 s of flashing */
                 LED_Pattern(25U, 200U, 200U);
                 break;
@@ -386,7 +391,13 @@ int main(void)
                 s_conn_window_end = now;
                 BLE_Disconnect();
                 break;
-            default: break;
+            default:
+                if (cmd >= BLE_CMD_BATT_LEFT0 && cmd <= BLE_CMD_BATT_LEFT0 + 10U) {
+                    Batt_SetLeft((uint8_t)((cmd - BLE_CMD_BATT_LEFT0) * 10U));
+                    s_info_dirty = 1U;
+                    _measure_and_publish();
+                }
+                break;
             }
         }
 

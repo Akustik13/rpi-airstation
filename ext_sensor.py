@@ -153,10 +153,11 @@ PROFILE_NAMES = {0: ('Свої', 'Custom'), 1: ('Швидкий', 'Fast'), 2: ('
 V2_FMT = '<BBHHBBBBHHHH12sBB'
 V1_FMT = '<BBHHBBBBHHH'
 CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6,
-        'identify': 7, 'ota': 8, 'batt_new': 9}
+        'identify': 7, 'ota': 8, 'batt_new': 9, 'batt_same': 10}   # 0x10 + N/10 — батарейка не нова, лишилось ≈ N % (2.3)
 
 # Тип батарейки (байт 39, прошивка ≥ 2.2): мітка сама ставить діапазон напруги й пороги економії і рахує
-# заряд; info "batt": {t, cap мА·год, used мкА·год, ua 0,1 мкА, days}. Запис 0 залишає тип як є (так пишуть
+# заряд; info "batt": {t, cap мА·год, used мкА·год, ua 0,1 мкА, days, pu?: [мВ до, мВ після] — з 2.3, мітку
+# вимикали з живлення і ще не сказали, яка батарейка тепер}. Запис 0 залишає тип як є (так пишуть
 # старі станції й додатки), 0x80 вибирає 0 «свій» (лінійно між batt_min_mv і batt_max_mv).
 BATT_TYPES = {0: ('Свій діапазон напруги', 'Own voltage range'), 1: ('CR2032', 'CR2032'),
               2: ('2 × AAA лужні', '2 × AAA alkaline'), 3: ('2 × AA лужні', '2 × AA alkaline'),

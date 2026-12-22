@@ -15,6 +15,8 @@ uint8_t Chg_Save(uint32_t uah);
 
 #define NC_PER_UAH  3600000ULL
 #define BKP_CHG_MAGIC 0xA15EBA00UL
+#define BKP_PU_MAGIC  0xBA770000UL   /* BKP10: magic | supply mV before the power loss (not yet answered) */
+#define UAH_MASK      0x003FFFFFUL   /* flash slot: uAh in bits 0..21, supply / 10 mV in 22..31 (fw 2.3) */
 
 static const struct { uint16_t cap_mah, min_mv, max_mv, vlow_mv, vcrit_mv; } k_type[BATT_TYPE_MAX + 1U] = {
     [BATT_CR2032]  = {  220U, 2000U, 3000U, 2300U, 2050U },
@@ -38,6 +40,7 @@ static uint32_t s_hour_t, s_boot_t;
 static uint16_t s_avg_ua10;          /* hourly average, smoothed; 0 = none yet */
 static uint8_t  s_hour_flag;
 static uint16_t s_mv;               /* last supply voltage seen by Batt_Pct */
+static uint16_t s_pu_v0, s_pu_v1;   /* powered up again (battery out and in): supply before / after; 0 = no */
 
 static void _bkp(void)
 {
@@ -48,11 +51,25 @@ static void _bkp(void)
 
 void Batt_Init(void)
 {
-    uint32_t u = 0U;
-    if ((RTC->BKP8R ^ RTC->BKP9R) == (0xFFFFFFFFUL ^ BKP_CHG_MAGIC)) u = RTC->BKP8R;   /* reset, same battery */
-    else (void)Chg_Load(&u);                                                           /* power-up */
-    s_saved_uah = 0U;
-    (void)Chg_Load(&s_saved_uah);
+    uint32_t u = 0U, f = 0U;
+    uint8_t in_flash = Chg_Load(&f);
+    s_saved_uah = f & UAH_MASK;
+    if ((RTC->BKP8R ^ RTC->BKP9R) == (0xFFFFFFFFUL ^ BKP_CHG_MAGIC)) {       /* reset, same battery */
+        u = RTC->BKP8R;
+        if ((RTC->BKP10R & 0xFFFF0000UL) == BKP_PU_MAGIC) {               /* power-up still unanswered */
+            s_pu_v0 = (uint16_t)RTC->BKP10R;
+            s_pu_v1 = (uint16_t)RTC->BKP11R;
+        }
+    } else {                                    /* power-up: battery taken out (maybe another one put in) */
+        u = s_saved_uah;
+        if (in_flash) {                         /* ask: new, the same, or a used one */
+            s_pu_v0 = (uint16_t)((f >> 22) * 10U);
+            s_pu_v1 = 1U;                       /* "not measured yet": set by the first Batt_Pct */
+            if (!s_pu_v0) s_pu_v0 = 1U;         /* fw 2.2 slot: voltage unknown */
+            RTC->BKP10R = BKP_PU_MAGIC | s_pu_v0;
+            RTC->BKP11R = 0U;
+        } else RTC->BKP10R = 0U;
+    }
     s_used_nc = (uint64_t)u * NC_PER_UAH;
     s_t_last = s_hour_t = s_boot_t = HAL_GetTick();
     s_stop_last = g_pwr_stop_ms;
@@ -85,6 +102,7 @@ uint32_t Batt_UsedUah(void) { return (uint32_t)(s_used_nc / NC_PER_UAH); }
 uint8_t Batt_Pct(uint16_t mv)
 {
     if (mv) s_mv = mv;
+    if (mv && s_pu_v1 == 1U) { s_pu_v1 = mv; RTC->BKP11R = mv; }
     switch (g_cfg.batt_type) {
     case BATT_CR2032:  return _curve(k_cr2032, sizeof(k_cr2032) / sizeof(k_cr2032[0]), mv);
     case BATT_AAA_ALK:
@@ -158,8 +176,26 @@ int32_t Batt_DaysLeft(void)
 
 uint8_t Batt_HourTick(void) { uint8_t f = s_hour_flag; s_hour_flag = 0U; return f; }
 
+void Batt_Ack(void) { s_pu_v0 = s_pu_v1 = 0U; RTC->BKP10R = 0U; }
+uint16_t Batt_PowerUpV0(void) { return s_pu_v0; }
+uint16_t Batt_PowerUpV1(void) { return s_pu_v1 > 1U ? s_pu_v1 : 0U; }
+
+/* a used battery put in: about pct % left */
+void Batt_SetLeft(uint8_t pct)
+{
+    if (pct > 100U) pct = 100U;
+    s_used_nc = (uint64_t)Batt_CapMah() * 10U * (100U - pct) * NC_PER_UAH;
+    s_hour_nc = s_boot_nc = s_used_nc;
+    s_avg_ua10 = 0U;
+    s_hour_t = s_boot_t = HAL_GetTick();
+    Batt_Ack();
+    _bkp();
+    (void)Batt_Save(1U);
+}
+
 void Batt_New(void)
 {
+    Batt_Ack();
     s_used_nc = s_hour_nc = s_boot_nc = 0U;
     s_avg_ua10 = 0U;
     s_hour_t = s_boot_t = HAL_GetTick();
@@ -174,7 +210,9 @@ uint8_t Batt_Save(uint8_t force)
     if (step < 500U) step = 500U;
     if (!force && u - s_saved_uah < step && u >= s_saved_uah) return 1U;
     if (Health_PowerState() == PWR_CRIT) return 0U;
-    if (!Chg_Save(u)) return 0U;
+    uint32_t mv10 = s_mv / 10U;
+    if (mv10 > 1023U) mv10 = 1023U;
+    if (!Chg_Save((u > UAH_MASK ? UAH_MASK : u) | (mv10 << 22))) return 0U;
     s_saved_uah = u;
     return 1U;
 }

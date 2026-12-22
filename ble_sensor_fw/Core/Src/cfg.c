@@ -226,7 +226,7 @@ uint8_t Chg_Load(uint32_t *uah)
     uint8_t found = 0U;
     for (uint32_t i = 0U; i < CHG_SLOTS; i++) {
         if (w[2U * i] == 0xFFFFFFFFUL && w[2U * i + 1U] == 0xFFFFFFFFUL) break;
-        if ((w[2U * i] ^ w[2U * i + 1U]) == 0xFFFFFFFFUL) { *uah = w[2U * i]; s_chg = *uah; found = 1U; }
+        if ((w[2U * i] ^ w[2U * i + 1U]) == 0xFFFFFFFFUL) { *uah = w[2U * i]; s_chg = *uah; found = 1U; }   /* raw slot (batt.c) */
     }
     return found;
 }

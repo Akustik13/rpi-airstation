@@ -10,7 +10,7 @@
 #define ACCEL_VDD_PIN   GPIO_PIN_3      /* LIS2DW12 supply (kept on, sensor idles in power-down) */
 
 #define FW_VERSION_MAJOR  2
-#define FW_VERSION_MINOR  2
+#define FW_VERSION_MINOR  3
 
 extern I2C_HandleTypeDef hi2c1;
 

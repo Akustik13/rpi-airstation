@@ -38,3 +38,5 @@ extern uint32_t         g_ble_log_from, g_ble_log_unix;
 #define BLE_CMD_IDENTIFY      0x07  /* "find me": LED flashes for 10 s, whatever led_mode is */
 #define BLE_CMD_OTA           0x08  /* reboot into the ST BLE_Ota loader (advertises STM_OTA) to take a new image (fw 1.9) */
 #define BLE_CMD_BATT_NEW      0x09  /* new battery: charge used = 0 (fw 2.2) */
+#define BLE_CMD_BATT_SAME     0x0A  /* the same battery put back: keep the count, forget the question (fw 2.3) */
+#define BLE_CMD_BATT_LEFT0    0x10  /* 0x10..0x1A: a used battery with (cmd - 0x10) x 10 % left (fw 2.3) */
