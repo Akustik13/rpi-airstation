@@ -42,7 +42,8 @@ def _init():
         CREATE INDEX IF NOT EXISTS idx_ext_log ON ext_log(mac, ts);
         """)
         # v5 schema migration for display-mapped values
-        for col in ['temperature REAL', 'humidity REAL']:
+        for col in ['temperature REAL', 'humidity REAL',
+                    'temp_aht REAL', 'hum_aht REAL', 'co2_scd REAL', 'co2_mhz REAL']:    # v7.20
             try:
                 _conn.execute('ALTER TABLE readings ADD COLUMN ' + col)
             except Exception:
@@ -54,7 +55,8 @@ def insert(data):
     c = _get()
     cols = ['ts','temperature','humidity','temp_bmp','pressure','co2','temp_scd','hum_scd',
             'voc_index','nox_index','pm1_0','pm2_5','pm4_0','pm10',
-            'pm0_5_n','pm1_0_n','pm2_5_n','pm4_0_n','pm10_n','typ_ps']
+            'pm0_5_n','pm1_0_n','pm2_5_n','pm4_0_n','pm10_n','typ_ps',
+            'temp_aht','hum_aht','co2_scd','co2_mhz']
     vals = [data.get(c) for c in cols]
     ph   = ','.join(['?']*len(cols))
     with _lock:

@@ -112,10 +112,10 @@ LEFT_CHANNELS = [
 
 # Default source mapping for display fields. Can be changed in Menu.
 DEFAULT_SOURCE_MAP = {
-    'temperature': 'bmp280',   # 'bmp280' or 'scd41'
-    'humidity':    'scd41',
+    'temperature': 'bmp280',   # 'bmp280', 'scd41' or 'aht10'
+    'humidity':    'scd41',    # 'scd41' or 'aht10'
     'pressure':    'bmp280',
-    'co2':         'scd41',
+    'co2':         'scd41',    # 'scd41' or 'mhz19'
 }
 
 

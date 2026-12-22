@@ -35,6 +35,9 @@ sudo -u "$APP_USER" $PYTHON -m pip install --user -r "$APP_DIR/requirements.txt"
 
 # Enable I2C if raspi-config is available.
 sudo raspi-config nonint do_i2c 0 2>/dev/null || true
+# v7.20: UART на GPIO14/15 для датчика CO2 MH-Z19C (без системної консолі на ньому).
+sudo raspi-config nonint do_serial_cons 1 2>/dev/null || true
+sudo raspi-config nonint do_serial_hw 0 2>/dev/null || true
 
 # v6.39: дозволити застосунку керувати яскравістю/підсвіткою екрана без sudo.
 if [ -f "$APP_DIR/99-airstation-backlight.rules" ]; then
