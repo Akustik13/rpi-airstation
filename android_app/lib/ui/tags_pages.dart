@@ -58,7 +58,9 @@ void openTagsAll(BuildContext context, Station st, {String? room}) => Navigator.
 /// з'єднується з міткою, телефон поруч не потрібен), інакше — сторінка датчиків, де телефон шукає мітки поруч.
 void openTagSettings(BuildContext context, Station st, String? mac) {
   final v = mac == null ? null : TagStore.view(st, mac);
-  if (v != null && v.station && st.connected && !st.offline && !st.stationOffline) {
+  final h = mac == null ? null : TagStore.heard.value[mac.toUpperCase()];
+  final phoneHears = h?.device != null && DateTime.now().difference(h!.seen) < const Duration(minutes: 2);
+  if (v != null && ((v.station && st.connected && !st.offline && !st.stationOffline) || phoneHears)) {
     ExtSensorPage.openTag(context, st, v.mac);
   } else {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ExtSensorPage(station: st)));

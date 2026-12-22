@@ -21,11 +21,17 @@ class ExtSensorPage extends StatefulWidget {
 
   /// Сторінка однієї прив'язаної мітки (дані, сигнал, налаштування, журнал) — через станцію.
   /// Для карток міток на Головній: `ExtSensorPage.openTag(context, station, mac)`.
+  /// Станція мітку зараз не чує, а телефон чує — одразу напряму з телефона (станція спробувала б і не змогла).
   static Future<void> openTag(BuildContext context, Station station, String mac) {
     final m = mac.toUpperCase();
+    final h = TagStore.heard.value[m];
+    final phone = h != null && h.device != null && DateTime.now().difference(h.seen) < const Duration(minutes: 2);
+    final v = TagStore.view(station, m);
+    final stationHears = station.connected && v?.via == 'через станцію' && (v?.age ?? 1 << 30) < 120;
+    final AirSensorLink link = phone && !stationHears ? AirSensorBle(h.device!) : AirSensorViaStation(station, m);
     return Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => _SensorDetail(
-            seen: SensorSeen(m)..airsensor = true, link: AirSensorViaStation(station, m), station: station)));
+            seen: phone ? h : (SensorSeen(m)..airsensor = true), link: link, station: station)));
   }
 
   /// «Де ця мітка?» — кімната й тип мітки, той самий вибір, що на Головній і сторінці мітки
