@@ -55,13 +55,14 @@
 | `settings_get` | `{keys:[...]}` (необов.) | `{key: value, ...}` — лише дозволені ключі | ні |
 | `settings_set` | `{values:{key: value}}` | `{applied:{...}, rejected:{key: reason}}` | так |
 | `history` | `{key:"co2", hours:24, points:120}` | `{key, pts:[[ts, v], ...]}` | ні |
+| `sensors` | — | `{items:[{key, name, addr, online, last, optional, error, state?, warmup?}]}` — які датчики знайдено (v7.20) | ні |
 | `subscribe` | `{interval: 2..60}` | `{interval}` — станція шле `ev:state` | ні |
 | `unsubscribe` | — | `{}` | ні |
 | `gauge_reset` | — | `{}` — скинути запам'ятовані мін/макс стрілок | так |
 | `ping` | — | `{t}` | ні |
 | `astro` | — | `{moon:{illum %, age_d, phase 0..1, idx, name, waxing}, sun:{rise, set}, kp:{now, status, storm, hist:[[ts,kp]], days:[{date,max}], updated}, aurora:{possible, need_kp, text}, retro:[{planet, glyph, from, to, days_left, progress, phase, area, advice}], forecast, tip, disclaimer}` | ні |
 | `settings_schema` | — | `{items:[{key, group, title, type: choice\|bool\|int\|float\|text\|time\|secret\|csv\|action, options:[[v, label]], min, max, step, unit, hint, restart, confirm, value}]}` у порядку меню (v6.45) | ні |
-| `action` | `{name}` — `gauge_reset`, `wx_refresh`, `ble_test`, `ble_fix`, `ble_restart`, `ota_check`, `ota_apply`, `reboot`, `pm_clean` (v7.02: продути SPS30; помилка `busy` / `sps30_offline`) | `{done, result?}`; для `ota_check` / `ota_apply` `result` = `{status, local, remote, avail, busy, job: check\|apply\|'', checked_at, apply: {ok, msg, what, ts}\|null}` (v7.08; до 7.08 — лише `status, local, remote, avail`, і `ota_check` відповідав результатом попередньої перевірки). `ota_check` чекає на перевірку до 2,5 с, повторні в межах 20 с нову не запускають (можна опитувати стан оновлення); `ota_apply` дочікується перевірки, що йде, і додає `started` (false — оновлення вже йде) | так |
+| `action` | `{name}` — `gauge_reset`, `wx_refresh`, `ble_test`, `ble_fix`, `ble_restart`, `ota_check`, `ota_apply`, `reboot`, `pm_clean` (v7.02: продути SPS30; помилка `busy` / `sps30_offline`), `sens_scan` (v7.20: шукати AHT10 і MH-Z19C зараз), `uart_enable` (v7.20: увімкнути UART на GPIO, діє після `reboot`) | `{done, result?}`; для `ota_check` / `ota_apply` `result` = `{status, local, remote, avail, busy, job: check\|apply\|'', checked_at, apply: {ok, msg, what, ts}\|null}` (v7.08; до 7.08 — лише `status, local, remote, avail`, і `ota_check` відповідав результатом попередньої перевірки). `ota_check` чекає на перевірку до 2,5 с, повторні в межах 20 с нову не запускають (можна опитувати стан оновлення); `ota_apply` дочікується перевірки, що йде, і додає `started` (false — оновлення вже йде) | так |
 | `diag` | `{run:true}` (необов. — заново виконати самоперевірку) | `{ble:{state, detail, hint, address, clients, bluez, checks:[{id, ok, title, detail}], log:[...]}, status}` | ні |
 
 `subscribe` по BLE діє, поки телефон пише хоч щось раз на 90 с (додаток шле `ping` кожні 30 с).
@@ -92,6 +93,13 @@
 Налаштування: `pm_clean_days` (0–30, типово 7; 0 = лише вручну), `pm_clean_hour` (-1–23, типово 3; -1 = будь-коли),
 `pm_clean_settle` (10–600 с, типово 60). Власну автопродувку датчика (раз на 168 год, станція про неї не знала)
 станція вимикає при старті SPS30 і продуває його сама за цим розкладом.
+
+Додаткові датчики (v7.20) — AHT10/AHT20 (I²C 0x38) і MH-Z19C (UART) станція знаходить сама. У `sensors` вони
+окремо не з'являються: налаштування `temp_source` (`bmp280|scd41|aht10`), `hum_source` (`scd41|aht10`) і
+`co2_source` (`scd41|mhz19`) вибирають, чий вимір іде в `temperature`, `humidity`, `co2`; якщо вибраний датчик
+мовчить понад 60 с, береться інший. Власні виміри кожного — `history` з ключами `temp_aht`, `hum_aht`, `co2_scd`,
+`co2_mhz`. `uart_port` (`auto|usb|off`) — де шукати MH-Z19C; його `state` в операції `sensors`: `ok`, `warmup`
+(перша хвилина, виміри не беруться), `no_port`, `console`, `no_perm`, `no_reply`, `search`, `off`.
 
 `room` (v7.04) — кімната, де стоїть станція (налаштування `station_room`, до 24 символів; `""` — не задано).
 Станція — одне з джерел дому, як мітка: додаток збирає картки кімнат (станція + мітки з тією ж кімнатою),

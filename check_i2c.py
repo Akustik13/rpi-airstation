@@ -3,6 +3,7 @@ import os
 import sys
 
 KNOWN = {
+    0x38: 'AHT10/AHT20 T/RH (optional)',
     0x62: 'SCD41 CO2/T/RH',
     0x59: 'SGP41 VOC/NOx',
     0x69: 'SPS30 PM sensor',
@@ -40,6 +41,7 @@ def main():
     for a in found:
         print('  0x%02X  %s' % (a, KNOWN.get(a, '?')))
     print('\nExpected for full station: 0x62, 0x59, 0x69, 0x76 or 0x77')
+    print('Optional: 0x38 (AHT10/AHT20). MH-Z19C is UART, check it with: python3 mhz19.py')
     return 0
 
 if __name__ == '__main__':

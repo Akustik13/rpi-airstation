@@ -9,6 +9,8 @@ with Python 3.7. Installer also installs vendor libraries where available.
 import time, struct, math, random, logging, threading
 from typing import Optional
 
+import mhz19
+
 log = logging.getLogger(__name__)
 
 # ── Registry ──────────────────────────────────────────────────────────────────
@@ -27,7 +29,12 @@ REGISTRY = {
     'sgp41':  SensorInfo('sgp41',  'SGP41',  '0x59'),
     'sps30':  SensorInfo('sps30',  'SPS30',  '0x69'),
     'bmp280': SensorInfo('bmp280', 'BMP280', '0x76/77'),
+    # v7.20: додаткові датчики — шукаються самі, їхня відсутність не помилка
+    'aht10':  SensorInfo('aht10',  'AHT10',  '0x38'),
+    'mhz19':  SensorInfo('mhz19',  'MH-Z19C', 'UART', iface='UART'),
 }
+OPTIONAL = ('aht10', 'mhz19')
+I2C_KEYS = [k for k, i in REGISTRY.items() if i.iface == 'I2C']
 
 STUB_MODE = False
 _bus      = None
@@ -297,7 +304,7 @@ def read_scd41():
             hum  = round(100 * h_raw / 65535, 1)
 
             REGISTRY['scd41'].last_read = time.time()
-            return {'co2': co2, 'temp_scd': temp, 'hum_scd': hum}
+            return {'co2_scd': co2, 'temp_scd': temp, 'hum_scd': hum}
 
         except Exception as e:
             global _scd41_fail_count
@@ -312,7 +319,7 @@ def read_scd41():
     if STUB_MODE:
         t = time.time()
         return {
-            'co2':      int(600 + 200*abs(math.sin(t/1800)) + random.gauss(0,5)),
+            'co2_scd':  int(600 + 200*abs(math.sin(t/1800)) + random.gauss(0,5)),
             'temp_scd': round(22.0 + 1.5*math.sin(t/7200) + random.gauss(0,.1), 1),
             'hum_scd':  round(50 + 10*math.sin(t/3600) + random.gauss(0,.3), 1),
         }
@@ -398,6 +405,8 @@ def _sgp41_comp_words(env=None):
         temp = env.get('temp_scd')
         if temp is None:
             temp = env.get('temperature')
+        if (rh is None or temp is None) and time.time() - REGISTRY['aht10'].last_read < 120:
+            rh, temp = _aht_last          # SCD41 мовчить — компенсуємо за AHT10
         if rh is None or temp is None:
             raise ValueError('missing T/RH')
         rh = max(0.0, min(100.0, float(rh)))
@@ -1036,25 +1045,186 @@ def read_bmp280():
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+#  AHT10 / AHT20  (0x38) — Temperature, Humidity (v7.20)
+# ══════════════════════════════════════════════════════════════════════════════
+AHT10 = 0x38
+_AHT_LOST = 3                 # стільки збоїв поспіль = датчик відключили
+_aht_kind = None              # None | 'AHT10' | 'AHT20' (AHT20 додає CRC сьомим байтом)
+_aht_fail = 0
+_aht_next_try = 0.0
+_aht_last = (None, None)      # (вологість, температура) — для компенсації SGP41
+
+
+def _aht_measure():
+    """Запустити вимір і повернути 7 байтів: стан, 5 байтів даних, CRC (лише AHT20)."""
+    _write(AHT10, [0xAC, 0x33, 0x00])
+    for _ in range(3):
+        time.sleep(0.085)
+        raw = _read(AHT10, 7)
+        if not raw[0] & 0x80:
+            return raw
+    raise IOError('busy')
+
+
+def _aht_decode(raw):
+    hum = (raw[1] << 12 | raw[2] << 4 | raw[3] >> 4) * 100.0 / 2**20
+    temp = ((raw[3] & 0x0F) << 16 | raw[4] << 8 | raw[5]) * 200.0 / 2**20 - 50.0
+    if hum <= 0 or not -40.0 <= temp <= 85.0 or len(set(raw[:6])) == 1:   # однакові байти = чужа мікросхема
+        raise IOError('bad data %s' % raw.hex())
+    return round(temp, 1), round(hum, 1)
+
+
+def _init_aht10(bus_num=1) -> bool:
+    """На 0x38 бувають і чужі мікросхеми, тож датчик визнаємо лише після справжнього виміру."""
+    global _aht_kind, _aht_fail, _aht_next_try
+    info = REGISTRY['aht10']
+    known = _aht_kind is not None
+    _aht_kind, info.online = None, False
+    try:
+        _get_bus(bus_num)
+        if known:                                  # завис після роботи — м'який скид
+            _write(AHT10, [0xBA])
+            time.sleep(0.03)
+        st = _read(AHT10, 1)[0]
+        if st & 0x80:
+            time.sleep(0.1)
+            st = _read(AHT10, 1)[0]
+        if st & 0x80:
+            raise IOError('0x38: status %#04x' % st)
+        for cmd in (0xE1, 0xBE):                   # ініціалізація: AHT10, потім AHT20
+            if st & 0x08:
+                break
+            try:
+                _write(AHT10, [cmd, 0x08, 0x00])
+            except OSError:
+                pass                               # чужа для цієї моделі команда
+            time.sleep(0.02)
+            st = _read(AHT10, 1)[0]
+        if not st & 0x08:
+            raise IOError('0x38: not calibrated, status %#04x' % st)
+        raws = [_aht_measure(), _aht_measure()]
+        for r in raws:
+            _aht_decode(r)
+        _aht_kind = 'AHT20' if all(_crc8(r[:6]) == r[6] for r in raws) else 'AHT10'
+        _aht_fail = 0
+        info.name, info.online, info.error_msg = _aht_kind, True, ''
+        log.info('%s found at 0x38', _aht_kind)
+        return True
+    except Exception as e:
+        # Не знайдено — не помилка (датчик додатковий); збій після роботи показуємо в меню.
+        info.error_msg = str(e) if known or info.last_read else ''
+        _aht_next_try = time.time() + (15 if info.last_read else 60)
+        log.debug('AHT10: %s', e)
+        return False
+
+
+def read_aht10():
+    """Викликати останнім у циклі: пошук відсутнього датчика дає NACK на шині, і після нього
+    вона має встигнути заспокоїтись до наступного датчика (див. read_all)."""
+    global _aht_fail, _aht_last
+    info = REGISTRY['aht10']
+    if _aht_kind is None or not info.online:
+        if time.time() >= _aht_next_try:
+            _init_aht10(_bus_num)
+    if _aht_kind is not None and info.online:
+        try:
+            raw = _aht_measure()
+            if _aht_kind == 'AHT20' and _crc8(raw[:6]) != raw[6]:
+                raise IOError('CRC')
+            temp, hum = _aht_decode(raw)
+            _aht_fail, _aht_last = 0, (hum, temp)
+            info.last_read, info.error_msg = time.time(), ''
+            return {'temp_aht': temp, 'hum_aht': hum}
+        except Exception as e:
+            _aht_fail += 1
+            info.error_msg = str(e)
+            log.warning('%s read: %s', _aht_kind, e)
+            if isinstance(e, OSError) and e.errno:
+                _reopen_i2c_bus()
+            if _aht_fail >= _AHT_LOST:
+                info.online = False
+            return {}
+    if STUB_MODE:
+        t = time.time()
+        return {'temp_aht': round(21.8 + 1.5*math.sin(t/7200) + random.gauss(0, .1), 1),
+                'hum_aht':  round(48 + 10*math.sin(t/3600) + random.gauss(0, .3), 1)}
+    return {}
+
+
+def read_mhz19():
+    """Останній вимір MH-Z19: UART читає власний потік mhz19.py, тут лише стан і значення."""
+    info, st = REGISTRY['mhz19'], mhz19.STATE
+    info.online = mhz19.online()
+    info.addr = st['port'].replace('/dev/', '') or 'UART'
+    if info.online:
+        info.last_read = st['ts']
+    v = mhz19.value()
+    return {} if v is None else {'co2_mhz': v}
+
+
+def status():
+    """Стан усіх датчиків для додатка й меню."""
+    out = []
+    for k, i in REGISTRY.items():
+        d = {'key': k, 'name': i.name, 'addr': i.addr, 'online': i.online,
+             'last': int(i.last_read), 'optional': k in OPTIONAL, 'error': (i.error_msg or '')[:60]}
+        if k == 'mhz19':
+            d.update(state=mhz19.STATE['state'], warmup=mhz19.warmup_left())
+        out.append(d)
+    return out
+
+
+def rescan_optional():
+    """Шукати додаткові датчики зараз, не чекаючи наступної спроби."""
+    global _aht_next_try
+    _aht_next_try = 0.0
+    mhz19.rescan()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 #  Source mapping  (configurable: which sensor feeds each display slot)
 # ══════════════════════════════════════════════════════════════════════════════
 # Default mapping — can be changed in settings
 SOURCE_MAP = {
-    'temperature': 'bmp280',   # 'scd41' or 'bmp280'
-    'humidity':    'scd41',   # 'scd41' only
+    'temperature': 'bmp280',
+    'humidity':    'scd41',
     'pressure':    'bmp280',  # 'bmp280' only
     'co2':         'scd41',
 }
+# величина -> {датчик: поле з його власним виміром}
+SOURCES = {
+    'temperature': {'bmp280': 'temp_bmp', 'scd41': 'temp_scd', 'aht10': 'temp_aht'},
+    'humidity':    {'scd41': 'hum_scd', 'aht10': 'hum_aht'},
+    'co2':         {'scd41': 'co2_scd', 'mhz19': 'co2_mhz'},
+}
+SOURCE_LOST_SEC = 60
+
+
+def _pick(slot, data):
+    """Вимір вибраного датчика; якщо той мовчить понад хвилину — іншого, що працює.
+
+    Один пропущений вимір (SCD41 ще не готовий) не перемикає джерело, інакше графік
+    стрибав би між датчиками.
+    """
+    fields = SOURCES[slot]
+    sel = SOURCE_MAP.get(slot)
+    if sel not in fields:
+        sel = next(iter(fields))
+    v = data.get(fields[sel])
+    info = REGISTRY[sel]
+    if v is not None or info.online or time.time() - info.last_read < SOURCE_LOST_SEC:
+        return v
+    return next((data[f] for f in fields.values() if data.get(f) is not None), None)
+
 
 def get_temperature(data):
-    src = SOURCE_MAP.get('temperature', 'scd41')
-    if src == 'bmp280': return data.get('temp_bmp')
-    if src == 'scd41':  return data.get('temp_scd')
-    # Fallback: try both
-    return data.get('temp_scd') or data.get('temp_bmp')
+    return _pick('temperature', data)
 
 def get_humidity(data):
-    return data.get('hum_scd')
+    return _pick('humidity', data)
+
+def get_co2(data):
+    return _pick('co2', data)
 
 def get_pressure(data):
     return data.get('pressure')
@@ -1066,6 +1236,7 @@ def get_pressure(data):
 
 def init_all(bus_num=1, on_progress=None):
     global STUB_MODE, _bus, _bus_num, _i2c_error
+    mhz19.start()                 # UART не залежить від I2C; шукає у власному потоці
     with _i2c_lock:
         _bus = None   # reset bus for new bus_num
         _bus_num = bus_num
@@ -1078,7 +1249,7 @@ def init_all(bus_num=1, on_progress=None):
             _get_bus(bus_num)
         except Exception as e:
             _i2c_error = str(e)
-            for k in REGISTRY:
+            for k in I2C_KEYS:
                 REGISTRY[k].online = False
                 REGISTRY[k].error_msg = _i2c_error
                 results[k] = False
@@ -1090,6 +1261,7 @@ def init_all(bus_num=1, on_progress=None):
             ('sgp41',  _init_sgp41),
             ('sps30',  _init_sps30),
             ('bmp280', _init_bmp280),
+            ('aht10',  _init_aht10),
         ]
         for key, fn in order:
             if on_progress: on_progress(key)
@@ -1102,10 +1274,10 @@ def init_all(bus_num=1, on_progress=None):
         STUB_MODE = not any(results.values())
         if STUB_MODE:
             log.warning("STUB mode — no sensors")
-            for k in REGISTRY: REGISTRY[k].online = True
+            for k in I2C_KEYS: REGISTRY[k].online = True
         else:
             ok   = [k for k,v in results.items() if v]
-            fail = [k for k,v in results.items() if not v]
+            fail = [k for k,v in results.items() if not v and k not in OPTIONAL]
             log.info(f"Online: {ok}")
             if fail: log.warning(f"Offline: {fail}")
         return results
@@ -1128,12 +1300,13 @@ def restart_sps30(bus_num=1):
 
 def apply_source_map(data):
     """Add display fields according to SOURCE_MAP.
-    Raw fields stay available: temp_scd, temp_bmp, hum_scd, pressure.
-    Display uses: temperature, humidity, pressure.
+    Raw fields stay available: temp_scd, temp_bmp, temp_aht, hum_scd, hum_aht, co2_scd, co2_mhz.
+    Display uses: temperature, humidity, pressure, co2.
     """
     data['temperature'] = get_temperature(data)
     data['humidity'] = get_humidity(data)
     data['pressure'] = get_pressure(data)
+    data['co2'] = get_co2(data)
     return data
 
 def read_all():
@@ -1159,7 +1332,9 @@ def read_all():
         data.update(read_scd41());  time.sleep(0.03)
         data.update(read_sgp41(data)); time.sleep(0.03)
         data.update(read_sps30());  time.sleep(0.03)
-        data.update(read_bmp280())
+        data.update(read_bmp280()); time.sleep(0.03)
+        data.update(read_aht10())
+        data.update(read_mhz19())
         apply_source_map(data)
         _pm_filter(data)
         return data

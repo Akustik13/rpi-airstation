@@ -45,7 +45,8 @@ if args.demo:
 
 # ── Data globals ──────────────────────────────────────────────────────────────
 latest: dict = {}
-history = {k: deque(maxlen=2000) for k in list(C.CHANNELS) + ['temperature','humidity','pressure','temp_bmp','temp_scd','hum_scd']}
+history = {k: deque(maxlen=2000) for k in list(C.CHANNELS) + ['temperature','humidity','pressure','temp_bmp','temp_scd','hum_scd',
+                                          'temp_aht','hum_aht','co2_scd','co2_mhz']}
 data_lock = threading.Lock()
 
 # Load persisted display mapping
@@ -53,6 +54,12 @@ try:
     S.SOURCE_MAP['temperature'] = db.get_setting('temp_source', getattr(C, 'DEFAULT_SOURCE_MAP', {}).get('temperature','bmp280'))
 except Exception:
     S.SOURCE_MAP['temperature'] = 'bmp280'
+try:                                                    # v7.20: AHT10 і MH-Z19C
+    S.SOURCE_MAP['humidity'] = db.get_setting('hum_source', 'scd41')
+    S.SOURCE_MAP['co2'] = db.get_setting('co2_source', 'scd41')
+    S.mhz19.configure(db.get_setting('uart_port', 'auto'))
+except Exception:
+    pass
 
 # ── Pygame init ───────────────────────────────────────────────────────────────
 # SDL vars MUST be set before pygame.init().
@@ -232,9 +239,10 @@ def draw_init():
                 col, C.W//2, y, 'tc')
         y += 26
 
-    if len(init_status) == 4:
+    if init_status and all(s != '…' for _,s in init_status):
         n_ok = sum(1 for _,s in init_status if s=='OK')
-        mode = 'STUB/DEMO' if S.STUB_MODE else f'{n_ok}/4 sensors'
+        n_all = sum(1 for _,s in init_status if s != '—')
+        mode = 'STUB/DEMO' if S.STUB_MODE else f'{n_ok}/{n_all} sensors'
         col  = C.YELLOW if S.STUB_MODE else C.GREEN
         text_at(screen, f"Mode: {mode} — starting…", FNT_BIG, col, C.W//2, y+10,'tc')
     pygame.display.update()
@@ -850,7 +858,7 @@ def menu_hit(pos, buttons):
 # ══════════════════════════════════════════════════════════════════════════════
 
 KNOWN_ADDRS = {
-    0x76:'BMP280/BME280/BMP390', 0x77:'BMP280/BME280/BMP390', 0x46:'BMP581', 0x47:'BMP581', 0x62:'SCD41',
+    0x76:'BMP280/BME280/BMP390', 0x77:'BMP280/BME280/BMP390', 0x46:'BMP581', 0x47:'BMP581', 0x62:'SCD41', 0x38:'AHT10/AHT20',
     0x59:'SGP41',  0x69:'SPS30',  0x3C:'OLED',
     0x48:'ADS1115',0x68:'MPU6050/DS3231',
 }
@@ -921,7 +929,7 @@ def run_init():
         # Update status entries
         new = []
         for key, ok in results.items():
-            new.append((key, 'OK' if ok else 'FAIL'))
+            new.append((key, 'OK' if ok else ('—' if key in S.OPTIONAL else 'FAIL')))
         init_status.clear()
         init_status.extend(new)
         pygame.event.post(pygame.event.Event(pygame.USEREVENT, {}))
@@ -2913,6 +2921,13 @@ def draw_data_screen():
         (T('d_sgp'), [('VOC Index','voc_index','idx'), ('NOx Index','nox_index','idx')], C.ORANGE),
         (T('d_sps'), [('PM1.0','pm1_0','µg/m³'), ('PM2.5','pm2_5','µg/m³'), ('PM4.0','pm4_0','µg/m³'), ('PM10','pm10','µg/m³')], C.CYAN),
     ]
+    # v7.20: додаткові датчики — рядками в картках «барометр» і CO₂, лише якщо їх знайдено
+    if S.REGISTRY['aht10'].last_read:
+        nm = S.REGISTRY['aht10'].name
+        cards[0][1].extend([(T('r_temp')+' '+nm, 'temp_aht', '°C'), (T('r_hum')+' '+nm, 'hum_aht', '%')])
+    if S.REGISTRY['mhz19'].last_read:
+        cards[1][1][0] = ('CO₂ SCD41', 'co2_scd', 'ppm')
+        cards[1][1].insert(1, ('CO₂ MH-Z19C', 'co2_mhz', 'ppm'))
     x0,y0 = 150, 100; bw = 545; bh = 286; gap = 20
     for i,(title,rows,col) in enumerate(cards):
         x = x0+(i%2)*(bw+gap); y = y0+(i//2)*(bh+gap)
@@ -2924,7 +2939,7 @@ def draw_data_screen():
         yy = y+66
         for lab,key,unit in rows:
             text_at(screen, lab, FNT_SMALL, C.TEXT2, x+24, yy, 'tl')
-            text_at(screen, _v12_fmt(latest.get(key), 1 if key in ['temp_bmp','temp_scd','hum_scd','pressure'] else 0),
+            text_at(screen, _v12_fmt(latest.get(key), 1 if key in ['temp_bmp','temp_scd','hum_scd','pressure','temp_aht','hum_aht'] else 0),
                     FNT_BIG, C.WHITE, x+330, yy-8, 'tl')
             text_at(screen, unit, FNT_SMALL, C.MUTED, x+bw-24, yy, 'tr')
             yy += 52
@@ -3026,14 +3041,14 @@ def _draw_menu_general_v14():
     y3 = 602
     _v12_card((x, y3, 470, 92), T('card_tempsrc'), C.BLUE)
     t_src = S.SOURCE_MAP.get('temperature', 'bmp280')
-    bx = x+236
-    for src in ['bmp280', 'scd41']:
-        rect = pygame.Rect(bx, y3+38, 108, 42)
+    bx = x+212
+    for src in ['bmp280', 'scd41', 'aht10']:
+        rect = pygame.Rect(bx, y3+38, 78, 42)
         _menu_buttons_v14.append(('temp_source:'+src, rect))
         fill_rect(screen, C.ACCENT_D if src == t_src else C.PANEL2, rect, radius=9)
         stroke_rect(screen, C.ACCENT if src == t_src else C.BORDER, rect, 1, radius=9)
         text_at(screen, src.upper(), FNT_TINY, C.WHITE if src == t_src else C.TEXT2, rect.centerx, rect.centery, 'mc')
-        bx += 118
+        bx += 84
 
     _v12_card((640, y3, 300, 92), T('card_lang'), C.GREEN)
     cur = i18n.get_lang()
@@ -3056,17 +3071,18 @@ def _draw_menu_sensors_v14():
                (T('col_last'),x+560), (T('col_error'),x+760)]
     for txt,xx in headers:
         text_at(screen, txt, FNT_TINY, C.MUTED, xx, y+44, 'tl')
-    yy = y+82
-    for key in ['bmp280','scd41','sgp41','sps30']:
-        info = S.REGISTRY[key]; col = C.GREEN if info.online else C.RED
-        fill_rect(screen, C.PANEL2, (x+18, yy-10, 1044, 46), radius=8)
+    yy = y+76
+    for key in ['bmp280','scd41','sgp41','sps30','aht10','mhz19']:
+        info = S.REGISTRY[key]
+        st, err, col = _sensor_row_status(key)
+        fill_rect(screen, C.PANEL2, (x+18, yy-4, 1044, 34), radius=8)
         lu = datetime.fromtimestamp(info.last_read).strftime('%H:%M:%S') if info.last_read else '-'
         text_at(screen, info.name, FNT_SMALL, col, x+24, yy, 'tl')
         text_at(screen, info.addr, FNT_SMALL, C.TEXT2, x+300, yy, 'tl')
-        text_at(screen, 'OK' if info.online else 'OFF', FNT_SMALL, col, x+436, yy, 'tl')
+        text_at(screen, st, FNT_SMALL, col, x+436, yy, 'tl')
         text_at(screen, lu, FNT_SMALL, C.MUTED, x+560, yy, 'tl')
-        text_at(screen, (info.error_msg or '')[:30], FNT_TINY, C.YELLOW if info.error_msg else C.MUTED, x+760, yy+3, 'tl')
-        yy += 56
+        text_at(screen, err[:30], FNT_TINY, C.YELLOW, x+760, yy+3, 'tl')
+        yy += 38
     _v14_button('Scan I2C', (x+24, y+308, 140, 50), C.CYAN, 'Scan I²C')
     _v14_button('Restart SCD41', (x+180, y+308, 190, 50), C.YELLOW, 'Restart SCD41')
     _v14_button('Restart SPS30', (x+386, y+308, 190, 50), C.YELLOW, 'Restart SPS30')
@@ -15148,6 +15164,118 @@ def _air_strip_score(n=48, hours=24):
     out = [None if x is None else ((0 if x < 1 else (1 if x < 2 else 2)), x) for x in sc]
     _STRIP2.update(t=time.time(), v=out)
     return out
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.20 — додаткові датчики AHT10/AHT20 (I²C 0x38) і MH-Z19C (UART): стан у таблиці
+#  «Сенсори», вибір джерела вологості й CO₂, пошук і ввімкнення UART.
+# ════════════════════════════════════════════════════════════════════════════
+_MHZ_WHY = {   # стан mhz19.py -> пояснення (укр, англ)
+    'off':      ('пошук вимкнено', 'search is off'),
+    'search':   ('шукаю…', 'searching…'),
+    'no_port':  ('UART вимкнено', 'UART is disabled'),
+    'console':  ('UART зайнятий консоллю', 'UART used by console'),
+    'no_perm':  ('немає доступу до порту', 'no access to the port'),
+    'no_reply': ('не відповідає', 'no reply'),
+}
+
+
+def _sensor_row_status(key):
+    """(стан, пояснення, колір) рядка в Меню → Сенсори."""
+    info = S.REGISTRY[key]
+    i = 0 if _uk() else 1
+    if key == 'mhz19':
+        st = S.mhz19.STATE['state']
+        if st == 'warmup':
+            return 'OK', ('прогрів %d с', 'warming up %d s')[i] % S.mhz19.warmup_left(), C.YELLOW
+        if st != 'ok':
+            return ('немає', 'none')[i], _MHZ_WHY[st][i], C.RED if info.last_read else C.MUTED
+    elif key == 'aht10' and not info.online and not info.last_read:
+        return ('немає', 'none')[i], '', C.MUTED
+    return ('OK' if info.online else 'OFF'), info.error_msg or '', C.GREEN if info.online else C.RED
+
+
+_SRC_SET = {'temp_source': 'temperature', 'hum_source': 'humidity', 'co2_source': 'co2'}
+_draw_menu_sensors_v719 = _draw_menu_sensors_v14
+
+
+def _draw_menu_sensors_v14():
+    _draw_menu_sensors_v719()
+    uk = _uk()
+    x, y = 150, 650
+    for setk, lab, opts in (('co2_source', 'CO₂', ('scd41', 'mhz19')),
+                            ('hum_source', 'Вологість' if uk else 'Humidity', ('scd41', 'aht10'))):
+        text_at(screen, lab, FNT_SMALL, C.TEXT2, x, y + 20, 'ml')
+        x += FNT_SMALL.size(lab)[0] + 14
+        for src in opts:
+            sel = S.SOURCE_MAP.get(_SRC_SET[setk]) == src
+            _v14_button(f'{setk}:{src}', (x, y, 110, 40), C.ACCENT if sel else C.MUTED, S.REGISTRY[src].name)
+            x += 118
+        x += 22
+    _v14_button('sens_scan', (x, y, 170, 40), C.CYAN, 'Шукати датчики' if uk else 'Find sensors')
+    if S.mhz19.STATE['state'] in ('no_port', 'console'):
+        _v14_button('uart_enable', (x + 180, y, 170, 40), C.YELLOW, 'Увімкнути UART' if uk else 'Enable UART')
+
+
+def _sens_scan():
+    S.rescan_optional()
+    _menu_msg[0] = 'Шукаю AHT10 і MH-Z19C…' if _uk() else 'Looking for AHT10 and MH-Z19C…'
+    return 'searching'
+
+
+def _uart_enable():
+    ok, msg = S.mhz19.enable_uart()
+    if ok:
+        _menu_msg[0] = 'UART увімкнено — перезавантажте Raspberry Pi' if _uk() else 'UART enabled — reboot the Pi'
+    else:
+        _menu_msg[0] = 'UART: ' + msg
+    _wake_main()
+    return 'reboot' if ok else None
+
+
+_menu_hit_v719 = menu_hit
+
+
+def menu_hit(pos, buttons):
+    if _dropdown[0] is None and not _kbd['active'] and _menu_tab[0] == 'sensors':
+        for label, rect in list(_menu_buttons_v14):
+            if not pygame.Rect(rect).collidepoint(pos):
+                continue
+            if label == 'sens_scan':
+                _sens_scan()
+                return
+            if label == 'uart_enable':
+                threading.Thread(target=_uart_enable, daemon=True).start()
+                return
+            if label.split(':')[0] in ('co2_source', 'hum_source'):
+                HOOKS['set_setting'](*label.split(':', 1))
+                _menu_msg[0] = T('saved')
+                return
+    return _menu_hit_v719(pos, buttons)
+
+
+_hook_set_setting_v719 = HOOKS['set_setting']
+_hook_action_v719 = HOOKS.get('action')
+
+
+def _hook_set_setting(k, v):
+    _hook_set_setting_v719(k, v)
+    if k in _SRC_SET:
+        S.SOURCE_MAP[_SRC_SET[k]] = str(v)
+    elif k == 'uart_port':
+        S.mhz19.configure(str(v))
+
+
+def _hook_action(name):
+    if name == 'sens_scan':
+        return _sens_scan()
+    if name == 'uart_enable':
+        return _uart_enable()
+    return _hook_action_v719(name) if _hook_action_v719 else None
+
+
+HOOKS['set_setting'] = _hook_set_setting
+HOOKS['action'] = _hook_action
 
 
 if __name__ == '__main__':
