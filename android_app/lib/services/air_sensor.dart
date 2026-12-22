@@ -49,7 +49,7 @@ String iaqWord(num iaq) => iaq <= 50
                     : 'шкідливо';
 
 /// Прошивка мітки, вкладена в додаток (assets/firmware/AirSensor.bin).
-const tagFwBundled = '2.1';
+const tagFwBundled = '2.2';
 const tagFwAsset = 'assets/firmware/AirSensor.bin';
 
 /// Найновіша прошивка мітки, яку має телефон: вкладена в додаток або завантажена з GitHub
@@ -504,6 +504,7 @@ class SensorCfg {
       lowMode = b[36];
       vhyst10mv = b[37];
       profile = b[38];
+      battType = b[39];
     }
   }
 
@@ -530,6 +531,7 @@ class SensorCfg {
     lowMode = _i(j['low_mode'], 7);
     vhyst10mv = _i(j['vhyst_10mv'], 10);
     profile = _i(j['profile']);
+    battType = _i(j['batt_type']);
   }
 
   static int _i(Object? v, [int d = 0]) => v is num ? v.toInt() : int.tryParse('$v') ?? d;
@@ -544,6 +546,8 @@ class SensorCfg {
   int vlowMv = 2300, vcritMv = 2050, lowMode = 7, vhyst10mv = 10;
   /// Режим роботи (tagProfiles), 0 = свої налаштування.
   int profile = 0;
+  /// Тип батарейки (battTypes, прошивка ≥ 2.2), 0 = свій діапазон напруги.
+  int battType = 0;
   String name = '';
 
   void applyProfile(TagProfile p) {
@@ -576,6 +580,7 @@ class SensorCfg {
         if (v2) ...{'send_mask': sendMask, 'name': name, 'batt_low_pct': battLowPct, 'log_period_min': logPeriodMin},
         if (v3) ...{'vlow_mv': vlowMv, 'vcrit_mv': vcritMv, 'low_mode': lowMode, 'vhyst_10mv': vhyst10mv},
         if (v3) 'profile': profile,
+        if (v3) 'batt_type': battType,
       };
 
   Uint8List toBytes() {
@@ -605,6 +610,7 @@ class SensorCfg {
       b[36] = lowMode;
       b[37] = vhyst10mv;
       b[38] = profile;
+      b[39] = battType == 0 ? 0x80 : battType; // 0 мітка читає як «не змінювати»
     }
     return b;
   }
@@ -633,6 +639,42 @@ class SensorState {
 
   /// Перезапуски: [остання причина, сторож, збої, просідання] (прошивка ≥ 1.5).
   List? get rst => info?['rst'] as List?;
+
+  /// Батарейка (прошивка ≥ 2.2): тип, ємність, витрачено, середній струм, прогноз.
+  BattInfo? get batt => info?['batt'] is Map ? BattInfo(Map<String, dynamic>.from(info!['batt'] as Map)) : null;
+}
+
+/// Типи батарейок (байт 39 налаштувань, прошивка ≥ 2.2; таблиця — batt.c і ext_sensor.BATT_TYPES).
+const battTypes = <(int, String, String)>[
+  (0, 'Свій діапазон напруги', 'відсоток лінійно між напругами нижче'),
+  (1, 'CR2032', 'монетка 3 В, 220 мА·год; відсоток за напругою'),
+  (2, '2 × AAA лужні', '3 В, 1000 мА·год; відсоток за напругою'),
+  (3, '2 × AA лужні', '3 В, 2500 мА·год; відсоток за напругою'),
+  (4, 'ER14250 (½ AA)', '3,6 В, 1200 мА·год; напруга рівна до кінця, відсоток — за витраченим зарядом'),
+  (5, 'ER14505 (AA)', '3,6 В, 2400 мА·год; відсоток — за витраченим зарядом'),
+];
+
+/// info "batt": {t, cap мА·год, used мкА·год, ua — середній струм ×0,1 мкА, days — днів лишилось або -1}.
+class BattInfo {
+  BattInfo(this.j);
+  final Map<String, dynamic> j;
+  int _n(String k) => (j[k] as num?)?.toInt() ?? -1;
+  int get type => _n('t');
+  int get capMah => _n('cap');
+  double get usedMah => _n('used') / 1000;
+  double get avgUa => _n('ua') / 10;
+  int get days => _n('days');
+
+  /// «≈ 2 роки 3 міс.», «≈ 5 міс.», «≈ 12 дн.»; null — ще невідомо.
+  String? get left {
+    final d = days;
+    if (d < 0) return null;
+    if (d < 60) return '≈ $d дн.';
+    final m = (d / 30.44).round();
+    if (m < 24) return '≈ $m міс.';
+    final y = m ~/ 12, r = m % 12;
+    return '≈ $y ${y < 5 ? 'роки' : 'років'}${r > 0 ? ' $r міс.' : ''}';
+  }
 }
 
 /// Причини перезапуску мітки (info "rst", подія журналу 1).
@@ -682,7 +724,7 @@ abstract class AirSensorLink {
 
 const _cmdCodes = {
   'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6, 'identify': 7,
-  'ota': 8,
+  'ota': 8, 'batt_new': 9,
 };
 
 /// Напряму: телефон підключається до датчика по Bluetooth.
@@ -906,7 +948,8 @@ class AirSensorViaStation implements AirSensorLink {
   Future<SensorState> write(SensorCfg cfg) async => _state(await _job('ext_write', {'cfg': cfg.toJson()}));
 
   @override
-  Future<void> command(String cmd) async => _job('ext_cmd', {'cmd': cmd});
+  // «нова батарейка» — кодом: станції до 7.22 назви не знають, а число передають мітці як є
+  Future<void> command(String cmd) async => _job('ext_cmd', {'cmd': cmd == 'batt_new' ? 9 : cmd});
 
   /// Станція бере свій образ (ble_sensor_fw/release) і сама передає його мітці.
   @override

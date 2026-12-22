@@ -710,6 +710,76 @@ class _SensorDetailState extends State<_SensorDetail> {
     );
   }
 
+  /// Тип батарейки, витрачений заряд, середній струм і прогноз; «Нова батарейка» (прошивка ≥ 2.2).
+  List<Widget> _battType(SensorState s, SensorCfg c) {
+    final b = s.batt;
+    final t = battTypes.where((x) => x.$1 == c.battType).firstOrNull;
+    final pct = widget.seen.vals['battery'];
+    return [
+      _drop('Батарейка', c.battType, [for (final x in battTypes) (x.$2, x.$1)], (v) => c.battType = v),
+      if (t != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(t.$3, style: const TextStyle(color: kMuted, fontSize: 12)),
+        ),
+      if (b != null && b.type > 0 && b.type == c.battType)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              [
+                if (pct != null) 'Заряд $pct %',
+                'витрачено ${b.usedMah.toStringAsFixed(b.usedMah < 10 ? 2 : 1)} з ${b.capMah} мА·год',
+                if (b.avgUa > 0) 'середній струм ${b.avgUa.toStringAsFixed(1)} мкА',
+                if (b.left != null) 'вистачить ще ${b.left}' else 'прогноз — після першої години роботи',
+              ].join(' · '),
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+        ),
+      if (b != null && b.type > 0 && b.type == c.battType)
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text('Витрату мітка рахує за оцінкою струмів, тож прогноз поки приблизний.',
+                style: TextStyle(color: kMuted, fontSize: 12)),
+          ),
+        ),
+      if (b != null && b.type > 0)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.battery_charging_full, size: 18),
+            label: const Text('Нова батарейка'),
+            onPressed: _busy != null ? null : _battNew,
+          ),
+        ),
+    ];
+  }
+
+  Future<void> _battNew() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Поставили нову батарейку?'),
+        content: const Text('Мітка почне рахувати витрачений заряд з нуля. Якщо поставили ту саму батарейку '
+            'назад, не натискайте: мітка пам\'ятає, скільки з неї вже витрачено.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Скасувати')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Так, нова')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _run('Записую…', () async {
+      await widget.link.command('batt_new');
+      await Future.delayed(const Duration(seconds: 2));
+      _set(await widget.link.read());
+    }, done: 'Лічильник батарейки скинуто');
+  }
+
   Future<void> _updateFw(String to, {bool viaPhone = false}) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -1018,9 +1088,12 @@ class _SensorDetailState extends State<_SensorDetail> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
                 child: Column(children: [
+                  if (s.fw >= 202) ..._battType(s, c),
+                  if (s.fw < 202 || c.battType == 0)
                   _drop('0 % — при напрузі', c.battMinMv, const [
                     ('2.0 В', 2000), ('2.2 В', 2200), ('2.4 В', 2400), ('2.7 В', 2700), ('3.0 В', 3000), ('3.3 В', 3300),
                   ], (v) => c.battMinMv = v),
+                  if (s.fw < 202 || c.battType == 0)
                   _drop('100 % — при напрузі', c.battMaxMv, const [
                     ('3.0 В', 3000), ('3.2 В', 3200), ('3.3 В', 3300), ('3.6 В', 3600), ('4.2 В', 4200),
                   ], (v) => c.battMaxMv = v),
