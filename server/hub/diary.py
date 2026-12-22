@@ -1756,7 +1756,8 @@ def nudge(prof, f_now, entries, ins, now=None):
         names = ', '.join(SYM_NAME[x].lower() for x in r['symptoms'][:3] if x in SYM_NAME)
         return {'ask': True, 'id': f'risk:{r["key"]}:{day}', 'kind': 'risk',
                 'title': f'Сьогодні {r["what"]}. Як ви?',
-                'body': f'Це може позначитися на вас ({r["why"]}): {names}. Відмітьте, як насправді.',
+                # без «(з урахуванням вашої анкети)» щоразу — пояснення лишається в 'why' (видно в додатку)
+                'body': f'Може позначитися: {names}. Відмітьте, як ви насправді.',
                 'why': r['text'], 'keys': list(rate) + extra}
     # 3) особливі умови, про які мало даних
     for key, group, cond, now_txt, where in TRIGGERS:
