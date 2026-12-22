@@ -56,7 +56,7 @@ import 'charts_page.dart';
 import 'photos_page.dart';
 import 'screens.dart';
 import 'settings_home.dart';
-import 'simple_pages.dart';
+import 'simple_pages.dart' hide airVerdict;
 import 'app_menu.dart';
 import 'messages_page.dart';
 import '../services/notif_log.dart';
@@ -838,7 +838,7 @@ class DashboardTab extends StatelessWidget {
                 onAdd: AppMode.mode.value == 'station' ? null : () => openTagsSearch(context, station),
               ),
             ),
-      'air' => _SummaryCard(sensors: s, onAqi: () => onOpenChart('aqi')),
+      'air' => _SummaryCard(sensors: s, onChart: onOpenChart),
       'well' => onWell == null ? null : WellCard(onTap: onWell!),
       'norm' => _NormStrip(sensors: s, onTap: onOpenChart),
       'day' => _DayBarsCard(station: station, onTap: onOpenChart),
@@ -1030,28 +1030,15 @@ class DashboardTab extends StatelessWidget {
 }
 
 class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({required this.sensors, this.onAqi});
+  const _SummaryCard({required this.sensors, required this.onChart});
   final Map<String, dynamic> sensors;
-  final VoidCallback? onAqi;
+  final ValueChanged<String> onChart;
   @override
   Widget build(BuildContext context) {
-    int worst = -1;
-    Metric? culprit;
-    for (final m in metrics) {
-      final l = m.level(sensors[m.key] as num?);
-      if (l != null && l > worst) {
-        worst = l;
-        culprit = m;
-      }
-    }
-    if (worst < 0) return const SizedBox.shrink();
-    final (title, color, icon, hint) = switch (worst) {
-      0 => ('Повітря чисте', kGood, Icons.sentiment_satisfied_alt, 'Усі показники в нормі'),
-      1 => ('Повітря помірне', kWarn, Icons.sentiment_neutral, 'Варто провітрити: ${culprit!.label} підвищений'),
-      _ => ('Повітря погане', kBad, Icons.sentiment_dissatisfied, 'Провітріть приміщення: ${culprit!.label} високий'),
-    };
+    final v = airVerdict(sensors), ix = airIndex(sensors);
+    if (v == null || ix == null) return const SizedBox.shrink();
+    final (:title, :hint, :color, :icon) = v;
     final t = sensors['temperature'] as num?, h = sensors['humidity'] as num?;
-    final aqi = sensors['aqi'];
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -1086,12 +1073,11 @@ class _SummaryCard extends StatelessWidget {
             ),
         ],
        ),
-       // загальний індекс якості повітря (AQI, як на станції) — під оцінкою, торкнутись — графік
-       if (aqi is num)
-         Padding(
-           padding: const EdgeInsets.only(left: 60, top: 8),
-           child: AqiLine(aqi: aqi, onTap: onAqi),
-         ),
+       // загальний індекс за найгіршим показником — під оцінкою, торкнутись — графік цього показника
+       Padding(
+         padding: const EdgeInsets.only(left: 60, top: 8),
+         child: AqiLine(index: ix, onTap: () => onChart(ix.culprit.key)),
+       ),
       ]),
     );
   }
@@ -1354,8 +1340,8 @@ class _NormStripState extends State<_NormStrip> {
   }
 }
 
-/// Доба одним поглядом: для кожного головного показника — 24 погодинні стовпчики
-/// кольору норми, поточне значення і частка часу в нормі.
+/// Доба одним поглядом: для кожного головного показника — погодинні середні стовпчиками
+/// кольору норми, останній стовпчик — значення зараз (той самий колір, що й число), поточне значення і частка часу в нормі.
 class _DayBarsCard extends StatelessWidget {
   const _DayBarsCard({required this.station, required this.onTap});
   final Station station;
@@ -1415,7 +1401,7 @@ class _DayBarsCard extends StatelessWidget {
 
   Widget _row(String k, double v) {
     final m = metricByKey(k)!;
-    final vals = station.day[k]!.map((p) => p[1]).toList();
+    final vals = [...station.day[k]!.map((p) => p[1]), v];
     final lv = normLevel(k, v) ?? 0;
     final lo = vals.reduce(min), hi = vals.reduce(max);
     return InkWell(

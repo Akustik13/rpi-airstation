@@ -3,7 +3,6 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_mode.dart';
-import '../services/aqi.dart';
 import '../services/home_layout.dart';
 import 'room_cards.dart';
 import '../services/tag_store.dart';
@@ -20,44 +19,48 @@ typedef AirVerdict = ({String title, String hint, Color color, IconData icon});
 
 /// Загальна оцінка повітря станції — за найгіршим показником (як «Повітря чисте» на Огляді).
 AirVerdict? airVerdict(Map<String, dynamic> s) {
-  var worst = -1;
-  Metric? culprit;
-  for (final m in metrics) {
-    final l = m.level(s[m.key] as num?);
-    if (l != null && l > worst) {
-      worst = l;
-      culprit = m;
-    }
-  }
-  if (worst < 0) return null;
-  return switch (worst) {
-    0 => (title: 'Повітря чисте', hint: 'Усі показники в нормі', color: kGood, icon: Icons.sentiment_satisfied_alt),
+  final ix = airIndex(s);
+  if (ix == null) return null;
+  final culprit = ix.culprit;
+  return switch (ix.level) {
+    0 => (title: 'Повітря чисте', hint: _cleanHint(s), color: kGood, icon: Icons.sentiment_satisfied_alt),
     1 => (
       title: 'Повітря помірне',
-      hint: 'Варто провітрити: ${culprit!.label} підвищений',
+      hint: 'Варто провітрити: ${culprit.label} підвищений',
       color: kWarn,
       icon: Icons.sentiment_neutral,
     ),
     _ => (
       title: 'Повітря погане',
-      hint: 'Провітріть приміщення: ${culprit!.label} високий',
+      hint: 'Провітріть приміщення: ${culprit.label} високий',
       color: kBad,
       icon: Icons.sentiment_dissatisfied,
     ),
   };
 }
 
-/// Загальний індекс якості повітря (AQI, як на станції й на графіку): число, слово і шкала 0–200.
-/// Торкнутись — графік AQI.
+/// Повітря чисте, але клімат може бути поза комфортом — не пишемо «усі показники в нормі», коли в кімнаті сухо.
+String _cleanHint(Map<String, dynamic> s) {
+  final off = [
+    for (final k in ['temperature', 'humidity'])
+      if ((normLevel(k, s[k] as num?) ?? 0) > 0) metricState(k, s[k] as num?)!.$1,
+  ];
+  return off.isEmpty ? 'Усі показники в нормі' : 'Пил і гази в нормі, але ${off.join(', ')}';
+}
+
+const _indexWords = ['добре', 'помірно', 'погано'];
+
+/// Загальний індекс якості повітря за найгіршим показником ([airIndex]): число, слово і шкала 0–200.
+/// Торкнутись — графік показника, який визначає індекс.
 class AqiLine extends StatelessWidget {
-  const AqiLine({super.key, required this.aqi, this.onTap, this.center = false});
-  final num aqi;
+  const AqiLine({super.key, required this.index, this.onTap, this.center = false});
+  final AirIndex index;
   final VoidCallback? onTap;
   final bool center;
 
   @override
   Widget build(BuildContext context) {
-    final c = bandColor(bandOf('aqi', aqi)?.$3 ?? 0);
+    final c = normColors[index.level];
     final body = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: center ? CrossAxisAlignment.center : CrossAxisAlignment.start,
@@ -67,11 +70,11 @@ class AqiLine extends StatelessWidget {
             children: [
               const TextSpan(text: 'Індекс якості '),
               TextSpan(
-                text: '${aqi.round()}',
+                text: '${index.value}',
                 style: TextStyle(color: c, fontWeight: FontWeight.w700, fontSize: 15),
               ),
               TextSpan(
-                text: ' · ${aqiWord(aqi)}',
+                text: ' · ${_indexWords[index.level]}',
                 style: TextStyle(color: c),
               ),
             ],
@@ -83,7 +86,7 @@ class AqiLine extends StatelessWidget {
         const SizedBox(height: 5),
         SizedBox(
           width: center ? 220 : double.infinity,
-          child: AqiScale(aqi: aqi),
+          child: AqiScale(value: index.value),
         ),
       ],
     );
@@ -96,16 +99,16 @@ class AqiLine extends StatelessWidget {
   }
 }
 
-/// Шкала AQI 0–200: зони добре / помірно / шкідливо чутливим / шкідливо і позначка «зараз».
+/// Шкала індексу 0–200: норма / увага / погано (останні дві чверті) і позначка «зараз».
 class AqiScale extends StatelessWidget {
-  const AqiScale({super.key, required this.aqi});
-  final num aqi;
+  const AqiScale({super.key, required this.value});
+  final num value;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final w = box.maxWidth;
-      final x = (aqi.clamp(0, 200) / 200) * w;
+      final x = (value.clamp(0, 200) / 200) * w;
       return SizedBox(
         height: 12,
         child: Stack(
@@ -120,8 +123,8 @@ class AqiScale extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final l in [0, 1, 2, 3])
-                      Expanded(child: ColoredBox(color: bandColor(l).withValues(alpha: 0.55))),
+                    for (final l in [0, 1, 2, 2])
+                      Expanded(child: ColoredBox(color: normColors[l].withValues(alpha: 0.55))),
                   ],
                 ),
               ),
@@ -288,7 +291,7 @@ class HomeBody extends StatelessWidget {
 
   // ---------- «Великі цифри»: лише головне ----------
   List<Widget> _big(Map<String, dynamic> s, bool tags) {
-    final v = airVerdict(s);
+    final v = airVerdict(s), ix = airIndex(s);
     final t = s['temperature'] as num?, h = s['humidity'] as num?, p = s['pressure'] as num?;
     final two = [
       for (final k in ['co2', 'pm2_5', 'voc_index', 'pm10'])
@@ -317,9 +320,9 @@ class HomeBody extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 16, color: kMuted),
                 ),
-                if (s['aqi'] is num) ...[
+                if (ix != null) ...[
                   const SizedBox(height: 8),
-                  AqiLine(aqi: s['aqi'] as num, center: true, onTap: () => onOpenChart('aqi')),
+                  AqiLine(index: ix, center: true, onTap: () => onOpenChart(ix.culprit.key)),
                 ],
               ],
             ),
@@ -401,8 +404,8 @@ class _VerdictBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final v = airVerdict(sensors);
-    if (v == null) return const SizedBox.shrink();
+    final v = airVerdict(sensors), ix = airIndex(sensors);
+    if (v == null || ix == null) return const SizedBox.shrink();
     return Material(
       color: Color.alphaBlend(v.color.withValues(alpha: 0.16), kCard),
       borderRadius: BorderRadius.circular(16),
@@ -432,7 +435,8 @@ class _VerdictBar extends StatelessWidget {
                   ],
                 ),
               ),
-              if (sensors['aqi'] is num) ...[const SizedBox(width: 8), _AqiBadge(aqi: sensors['aqi'] as num)],
+              const SizedBox(width: 8),
+              _IndexBadge(index: ix),
               if (onTap != null) const Icon(Icons.chevron_right, color: kMuted),
             ],
           ),
@@ -442,22 +446,22 @@ class _VerdictBar extends StatelessWidget {
   }
 }
 
-/// AQI коротко для тонкої плашки: число кольором зони і підпис.
-class _AqiBadge extends StatelessWidget {
-  const _AqiBadge({required this.aqi});
-  final num aqi;
+/// Загальний індекс коротко для тонкої плашки: число кольором оцінки і підпис.
+class _IndexBadge extends StatelessWidget {
+  const _IndexBadge({required this.index});
+  final AirIndex index;
 
   @override
   Widget build(BuildContext context) {
-    final c = bandColor(bandOf('aqi', aqi)?.$3 ?? 0);
+    final c = normColors[index.level];
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          '${aqi.round()}',
+          '${index.value}',
           style: TextStyle(color: c, fontSize: 18, fontWeight: FontWeight.w700, height: 1.1),
         ),
-        const Text('AQI', style: TextStyle(color: kMuted, fontSize: 10.5)),
+        const Text('індекс', style: TextStyle(color: kMuted, fontSize: 10.5)),
       ],
     );
   }

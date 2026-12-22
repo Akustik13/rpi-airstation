@@ -90,7 +90,7 @@ const metrics = <Metric>[
   Metric('co2', 'CO₂', 'ppm', Icons.co2, Group.air, Color(0xFF34D399), digits: 0, levels: [800, 1200], scale: [400, 2400], zones: [800, 1200, 2000]),
   Metric('voc_index', 'Леткі речовини (VOC)', '', Icons.air, Group.air, Color(0xFFF472B6), digits: 0, levels: [150, 250], short: 'VOC', scale: [0, 500], zones: [150, 250, 400]),
   Metric('nox_index', 'Оксиди азоту (NOx)', '', Icons.factory_outlined, Group.air, Color(0xFFFBBF24), digits: 0, levels: [20, 150], short: 'NOx', scale: [0, 500], zones: [20, 150, 300]),
-  Metric('aqi', 'Індекс якості (AQI)', '', Icons.health_and_safety_outlined, Group.air, Color(0xFF2DD4BF), digits: 0, levels: [50, 100], short: 'AQI', scale: [0, 200], zones: [50, 100, 150]),
+  Metric('aqi', 'Індекс пилу (AQI)', '', Icons.health_and_safety_outlined, Group.air, Color(0xFF2DD4BF), digits: 0, levels: [50, 100], short: 'AQI (пил)', scale: [0, 200], zones: [50, 100, 150]),
   Metric('pm1_0', 'PM1.0', 'мкг/м³', Icons.scatter_plot_outlined, Group.dust, Color(0xFF93C5FD), levels: [10, 25]),
   Metric('pm2_5', 'PM2.5', 'мкг/м³', Icons.grain, Group.dust, Color(0xFF60A5FA), levels: [12, 35], scale: [0, 100], zones: [12, 35, 55]),
   Metric('pm4_0', 'PM4.0', 'мкг/м³', Icons.grain, Group.dust, Color(0xFF818CF8), levels: [20, 45]),
@@ -116,6 +116,46 @@ int? normLevel(String key, num? v) {
 }
 
 const normColors = [kGood, kWarn, kBad];
+
+/// Показник на спільній шкалі якості повітря: до 50 — норма, до 100 — увага, вище — погано.
+/// Межі ті самі, що в [Metric.level], тож індекс не може розійтися з кольором показника. null — без оцінки.
+double? airSubIndex(Metric m, num? v) {
+  final lvl = m.level(v);
+  if (v == null || lvl == null) return null;
+  if (m.key == 'aqi') return v.toDouble(); // AQI вже на цій шкалі
+  final z = m.zones ?? m.levels!;
+  final lo = m.scale?.first ?? 0;
+  final top = z.length > 2 ? z[2] : z[1] * 1.6;
+  final x = v <= z[0]
+      ? (v - lo) / (z[0] - lo) * 50
+      : v <= z[1]
+      ? 50 + (v - z[0]) / (z[1] - z[0]) * 50
+      : v <= top
+      ? 100 + (v - z[1]) / (top - z[1]) * 50
+      : 150 + (v - top) / top * 50;
+  // межа рівня: показане ціле число завжди в тій самій зоні, що й рівень
+  return switch (lvl) { 0 => x.clamp(0.0, 50.0), 1 => x.clamp(51.0, 100.0), _ => x.clamp(101.0, 500.0) };
+}
+
+typedef AirIndex = ({int value, int level, Metric culprit});
+
+/// Загальний індекс якості повітря — за найгіршим показником: CO₂, VOC, NOx, пил.
+/// AQI рахується з PM2.5 і PM10, тому винуватцем називаємо сам пил, а AQI — лише коли пилу в даних немає.
+AirIndex? airIndex(Map<String, dynamic> s) {
+  final hasDust = s['pm2_5'] is num || s['pm10'] is num;
+  AirIndex? worst;
+  var top = -1.0;
+  for (final m in metrics) {
+    if (m.key == 'aqi' && hasDust) continue;
+    final v = s[m.key];
+    final x = v is num ? airSubIndex(m, v) : null;
+    if (x != null && x > top) {
+      top = x;
+      worst = (value: x.round(), level: m.level(v as num)!, culprit: m);
+    }
+  }
+  return worst;
+}
 
 Metric? metricByKey(String k) {
   for (final m in metrics) {
