@@ -133,11 +133,11 @@ def parse_adv(adv) -> dict:
 # ── Налаштування датчика по GATT (AirSensor fw ≥ 1.2, docs/PROTOCOL.md §7) ───────────────
 _BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
 U_CFG, U_LIVE, U_CMD, U_INFO, U_LOG = (_BASE.format(i) for i in (1, 2, 3, 4, 5))
-CFG_FMT = '<BBHHBBBBHHHH12sBBHHBBBx'     # прошивка ≥ 1.5 (40 байт; profile — з 1.8); 1.2–1.4 — перші 32
+CFG_FMT = '<BBHHBBBBHHHH12sBBHHBBBB'     # прошивка ≥ 1.5 (40 байт; profile — з 1.8, batt_type — з 2.2); 1.2–1.4 — перші 32
 CFG_FIELDS = ('version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
               'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c',
               'send_mask', 'name', 'batt_low_pct', 'log_period_min',
-              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv', 'profile')
+              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv', 'profile', 'batt_type')
 
 # Режими роботи мітки: вибір режиму ставить одразу ці поля (прошивка ≥ 1.8 ще й запам'ятовує режим
 # у байті 38 і сама скидає його в 0 «свої», якщо якесь із полів змінили вручну). Та сама таблиця —
@@ -153,7 +153,15 @@ PROFILE_NAMES = {0: ('Свої', 'Custom'), 1: ('Швидкий', 'Fast'), 2: ('
 V2_FMT = '<BBHHBBBBHHHH12sBB'
 V1_FMT = '<BBHHBBBBHHH'
 CMDS = {'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6,
-        'identify': 7, 'ota': 8}
+        'identify': 7, 'ota': 8, 'batt_new': 9}
+
+# Тип батарейки (байт 39, прошивка ≥ 2.2): мітка сама ставить діапазон напруги й пороги економії і рахує
+# заряд; info "batt": {t, cap мА·год, used мкА·год, ua 0,1 мкА, days}. Запис 0 залишає тип як є (так пишуть
+# старі станції й додатки), 0x80 вибирає 0 «свій» (лінійно між batt_min_mv і batt_max_mv).
+BATT_TYPES = {0: ('Свій діапазон напруги', 'Own voltage range'), 1: ('CR2032', 'CR2032'),
+              2: ('2 × AAA лужні', '2 × AAA alkaline'), 3: ('2 × AA лужні', '2 × AA alkaline'),
+              4: ('ER14250 (½ AA, 3,6 В)', 'ER14250 (½ AA, 3.6 V)'), 5: ('ER14505 (AA, 3,6 В)', 'ER14505 (AA, 3.6 V)')}
+BATT_SET_OWN = 0x80
 
 # ── журнал (логер) мітки, прошивка ≥ 1.3, PROTOCOL.md §7 ─────────────────────
 LOG_HDR = '<IIIBBBBII'          # first, next, start, n, rec_size, period_min, flags, uptime_s, unix_now
@@ -259,6 +267,8 @@ def pack_cfg(d: dict) -> bytes:
     if 'send_mask' not in d:
         return struct.pack(V1_FMT, *(int(d[f]) for f in CFG_FIELDS[:11]))
     v = dict(d, reserved=0)
+    bt = v.get('batt_type')                 # None — не змінювати (0); вибір «свій» — 0x80
+    v['batt_type'] = 0 if bt is None else (BATT_SET_OWN if int(bt) == 0 else int(bt))
     v['name'] = str(d.get('name') or '').encode('ascii', 'replace')[:11]
     fmt, fields = (CFG_FMT, CFG_FIELDS) if 'vlow_mv' in d else (V2_FMT, CFG_FIELDS[:15])
     return struct.pack(fmt, *(v[f] if f == 'name' else int(v[f]) for f in fields))
@@ -1002,6 +1012,8 @@ def summary():
             d['chip'], d['i2c'] = info.get('chip'), info.get('i2c')
             if (d.get('sensor') or 'none') == 'none':
                 d['chip_hint'] = chip_hint(info.get('chip'), info.get('i2c'))
+        if isinstance(info.get('batt'), dict):   # прошивка ≥ 2.2: тип батарейки, витрачено, прогноз
+            d['batt'] = info['batt']
         if info.get('pwr'):                 # прошивка ≥ 1.5: живлення і причина перезапуску
             d['pwr'], d['rst'] = info.get('pwr'), info.get('rst')
         try:

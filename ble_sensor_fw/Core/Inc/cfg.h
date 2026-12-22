@@ -29,7 +29,7 @@ typedef struct __attribute__((packed)) {
     uint8_t  low_mode;         /* LOW_* bits: what economy does */
     uint8_t  vhyst_10mv;       /* back to normal at threshold + this x 10 mV */
     uint8_t  profile;          /* operating mode (fw 1.8): 0 own settings, CFG_PROF_* sets the fields below */
-    uint8_t  rsv;
+    uint8_t  batt_type;        /* batt.h BATT_* (fw 2.2); a write of 0 keeps it, 0x80 sets 0 "own" */
 } AppCfg_t;
 
 /* Operating modes: choosing one sets measurement / advertising period, TX power, LED, gas and

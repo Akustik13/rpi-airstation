@@ -37,3 +37,4 @@ extern uint32_t         g_ble_log_from, g_ble_log_unix;
 #define BLE_CMD_TEST_WDG      0x06  /* hang on purpose: the watchdog must reset the tag within 30 s */
 #define BLE_CMD_IDENTIFY      0x07  /* "find me": LED flashes for 10 s, whatever led_mode is */
 #define BLE_CMD_OTA           0x08  /* reboot into the ST BLE_Ota loader (advertises STM_OTA) to take a new image (fw 1.9) */
+#define BLE_CMD_BATT_NEW      0x09  /* new battery: charge used = 0 (fw 2.2) */

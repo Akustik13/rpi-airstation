@@ -57,7 +57,7 @@ void Cfg_Defaults(AppCfg_t *c)
     c->low_mode        = LOW_GAS_OFF | LOW_SLOW | LOW_LED_OFF;
     c->vhyst_10mv      = 10U;
     c->profile         = CFG_PROF_OWN;
-    c->rsv             = 0U;
+    c->batt_type       = 0U;
 }
 
 /* what each operating mode sets */
@@ -114,7 +114,7 @@ void Cfg_Clamp(AppCfg_t *c)
     c->low_mode &= 0x0FU;
     CLAMP(c->vhyst_10mv, 2U, 50U);
     if (c->profile > CFG_PROF_MAX) c->profile = CFG_PROF_OWN;
-    c->rsv = 0U;
+    if (c->batt_type > 5U) c->batt_type = 0U;
 }
 
 void Cfg_Load(void)
@@ -214,19 +214,69 @@ uint8_t Flash_Write(uint32_t addr, const void *data, uint32_t n_dw)
     return memcmp((const void *)addr, data, n_dw * 8U) == 0;
 }
 
-uint8_t Cfg_Save(void)
-{
-    CfgRec_t rec;
-    memset(&rec, 0xFF, sizeof(rec));
-    rec.magic = CFG_MAGIC;
-    rec.cfg   = g_cfg;
-    rec.sum   = _sum(&rec);
+/* Charge used by the battery (fw 2.2, batt.c): the upper 1 KB of the settings page holds 128 slots
+ * {uAh, ~uAh}; the last written one counts. A full area is erased together with the settings. */
+#define CHG_ADDR   (CFG_FLASH_ADDR + 0x400UL)
+#define CHG_SLOTS  128U
+static uint32_t s_chg = 0xFFFFFFFFUL;     /* value in flash, put back after a page erase */
 
-    if (memcmp((const void *)CFG_FLASH_ADDR, &rec, sizeof(rec)) == 0) return 1U;
+uint8_t Chg_Load(uint32_t *uah)
+{
+    const uint32_t *w = (const uint32_t *)CHG_ADDR;
+    uint8_t found = 0U;
+    for (uint32_t i = 0U; i < CHG_SLOTS; i++) {
+        if (w[2U * i] == 0xFFFFFFFFUL && w[2U * i + 1U] == 0xFFFFFFFFUL) break;
+        if ((w[2U * i] ^ w[2U * i + 1U]) == 0xFFFFFFFFUL) { *uah = w[2U * i]; s_chg = *uah; found = 1U; }
+    }
+    return found;
+}
+
+static uint8_t _chg_write(uint32_t slot, uint32_t uah)
+{
+    uint32_t v[2] = { uah, ~uah };
+    return Flash_Write(CHG_ADDR + slot * 8U, v, 1U);
+}
+
+static uint8_t _page_write(const CfgRec_t *rec)
+{
     if (!Flash_Begin()) return 0U;
     uint8_t ok = 0U;
     for (uint8_t attempt = 0U; attempt < 3U && !ok; attempt++)
-        ok = Flash_ErasePage(CFG_FLASH_PAGE) && Flash_Write(CFG_FLASH_ADDR, &rec, sizeof(rec) / 8U);
+        ok = Flash_ErasePage(CFG_FLASH_PAGE) && Flash_Write(CFG_FLASH_ADDR, rec, sizeof(*rec) / 8U) &&
+             (s_chg == 0xFFFFFFFFUL || _chg_write(0U, s_chg));
     Flash_End();
     return ok;
+}
+
+static void _rec(CfgRec_t *rec)
+{
+    memset(rec, 0xFF, sizeof(*rec));
+    rec->magic = CFG_MAGIC;
+    rec->cfg   = g_cfg;
+    rec->sum   = _sum(rec);
+}
+
+uint8_t Chg_Save(uint32_t uah)
+{
+    const uint32_t *w = (const uint32_t *)CHG_ADDR;
+    uint32_t i = 0U;
+    while (i < CHG_SLOTS && !(w[2U * i] == 0xFFFFFFFFUL && w[2U * i + 1U] == 0xFFFFFFFFUL)) i++;
+    s_chg = uah;
+    if (i == CHG_SLOTS) {                 /* full: erase, settings back, this value in slot 0 */
+        CfgRec_t rec;
+        _rec(&rec);
+        return _page_write(&rec);
+    }
+    if (!Flash_Begin()) return 0U;
+    uint8_t ok = _chg_write(i, uah);
+    Flash_End();
+    return ok;
+}
+
+uint8_t Cfg_Save(void)
+{
+    CfgRec_t rec;
+    _rec(&rec);
+    if (memcmp((const void *)CFG_FLASH_ADDR, &rec, sizeof(rec)) == 0) return 1U;
+    return _page_write(&rec);
 }
