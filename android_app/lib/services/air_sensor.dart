@@ -49,7 +49,7 @@ String iaqWord(num iaq) => iaq <= 50
                     : 'шкідливо';
 
 /// Прошивка мітки, вкладена в додаток (assets/firmware/AirSensor.bin).
-const tagFwBundled = '2.2';
+const tagFwBundled = '2.3';
 const tagFwAsset = 'assets/firmware/AirSensor.bin';
 
 /// Найновіша прошивка мітки, яку має телефон: вкладена в додаток або завантажена з GitHub
@@ -665,6 +665,13 @@ class BattInfo {
   double get avgUa => _n('ua') / 10;
   int get days => _n('days');
 
+  /// Мітку вимикали з живлення, і ще не сказали, яка батарейка тепер: (мВ до, мВ після); 1 — невідомо (≥ 2.3).
+  (int, int)? get powerUp {
+    final p = j['pu'];
+    if (p is! List || p.length < 2) return null;
+    return ((p[0] as num).toInt(), (p[1] as num).toInt());
+  }
+
   /// «≈ 2 роки 3 міс.», «≈ 5 міс.», «≈ 12 дн.»; null — ще невідомо.
   String? get left {
     final d = days;
@@ -724,8 +731,12 @@ abstract class AirSensorLink {
 
 const _cmdCodes = {
   'measure': 1, 'reboot': 2, 'defaults': 3, 'end_config': 4, 'log_clear': 5, 'test_wdg': 6, 'identify': 7,
-  'ota': 8, 'batt_new': 9,
+  'ota': 8, 'batt_new': 9, 'batt_same': 10,
 };
+
+/// Код команди; batt_left_N — батарейка не нова, лишилось ≈ N % (0x10 + N/10, прошивка ≥ 2.3).
+int cmdCode(String cmd) =>
+    cmd.startsWith('batt_left_') ? 0x10 + (int.parse(cmd.substring(10)) ~/ 10).clamp(0, 10) : _cmdCodes[cmd]!;
 
 /// Напряму: телефон підключається до датчика по Bluetooth.
 class AirSensorBle implements AirSensorLink {
@@ -791,7 +802,7 @@ class AirSensorBle implements AirSensorLink {
   @override
   Future<void> command(String cmd) async {
     await _open();
-    await _cmd!.write([_cmdCodes[cmd]!]);
+    await _cmd!.write([cmdCode(cmd)]);
   }
 
   /// Мітка поруч з телефоном (коротке сканування за адресою) або null.
@@ -948,8 +959,8 @@ class AirSensorViaStation implements AirSensorLink {
   Future<SensorState> write(SensorCfg cfg) async => _state(await _job('ext_write', {'cfg': cfg.toJson()}));
 
   @override
-  // «нова батарейка» — кодом: станції до 7.22 назви не знають, а число передають мітці як є
-  Future<void> command(String cmd) async => _job('ext_cmd', {'cmd': cmd == 'batt_new' ? 9 : cmd});
+  // команди батарейки — кодом: станції до 7.22 назв не знають, а число передають мітці як є
+  Future<void> command(String cmd) async => _job('ext_cmd', {'cmd': cmd.startsWith('batt_') ? cmdCode(cmd) : cmd});
 
   /// Станція бере свій образ (ble_sensor_fw/release) і сама передає його мітці.
   @override

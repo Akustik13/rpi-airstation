@@ -21,4 +21,13 @@ void main() {
     expect(BattInfo({'days': 200}).left, '≈ 7 міс.');
     expect(BattInfo({'days': -1}).left, null);
   });
+
+  test('power-up question and command codes', () {
+    expect(BattInfo({'t': 4, 'pu': [3610, 3620]}).powerUp, (3610, 3620));
+    expect(BattInfo({'t': 4}).powerUp, null);
+    expect(cmdCode('batt_new'), 9);
+    expect(cmdCode('batt_same'), 10);
+    expect(cmdCode('batt_left_50'), 0x15);
+    expect(cmdCode('batt_left_90'), 0x19);
+  });
 }

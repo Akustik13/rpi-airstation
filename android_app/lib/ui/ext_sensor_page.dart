@@ -21,17 +21,25 @@ class ExtSensorPage extends StatefulWidget {
 
   /// Сторінка однієї прив'язаної мітки (дані, сигнал, налаштування, журнал) — через станцію.
   /// Для карток міток на Головній: `ExtSensorPage.openTag(context, station, mac)`.
-  /// Станція мітку зараз не чує, а телефон чує — одразу напряму з телефона (станція спробувала б і не змогла).
+  /// Шлях вибирається кращий: телефон, якщо він недавно чув мітку (з запасом на рідкі пакети) і сигнал у нього
+  /// не гірший, ніж у станції; інакше — станція. Не вийде одним шляхом — сторінка сама пробує інший.
   static Future<void> openTag(BuildContext context, Station station, String mac) {
     final m = mac.toUpperCase();
     final h = TagStore.heard.value[m];
-    final phone = h != null && h.device != null && DateTime.now().difference(h.seen) < const Duration(minutes: 2);
     final v = TagStore.view(station, m);
-    final stationHears = station.connected && v?.via == 'через станцію' && (v?.age ?? 1 << 30) < 120;
-    final AirSensorLink link = phone && !stationHears ? AirSensorBle(h.device!) : AirSensorViaStation(station, m);
+    final link = phoneFirst(h, v, station) ? AirSensorBle(h!.device!) : AirSensorViaStation(station, m);
+    final phone = link is AirSensorBle;
     return Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => _SensorDetail(
-            seen: phone ? h : (SensorSeen(m)..airsensor = true), link: link, station: station)));
+            seen: phone ? h! : (SensorSeen(m)..airsensor = true), link: link, station: station)));
+  }
+
+  /// Телефон недавно чув мітку (10 хв: пакети бувають і раз на кілька хвилин) і чує її не гірше за станцію.
+  static bool phoneFirst(SensorSeen? h, TagView? v, Station station) {
+    if (h?.device == null || DateTime.now().difference(h!.seen) > const Duration(minutes: 10)) return false;
+    final stationUp = station.connected && !station.offline && !station.stationOffline;
+    if (!stationUp || v?.via != 'через станцію') return true;
+    return h.rssi == null || v?.rssi == null || h.rssi! >= v!.rssi! - 3;
   }
 
   /// «Де ця мітка?» — кімната й тип мітки, той самий вибір, що на Головній і сторінці мітки
@@ -613,19 +621,80 @@ class _SensorDetailState extends State<_SensorDetail> {
   String? _err;
   String? _busy = 'Підключаюся…';
   final _name = TextEditingController();
+  late AirSensorLink _link = widget.link;
+  int _gen = 0; // спроба підключення: результат старої після перемикання шляху не потрібен
 
   @override
   void initState() {
     super.initState();
-    _run('Підключаюся…', () async => _set(await widget.link.read()));
+    _connect();
     TagFw.refresh().then((_) => mounted ? setState(() {}) : null); // новіша прошивка мітки на GitHub
   }
 
   @override
   void dispose() {
-    widget.link.close();
+    _link.close();
     _name.dispose();
     super.dispose();
+  }
+
+  /// Підключитися поточним шляхом; не вийшло — один раз іншим (телефон ↔ станція).
+  Future<void> _connect({bool fallback = true}) async {
+    final g = ++_gen;
+    setState(() {
+      _busy = 'Підключаюся…';
+      _err = null;
+    });
+    try {
+      final st = await _link.read();
+      if (g != _gen || !mounted) return;
+      _set(st);
+      setState(() => _busy = null);
+    } catch (e) {
+      if (g != _gen || !mounted) return;
+      if (fallback && _altAvailable) {
+        await _switchLink();
+        return;
+      }
+      setState(() {
+        _err = '$e'.replaceFirst('Exception: ', '');
+        _busy = null;
+      });
+    }
+  }
+
+  /// Іншим шляхом можна: зараз через станцію, а телефон чув мітку; або напряму, а станція на зв'язку.
+  bool get _altAvailable {
+    final l = _link;
+    if (l is AirSensorViaStation) {
+      return widget.seen.device != null || TagStore.heard.value[widget.seen.mac.toUpperCase()]?.device != null;
+    }
+    final st = widget.station;
+    return st != null && st.connected && !st.offline && !st.stationOffline;
+  }
+
+  Future<void> _switchLink() async {
+    final old = _link;
+    final g = ++_gen;
+    if (old is AirSensorViaStation) {
+      setState(() => _busy = 'Шукаю мітку поруч з телефоном…');
+      final dev = widget.seen.device ??
+          TagStore.heard.value[widget.seen.mac.toUpperCase()]?.device ??
+          await AirSensorBle.findNearby(widget.seen.mac);
+      if (g != _gen || !mounted) return;
+      if (dev == null) {
+        setState(() {
+          _busy = null;
+          _err = 'Телефон зараз не чує мітку';
+        });
+        return;
+      }
+      _link = AirSensorBle(dev);
+    } else {
+      _link = AirSensorViaStation(widget.station!, widget.seen.mac.toUpperCase());
+    }
+    old.close();
+    await _connect(fallback: false);
   }
 
   void _set(SensorState s) {
@@ -650,7 +719,7 @@ class _SensorDetailState extends State<_SensorDetail> {
 
   /// Останні події мітки зі станції (state.ext[].events): перезапуски, напруга, датчик.
   List<String> _events() {
-    final l = widget.link;
+    final l = _link;
     if (l is! AirSensorViaStation) return const [];
     final ext = l.station.state?['ext'];
     if (ext is! List) return const [];
@@ -666,7 +735,7 @@ class _SensorDetailState extends State<_SensorDetail> {
 
   /// Прошивка, доступна для оновлення: через станцію — її образ (state.ext[].fw_avail), напряму — вкладений у додаток.
   String? _fwAvail() {
-    final l = widget.link;
+    final l = _link;
     if (l is! AirSensorViaStation) return TagFw.latest.value;
     final ext = l.station.state?['ext'];
     if (ext is! List) return null;
@@ -677,7 +746,7 @@ class _SensorDetailState extends State<_SensorDetail> {
   Widget _fwCard(SensorState s) {
     var avail = _fwAvail();
     // станція ще зі старим образом (не оновлена), а в додатку новіша — оновити напряму з телефона
-    final viaPhone = widget.link is AirSensorViaStation &&
+    final viaPhone = _link is AirSensorViaStation &&
         fwNum(TagFw.latest.value) > s.fw &&
         (avail == null || fwNum(TagFw.latest.value) > fwNum(avail));
     if (viaPhone) avail = TagFw.latest.value;
@@ -690,7 +759,7 @@ class _SensorDetailState extends State<_SensorDetail> {
       note = 'Прошивка $cur, є $avail. Оновлення по Bluetooth працює з прошивки 1.9: її один раз ставлять кабелем (ST-Link).';
     } else {
       note = 'Прошивка $cur, є нова $avail. Оновлення займає до хвилини, журнал і налаштування мітки лишаються. '
-          '${viaPhone ? 'Станція ще не має цієї версії, тож оновлює телефон: тримайте його поруч з міткою.' : 'Тримайте ${widget.link is AirSensorViaStation ? 'станцію' : 'телефон'} поруч з міткою.'}';
+          '${viaPhone ? 'Станція ще не має цієї версії, тож оновлює телефон: тримайте його поруч з міткою.' : 'Тримайте ${_link is AirSensorViaStation ? 'станцію' : 'телефон'} поруч з міткою.'}';
     }
     return Card(
       child: Padding(
@@ -759,6 +828,102 @@ class _SensorDetailState extends State<_SensorDetail> {
     ];
   }
 
+  /// Батарейка нагорі сторінки: заряд і прогноз, або підказка вибрати тип (прошивка ≥ 2.2).
+  Widget? _battSummary(SensorState s, SensorCfg c) {
+    if (s.fw < 202) return null;
+    final b = s.batt;
+    final t = battTypes.where((x) => x.$1 == (b?.type ?? c.battType)).firstOrNull;
+    final pct = widget.seen.vals['battery'];
+    final String line;
+    if (b == null || b.type <= 0) {
+      line = 'Щоб бачити, на скільки вистачить батарейки, виберіть її тип нижче, у «Батарея», і збережіть.';
+    } else {
+      line = [
+        t?.$2 ?? 'Батарейка',
+        if (pct != null) '$pct %',
+        if (b.left != null) 'вистачить ще ${b.left}' else 'прогноз з\'явиться за кілька хвилин роботи',
+      ].join(' · ');
+    }
+    return Card(
+      child: ListTile(
+        leading: Icon(b != null && b.type > 0 ? Icons.battery_std : Icons.battery_unknown),
+        title: Text(line, style: const TextStyle(fontSize: 14)),
+        subtitle: b != null && b.type > 0 && b.avgUa > 0
+            ? Text('Середній струм ${b.avgUa.toStringAsFixed(1)} мкА, витрачено '
+                '${b.usedMah.toStringAsFixed(b.usedMah < 10 ? 2 : 1)} з ${b.capMah} мА·год. Прогноз приблизний.',
+                style: const TextStyle(color: kMuted, fontSize: 12))
+            : null,
+      ),
+    );
+  }
+
+  /// Мітку вимикали з живлення, а ніхто ще не сказав, яка батарейка тепер (прошивка ≥ 2.3).
+  Widget? _powerUpCard(SensorState s, SensorCfg c) {
+    final b = s.batt;
+    final pu = b?.powerUp;
+    if (b == null || pu == null || b.type <= 0) return null;
+    final v0 = pu.$1, v1 = pu.$2;
+    String f(int mv) => (mv / 1000).toStringAsFixed(2).replaceAll('.', ',');
+    final er = b.type == 4 || b.type == 5;
+    final String hint;
+    if (v1 <= 0) {
+      hint = '';
+    } else if (er) {
+      hint = v1 < 3300
+          ? 'Напруга ${f(v1)} В — батарейка майже розряджена.'
+          : 'Напруга ${f(v1)} В. У ER14250 вона рівна майже до кінця, тож по ній не видно, нова батарейка чи ні.';
+    } else if (v0 > 1 && v1 - v0 >= 150) {
+      hint = 'Напруга виросла з ${f(v0)} до ${f(v1)} В — схоже, батарейка нова.';
+    } else if (v0 > 1 && (v1 - v0).abs() < 80) {
+      hint = 'Напруга та сама (${f(v1)} В) — схоже, поставили ту саму батарейку.';
+    } else {
+      hint = 'Напруга зараз ${f(v1)} В.';
+    }
+    return Card(
+      color: kWarn.withValues(alpha: 0.10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Мітку вимикали з живлення. Яка батарейка в ній тепер?',
+              style: TextStyle(fontWeight: FontWeight.w600)),
+          if (hint.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(hint, style: const TextStyle(color: kMuted, fontSize: 12)),
+            ),
+          Wrap(spacing: 4, children: [
+            TextButton(onPressed: _busy != null ? null : () => _battCmd('batt_new', 'Рахую з нової батарейки'),
+                child: const Text('Нова')),
+            TextButton(onPressed: _busy != null ? null : () => _battCmd('batt_same', 'Рахую далі'),
+                child: const Text('Та сама')),
+            TextButton(onPressed: _busy != null ? null : _battUsed, child: const Text('Інша, не нова…')),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _battCmd(String cmd, String done) => _run('Записую…', () async {
+        await _link.command(cmd);
+        await Future.delayed(const Duration(seconds: 2));
+        _set(await _link.read());
+      }, done: done);
+
+  Future<void> _battUsed() async {
+    final p = await showDialog<int>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('Скільки приблизно лишилось?'),
+        children: [
+          for (final v in const [90, 75, 50, 25, 10])
+            SimpleDialogOption(onPressed: () => Navigator.pop(c, v), child: Text('$v %')),
+        ],
+      ),
+    );
+    if (p == null || !mounted) return;
+    await _battCmd('batt_left_$p', 'Записано: лишилось близько $p %');
+  }
+
   Future<void> _battNew() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -774,9 +939,9 @@ class _SensorDetailState extends State<_SensorDetail> {
     );
     if (ok != true || !mounted) return;
     await _run('Записую…', () async {
-      await widget.link.command('batt_new');
+      await _link.command('batt_new');
       await Future.delayed(const Duration(seconds: 2));
-      _set(await widget.link.read());
+      _set(await _link.read());
     }, done: 'Лічильник батарейки скинуто');
   }
 
@@ -795,7 +960,7 @@ class _SensorDetailState extends State<_SensorDetail> {
     );
     if (ok != true || !mounted) return;
     await _run('Оновлюю прошивку…', () async {
-      var link = widget.link;
+      var link = _link;
       if (viaPhone) {
         if (mounted) setState(() => _busy = 'Шукаю мітку поруч з телефоном…');
         final dev = widget.seen.device ?? await AirSensorBle.findNearby(widget.seen.mac);
@@ -906,7 +1071,7 @@ class _SensorDetailState extends State<_SensorDetail> {
   Widget build(BuildContext context) {
     final s = _s, c = _edit;
     final info = s?.info;
-    final viaStation = widget.link is AirSensorViaStation;
+    final viaStation = _link is AirSensorViaStation;
     final gas = ['BME680', 'BME688', 'BME690'].contains(info?['sensor'] ?? s?.live['sensor']);
     return Scaffold(
       appBar: AppBar(title: Text(c != null && c.name.isNotEmpty ? c.name : widget.seen.title), actions: [
@@ -922,7 +1087,17 @@ class _SensorDetailState extends State<_SensorDetail> {
         children: [
           if (_busy != null) LinearProgressIndicator(minHeight: 3, color: kAccent),
           if (_busy != null)
-            Padding(padding: const EdgeInsets.all(8), child: Text('$_busy (${widget.link.via})', style: const TextStyle(color: kMuted))),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(children: [
+                Expanded(child: Text('$_busy (${_link.via})', style: const TextStyle(color: kMuted))),
+                if (_busy == 'Підключаюся…' && _altAvailable)
+                  TextButton(
+                    onPressed: _switchLink,
+                    child: Text(_link is AirSensorViaStation ? 'Через телефон' : 'Через станцію'),
+                  ),
+              ]),
+            ),
           if (viaStation && _err == null)
             const Padding(
               padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
@@ -945,22 +1120,17 @@ class _SensorDetailState extends State<_SensorDetail> {
                       '${viaStation ? 'Станція не змогла з\'єднатися з міткою. ' : ''}'
                       'Датчик приймає з\'єднання, якщо в налаштуваннях «завжди», або 2 хв після ввімкнення / піднесення магніту.',
                       style: const TextStyle(color: kMuted, fontSize: 12)),
-                  trailing: TextButton(
-                      onPressed: () => _run('Підключаюся…', () async => _set(await widget.link.read())),
-                      child: const Text('Ще раз')),
+                  trailing: TextButton(onPressed: () => _connect(fallback: false), child: const Text('Ще раз')),
                 ),
-                // станція не дістає мітку, а телефон її чує — можна напряму
-                if (viaStation && widget.seen.device != null)
+                if (_altAvailable)
                   Align(
                     alignment: Alignment.centerRight,
                     child: Padding(
                       padding: const EdgeInsets.only(right: 8, bottom: 4),
                       child: TextButton.icon(
-                        onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute(
-                            builder: (_) => _SensorDetail(
-                                seen: widget.seen, link: AirSensorBle(widget.seen.device!), station: widget.station))),
-                        icon: const Icon(Icons.smartphone, size: 18),
-                        label: const Text('Напряму з телефона'),
+                        onPressed: _switchLink,
+                        icon: Icon(viaStation ? Icons.smartphone : Icons.router, size: 18),
+                        label: Text(viaStation ? 'Напряму з телефона' : 'Через станцію'),
                       ),
                     ),
                   ),
@@ -981,12 +1151,14 @@ class _SensorDetailState extends State<_SensorDetail> {
                 ]),
               ),
             ),
+            ?_powerUpCard(s, c!),
+            ?_battSummary(s, c),
             const SizedBox(height: 12),
             Card(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (c!.v2) ...[
+                  if (c.v2) ...[
                     const Padding(
                       padding: EdgeInsets.only(top: 8, bottom: 6),
                       child: Text('Режим роботи', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -1198,7 +1370,7 @@ class _SensorDetailState extends State<_SensorDetail> {
               label: const Text('Зберегти в датчик'),
               onPressed: _busy != null
                   ? null
-                  : () => _run('Записую…', () async => _set(await widget.link.write(c)), done: 'Збережено'),
+                  : () => _run('Записую…', () async => _set(await _link.write(c)), done: 'Збережено'),
             ),
             const SizedBox(height: 8),
             _fwCard(s),
@@ -1209,16 +1381,16 @@ class _SensorDetailState extends State<_SensorDetail> {
                   icon: const Icon(Icons.flare, size: 18),
                   onPressed: _busy != null
                       ? null
-                      : () => _run('Шукаю…', () => widget.link.command('identify'), done: 'Мітка блимає 10 с'),
+                      : () => _run('Шукаю…', () => _link.command('identify'), done: 'Мітка блимає 10 с'),
                   label: const Text('Знайти мітку'),
                 ),
               OutlinedButton(
                 onPressed: _busy != null
                     ? null
                     : () => _run('Вимірюю…', () async {
-                          await widget.link.command('measure');
+                          await _link.command('measure');
                           await Future.delayed(const Duration(seconds: 2));
-                          _set(await widget.link.read());
+                          _set(await _link.read());
                         }),
                 child: const Text('Виміряти зараз'),
               ),
@@ -1226,23 +1398,23 @@ class _SensorDetailState extends State<_SensorDetail> {
                 onPressed: _busy != null
                     ? null
                     : () => _run('Скидаю…', () async {
-                          await widget.link.command('defaults');
+                          await _link.command('defaults');
                           await Future.delayed(const Duration(seconds: 2));
-                          _set(await widget.link.read());
+                          _set(await _link.read());
                         }, done: 'Заводські налаштування'),
                 child: const Text('Заводські налаштування'),
               ),
               OutlinedButton(
                 onPressed: _busy != null
                     ? null
-                    : () => _run('Перезапускаю…', () => widget.link.command('reboot'), done: 'Датчик перезапускається'),
+                    : () => _run('Перезапускаю…', () => _link.command('reboot'), done: 'Датчик перезапускається'),
                 child: const Text('Перезапустити'),
               ),
               if (c.v3)
                 OutlinedButton(
                   onPressed: _busy != null
                       ? null
-                      : () => _run('Перевіряю сторож…', () => widget.link.command('test_wdg'),
+                      : () => _run('Перевіряю сторож…', () => _link.command('test_wdg'),
                           done: 'Мітка навмисно зависла: сторож перезапустить її за 30 с'),
                   child: const Text('Перевірити сторож'),
                 ),

@@ -59,7 +59,7 @@ void openTagsAll(BuildContext context, Station st, {String? room}) => Navigator.
 void openTagSettings(BuildContext context, Station st, String? mac) {
   final v = mac == null ? null : TagStore.view(st, mac);
   final h = mac == null ? null : TagStore.heard.value[mac.toUpperCase()];
-  final phoneHears = h?.device != null && DateTime.now().difference(h!.seen) < const Duration(minutes: 2);
+  final phoneHears = h?.device != null && DateTime.now().difference(h!.seen) < const Duration(minutes: 10);
   if (v != null && ((v.station && st.connected && !st.offline && !st.stationOffline) || phoneHears)) {
     ExtSensorPage.openTag(context, st, v.mac);
   } else {
