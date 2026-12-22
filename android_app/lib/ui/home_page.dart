@@ -59,6 +59,7 @@ import 'settings_home.dart';
 import 'simple_pages.dart' hide airVerdict;
 import 'app_menu.dart';
 import 'messages_page.dart';
+import 'metric_help.dart';
 import '../services/notif_log.dart';
 
 class HomePage extends StatefulWidget {
@@ -1076,7 +1077,7 @@ class _SummaryCard extends StatelessWidget {
        // загальний індекс за найгіршим показником — під оцінкою, торкнутись — графік цього показника
        Padding(
          padding: const EdgeInsets.only(left: 60, top: 8),
-         child: AqiLine(index: ix, onTap: () => onChart(ix.culprit.key)),
+         child: AqiLine(index: ix, onTap: () => onChart(ix.culprit.key), info: culpritInfo(ix, sensors, onChart)),
        ),
       ]),
     );
@@ -1263,7 +1264,13 @@ class _NormStripState extends State<_NormStrip> {
         child: Row(children: [
           Container(width: 8, height: 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
           const SizedBox(width: 10),
-          Expanded(child: Text(m.label, style: const TextStyle(fontSize: 14))),
+          Expanded(
+            child: Row(children: [
+              Flexible(child: Text(m.label, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14))),
+              // поза нормою — пояснення: що це, звідки, на що впливає, що робити
+              if (lv > 0) MetricInfoButton(metric: m, value: v, onChart: widget.onTap),
+            ]),
+          ),
           SizedBox(
             width: 64,
             child: Text(_levelNames[lv],

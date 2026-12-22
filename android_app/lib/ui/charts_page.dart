@@ -128,13 +128,18 @@ class _ChartsViewState extends State<ChartsView> {
           ]),
         ),
       ),
-      if (metricHelp[_key] != null) ...[
+      if (metricInfo(_key) != null) ...[
         const SizedBox(height: 12),
         Card(
-          child: ListTile(
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            key: ValueKey('info_$_key'),
+            shape: const Border(),
             leading: const Icon(Icons.info_outline, color: kAccent),
             title: const Text('Що це і яка норма'),
-            subtitle: Text(metricHelp[_key]!),
+            subtitle: Text(normText(_key), style: const TextStyle(color: kMuted, fontSize: 12)),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            children: [MetricInfoText(metricKey: _key, info: metricInfo(_key, vals.isEmpty ? null : vals.last)!)],
           ),
         ),
       ],

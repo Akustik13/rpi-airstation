@@ -11,6 +11,7 @@ import 'chart.dart' show Sparkline;
 import 'cloud_link_page.dart' show CloudLinkBanner;
 import 'common.dart';
 import 'home_page.dart' show DashboardTab;
+import 'metric_help.dart';
 import 'screens.dart' show screenName;
 import 'tags_pages.dart';
 import 'tags_ui.dart';
@@ -53,9 +54,12 @@ const _indexWords = ['добре', 'помірно', 'погано'];
 /// Загальний індекс якості повітря за найгіршим показником ([airIndex]): число, слово і шкала 0–200.
 /// Торкнутись — графік показника, який визначає індекс.
 class AqiLine extends StatelessWidget {
-  const AqiLine({super.key, required this.index, this.onTap, this.center = false});
+  const AqiLine({super.key, required this.index, this.onTap, this.info, this.center = false});
   final AirIndex index;
   final VoidCallback? onTap;
+
+  /// Значок ⓘ праворуч: пояснення показника, який зіпсував індекс.
+  final Widget? info;
   final bool center;
 
   @override
@@ -90,14 +94,25 @@ class AqiLine extends StatelessWidget {
         ),
       ],
     );
-    if (onTap == null) return body;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: body),
+    final line = onTap == null
+        ? body
+        : InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: body),
+          );
+    if (info == null) return line;
+    return Row(
+      mainAxisSize: center ? MainAxisSize.min : MainAxisSize.max,
+      children: [center ? Flexible(child: line) : Expanded(child: line), const SizedBox(width: 4), info!],
     );
   }
 }
+
+/// ⓘ для показника, який визначив оцінку повітря; повітря чисте — значка немає.
+Widget? culpritInfo(AirIndex ix, Map<String, dynamic> s, ValueChanged<String>? onChart) => ix.level == 0
+    ? null
+    : MetricInfoButton(metric: ix.culprit, value: s[ix.culprit.key] as num?, onChart: onChart);
 
 /// Шкала індексу 0–200: норма / увага / погано (останні дві чверті) і позначка «зараз».
 class AqiScale extends StatelessWidget {
@@ -254,7 +269,7 @@ class HomeBody extends StatelessWidget {
   // ---------- «Плитки»: простий контроль картками ----------
   List<Widget> _tiles(Map<String, dynamic> s, bool tags, bool tagsFirst) => [
     if (tagsFirst) ...[TagsSection(station: station), const SizedBox(height: 8)],
-    _VerdictBar(sensors: s, onTap: onAll),
+    _VerdictBar(sensors: s, onChart: onOpenChart, onTap: onAll),
     const SizedBox(height: 10),
     _StationTiles(
       station: station,
@@ -280,7 +295,7 @@ class HomeBody extends StatelessWidget {
     }
 
     return [
-      _VerdictBar(sensors: s, onTap: onAll),
+      _VerdictBar(sensors: s, onChart: onOpenChart, onTap: onAll),
       if (tagsFirst) TagsList(station: st),
       ...group('Якість повітря', metrics.where((m) => m.group != Group.climate)),
       ...group('Клімат', metrics.where((m) => m.group == Group.climate)),
@@ -322,7 +337,12 @@ class HomeBody extends StatelessWidget {
                 ),
                 if (ix != null) ...[
                   const SizedBox(height: 8),
-                  AqiLine(index: ix, center: true, onTap: () => onOpenChart(ix.culprit.key)),
+                  AqiLine(
+                    index: ix,
+                    center: true,
+                    onTap: () => onOpenChart(ix.culprit.key),
+                    info: culpritInfo(ix, s, onOpenChart),
+                  ),
                 ],
               ],
             ),
@@ -398,8 +418,9 @@ class HomeBody extends StatelessWidget {
 
 /// Плашка загальної оцінки повітря — тонка, для «Плиток» і «Списку».
 class _VerdictBar extends StatelessWidget {
-  const _VerdictBar({required this.sensors, this.onTap});
+  const _VerdictBar({required this.sensors, required this.onChart, this.onTap});
   final Map<String, dynamic> sensors;
+  final ValueChanged<String> onChart;
   final VoidCallback? onTap;
 
   @override
@@ -437,6 +458,7 @@ class _VerdictBar extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               _IndexBadge(index: ix),
+              ?culpritInfo(ix, sensors, onChart),
               if (onTap != null) const Icon(Icons.chevron_right, color: kMuted),
             ],
           ),
@@ -1027,6 +1049,7 @@ class _MetricRow extends StatelessWidget {
                 ],
               ),
             ),
+            if ((normLevel(m.key, v) ?? 0) > 0) MetricInfoButton(metric: m, value: v),
           ],
         ),
       ),
