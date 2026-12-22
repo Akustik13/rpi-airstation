@@ -267,7 +267,11 @@ SETTINGS = {
     'lang':            _v_choice('uk', 'en'),
     'temp_unit':       _v_choice('c', 'f'),
     'pressure_mode':   _v_choice('abs', 'sea'),
-    'temp_source':     _v_choice('bmp280', 'scd41'),
+    'temp_source':     _v_choice('bmp280', 'scd41', 'aht10'),
+    # v7.20: AHT10/AHT20 і MH-Z19C
+    'hum_source':      _v_choice('scd41', 'aht10'),
+    'co2_source':      _v_choice('scd41', 'mhz19'),
+    'uart_port':       _v_choice('auto', 'usb', 'off'),
     'poll_sec':        _v_int(1, 600),
     # v7.02: продувка датчика пилу SPS30
     'pm_clean_days':   _v_int(0, 30),
@@ -350,6 +354,7 @@ DEFAULTS = {
     'slideshow': '0', 'slideshow_sec': '15', 'gauge_auto': '1', 'gauge_p_mode': 'auto', 'gauge_p_min': '990', 'gauge_p_max': '1030', 'ptrend_h': '3', 'gauge_p_span': '24', 'gauge_style': 'scan', 'wx_provider': 'om_best', 'kp_source': 'noaa', 'gauge_shape': 'auto', 'cal_temperature': '0', 'cal_humidity': '0', 'cal_pressure': '0', 'cal_co2': '0', 'cal_voc_index': '0', 'cal_nox_index': '0', 'astro_astrology': '0', 'astro_zodiac': 'tropical', 'astro_retro_src': 'calc', 'astro_aspects': '1', 'astro_orb': '6', 'pressure_unit': 'hpa',
     'cloud_enabled': '0', 'cloud_port': '8883', 'cloud_tls': '1', 'ble_ctl': '1',
     'ble_name': NAME, 'lang': 'uk', 'temp_unit': 'c', 'pressure_mode': 'abs', 'temp_source': 'bmp280',
+    'hum_source': 'scd41', 'co2_source': 'scd41', 'uart_port': 'auto',
     'pm_clean_days': '7', 'pm_clean_hour': '3', 'pm_clean_settle': '60',
     'poll_sec': '5', 'graph_hours': '24', 'screen_id': 'air', 'main_graph': 'co2', 'main_graph_style': 'bars',
     'metric_style': 'bars', 'box1_style': '', 'box2_style': '', 'box3_style': '',
@@ -378,7 +383,8 @@ def _seed_cloud():
 
 
 HISTORY_KEYS = {'temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index',
-                'pm1_0', 'pm2_5', 'pm4_0', 'pm10', 'temp_bmp', 'temp_scd', 'hum_scd'}
+                'pm1_0', 'pm2_5', 'pm4_0', 'pm10', 'temp_bmp', 'temp_scd', 'hum_scd',
+                'temp_aht', 'hum_aht', 'co2_scd', 'co2_mhz'}
 SENSOR_KEYS = ('temperature', 'humidity', 'pressure', 'co2', 'voc_index', 'nox_index',
                'pm1_0', 'pm2_5', 'pm4_0', 'pm10', 'aqi')
 
@@ -706,7 +712,16 @@ SCHEMA = [
        options=[['ble', 'BLE-датчик (або інтернет)'], ['co2', 'CO₂'], ['off', 'Вимкнено']]),
     _S('wx_refresh', 'Погода', 'Оновити погоду зараз', 'action'),
     # Сенсори
-    _S('temp_source', 'Сенсори', 'Джерело температури', 'choice', options=[['bmp280', 'BMP280'], ['scd41', 'SCD41']], restart=True),
+    _S('temp_source', 'Сенсори', 'Джерело температури', 'choice', options=[['bmp280', 'BMP280'], ['scd41', 'SCD41'], ['aht10', 'AHT10']], restart=True),
+    _S('hum_source', 'Сенсори', 'Джерело вологості', 'choice', options=[['scd41', 'SCD41'], ['aht10', 'AHT10']],
+       hint='якщо вибраний датчик мовчить понад хвилину, станція бере інший'),
+    _S('co2_source', 'Сенсори', 'Джерело CO₂', 'choice', options=[['scd41', 'SCD41'], ['mhz19', 'MH-Z19C']],
+       hint='якщо вибраний датчик мовчить понад хвилину, станція бере інший'),
+    _S('uart_port', 'Сенсори', 'MH-Z19C: де шукати', 'choice',
+       options=[['auto', 'GPIO14/15'], ['usb', 'USB-UART адаптер'], ['off', 'Не шукати']]),
+    _S('sens_scan', 'Сенсори', 'Шукати AHT10 і MH-Z19C зараз', 'action'),
+    _S('uart_enable', 'Сенсори', 'Увімкнути UART на GPIO', 'action', confirm=True,
+       hint='потрібно один раз для MH-Z19C; діє після перезавантаження Raspberry Pi'),
     _S('poll_sec', 'Сенсори', 'Опитування сенсорів', 'int', min=1, max=600, step=1, unit='с', restart=True),
     _S('i2c_bus', 'Сенсори', 'Шина I2C', 'int', min=0, max=20, step=1, restart=True),
     _S('time_mode', 'Сенсори', 'Час', 'choice', options=[['network', 'З мережі'], ['manual', 'Вручну']], restart=True),
@@ -794,7 +809,7 @@ WRITE_OPS = {'screen', 'display', 'brightness', 'settings_set', 'gauge_reset', '
              'photo_begin', 'photo_chunk', 'photo_end', 'photo_delete', 'photo_show', 'photo_fetch', 'photo_meta',
              'photo_album', 'photo_source', 'photo_info', 'wifi_connect', 'wifi_forget', 'touch',
              'ext_write', 'ext_cmd', 'ext_bind', 'ext_unbind', 'ext_ota', 'ext_meta'}
-CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums', 'touch', 'ext_sensor']
+CAPS = ['screen', 'display', 'brightness', 'settings', 'history', 'subscribe', 'gauge_reset', 'diag', 'status', 'astro', 'settings_schema', 'action', 'screen_shot', 'screens_all', 'photo', 'wifi', 'albums', 'touch', 'ext_sensor', 'sensors']
 
 
 class Session:
@@ -899,6 +914,9 @@ def _dispatch(op, a, session, pin):
     if op == 'subscribe':
         session.sub_interval = max(2, min(int(a.get('interval', 5)), 60))
         return {'interval': session.sub_interval}
+    if op == 'sensors':                             # v7.20: які датчики знайдено
+        import sensors
+        return {'items': sensors.status()}
     if op == 'unsubscribe':
         session.sub_interval = 0
         return {}
