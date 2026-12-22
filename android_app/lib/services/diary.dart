@@ -1090,7 +1090,7 @@ class DiaryNudges {
         await p.setInt(lastRemindKey, t.millisecondsSinceEpoch);
         final rows = prof.rate.map((k) => diaryScale(k).$1.toLowerCase()).join(', ');
         await Alerts.notify(7700, 'Як ви сьогодні?', 'Відмітьте за кілька секунд: $rows. Так закономірності знайдуться швидше.',
-            channel: 'diary', payload: 'diary');
+            channel: 'diary', payload: 'diary_quick', actions: DiaryCheckin.actions());
       }
     }
     if (prof.checkins.isNotEmpty && prof.mode != 'off') {
@@ -1167,7 +1167,7 @@ class DiaryNudges {
     if (seen.contains(n.id)) return;
     await p.setStringList(smartIdsKey, [...seen.length > 40 ? seen.sublist(seen.length - 40) : seen, n.id]);
     await p.setInt(smartAtKey, t.millisecondsSinceEpoch);
-    await Alerts.notify(7702, n.title, n.body, channel: 'diary', payload: 'diary');
+    await Alerts.notify(7702, n.title, n.body, channel: 'diary', payload: 'diary_quick', actions: DiaryCheckin.actions());
   }
 
   /// Текст звіту: скільки записів, середнє за період проти попереднього, частий симптом, головна закономірність.

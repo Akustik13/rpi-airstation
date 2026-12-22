@@ -46,11 +46,13 @@ class DiaryCheckin {
     if (h == null) return;
     final list = [...asked, '${now.year}-${now.month}-${now.day}:$h'];
     await p.setStringList(askedKey, list.length > 12 ? list.sublist(list.length - 12) : list);
-    await Alerts.notify(id, 'Як ви зараз?', 'Торкніться відповіді — запишу з часом. Детальніше — у додатку.',
-        channel: 'diary',
-        payload: 'diary',
-        actions: [for (final a in answers) AndroidNotificationAction(a.$1, a.$2, cancelNotification: true)]);
+    await Alerts.notify(id, 'Як ви зараз?', 'Торкніться відповіді — запишу з часом. Або відкрийте — там смужки.',
+        channel: 'diary', payload: 'diary_quick', actions: actions());
   }
+
+  /// Три кнопки відповіді — для всіх сповіщень «як ви?» (звичні години, нагадування, розумні питання).
+  static List<AndroidNotificationAction> actions() =>
+      [for (final a in answers) AndroidNotificationAction(a.$1, a.$2, cancelNotification: true)];
 
   /// Чи це відповідь на «як ви?» (тоді й записуємо). Для обробника натискань у додатку.
   static bool handle(NotificationResponse r) {

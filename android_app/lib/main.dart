@@ -17,6 +17,7 @@ import 'ui/tags_pages.dart';
 import 'services/widget_prefs.dart';
 import 'ui/allergy_page.dart';
 import 'ui/diary_page.dart';
+import 'ui/diary_quick_page.dart';
 import 'services/diary.dart';
 import 'ui/astro_more.dart';
 import 'services/alerts.dart';
@@ -118,6 +119,8 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     // сповіщення щоденника (нагадування, звіт) → сторінка «Самопочуття»
     Alerts.onPayload = (p) {
       if (p == 'diary') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage()));
+      // «Як ви?» — лише смужки й «Записати», без усієї форми
+      if (p == 'diary_quick') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryQuickPage()));
     };
     // тап по сповіщенню → його повний текст («Повідомлення»), звідти — кнопка на потрібну сторінку
     Alerts.onMessage = (key, _) =>
