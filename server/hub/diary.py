@@ -690,9 +690,10 @@ class Diary:
         if any(not TAG_RE.match(t) for t in tags):
             raise ValueError('bad tag')
         # відмітка лише про ліки («💊 о 13:10» з віджета) — теж запис: таблетка = симптом був
+        # і лише симптом («сверблять очі») — без оцінок, яких людина не ставила
         if out['well'] is None and out['mood'] is None and not out['scores'] \
-                and not any(t.startswith(('m_', 'a_')) for t in tags):
-            raise ValueError('well, mood, scores, medication or activity required')
+                and not any(t.startswith(('m_', 'a_')) or t in SYM_NAME and not t.startswith(CTX_PREFIX) for t in tags):
+            raise ValueError('well, mood, scores, symptom, medication or activity required')
         # оцінка «головний біль: сильно» — це ще й відмітка симптому (для аналізу частоти)
         for k, v in out['scores'].items():
             if v <= SCORE[k][3]:
