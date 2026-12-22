@@ -1497,16 +1497,18 @@ class _TagsSetupState extends State<_TagsSetup> {
   }
 }
 
-/// Мітки схемою в шапці Головної, біля значків зв'язку: скільки їх, скільки на зв'язку і хто їх чує.
-/// Значок станції з крапками — мітки, які чує станція; значок телефона — ті, що чує лише телефон;
-/// значок мітки з сірими крапками — тихі: є в списку (прив'язані), але зараз їх ніхто не чує.
-/// Крапка зелена — на зв'язку, жовта — з пропусками, сіра — не чути (порожня — брелок не поруч).
+/// Мітки в шапці Головної, біля значків зв'язку: кожна — своїм значком місця, як на картці (ліжко, ванна,
+/// ялинка, ключ). Зелений — на зв'язку, сірий — зараз ніхто не чує.
+/// Перед мітками — хто їх чує: значок станції, далі телефона (ті, що чує лише він); тихі — в кінці.
+/// Вузько — без значків станції й телефона; зовсім вузько — числа замість значків.
 class TagsHeaderBadge extends StatelessWidget {
-  const TagsHeaderBadge({super.key, required this.station, this.maxDots = 4});
+  const TagsHeaderBadge({super.key, required this.station, this.maxIcons = 4});
   final Station station;
 
-  /// Скільки крапок у групі, далі — «+N».
-  final int maxDots;
+  /// Скільки значків у групі, далі — «+N».
+  final int maxIcons;
+
+  static const _src = 12.0, _tag = 15.0, _gap = 2.0, _groupGap = 6.0, _more = 22.0;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1518,38 +1520,31 @@ class TagsHeaderBadge extends StatelessWidget {
     final all = TagStore.views(station);
     if (all.isEmpty) return const SizedBox.shrink();
     final (s, p, q) = tagGroupsNow(all);
-    Widget dot(Color c, {bool hollow = false}) => Container(
-      width: 7,
-      height: 7,
-      margin: const EdgeInsets.only(left: 2),
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: hollow ? null : c,
-        border: hollow ? Border.all(color: c, width: 1.3) : null,
+    final groups = [
+      if (s.isNotEmpty) (src: Icons.router_outlined, color: kGood, tags: s),
+      if (p.isNotEmpty) (src: Icons.smartphone, color: kGood, tags: p),
+      if (q.isNotEmpty) (src: null, color: kMuted, tags: q),
+    ];
+    Widget text(String t, Color c) => Padding(
+      padding: const EdgeInsets.only(left: _gap),
+      child: Text(
+        t,
+        style: TextStyle(fontSize: 12, color: c, height: 1, fontWeight: FontWeight.w600),
       ),
     );
-    // крапка на кожну мітку; місця мало — число замість крапок
-    Widget group(IconData icon, Color ic, List<TagView> l, Widget Function(TagView) d, bool counts) => Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: ic),
-          if (counts)
-            Text(
-              '${l.length}',
-              style: TextStyle(fontSize: 12, color: ic, height: 1, fontWeight: FontWeight.w600),
-            )
-          else ...[
-            for (final v in l.take(maxDots)) d(v),
-            if (l.length > maxDots)
-              Text(' +${l.length - maxDots}', style: TextStyle(fontSize: 11, color: ic, height: 1)),
-          ],
-        ],
-      ),
-    );
-    double width(int n) => 19 + min(n, maxDots) * 9 + (n > maxDots ? 22 : 0);
-    final need = [s, p, q].where((l) => l.isNotEmpty).fold(4.0, (a, l) => a + width(l.length));
+    List<Widget> icons(List<TagView> l, Color c) => [
+      for (final v in l.take(maxIcons))
+        Padding(
+          padding: const EdgeInsets.only(left: _gap),
+          child: Icon(placeIcon(v), size: _tag, color: c),
+        ),
+      if (l.length > maxIcons) text('+${l.length - maxIcons}', c),
+    ];
+    double width({required bool src}) => groups.fold(4.0, (a, g) {
+      final n = g.tags.length;
+      final head = src && g.src != null ? _src : 0.0;
+      return a + head + min(n, maxIcons) * (_tag + _gap) + (n > maxIcons ? _more : 0) + _groupGap;
+    });
     return Semantics(
       label: 'Мітки: на зв\'язку ${s.length + p.length} з ${all.length}',
       child: InkWell(
@@ -1557,7 +1552,8 @@ class TagsHeaderBadge extends StatelessWidget {
         onTap: () => showTagsNow(context, station),
         child: LayoutBuilder(
           builder: (context, c) {
-            final counts = c.maxWidth < need;
+            final src = c.maxWidth >= width(src: true);
+            final counts = c.maxWidth < width(src: false);
             return FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
@@ -1566,18 +1562,22 @@ class TagsHeaderBadge extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (s.isNotEmpty)
-                      group(
-                        Icons.router_outlined,
-                        kGood,
-                        s,
-                        (v) => dot(v.stationState == 'gaps' ? kWarn : kGood),
-                        counts,
+                    for (final g in groups)
+                      Padding(
+                        padding: const EdgeInsets.only(right: _groupGap),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (counts) ...[
+                              Icon(g.src ?? Icons.sell_outlined, size: 13, color: g.color),
+                              text('${g.tags.length}', g.color),
+                            ] else ...[
+                              if (src && g.src != null) Icon(g.src, size: _src, color: g.color),
+                              ...icons(g.tags, g.color),
+                            ],
+                          ],
+                        ),
                       ),
-                    if (p.isNotEmpty)
-                      group(Icons.smartphone, kGood, p, (v) => dot(v.phoneState == 'gaps' ? kWarn : kGood), counts),
-                    if (q.isNotEmpty)
-                      group(Icons.sell_outlined, kMuted, q, (v) => dot(kMuted, hollow: v.carry), counts),
                   ],
                 ),
               ),
