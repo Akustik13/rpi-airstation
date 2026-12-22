@@ -8,10 +8,18 @@ static uint16_t s_on_ms, s_off_ms;
 
 void LED_Init(void) { LED_Set(0U); }
 
+static uint32_t s_on_since, s_on_total;   /* LED on time for the battery model */
+static uint8_t  s_lit;
+
 void LED_Set(uint8_t on)
 {
     HAL_GPIO_WritePin(LED_PORT, LED_PIN, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    if (on && !s_lit) s_on_since = HAL_GetTick();
+    else if (!on && s_lit) s_on_total += HAL_GetTick() - s_on_since;
+    s_lit = on ? 1U : 0U;
 }
+
+uint32_t LED_OnMs(void) { return s_on_total + (s_lit ? HAL_GetTick() - s_on_since : 0U); }
 
 void LED_BlinkBlocking(uint8_t n, uint16_t on_ms, uint16_t off_ms)
 {

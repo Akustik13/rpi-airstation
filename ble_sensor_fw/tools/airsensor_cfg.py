@@ -5,6 +5,8 @@ first 2 minutes after power-on, or after the reed switch is closed).
     python airsensor_cfg.py meas_period_s=60 led_mode=1 name=Balkon tx_power=0x19
     python airsensor_cfg.py --cmd 3              # 1 measure, 2 reboot, 3 defaults, 4 end config, 5 clear log
                                                  # 6 test watchdog, 7 find (LED), 8 firmware update: see airsensor_ota.py
+                                                 # 9 new battery (charge used = 0), fw >= 2.2
+    python airsensor_cfg.py batt_type=4          # battery: 1 CR2032, 2 2xAAA, 3 2xAA alkaline, 4 ER14250, 5 ER14505, 0 own range
     python airsensor_cfg.py log_period_min=10    # data logger every 10 min (0 = off), fw >= 1.3
     python airsensor_cfg.py --log log.csv        # download the data logger (also sets the tag clock)
     python airsensor_cfg.py --addr E2:00:E1:16:E7:EB ...
@@ -19,11 +21,12 @@ from bleak import BleakClient, BleakScanner
 
 BASE = '6e5a{:04x}-7b1c-4f3a-9a52-415253454e53'
 U_CFG, U_LIVE, U_CMD, U_INFO, U_LOG = (BASE.format(i) for i in (1, 2, 3, 4, 5))
-CFG_FMT = '<BBHHBBBBHHHH12sBBHHBBBx'    # firmware >= 1.5 (40 bytes; profile byte from 1.8); 1.2..1.4 used the first 32, 1.0/1.1 16
+CFG_FMT = '<BBHHBBBBHHHH12sBBHHBBBB'    # firmware >= 1.5 (40 bytes; profile byte from 1.8, batt_type from 2.2); 1.2..1.4 used the first 32, 1.0/1.1 16
 CFG_FIELDS = ['version', 'led_mode', 'adv_interval_ms', 'meas_period_s', 'tx_power', 'conn_mode',
               'gas_enable', 'conn_window_s', 'batt_min_mv', 'batt_max_mv', 'heater_temp_c',
               'send_mask', 'name', 'batt_low_pct', 'log_period_min',
-              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv', 'profile']
+              'vlow_mv', 'vcrit_mv', 'low_mode', 'vhyst_10mv', 'profile', 'batt_type']
+BATT_TYPES = {0: 'own voltage range', 1: 'CR2032', 2: '2xAAA alkaline', 3: '2xAA alkaline', 4: 'ER14250', 5: 'ER14505'}
 PROFILES = {0: 'own settings', 1: 'fast', 2: 'normal', 3: 'economy', 4: 'max autonomy'}
 V2_FMT, V2_FIELDS = '<BBHHBBBBHHHH12sBB', CFG_FIELDS[:15]
 V1_FMT, V1_FIELDS = '<BBHHBBBBHHH', CFG_FIELDS[:11]
@@ -43,10 +46,12 @@ def pack_cfg(d):
     if 'send_mask' not in d:
         return struct.pack(V1_FMT, *(d[f] for f in V1_FIELDS))
     v = dict(d, name=str(d['name']).encode('ascii', 'replace')[:11])
+    if 'batt_type' in v and int(v['batt_type']) == 0:
+        v['batt_type'] = 0x80        # 0 written = keep the type; 0x80 = choose 0 'own'
     fmt, fields = (CFG_FMT, CFG_FIELDS) if 'vlow_mv' in d else (V2_FMT, V2_FIELDS)
     return struct.pack(fmt, *(v[f] for f in fields))
 SENS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280',
-        6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585'}
+        6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585', 10: 'AHT10'}
 
 
 def live(b):

@@ -37,6 +37,7 @@ APP_SRCS = Core/Src/main.c Core/Src/stm32wbxx_it.c Core/Src/syscalls.c Core/Src/
            Core/Src/led.c Core/Src/vbat.c Core/Src/sensor.c Core/Src/power.c Core/Src/params.c Core/Src/datalog.c \
 Core/Src/health.c \
            Core/Src/sens_bme68x.c Core/Src/sens_bme69x.c Core/Src/sens_bme280.c Core/Src/sens_bmp3.c Core/Src/sens_bmp5.c Core/Src/sens_aht.c \
+           Core/Src/batt.c \
            STM32_WPAN/App/app_ble.c
 
 LIB_SRCS = Drivers/BME68x/bme68x.c Drivers/BME69x/bme69x.c STM32_WPAN/Target/hw_ipcc.c \

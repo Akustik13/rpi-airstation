@@ -15,6 +15,7 @@
 #include "datalog.h"
 #include "health.h"
 #include "otp.h"
+#include "batt.h"
 #include "stm32wbxx_ll_rcc.h"
 #include <string.h>
 
@@ -90,13 +91,6 @@ static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void IWDG_Init(void);
 
-static uint8_t _batt_pct(uint16_t mv)
-{
-    if (mv <= g_cfg.batt_min_mv) return 0U;
-    if (mv >= g_cfg.batt_max_mv) return 100U;
-    return (uint8_t)(((uint32_t)(mv - g_cfg.batt_min_mv) * 100U) / (g_cfg.batt_max_mv - g_cfg.batt_min_mv));
-}
-
 static void _i2c_scan(void)
 {
     for (uint8_t a = 0x08U; a < 0x78U; a++) {
@@ -138,12 +132,13 @@ static void _supply(uint16_t mv, uint8_t pct)
 static void _measure_and_publish(void)
 {
     s_vdd_mv = Vbat_ReadMv();
-    uint8_t pct = _batt_pct(s_vdd_mv);
+    uint8_t pct = Batt_Pct(s_vdd_mv);
     s_batt_pct = pct;
     _supply(s_vdd_mv, pct);
 
     if (g_sens_type == SENS_NONE) (void)Sensor_Detect();   /* sensor plugged in later */
     (void)Sensor_Measure(&s_last, g_cfg.gas_enable && !_eco(LOW_GAS_OFF), g_cfg.heater_temp_c);
+    if (s_last.gas_valid) Batt_Heater(100U);          /* sens_bme68x/69x heatr_dur */
 
     /* sensor watchdog: 3 failures in a row → event, bus recovery, detect again (then every 10) */
     if (g_sens_type != SENS_NONE && !s_last.valid) {
@@ -231,6 +226,9 @@ static void _handle_cfg_write(void)
 {
     AppCfg_t c = g_cfg;                   /* a v1 (16-byte) write keeps the v2 fields */
     memcpy(&c, g_ble_cfg_buf, g_ble_cfg_len <= sizeof(c) ? g_ble_cfg_len : sizeof(c));
+    if (c.batt_type == 0U) c.batt_type = g_cfg.batt_type;          /* older writers send 0: keep */
+    else if (c.batt_type == BATT_SET_OWN) c.batt_type = BATT_OWN;
+    if (c.batt_type != g_cfg.batt_type && c.batt_type <= BATT_TYPE_MAX) Batt_ApplyType(&c);
     if (c.profile != CFG_PROF_OWN && c.profile != g_cfg.profile) Cfg_ApplyProfile(&c);  /* new mode chosen */
     Cfg_Clamp(&c);
     if (c.profile != CFG_PROF_OWN && !Cfg_ProfileMatches(&c)) c.profile = CFG_PROF_OWN;   /* changed by hand */
@@ -277,6 +275,7 @@ int main(void)
     IWDG_Init();
     Cfg_Load();
     Log_Init();
+    Batt_Init();
 
     HAL_Delay(5U);                       /* sensor power-up */
     _i2c_scan();
@@ -298,7 +297,7 @@ int main(void)
     {   /* every boot starts the log with a reset event: why, and the fault address if any */
         uint16_t mv = Vbat_ReadMv();
         if (!g_cfg.vcrit_mv || mv >= g_cfg.vcrit_mv)
-            (void)Log_Event(EV_RESET, Health_Cause(), Health_CausePc() & 0xFFFFFFUL, mv, _batt_pct(mv));
+            (void)Log_Event(EV_RESET, Health_Cause(), Health_CausePc() & 0xFFFFFFUL, mv, Batt_Pct(mv));
     }
 
     _measure_and_publish();
@@ -372,6 +371,11 @@ int main(void)
                 OTA_PAGES         = OTA_APP_PAGES;
                 Health_Reset(RST_OTA);
                 break;
+            case BLE_CMD_BATT_NEW:              /* fresh battery: charge used back to 0 */
+                Batt_New();
+                s_info_dirty = 1U;
+                _measure_and_publish();
+                break;
             case BLE_CMD_IDENTIFY:              /* "find me": 10 s of flashing */
                 LED_Pattern(25U, 200U, 200U);
                 break;
@@ -417,6 +421,9 @@ int main(void)
             }
         }
         LED_Tick();
+        Batt_Tick(HAL_GetTick(), BLE_IsConnected());
+        if (Batt_HourTick()) s_info_dirty = 1U;          /* new average: info JSON with the next measurement */
+        if (Health_PowerState() != PWR_CRIT) (void)Batt_Save(0U);
         g_dbg.uptime_s    = now / 1000U;
         g_dbg.connectable = BLE_IsConnectable();
         g_dbg.connected   = BLE_IsConnected();
