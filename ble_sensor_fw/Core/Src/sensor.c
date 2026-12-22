@@ -88,6 +88,14 @@ uint8_t Sensor_Detect(void)
         }
         if (g_sens_type != SENS_NONE) return 1U;
     }
+    {   /* AHT10 / AHT20: 0x38, no register map: a plain read gives the status byte */
+        uint8_t st = 0U;
+        if (Aht_Init(&st)) {
+            g_sens_addr = 0x38U; g_sens_chip_id = st; g_sens_variant = 0U;
+            g_sens_type = SENS_AHT10;
+            return 1U;
+        }
+    }
     return 0U;
 }
 
@@ -106,6 +114,7 @@ uint8_t Sensor_Measure(SensData_t *out, uint8_t gas_en, uint16_t heater_c)
     case SENS_BMP390: ok = Bmp3_Measure(&d); break;
     case SENS_BMP581:
     case SENS_BMP585: ok = Bmp5_Measure(&d); break;
+    case SENS_AHT10:  ok = Aht_Measure(&d); break;
     default: break;
     }
     d.valid = ok;
@@ -125,6 +134,7 @@ const char *Sensor_Name(void)
     case SENS_BMP390: return "BMP390";
     case SENS_BMP581: return "BMP581";
     case SENS_BMP585: return "BMP585";
+    case SENS_AHT10:  return "AHT10";
     default:          return "none";
     }
 }

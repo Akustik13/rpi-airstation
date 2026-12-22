@@ -200,7 +200,7 @@ static void _publish(void)
     if (s_last.valid) {
         Meas_Add(&all, 0x02, s_last.temp_c100);
         if (s_last.has_hum) Meas_Add(&all, 0x03, s_last.hum_c100);
-        Meas_Add(&all, 0x04, (int32_t)s_last.press_pa);    /* hPa x0.01 == Pa */
+        if (!s_last.no_press) Meas_Add(&all, 0x04, (int32_t)s_last.press_pa);    /* hPa x0.01 == Pa */
         if (s_last.gas_valid) all.gas_ohm = s_last.gas_ohm;
     }
     MeasList_t m;

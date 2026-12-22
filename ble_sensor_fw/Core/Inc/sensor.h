@@ -12,12 +12,14 @@ typedef enum {
     SENS_BMP390 = 7,
     SENS_BMP581 = 8,
     SENS_BMP585 = 9,
+    SENS_AHT10  = 10,   /* also AHT20 / AHT21 */
 } SensType_t;
 
 typedef struct {
     uint8_t  valid;
     uint8_t  has_hum;
     uint8_t  gas_valid;
+    uint8_t  no_press;    /* 1: the sensor has no barometer (AHT10) */
     int16_t  temp_c100;   /* °C × 100 */
     uint16_t hum_c100;    /* %RH × 100 */
     uint32_t press_pa;    /* Pa */
@@ -49,3 +51,5 @@ uint8_t Bmp3_Init(uint8_t addr);
 uint8_t Bmp3_Measure(SensData_t *o);
 uint8_t Bmp5_Init(uint8_t addr);
 uint8_t Bmp5_Measure(SensData_t *o);
+uint8_t Aht_Init(uint8_t *status);
+uint8_t Aht_Measure(SensData_t *o);
