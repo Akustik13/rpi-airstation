@@ -70,7 +70,7 @@ for _oid, _n in {0x0F: 'generic_boolean', 0x10: 'power_on', 0x11: 'opening', 0x1
 CAPS = ('battery', 'temperature', 'humidity', 'pressure', 'voltage', 'gas_resistance', 'tvoc', 'co2',
         'illuminance', 'pm2_5', 'pm10', 'dewpoint', 'battery_low')
 SENSORS = {0: 'none', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280',
-           6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585'}
+           6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585', 10: 'AHT10'}
 
 _log = print
 _thread = None
@@ -578,6 +578,8 @@ def chip_hint(chip, i2c=None):
         return None
     if c == 0 and (not i2c or str(i2c) in ('0x00', '0')):
         return 'Жоден датчик не відповідає на шині I2C: перевірте живлення, SDA/SCL і на BMP280 з 6 виводами — CSB на VCC (інакше чип у режимі SPI).'
+    if str(i2c) == '0x38':
+        return 'На 0x38 відповідає AHT10/AHT20 (температура й вологість) — його бере прошивка мітки з 2.1, оновіть мітку.'
     name = _CHIPS.get(c)
     return (f'На {i2c} відповідає чип 0x{c:02X}' + (f' — {name}' if name else ' — невідомий') +
             '. Якщо це BMP280, а прошивка його не взяла — оновіть мітку до 2.0.')
