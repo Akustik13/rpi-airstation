@@ -1148,9 +1148,8 @@ class DiaryNudges {
     ]);
     final r = fresh.first;
     final more = fresh.length > 1 ? ' Також: ${fresh.skip(1).map((x) => x.what).join(', ')}.' : '';
-    // заголовок уже каже, що сталося; у тексті — лише що робити (без переліку симптомів щоразу)
-    final tip = r.tip.isEmpty ? '' : '${r.tip[0].toUpperCase()}${r.tip.substring(1)}.';
-    await Alerts.notify(7703, '${r.emoji} Сьогодні ${r.what}', '$tip$more'.trim(), channel: 'diary', payload: 'diary');
+    await Alerts.notify(7703, '${r.emoji} Сьогодні ${r.what}', '${r.text}. ${r.tip}.$more',
+        channel: 'diary', payload: 'diary');
   }
 
   static Future<void> _smart(SharedPreferences p, DateTime t) async {
@@ -1168,13 +1167,7 @@ class DiaryNudges {
     if (seen.contains(n.id)) return;
     await p.setStringList(smartIdsKey, [...seen.length > 40 ? seen.sublist(seen.length - 40) : seen, n.id]);
     await p.setInt(smartAtKey, t.millisecondsSinceEpoch);
-    // про цю умову сьогодні вже попереджали — не повторюємо її й симптоми, просто питаємо
-    final day = '${t.year}-${t.month}-${t.day}';
-    final warned = n.id.startsWith('risk:') &&
-        (p.getStringList(warnIdsKey) ?? const <String>[]).contains('$day:${n.id.split(':')[1]}');
-    await Alerts.notify(7702, warned ? 'Як ви зараз?' : n.title,
-        warned ? 'Торкніться відповіді — так з\'ясуємо, чи це на вас впливає.' : n.body,
-        channel: 'diary', payload: 'diary_quick', actions: DiaryCheckin.actions());
+    await Alerts.notify(7702, n.title, n.body, channel: 'diary', payload: 'diary_quick', actions: DiaryCheckin.actions());
   }
 
   /// Текст звіту: скільки записів, середнє за період проти попереднього, частий симптом, головна закономірність.
