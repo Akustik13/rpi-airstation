@@ -205,7 +205,7 @@ class SettingsHome extends StatelessWidget {
                     '${s['night_clock'] == '1' ? ' · нічний годинник ${s['night_from'] ?? ''}–${s['night_to'] ?? ''}' : ''}'
                 : 'Вимкнено · великі «Повітря» й «Погода», нічний годинник',
             () => _keys(context, 'Простий екран станції',
-                ['simple_mode', 'simple_rot_s', 'amb_strip', 'night_clock', 'night_from', 'night_to']),
+                ['simple_mode', 'simple_rot_s', 'amb_strip', 'night_clock', 'night_from', 'night_to', 'night_style']),
             words: 'амбієнт ambient нічний годинник смужка доба',
           ),
         SetItem(

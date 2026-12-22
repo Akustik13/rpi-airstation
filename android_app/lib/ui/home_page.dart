@@ -1670,6 +1670,25 @@ class _ControlTabState extends State<ControlTab> {
           ),
         ),
         const SectionTitle('Екрани станції'),
+        // простий режим станції: великі «Повітря» й «Метеостанція» по черзі, вночі — нічний годинник
+        if (st.settings.containsKey('simple_mode')) ...[
+          Card(
+            child: SwitchListTile(
+              secondary: const Icon(Icons.auto_awesome_outlined, color: kAccent),
+              title: const Text('Простий режим'),
+              subtitle: Text(
+                st.settings['simple_mode'] == '1'
+                    ? '«Повітря» й «Метеостанція» по черзі'
+                        '${st.settings['night_clock'] == '1' ? ', вночі годинник ${st.settings['night_from'] ?? ''}–${st.settings['night_to'] ?? ''}' : ''}'
+                    : 'Великі «Повітря» й «Метеостанція», нічний годинник',
+                style: const TextStyle(color: kMuted, fontSize: 12),
+              ),
+              value: st.settings['simple_mode'] == '1',
+              onChanged: (v) => st.saveSettings({'simple_mode': v ? '1' : '0'}),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
