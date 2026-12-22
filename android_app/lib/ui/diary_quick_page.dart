@@ -17,7 +17,9 @@ class DiaryQuickPage extends StatefulWidget {
 class _DiaryQuickPageState extends State<DiaryQuickPage> {
   DiaryProfile _prof = DiaryProfile();
   final _vals = <String, int>{};
+  final _tags = <String>{};
   bool _busy = false;
+  bool _allSym = false;
 
   @override
   void initState() {
@@ -28,13 +30,14 @@ class _DiaryQuickPageState extends State<DiaryQuickPage> {
   }
 
   Future<void> _save() async {
-    if (_vals.isEmpty) return;
+    if (_vals.isEmpty && _tags.isEmpty) return;
     setState(() => _busy = true);
     try {
       final (_, queued) = await Diary.add(Diary.body(
           well: _vals['well'],
           mood: _vals['mood'],
           scores: {for (final e in _vals.entries) if (e.key != 'well' && e.key != 'mood') e.key: e.value},
+          tags: _tags.toList(),
           person: await Diary.myName()));
       await DiaryNudges.sawEntry(DateTime.now());
       DiaryWidgetSync.push();
@@ -50,13 +53,23 @@ class _DiaryQuickPageState extends State<DiaryQuickPage> {
     }
   }
 
+  /// Симптоми з анкети (решта — під «ще…»), без тих, що вже мають смужку.
+  List<(String, String, String)> _syms(List<String> rate) {
+    final all = [for (final s in diarySymptoms) if (!rate.contains(s.$1)) (s.$1, s.$2, s.$3)];
+    final pick = _prof.symptoms;
+    return pick.isEmpty || _allSym ? all : all.where((s) => pick.contains(s.$1) || _tags.contains(s.$1)).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final rate = _prof.rate.isEmpty ? const ['well'] : _prof.rate;
     return Scaffold(
       appBar: AppBar(title: const Text('Як ви зараз?')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-        const Text('Потягніть смужку — і «Записати». Час запишеться сам.', style: TextStyle(color: kMuted, fontSize: 13)),
+        const Text(
+            'Потягніть лише ту смужку, що хочете відмітити, — інші не запишуться. Або просто оберіть, що турбує. '
+            'Час запишеться сам.',
+            style: TextStyle(color: kMuted, fontSize: 13)),
         const SizedBox(height: 14),
         for (final k in rate) ...[
           DiaryRateSlider(
@@ -66,9 +79,20 @@ class _DiaryQuickPageState extends State<DiaryQuickPage> {
               onChanged: (v) => setState(() => v == null ? _vals.remove(k) : _vals[k] = v)),
           const SizedBox(height: 12),
         ],
-        const SizedBox(height: 8),
+        const Text('Що турбує (необов\'язково)', style: TextStyle(color: kMuted, fontSize: 13)),
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final x in _syms(rate))
+            FilterChip(
+                label: Text('${x.$3} ${x.$2}'),
+                selected: _tags.contains(x.$1),
+                onSelected: (on) => setState(() => on ? _tags.add(x.$1) : _tags.remove(x.$1))),
+          if (_prof.symptoms.isNotEmpty)
+            ActionChip(label: Text(_allSym ? 'менше' : 'ще…'), onPressed: () => setState(() => _allSym = !_allSym)),
+        ]),
+        const SizedBox(height: 16),
         FilledButton(
-            onPressed: _vals.isEmpty || _busy ? null : _save,
+            onPressed: (_vals.isEmpty && _tags.isEmpty) || _busy ? null : _save,
             child: Text(_busy ? 'Записую…' : 'Записати')),
         const SizedBox(height: 4),
         TextButton(

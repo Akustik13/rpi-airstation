@@ -173,9 +173,11 @@ class _DiaryPageState extends State<DiaryPage> {
   }
 
   Future<void> _save() async {
-    // лише таблетка чи лише «спортзал» — теж відмітка (зі своїм часом)
-    if (_vals.isEmpty && !_tags.any((t) => t.startsWith('m_') || t.startsWith('a_'))) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Оберіть, як ви почуваєтесь')));
+    // лише таблетка, «спортзал» чи лише симптом («сверблять очі») — теж відмітка (зі своїм часом);
+    // смужки, яких не торкались, не записуються
+    if (_vals.isEmpty && !_tags.any((t) => t.startsWith('m_') || t.startsWith('a_') || diarySymptoms.any((s) => s.$1 == t))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Потягніть смужку або відмітьте, що турбує')));
       return;
     }
     setState(() => _busy = true);
