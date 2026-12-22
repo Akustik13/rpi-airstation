@@ -49,7 +49,7 @@ String iaqWord(num iaq) => iaq <= 50
                     : 'шкідливо';
 
 /// Прошивка мітки, вкладена в додаток (assets/firmware/AirSensor.bin).
-const tagFwBundled = '2.0';
+const tagFwBundled = '2.1';
 const tagFwAsset = 'assets/firmware/AirSensor.bin';
 
 /// Найновіша прошивка мітки, яку має телефон: вкладена в додаток або завантажена з GitHub
@@ -150,7 +150,7 @@ Uint8List otaImage(Uint8List img) {
 
 const sensorModels = {
   0: 'немає', 1: 'BME680', 2: 'BME688', 3: 'BME690', 4: 'BME280', 5: 'BMP280',
-  6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585',
+  6: 'BMP388', 7: 'BMP390', 8: 'BMP581', 9: 'BMP585', 10: 'AHT10',
 };
 
 /// Біти параметрів (як CAP_* у прошивці): ключ, назва, одиниця.
