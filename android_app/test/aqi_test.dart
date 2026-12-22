@@ -77,7 +77,7 @@ void main() {
     await st.disconnect();
   });
 
-  testWidgets('картка «Повітря чисте» показує загальний індекс якості; торкнутись — графік AQI', (tester) async {
+  testWidgets('картка «Повітря чисте» показує загальний індекс якості; торкнутись — графік винуватця', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await tester.runAsync(() async {
       await AppMode.load();
@@ -86,7 +86,7 @@ void main() {
     final st = Station();
     await tester.runAsync(() => st.connect(DemoTransport()));
     HomeLayout.layout.value = 'overview';
-    String? opened;
+    String? opened, culprit;
     for (final w in [320.0, 400.0]) {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = Size(w, 2600);
@@ -106,9 +106,10 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 300));
-      final aqi = (st.state!['sensors'] as Map)['aqi'] as num;
+      final ix = airIndex((st.state!['sensors'] as Map).cast<String, dynamic>())!;
+      culprit = ix.culprit.key;
       expect(find.byType(AqiLine), findsOneWidget);
-      expect(find.textContaining('Індекс якості ${aqi.round()} · ${aqiWord(aqi)}', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Індекс якості ${ix.value} · ', findRichText: true), findsOneWidget);
       // шкала справді видна: чотири кольорові відрізки на всю ширину, не нульової висоти (була лише біла позначка)
       final scale = find.byType(AqiScale);
       final segs = find.descendant(of: scale, matching: find.byType(ColoredBox));
@@ -124,7 +125,39 @@ void main() {
       expect(tester.takeException(), isNull);
     }
     await tester.tap(find.byType(AqiLine));
-    expect(opened, 'aqi');
+    expect(opened, culprit);
     await tester.runAsync(() => st.disconnect());
+  });
+
+  test('індекс якості не суперечить оцінці: VOC 296 при малому пилу — погано', () {
+    final s = <String, dynamic>{
+      'temperature': 21.5, 'humidity': 37, 'co2': 691, 'voc_index': 296, 'nox_index': 1, 'aqi': 43, 'pm2_5': 10.3, 'pm10': 10.7,
+    };
+    final ix = airIndex(s)!;
+    expect((ix.value, ix.level, ix.culprit.key), (115, 2, 'voc_index'));
+    expect(airVerdict(s)!.title, 'Повітря погане');
+    // без VOC найгірший — пил, і число те саме, що AQI
+    final clean = airIndex({...s, 'voc_index': 90})!;
+    expect((clean.value, clean.level, clean.culprit.key), (43, 0, 'pm2_5'));
+    expect(airIndex({'temperature': 21}), isNull);
+    expect(airIndex({'aqi': 120})!.culprit.key, 'aqi');
+  });
+
+  test('індекс кожного показника в тій самій зоні, що його колір, і не спадає', () {
+    for (final m in metrics) {
+      if (m.level(1) == null) continue;
+      var prev = 0.0;
+      for (var v = 0.0; v <= 3000; v += 0.5) {
+        final x = airSubIndex(m, v)!, r = x.round();
+        expect(r <= 50 ? 0 : (r <= 100 ? 1 : 2), m.level(v), reason: '${m.key} $v');
+        expect(x, greaterThanOrEqualTo(prev), reason: '${m.key} $v');
+        prev = x;
+      }
+    }
+  });
+
+  test('повітря чисте, але сухо — підказка про це каже', () {
+    expect(airVerdict({'co2': 600, 'temperature': 21, 'humidity': 45})!.hint, 'Усі показники в нормі');
+    expect(airVerdict({'co2': 600, 'temperature': 21, 'humidity': 26})!.hint, 'Пил і гази в нормі, але сухо');
   });
 }
