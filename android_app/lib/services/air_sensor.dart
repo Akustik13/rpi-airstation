@@ -673,14 +673,114 @@ class BattInfo {
   }
 
   /// «≈ 2 роки 3 міс.», «≈ 5 міс.», «≈ 12 дн.»; null — ще невідомо.
-  String? get left {
-    final d = days;
-    if (d < 0) return null;
+  String? get left => days < 0 ? null : daysText(days);
+
+  static String daysText(int d) {
     if (d < 60) return '≈ $d дн.';
     final m = (d / 30.44).round();
     if (m < 24) return '≈ $m міс.';
     final y = m ~/ 12, r = m % 12;
     return '≈ $y ${y < 5 ? 'роки' : 'років'}${r > 0 ? ' $r міс.' : ''}';
+  }
+}
+
+/// Останні налаштування й батарейка мітки, які телефон прочитав сам (для прогнозу міток без станції).
+class TagCfgCache {
+  static const _k = 'tag_cfg_cache';
+  static Map<String, dynamic> _m = {};
+  static bool _loaded = false;
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString(_k);
+      if (raw != null) _m = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {}
+  }
+
+  static Map? of(String mac) => _m[mac.toUpperCase()] is Map ? _m[mac.toUpperCase()] as Map : null;
+
+  static Future<void> put(String mac, Map<String, dynamic> cfg) async {
+    _m[mac.toUpperCase()] = cfg;
+    try {
+      await (await SharedPreferences.getInstance()).setString(_k, jsonEncode(_m));
+    } catch (_) {}
+  }
+}
+
+/// Ємність за типом батарейки, мА·год (batt.c).
+const battCapMah = {1: 220, 2: 1000, 3: 2500, 4: 1200, 5: 2400};
+
+/// Середній струм мітки за її налаштуваннями, мкА: та сама модель, що в прошивці (batt_model.h), — оцінка,
+/// доки струми не заміряно PPK2. [cfg] — налаштування як у toJson / станції (meas_period_s, adv_interval_ms…).
+double tagModelUa(Map cfg, String? sensor) {
+  double n(String k, double d) => (cfg[k] as num?)?.toDouble() ?? d;
+  final period = n('meas_period_s', 30).clamp(5, 3600);
+  final adv = n('adv_interval_ms', 1000).clamp(100, 10000);
+  final tx = n('tx_power', 0x1F);
+  final led = n('led_mode', 1).toInt();
+  final s = sensor ?? '';
+  final gas = n('gas_enable', 1) == 1 && (s.startsWith('BME68') || s.startsWith('BME69'));
+  const iStop = 6.0, iRun = 3500.0, qAdv0 = 15.0, qAdv6 = 25.0, iHeater = 12000.0, iLed = 2000.0; // мкА, мкКл
+  final awakeMs = 5 +
+      switch (s) {
+        'AHT10' => 85,
+        _ when s.startsWith('BME68') || s.startsWith('BME69') => gas ? 125 : 30,
+        'BME280' => 15,
+        _ when s.startsWith('BMP') => 20,
+        _ => 10,
+      };
+  var perMeas = awakeMs * iRun / 1000 + (gas ? 100 * iHeater / 1000 : 0) + (led == 1 ? 30 * iLed / 1000 : 0);
+  var ua = iStop + (tx >= 0x1C ? qAdv6 : qAdv0) / (adv / 1000) + perMeas / period;
+  if (led == 4) ua += 15 * iLed / 1000 / 5;
+  return ua;
+}
+
+/// На скільки вистачить батарейки: [line] — головне, [note] — звідки й чого бракує; [days] -1 — невідомо.
+class BattEstimate {
+  const BattEstimate(this.line, this.note, {this.days = -1, this.needType = false, this.needCfg = false});
+  final String line;
+  final String note;
+  final int days;
+  final bool needType, needCfg;
+
+  /// [batt] — info "batt" мітки (≥ 2.2), [cfg] — її налаштування, [pct] — заряд %, [mv] — напруга.
+  static BattEstimate of({Map? batt, Map? cfg, String? sensor, num? pct, num? mv}) {
+    final b = batt == null ? null : BattInfo(Map<String, dynamic>.from(batt));
+    final t = (b != null && b.type >= 0) ? b.type : ((cfg?['batt_type'] as num?)?.toInt() ?? 0);
+    final tName = battTypes.where((x) => x.$1 == t).firstOrNull?.$2;
+    if (b != null && t > 0 && b.days >= 0) {
+      return BattEstimate('$tName · вистачить ще ${b.left}',
+          'За витратою, яку рахує сама мітка: середній струм ${b.avgUa.toStringAsFixed(1)} мкА. Прогноз приблизний.',
+          days: b.days);
+    }
+    final guessEr = t == 0 && mv != null && mv >= 3400;
+    final cap = t > 0 ? battCapMah[t] : (guessEr ? 1200 : null);
+    if (cap == null) {
+      return const BattEstimate('Тип батарейки не вибрано',
+          'Виберіть його в «Налаштування мітки» → «Батарея», і тут буде видно, на скільки вистачить.',
+          needType: true);
+    }
+    if (cfg == null) {
+      return BattEstimate('${guessEr ? 'Схоже на ER14250' : tName} · прогноз ще не пораховано',
+          'Відкрийте «Налаштування мітки» один раз: за частотою вимірів і пакетів порахую, на скільки вистачить.',
+          needCfg: true, needType: guessEr);
+    }
+    final ua = tagModelUa(cfg, sensor);
+    final er = t == 4 || t == 5 || guessEr;
+    var leftUah = cap * 1000.0 * ((pct ?? 100).clamp(0, 100)) / 100;
+    if (er && b != null && b.usedMah >= 0 && b.type == t) leftUah = (cap * 1000 - b.usedMah * 1000).clamp(0, cap * 1000.0);
+    final days = (leftUah / ua / 24).floor();
+    final per = (cfg['meas_period_s'] as num?)?.toInt() ?? 30;
+    final gas = (cfg['gas_enable'] as num?)?.toInt() == 1 && (sensor ?? '').startsWith('BME6');
+    return BattEstimate(
+        '${guessEr ? 'Схоже на ER14250' : tName} · вистачить ще ${BattInfo.daysText(days)}',
+        'Оцінка за налаштуваннями: вимір кожні ${per < 120 ? '$per с' : '${per ~/ 60} хв'}'
+        '${gas ? ', з нагрівом газового датчика' : ''}, середній струм ≈ ${ua.toStringAsFixed(0)} мкА. '
+        '${guessEr ? 'Якщо батарейка інша, виберіть тип у налаштуваннях. ' : ''}'
+        'Змініть частоту вимірів — зміниться й прогноз.',
+        days: days, needType: guessEr);
   }
 }
 

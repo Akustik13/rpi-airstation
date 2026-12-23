@@ -1151,6 +1151,8 @@ class TagStore {
                 'sensor': ?sn,
                 if ((e?['fw'] ?? hv['fw']) != null) 'fw': e?['fw'] ?? hv['fw'],
                 if (e?['pwr'] != null) 'pwr': e!['pwr'],
+                if (e?['batt'] is Map) 'batt': e!['batt'],
+                if (e?['cfg'] is Map) 'cfg': e!['cfg'],
               },
               fromStation: useStation,
               stationAge: ea,

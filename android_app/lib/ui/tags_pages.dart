@@ -138,6 +138,7 @@ class _TagPageState extends State<TagPage> {
     TagStore.listen();
     OutdoorWind.refresh(); // вітер для «відчувається як» надворі
     TagFw.refresh().then((_) => mounted ? setState(() {}) : null); // новіша прошивка мітки на GitHub
+    TagCfgCache.load().then((_) => mounted ? setState(() {}) : null);
   }
 
   @override
@@ -216,6 +217,7 @@ class _TagBody extends StatefulWidget {
 
 class _TagBodyState extends State<_TagBody> {
   String? _key;
+  final _histKey = GlobalKey(); // плитка «Зараз» торкнута — прокрутити до її графіка
   int _hours = 24;
   List<List<double>>? _pts;
   bool _loading = false, _noServer = false;
@@ -309,7 +311,8 @@ class _TagBodyState extends State<_TagBody> {
         SectionTitle(v.stale && v.values.isNotEmpty ? 'Останні дані · ${ageText(v.age)}' : 'Зараз'),
         // немає зв'язку — значення давні: пригашені, як сірі значення на екрані станції
         Opacity(opacity: v.stale ? 0.55 : 1, child: _values(v)),
-        const SectionTitle('Історія'),
+        _battery(v),
+        SectionTitle('Історія', key: _histKey),
         _history(v),
         if (_key != null) ...[SectionTitle('Підсумки · ${paramName(_key!).$1}'), TagTrends(view: v, paramKey: _key!)],
         const SectionTitle('Про мітку'),
@@ -544,17 +547,29 @@ class _TagBodyState extends State<_TagBody> {
                     onTap: () {
                       setState(() => _key = k);
                       _load();
+                      final c = _histKey.currentContext;
+                      if (c != null) {
+                        Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+                      }
                     },
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            paramName(k).$1,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: kMuted, fontSize: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  paramName(k).$1,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: kMuted, fontSize: 12),
+                                ),
+                              ),
+                              // торкніться — графік цього значення нижче
+                              Icon(Icons.show_chart, size: 14, color: _key == k ? kAccent : kMuted),
+                            ],
                           ),
                           const SizedBox(height: 2),
                           FittedBox(
@@ -593,6 +608,32 @@ class _TagBodyState extends State<_TagBody> {
           ],
         );
       },
+    );
+  }
+
+  /// Батарейка: на скільки вистачить при теперішніх налаштуваннях, або чого для прогнозу бракує.
+  Widget _battery(TagView v) {
+    final batt = v.info['batt'] is Map ? v.info['batt'] as Map : null;
+    final cfg = v.info['cfg'] is Map ? v.info['cfg'] as Map : TagCfgCache.of(v.mac);
+    final volts = v.values['voltage'];
+    final e = BattEstimate.of(
+      batt: batt,
+      cfg: cfg,
+      sensor: v.info['sensor']?.toString(),
+      pct: v.values['battery'],
+      mv: volts is num ? (volts < 10 ? volts * 1000 : volts) : null,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Card(
+        child: ListTile(
+          leading: Icon(e.days >= 0 ? Icons.battery_std : Icons.battery_unknown, color: kAccent),
+          title: Text(e.line, style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text(e.note, style: const TextStyle(color: kMuted, fontSize: 12)),
+          trailing: e.needType || e.needCfg ? const Icon(Icons.chevron_right) : null,
+          onTap: () => openTagSettings(context, st, v.mac),
+        ),
+      ),
     );
   }
 

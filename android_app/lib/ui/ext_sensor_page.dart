@@ -699,6 +699,7 @@ class _SensorDetailState extends State<_SensorDetail> {
 
   void _set(SensorState s) {
     _s = s;
+    TagCfgCache.put(widget.seen.mac, s.cfg.toJson()); // прогноз батарейки на сторінці мітки
     _edit = SensorCfg.fromBytes(s.cfg.toBytes());
     _name.text = _edit!.name;
   }
@@ -830,29 +831,30 @@ class _SensorDetailState extends State<_SensorDetail> {
 
   /// Батарейка нагорі сторінки: заряд і прогноз, або підказка вибрати тип (прошивка ≥ 2.2).
   Widget? _battSummary(SensorState s, SensorCfg c) {
-    if (s.fw < 202) return null;
-    final b = s.batt;
-    final t = battTypes.where((x) => x.$1 == (b?.type ?? c.battType)).firstOrNull;
-    final pct = widget.seen.vals['battery'];
-    final String line;
-    if (b == null || b.type <= 0) {
-      line = 'Щоб бачити, на скільки вистачить батарейки, виберіть її тип нижче, у «Батарея», і збережіть.';
-    } else {
-      line = [
-        t?.$2 ?? 'Батарейка',
-        if (pct != null) '$pct %',
-        if (b.left != null) 'вистачить ще ${b.left}' else 'прогноз з\'явиться за кілька хвилин роботи',
-      ].join(' · ');
-    }
+    if (!c.v3) return null;
+    final v = s.live['voltage'];
+    // з налаштуваннями на екрані, ще не збереженими: змініть частоту вимірів — прогноз зміниться одразу
+    final e = BattEstimate.of(
+      batt: s.info?['batt'] is Map && c.battType == (s.batt?.type ?? -1) && s.cfg.measPeriodS == c.measPeriodS
+          ? s.info!['batt'] as Map
+          : null,
+      cfg: c.toJson(),
+      sensor: '${s.info?['sensor'] ?? s.live['sensor'] ?? ''}',
+      pct: widget.seen.vals['battery'],
+      mv: v is num ? (v < 10 ? v * 1000 : v) : null,
+    );
     return Card(
       child: ListTile(
-        leading: Icon(b != null && b.type > 0 ? Icons.battery_std : Icons.battery_unknown),
-        title: Text(line, style: const TextStyle(fontSize: 14)),
-        subtitle: b != null && b.type > 0 && b.avgUa > 0
-            ? Text('Середній струм ${b.avgUa.toStringAsFixed(1)} мкА, витрачено '
-                '${b.usedMah.toStringAsFixed(b.usedMah < 10 ? 2 : 1)} з ${b.capMah} мА·год. Прогноз приблизний.',
-                style: const TextStyle(color: kMuted, fontSize: 12))
-            : null,
+        leading: Icon(e.days >= 0 ? Icons.battery_std : Icons.battery_unknown),
+        title: Text(e.line, style: const TextStyle(fontSize: 14)),
+        subtitle: Text(
+          [
+            e.note,
+            if (s.batt case final b? when b.type > 0)
+              'Витрачено ${b.usedMah.toStringAsFixed(b.usedMah < 10 ? 2 : 1)} з ${b.capMah} мА·год.',
+          ].join(' '),
+          style: const TextStyle(color: kMuted, fontSize: 12),
+        ),
       ),
     );
   }
