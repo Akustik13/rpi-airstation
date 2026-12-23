@@ -285,6 +285,10 @@ int main(void)
     g_dbg.sens_chip_id = g_sens_chip_id;
     g_dbg.sens_variant = g_sens_variant;
 
+#ifdef TEST_FLOOR   /* bench build: no BLE stack, CPU1 in Stop1 woken every 10 s = chip + board floor */
+    for (;;) { HAL_IWDG_Refresh(&s_iwdg); Power_Sleep(10000U); }
+#endif
+
     __HAL_RCC_HSEM_CLK_ENABLE();
     HAL_NVIC_SetPriority(HSEM_IRQn, 0, 0);
     HAL_NVIC_EnableIRQ(HSEM_IRQn);

@@ -3,6 +3,7 @@
  * whether CPU2 may still need HSE. Wake-up time base: RTC on LSE. */
 #include "power.h"
 #include "main.h"
+#include "app_conf.h"
 #include "stm32wbxx_ll_hsem.h"
 #include "stm32wbxx_ll_pwr.h"
 #include "stm32wbxx_ll_rcc.h"
@@ -47,6 +48,13 @@ void Power_Init(void)
     HAL_NVIC_SetPriority(RTC_WKUP_IRQn, 0, 0);
     HAL_NVIC_EnableIRQ(RTC_WKUP_IRQn);
 
+#if CFG_USE_SMPS
+    /* 1.7 V keeps the full +6 dBm (DS13258 Table 27); 1.4 V limits TX to about +3.7 dBm.
+     * ES0557 2.3.7 (SMPS only with Stop0/Run) applies to silicon rev B, not rev Z. */
+    LL_PWR_SMPS_SetStartupCurrent(LL_PWR_SMPS_STARTUP_CURRENT_80MA);
+    LL_PWR_SMPS_SetOutputVoltageLevel(LL_PWR_SMPS_OUTPUT_VOLTAGE_1V70);
+    LL_PWR_SMPS_Enable();
+#endif
     LL_RCC_SetClkAfterWakeFromStop(LL_RCC_STOP_WAKEUPCLOCK_HSI);
     LL_C2_PWR_SetPowerMode(LL_PWR_MODE_SHUTDOWN);   /* CPU2 reset value before C2BOOT */
 #ifndef DEBUG_LOW_POWER
