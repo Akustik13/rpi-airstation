@@ -13,6 +13,9 @@
 #define RTC_SYNC_DIV    2048U
 #define DAY_MS          86400000UL
 #define MAX_SLEEP_MS    20000U
+#define NAP_MIN_MS      3U       /* shorter waits stay awake: waking costs about as much */
+
+extern uint8_t BLE_StackRunning(void);
 
 RTC_HandleTypeDef hrtc;
 volatile uint32_t g_pwr_stop_count;
@@ -112,12 +115,10 @@ static void _adc_off(void)
     __HAL_RCC_ADC_CLK_DISABLE();
 }
 
-void Power_Sleep(uint32_t ms)
+/* Stop1 for up to ms, woken by the RTC or any interrupt; work: give up when an ISR queued work */
+static void _stop1(uint32_t ms, uint8_t work)
 {
-    if (ms > MAX_SLEEP_MS) ms = MAX_SLEEP_MS;
     uint32_t ticks = (ms * 2048U) / 1000U;
-    if (ticks < 4U) { __WFI(); return; }
-
     if (HAL_RTCEx_SetWakeUpTimer_IT(&hrtc, ticks - 1U, RTC_WAKEUPCLOCK_RTCCLK_DIV16) != HAL_OK) {
         __WFI();
         return;
@@ -126,7 +127,7 @@ void Power_Sleep(uint32_t ms)
     uint32_t t0 = _rtc_ms();
 
     __disable_irq();               /* ISRs run after clocks are restored */
-    if (Power_WorkPending()) {     /* an ISR queued work after the main loop looked */
+    if (work && Power_WorkPending()) {     /* an ISR queued work after the main loop looked */
         __enable_irq();
         (void)HAL_RTCEx_DeactivateWakeUpTimer(&hrtc);
         return;
@@ -148,6 +149,27 @@ void Power_Sleep(uint32_t ms)
     uwTick += el;
     g_pwr_stop_count++;
     g_pwr_stop_ms += el;
+}
+
+void Power_Sleep(uint32_t ms)
+{
+    if (ms > MAX_SLEEP_MS) ms = MAX_SLEEP_MS;
+    if ((ms * 2048U) / 1000U < 4U) { __WFI(); return; }
+    _stop1(ms, 1U);
+}
+
+/* fw 2.4: waits of a sensor conversion (BME68x heater 100 ms, AHT10 80 ms) and of the radio before a
+ * flash erase used to run the CPU at 4.4 mA; now Stop1 in between. Queued work waits as it did. */
+void Power_Nap(uint32_t ms)
+{
+    uint32_t t0 = HAL_GetTick();
+    for (;;) {
+        uint32_t el = HAL_GetTick() - t0;
+        if (el >= ms) return;
+        uint32_t left = ms - el;
+        if (left < NAP_MIN_MS || !BLE_StackRunning()) { HAL_Delay(left); return; }
+        _stop1(left, 0U);
+    }
 }
 
 void RTC_WKUP_IRQHandler(void) { HAL_RTCEx_WakeUpTimerIRQHandler(&hrtc); }

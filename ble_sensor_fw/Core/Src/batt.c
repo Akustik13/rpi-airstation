@@ -1,4 +1,4 @@
-/* Battery: type, charge used, percent, average current and days left (fw 2.2).
+/* Battery: type, charge used, percent, average current and days left (fw 2.2; measured model fw 2.4).
  * Charge used is counted from the current model (batt_model.h) and kept in RTC backup registers
  * (BKP8/BKP9: survives resets) and in the settings flash page (survives a battery swap: the same
  * battery put back keeps its count; "new battery" sets it to 0). */
@@ -31,6 +31,22 @@ static const Pt_t k_cr2032[] = { {3000,100}, {2900,85}, {2850,70}, {2800,55}, {2
                                  {2600,15}, {2500,8}, {2400,4}, {2200,1}, {2000,0} };
 static const Pt_t k_alk2[]   = { {3200,100}, {3000,90}, {2800,70}, {2600,50}, {2450,35}, {2300,20},
                                  {2200,12}, {2100,6}, {2000,3}, {1800,0} };
+
+static const uint16_t k_adv_code[BM_ADV_N] = BM_ADV_CODES;
+static const uint16_t k_adv_nc[BM_ADV_N]   = BM_ADV_NC;
+static const uint16_t k_heat_c[BM_HEAT_N]  = BM_HEAT_C;
+static const uint16_t k_heat_ua[BM_HEAT_N] = BM_HEAT_UA;
+
+/* y(x) piecewise linear between the points (x rising), flat outside them */
+static uint32_t _lin(const uint16_t *xs, const uint16_t *ys, uint8_t n, uint16_t x)
+{
+    if (x <= xs[0]) return ys[0];
+    for (uint8_t i = 1U; i < n; i++)
+        if (x <= xs[i])
+            return (uint32_t)((int32_t)ys[i - 1U] +
+                              ((int32_t)ys[i] - (int32_t)ys[i - 1U]) * (int32_t)(x - xs[i - 1U]) / (int32_t)(xs[i] - xs[i - 1U]));
+    return ys[n - 1U];
+}
 
 static uint64_t s_used_nc;
 static uint32_t s_saved_uah;
@@ -122,19 +138,26 @@ uint8_t Batt_Pct(uint16_t mv)
     }
 }
 
+/* LED current at the last supply voltage seen (unknown: as at 3.6 V) */
+static uint32_t _led_ua(void)
+{
+    if (!s_mv) return BM_I_LED_UA;
+    return s_mv > BM_LED_VF_MV ? (uint32_t)(s_mv - BM_LED_VF_MV) * BM_LED_UA_10MV / 10U : 0U;
+}
+
 void Batt_Tick(uint32_t now, uint8_t connected)
 {
     uint32_t dt = now - s_t_last, ds = g_pwr_stop_ms - s_stop_last, led = LED_OnMs();
     if (ds > dt) ds = dt;
-    uint64_t q = (uint64_t)ds * BM_I_STOP_NA / 1000U + (uint64_t)(dt - ds) * (connected ? BM_I_WFI_UA : BM_I_RUN_UA);
+    uint64_t q = (uint64_t)ds * BM_I_STOP_NA / 1000U + (uint64_t)(dt - ds) * (connected ? BM_I_CONN_UA : BM_I_RUN_UA);
     if (!connected) {
         s_adv_ms += dt;
         uint32_t n = s_adv_ms / g_cfg.adv_interval_ms;
         s_adv_ms -= n * g_cfg.adv_interval_ms;
         uint8_t tx = g_cfg.tx_power < g_tx_cap ? g_cfg.tx_power : g_tx_cap;
-        q += (uint64_t)n * (tx >= 0x1CU ? BM_Q_ADV6_NC : BM_Q_ADV0_NC);
+        q += (uint64_t)n * _lin(k_adv_code, k_adv_nc, BM_ADV_N, tx);
     }
-    q += (uint64_t)(led - s_led_last) * BM_I_LED_UA;
+    q += (uint64_t)(led - s_led_last) * _led_ua();
     s_used_nc += q;
     s_t_last = now; s_stop_last = g_pwr_stop_ms; s_led_last = led;
     _bkp();
@@ -147,7 +170,15 @@ void Batt_Tick(uint32_t now, uint8_t connected)
     }
 }
 
-void Batt_Heater(uint16_t ms) { s_used_nc += (uint64_t)ms * BM_I_HEATER_UA; }
+void Batt_Heater(uint16_t ms) { s_used_nc += (uint64_t)ms * _lin(k_heat_c, k_heat_ua, BM_HEAT_N, g_cfg.heater_temp_c); }
+
+/* self-discharge of the battery as a current, 0.1 uA: capacity x 0.1 %/year */
+static uint16_t _self_ua10(void)
+{
+    uint8_t t = g_cfg.batt_type;
+    uint32_t pm = (t == BATT_AAA_ALK || t == BATT_AA_ALK) ? BM_SELF_ALK_PM : BM_SELF_LI_PM;
+    return (uint16_t)((uint32_t)Batt_CapMah() * pm / 876U);     /* mAh x 1000 x pm / 1000 / 8760 h x 10 */
+}
 
 uint16_t Batt_AvgUa10(void)
 {
@@ -171,7 +202,7 @@ int32_t Batt_DaysLeft(void)
     } else {
         left_uah = (uint64_t)cap * 1000U * Batt_Pct(mv) / 100U;
     }
-    return (int32_t)(left_uah * 10U / a / 24U);    /* uAh / uA = h */
+    return (int32_t)(left_uah * 10U / (a + _self_ua10()) / 24U);    /* uAh / uA = h; the battery also loses charge on its own */
 }
 
 uint8_t Batt_HourTick(void) { uint8_t f = s_hour_flag; s_hour_flag = 0U; return f; }

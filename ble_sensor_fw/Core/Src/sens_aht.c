@@ -3,6 +3,7 @@
  * (~0.25 uA per the Aosong datasheet), so it is measured on demand like the Bosch ones. */
 #include "main.h"
 #include "sensor.h"
+#include "power.h"
 
 #define AHT_ADDR  (0x38U << 1)
 
@@ -38,12 +39,12 @@ uint8_t Aht_Measure(SensData_t *o)
     static const uint8_t trig[3] = { 0xACU, 0x33U, 0x00U };
     uint8_t b[6];
     if (!_tx(trig, 3U)) return 0U;
-    HAL_Delay(80U);                                  /* > 75 ms */
+    Power_Nap(80U);                                  /* > 75 ms, asleep */
     for (uint8_t i = 0U; ; i++) {
         if (!_rx(b, 6U)) return 0U;
         if (!(b[0] & 0x80U)) break;                  /* not busy */
         if (i >= 5U) return 0U;
-        HAL_Delay(10U);
+        Power_Nap(10U);
     }
     uint32_t rh = ((uint32_t)b[1] << 12) | ((uint32_t)b[2] << 4) | (b[3] >> 4);
     uint32_t t  = (((uint32_t)b[3] & 0x0FU) << 16) | ((uint32_t)b[4] << 8) | b[5];
