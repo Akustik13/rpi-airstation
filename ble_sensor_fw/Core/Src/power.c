@@ -180,4 +180,22 @@ void Power_Nap(uint32_t ms)
     }
 }
 
+#ifdef TEST_FLOOR
+/* Bench build only: Standby for ms (< IWDG 30 s), woken by the RTC = a reset with C1SBF set.
+ * SYSCLK is undivided HSE, so ES0557 2.3.12 does not apply. */
+void Power_Standby(uint32_t ms)
+{
+    (void)HAL_RTCEx_SetWakeUpTimer_IT(&hrtc, (ms * 2048U) / 1000U - 1U, RTC_WAKEUPCLOCK_RTCCLK_DIV16);
+    _adc_off();
+    HAL_PWREx_EnableInternalWakeUpLine();
+    LL_PWR_ClearFlag_WU();
+    __disable_irq();
+    LL_PWR_SetPowerMode(LL_PWR_MODE_STANDBY);
+    LL_LPM_EnableDeepSleep();
+    __DSB();
+    __WFI();
+    NVIC_SystemReset();
+}
+#endif
+
 void RTC_WKUP_IRQHandler(void) { HAL_RTCEx_WakeUpTimerIRQHandler(&hrtc); }

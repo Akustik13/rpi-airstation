@@ -7,6 +7,9 @@ void Power_Init(void);
 void Power_Sleep(uint32_t ms);
 /* Wait at least ms, in Stop1 while the radio runs (fw 2.4); other wake-ups go back to sleep. */
 void Power_Nap(uint32_t ms);
+#ifdef TEST_FLOOR
+void Power_Standby(uint32_t ms);
+#endif
 /* provided by the application: 1 = do not enter Stop (work queued by an ISR) */
 uint8_t Power_WorkPending(void);
 extern volatile uint32_t g_pwr_stop_count;
