@@ -285,8 +285,29 @@ int main(void)
     g_dbg.sens_chip_id = g_sens_chip_id;
     g_dbg.sens_variant = g_sens_variant;
 
-#ifdef TEST_FLOOR   /* bench build: no BLE stack, CPU1 in Stop1 woken every 10 s = chip + board floor */
-    for (;;) { HAL_IWDG_Refresh(&s_iwdg); Power_Sleep(10000U); }
+#ifdef TEST_FLOOR
+    /* Bench build: no BLE stack, CPU1 in Stop1 woken every 10 s = chip + board floor.
+     * 60 s phases, each starting with n short LED flashes: 1 as built, 2 PB1 (light sensor
+     * enable on the TX_Beacon PCB) driven low, 3 also LSE drive low. Then into the OTA loader,
+     * so the tag can be updated over Bluetooth again (no upload in 3 min: back here). */
+    for (uint8_t ph = 1U; ph <= 3U; ph++) {
+        if (ph == 2U) {
+            GPIO_InitTypeDef g = {0};
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET);
+            g.Pin = GPIO_PIN_1; g.Mode = GPIO_MODE_OUTPUT_PP; g.Pull = GPIO_NOPULL; g.Speed = GPIO_SPEED_FREQ_LOW;
+            HAL_GPIO_Init(GPIOB, &g);
+        }
+        if (ph == 3U) { HAL_PWR_EnableBkUpAccess(); __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW); }
+        for (uint8_t i = 0U; i < ph; i++) {
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET); HAL_Delay(5U);
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET); HAL_Delay(100U);
+        }
+        for (uint8_t i = 0U; i < 6U; i++) { HAL_IWDG_Refresh(&s_iwdg); Power_Sleep(10000U); }
+    }
+    OTA_REBOOT_MSG = 1U;
+    OTA_FIRST_PAGE = OTA_APP_FIRST_PAGE;
+    OTA_PAGES      = OTA_APP_PAGES;
+    Health_Reset(RST_OTA);
 #endif
 
     __HAL_RCC_HSEM_CLK_ENABLE();
