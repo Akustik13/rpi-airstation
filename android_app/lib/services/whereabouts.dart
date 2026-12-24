@@ -215,12 +215,16 @@ class WhereHeard {
 
 /// Одна перевірка: що телефон чув і де був.
 class WhereRow {
-  WhereRow(this.ts, {this.tz = 0, this.st = false, this.sr = '', this.lat, this.lon, this.acc, Map<String, WhereHeard>? heard})
+  WhereRow(this.ts, {this.tz = 0, this.st = false, this.bt, this.sr = '', this.lat, this.lon, this.acc, Map<String, WhereHeard>? heard})
     : heard = heard ?? {};
   final int ts, tz;
 
   /// Телефон біля станції (зв'язаний з нею по Bluetooth, чує її або станція чує брелок, який чує телефон).
   final bool st;
+
+  /// Чи міг телефон почути мітки (Bluetooth увімкнено, ефір прослухано). Без цього «нічого не чути» не означає
+  /// «не вдома» — звіти про повітря рахують такий час невідомим.
+  final bool? bt;
 
   /// Кімната, де стоїть станція (state.room, станція 7.04; '' — не задано).
   final String sr;
@@ -231,6 +235,7 @@ class WhereRow {
     'ts': ts,
     'tz': tz,
     if (st) 'st': 1,
+    if (bt != null) 'bt': bt! ? 1 : 0,
     if (sr.isNotEmpty) 'sr': sr,
     if (lat != null && lon != null) ...{'lat': lat, 'lon': lon, 'acc': ?acc},
     'heard': {for (final h in heard.values) h.mac: h.toJson()},
@@ -240,6 +245,7 @@ class WhereRow {
     (j['ts'] as num).toInt(),
     tz: (j['tz'] as num?)?.toInt() ?? 0,
     st: j['st'] == 1 || j['st'] == true,
+    bt: j['bt'] == null ? null : j['bt'] == 1,
     sr: '${j['sr'] ?? ''}',
     lat: (j['lat'] as num?)?.toDouble(),
     lon: (j['lon'] as num?)?.toDouble(),
@@ -578,6 +584,7 @@ class Whereabouts {
         _nowSec,
         tz: DateTime.now().timeZoneOffset.inMinutes,
         st: station,
+        bt: heard.$3,
         sr: await Rooms.saved(),
         lat: loc == null ? null : (loc.latitude * 1e5).round() / 1e5,
         lon: loc == null ? null : (loc.longitude * 1e5).round() / 1e5,
@@ -675,8 +682,8 @@ class Whereabouts {
   static const _bthome = '0000fcd2-0000-1000-8000-00805f9b34fb';
   static const _nus = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 
-  /// Що поруч: мітки зі списку (MAC → почуте) і чи чути станцію (її Bluetooth-оголошення).
-  static Future<(Map<String, WhereHeard>, bool)> _listen(Duration d, List<TagMeta> metas, {bool manual = false}) async {
+  /// Що поруч: мітки зі списку (MAC → почуте), чи чути станцію (її Bluetooth-оголошення) і чи вдалося послухати ефір.
+  static Future<(Map<String, WhereHeard>, bool, bool)> _listen(Duration d, List<TagMeta> metas, {bool manual = false}) async {
     final out = <String, WhereHeard>{};
     final byMac = {for (final m in metas) m.mac: m};
     var stationAdv = false;
@@ -695,16 +702,17 @@ class Whereabouts {
     final st = _st;
     if (st != null && st.connected && st.label.startsWith('BLE')) stationAdv = true;
 
-    if (kIsWeb) return (out, stationAdv);
+    if (kIsWeb) return (out, stationAdv, false);
+    var listened = false;
     try {
       final bt = await FlutterBluePlus.adapterState
           .firstWhere((s) => s != BluetoothAdapterState.unknown)
           .timeout(const Duration(seconds: 3), onTimeout: () => BluetoothAdapterState.unknown);
       if (bt != BluetoothAdapterState.on) {
         problem.value = 'bt_off';
-        return (out, stationAdv);
+        return (out, stationAdv, false);
       }
-      if (AirSensorScanner.busy > 0) return (out, stationAdv); // телефон саме з'єднаний з міткою — не заважаємо
+      if (AirSensorScanner.busy > 0) return (out, stationAdv, false); // телефон саме з'єднаний з міткою — не заважаємо
       final sub = FlutterBluePlus.onScanResults.listen((rs) {
         for (final r in rs) {
           final mac = r.device.remoteId.str.toUpperCase();
@@ -747,6 +755,7 @@ class Whereabouts {
           started = true;
         }
         await Future<void>.delayed(d);
+        listened = true;
       } finally {
         await sub.cancel();
         if (started && !AirSensorScanner.keepScan() && FlutterBluePlus.isScanningNow) {
@@ -759,7 +768,7 @@ class Whereabouts {
     } catch (e) {
       debugPrint('[where] ефір: $e');
     }
-    return (out, stationAdv);
+    return (out, stationAdv, listened);
   }
 
   /// Станція чує ці мітки зараз (MAC): зі свіжого стану (додаток відкритий) або запам'ятованого для фону.
@@ -965,6 +974,10 @@ class Whereabouts {
     }
     return out;
   }
+
+  /// Звіт «повітря навколо мене» ([AirReports]): air (день…рік) або morning.
+  static Future<Map<String, dynamic>> report(String kind, Map<String, String> q) async =>
+      (((await _req('GET', '/api/{dev}/report/$kind', q: q)) as Map?) ?? const {}).cast<String, dynamic>();
 
   /// Стерти свій трек на сервері.
   static Future<int> forget() async => (((await _req('DELETE', '/api/{dev}/whereabouts')) as Map?)?['deleted'] as num?)?.toInt() ?? 0;

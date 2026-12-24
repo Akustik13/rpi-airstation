@@ -23,6 +23,7 @@ import 'ui/diary_quick_page.dart';
 import 'services/diary.dart';
 import 'ui/astro_more.dart';
 import 'services/alerts.dart';
+import 'ui/air_report_page.dart';
 import 'services/connector.dart';
 import 'services/home_cards.dart';
 import 'services/keep_alive.dart';
@@ -124,6 +125,10 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     Alerts.onPayload = (p) {
       if (p == 'diary' || p == 'diary_day') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage()));
       // «Як ви?» — лише смужки й «Записати», без усієї форми
+      if (p.startsWith('air_report:')) {
+        nav.currentState?.push(MaterialPageRoute(
+            builder: (_) => AirReportPage(station: station, initial: p.substring('air_report:'.length))));
+      }
       if (p == 'diary_quick') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryQuickPage()));
     };
     // тап по сповіщенню → його повний текст («Повідомлення»), звідти — кнопка на потрібну сторінку

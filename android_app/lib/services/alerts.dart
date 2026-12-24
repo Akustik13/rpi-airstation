@@ -149,6 +149,7 @@ class Alerts {
     'photo_today': ('Спогади й особливі дні', 'Ранковий альбом дня і особливі дати'),
     'station': ('Стан станції', 'Коли станція довго не на зв\'язку'),
     'people': ('Люди', 'Хтось просить доступ до вашої станції'),
+    'air_report': ('Звіти про повітря', 'Зранку — ніч і порада дня, увечері — підсумок дня, тижня, місяця чи року'),
     'diary': ('Самопочуття', 'Нагадування відмітитись і звіти щоденника (вмикаються в його налаштуваннях)'),
   };
 
@@ -171,8 +172,11 @@ class Alerts {
     try {
       final e = await NotifLog.add(title, body, channel: channel, target: payload ?? '');
       // ранковий альбом відкриває свою сторінку — там і так усе видно;
+      // звіт про повітря — одразу свою сторінку з графіками;
       // «як ви?» — одразу швидка відмітка (смужки), а не стрічка повідомлень
-      final pl = channel == 'photo_today' || payload == 'diary_quick' || payload == 'diary_day' ? payload : NotifLog.payloadFor(e);
+      final pl = channel == 'photo_today' || payload == 'diary_quick' || payload == 'diary_day' ||
+              (payload ?? '').startsWith('air_report:')
+          ? payload : NotifLog.payloadFor(e);
       await _plugin.show(
         id: id,
         title: title,

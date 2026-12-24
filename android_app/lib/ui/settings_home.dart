@@ -11,6 +11,7 @@ import '../services/nav_menu.dart';
 import '../services/tag_store.dart';
 import '../services/update_check.dart';
 import 'about_page.dart';
+import 'air_report_page.dart';
 import 'account_page.dart';
 import 'albums_page.dart';
 import 'all_settings_page.dart';
@@ -613,6 +614,13 @@ class SettingsHome extends StatelessWidget {
             () => ListView(padding: const EdgeInsets.all(16), children: const [AppSettingsCard()]),
           ),
           words: 'поріг тривога автопідключення фон',
+        ),
+        SetItem(
+          Icons.assessment_outlined,
+          'Звіти про повітря',
+          'Ранковий і вечірній: коли надсилати',
+          () => _go(context, () => AirReportSettingsPage(station: station)),
+          words: 'звіт ранок вечір тиждень місяць рік підсумок порада дня',
         ),
         SetItem(
           Icons.widgets_outlined,
