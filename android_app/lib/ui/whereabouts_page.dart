@@ -610,7 +610,7 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('Стерти мій трек?'),
-                  content: const Text('Сервер забуде, де був телефон і що він чув. Записи щоденника лишаться.'),
+                  content: const Text('Сервер забуде, де був телефон і що він чув, і зітре пораховані з цього звіти про повітря за весь час. Записи щоденника лишаться.'),
                   actions: [
                     TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Ні')),
                     FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Стерти')),

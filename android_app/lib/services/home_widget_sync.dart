@@ -16,6 +16,7 @@ import '../ui/common.dart';
 import 'alerts.dart';
 import 'allergy.dart';
 import 'diary.dart';
+import 'air_report.dart';
 import 'connector.dart';
 import 'link_diag.dart';
 import 'photo_today.dart';
@@ -381,6 +382,7 @@ void widgetBackground() {
       PhotoToday.task => PhotoToday.runBackground(),
       _ => WeatherSync.refreshAstroBackground().then((_) => HomeWidgetSync.refreshFromCloud()).then((ok) async {
         await PhotoToday.ensureBackground(); // «Спогад дня» не порожній одразу після додавання
+        await AirReports.background(); // ранковий і вечірній звіти про повітря (перед попередженнями щоденника)
         await DiaryWidgetSync.background(); // щоденник: дослати записи віджета, свіжа порада
         try {
           await Whereabouts.background(); // «Де я»: що чує телефон (брелок, кімнати, станція) → сервер

@@ -10,6 +10,9 @@ import '../station.dart';
 import 'common.dart';
 import '../services/link_diag.dart';
 import '../services/allergy.dart';
+import '../services/air_report.dart';
+import '../services/air_report_demo.dart';
+import 'air_report_page.dart';
 import 'allergy_page.dart';
 import '../services/diary.dart';
 import '../services/diary_demo.dart';
@@ -187,6 +190,16 @@ class _HomePageState extends State<HomePage> {
                       ? WhereMapPage(param: Uri.base.queryParameters['mp'] ?? 'src')
                       : WhereaboutsPage(station: widget.station)));
             }
+          }));
+    } else if (pg == 'report' || pg == 'reportset') {
+      // ?demo=1&page=report&rep=morning|day|week|month|year — «Звіти про повітря»
+      AirReports.fake = airReportDemo;
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (!mounted) return;
+            Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => pg == 'reportset'
+                    ? AirReportSettingsPage(station: widget.station)
+                    : AirReportPage(station: widget.station, initial: Uri.base.queryParameters['rep'])));
           }));
     } else if (pg == 'rooms' || pg == 'room') {
       // ?demo=1&page=rooms — «Кімнати дому» (що в якій кімнаті); &page=room&name=Вітальня — одна кімната

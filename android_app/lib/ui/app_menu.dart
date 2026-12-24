@@ -4,6 +4,7 @@ import '../services/app_mode.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'about_page.dart';
+import 'air_report_page.dart';
 import 'allergy_page.dart';
 import 'astro_more.dart' show AstroPage;
 import 'common.dart';
@@ -119,6 +120,12 @@ List<MenuSection> appMenu(
         'щоденник: як ви почуваєтесь і чому',
         () => page(() => const DiaryPage()),
       ),
+    MenuEntry(
+      Icons.assessment_outlined,
+      'Звіти про повітря',
+      'скільки часу і в якому повітрі ви були',
+      () => page(() => AirReportPage(station: st)),
+    ),
     MenuEntry(
       Icons.local_florist_outlined,
       'Пилок і алергія',

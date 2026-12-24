@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../services/notif_log.dart';
 import '../station.dart';
 import 'account_page.dart';
+import 'air_report_page.dart';
 import 'common.dart';
 import 'diary_page.dart';
 
@@ -26,6 +27,7 @@ class MessagesPage extends StatefulWidget {
   'diary' => (Icons.favorite_outline, 'Самопочуття'),
   'station' => (Icons.router_outlined, 'Стан станції'),
   'people' => (Icons.group_outlined, 'Люди'),
+  'air_report' => (Icons.assessment_outlined, 'Звіти про повітря'),
   'air_alerts' => (Icons.air, 'Якість повітря'),
   'photo_send' => (Icons.photo_library_outlined, 'Фото на рамку'),
   'photo_today' => (Icons.wb_sunny_outlined, 'Спогади'),
@@ -62,6 +64,12 @@ class _MessagesPageState extends State<MessagesPage> {
     void go(Widget Function() b) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => b()));
     if (e.target == 'diary' || (e.target.isEmpty && e.channel == 'diary')) {
       return ('Відкрити «Самопочуття»', () => go(() => const DiaryPage()));
+    }
+    if (e.target.startsWith('air_report:')) {
+      return (
+        'Відкрити звіт',
+        () => go(() => AirReportPage(station: widget.station, initial: e.target.substring('air_report:'.length))),
+      );
     }
     if (e.target == 'airstation://people' || e.channel == 'people') {
       return ('Відкрити «Люди і акаунт»', () => go(() => AccountPage(station: widget.station)));
