@@ -661,6 +661,8 @@ def _on_adv(dev, adv, st):
         return
     mac = dev.address.upper()
     name = adv.local_name or dev.name or ''
+    if is_as and name in ('', 'AirSens'):   # shortened name of "AirSens-XXXX": the end of the address, as in the tag's GAP name
+        name = 'AirSens-' + mac.replace(':', '')[-4:]
     pkt = vals.pop('packet', None)
     e = SEEN.setdefault(mac, {'vals': {}, 'airsensor': False})
     e.update(name=name or e.get('name', ''), rssi=adv.rssi, ts=time.time())
