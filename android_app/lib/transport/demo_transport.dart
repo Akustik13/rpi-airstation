@@ -54,6 +54,9 @@ class DemoTransport implements Transport {
     return base + amp * sin(t / period) + noise * (_rnd.nextDouble() - 0.5);
   }
 
+  /// ?demo=1&bad=1 — погане повітря у вітальні й сухо в спальні (знімки попереджень на Головній).
+  static final bool _bad = Uri.base.queryParameters['bad'] == '1';
+
   Map<String, dynamic> _state() => {
         'ts': DateTime.now().millisecondsSinceEpoch / 1000,
         'ver': _otaVer, 'name': 'AirStation', 'screen': _screen, 'room': _set['station_room'] ?? 'Вітальня',
@@ -62,11 +65,11 @@ class DemoTransport implements Transport {
           'temperature': double.parse(_wave(22.4, 0.6, 300, 0.1).toStringAsFixed(1)),
           'humidity': double.parse(_wave(43, 3, 500, 0.5).toStringAsFixed(1)),
           'pressure': double.parse(_wave(1013.2, 1.2, 900).toStringAsFixed(1)),
-          'co2': _wave(720, 180, 200, 10).round(),
-          'voc_index': _wave(110, 30, 250, 4).round(),
+          'co2': _bad ? 1480 : _wave(720, 180, 200, 10).round(),
+          'voc_index': _bad ? 290 : _wave(110, 30, 250, 4).round(),
           'nox_index': 1,
           'pm1_0': double.parse(_wave(3, 1, 120, 0.3).toStringAsFixed(1)),
-          'pm2_5': double.parse(_wave(5, 2, 140, 0.3).toStringAsFixed(1)),
+          'pm2_5': _bad ? 41.0 : double.parse(_wave(5, 2, 140, 0.3).toStringAsFixed(1)),
           'pm4_0': double.parse(_wave(6, 2, 150, 0.3).toStringAsFixed(1)),
           'pm10': double.parse(_wave(7, 2, 160, 0.3).toStringAsFixed(1)),
           'aqi': _wave(38, 10, 400, 2).round(),
@@ -82,7 +85,7 @@ class DemoTransport implements Transport {
               'rssi': -71, 'age': 2, 'pwr': 'ok', 'vals': {'temperature': -2.4, 'humidity': 81, 'pressure': 1008.6, 'battery': 92}},
             {'mac': 'D4:8A:FC:12:7C:22', 'name': 'AirSensor 7C22', 'outdoor': false, 'sensor': 'BME688', 'fw': '1.4',
               'rssi': -86, 'age': 9, 'pwr': 'ok',
-              'vals': {'temperature': double.parse(_wave(19.6, 0.4, 400).toStringAsFixed(1)), 'humidity': 52, 'pressure': 1009.1,
+              'vals': {'temperature': double.parse(_wave(19.6, 0.4, 400).toStringAsFixed(1)), 'humidity': _bad ? 27 : 52, 'pressure': 1009.1,
                 'battery': 78, 'gas_resistance': 184000}},
             {'mac': 'D4:8A:FC:12:3E:5A', 'name': 'AirSensor 3E5A', 'outdoor': false, 'sensor': 'BME280', 'fw': '1.3',
               'rssi': -88, 'age': 2400, 'pwr': 'low', 'vals': {'temperature': 23.1, 'humidity': 38, 'battery': 9, 'battery_low': 1}},

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/home_layout.dart';
 import '../services/home_order.dart';
+import '../services/house_order.dart';
 import 'common.dart';
 
 /// Значок, назва і що це — для кожної картки Головної.
@@ -12,6 +13,15 @@ const homeItems = <String, (IconData, String, String)>{
   'norm': (Icons.rule, 'Поза нормою', 'що зараз не в нормі, тап — усі показники'),
   'day': (Icons.bar_chart, 'Остання доба', 'стовпчики за 24 години'),
   'tiles': (Icons.speed, 'Показники', 'шкали: температура, CO₂, пил…'),
+};
+
+/// Картки Головної «Дім».
+const houseItems = <String, (IconData, String, String)>{
+  'sum': (Icons.home_outlined, 'Підсумок', 'чи все добре вдома й головні попередження'),
+  'out': (Icons.park_outlined, 'Надворі', 'погода, як відчувається, прогноз на кілька годин'),
+  'rooms': (Icons.meeting_room_outlined, 'Кімнати', 'плитки кімнат — коротко або детально'),
+  'well': (Icons.favorite_outline, 'Самопочуття', 'як ви сьогодні — щоденник'),
+  'dev': (Icons.sensors, 'Пристрої', 'хто на зв’язку, хто мовчить, у кого сідає батарея'),
 };
 
 /// Переставити картки Головної: перетягнути за смужки — інший порядок, вимикач — показувати чи ні.
@@ -33,26 +43,35 @@ class _OrderEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([HomeOrder.order, HomeOrder.hidden, HomeLayout.layout]),
+    listenable: Listenable.merge([HomeOrder.order, HomeOrder.hidden, HouseOrder.order, HouseOrder.hidden, HomeLayout.layout]),
     builder: (context, _) {
-      final order = HomeOrder.order.value, off = HomeOrder.hidden.value;
-      final overview = HomeLayout.layout.value == 'overview';
+      // «Дім» має свої картки; решта виглядів — картки «Огляду»
+      final house = HomeLayout.layout.value == 'rooms';
+      final order = house ? HouseOrder.order.value : HomeOrder.order.value;
+      final off = house ? HouseOrder.hidden.value : HomeOrder.hidden.value;
+      final items = house ? houseItems : homeItems;
+      final overview = house || HomeLayout.layout.value == 'overview';
+      final custom = house ? HouseOrder.custom : HomeOrder.custom;
+      void setOrder(List<String> l) => house ? HouseOrder.set(l) : HomeOrder.set(l);
+      void show(String id, bool on) => house ? HouseOrder.show(id, on) : HomeOrder.show(id, on);
       return SafeArea(
         child: ReorderableListView(
           shrinkWrap: true,
           buildDefaultDragHandles: false,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          header: const Padding(
-            padding: EdgeInsets.only(bottom: 8),
+          header: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Картки Головної', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
-                SizedBox(height: 2),
+                const Text('Картки Головної', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
                 Text(
-                  'Тягніть за смужки праворуч, щоб переставити. Вимикач — показувати картку на Головній чи ні. '
-                  'Самі мітки переставляються на Головній: затисніть мітку і тягніть.',
-                  style: TextStyle(color: kMuted, fontSize: 12.5),
+                  house
+                      ? 'Тягніть за смужки праворуч, щоб переставити. Вимикач — показувати картку на Головній чи ні.'
+                      : 'Тягніть за смужки праворуч, щоб переставити. Вимикач — показувати картку на Головній чи ні. '
+                            'Самі мітки переставляються на Головній: затисніть мітку і тягніть.',
+                  style: const TextStyle(color: kMuted, fontSize: 12.5),
                 ),
               ],
             ),
@@ -76,9 +95,9 @@ class _OrderEditor extends StatelessWidget {
                   label: const Text('Перейти на «Огляд»'),
                 ),
               const SizedBox(height: 8),
-              if (HomeOrder.custom)
+              if (custom)
                 TextButton.icon(
-                  onPressed: HomeOrder.reset,
+                  onPressed: house ? HouseOrder.reset : HomeOrder.reset,
                   icon: const Icon(Icons.restart_alt, size: 18),
                   label: const Text('Як було'),
                 ),
@@ -87,7 +106,7 @@ class _OrderEditor extends StatelessWidget {
           onReorderItem: (a, b) {
             final l = List.of(order);
             l.insert(b, l.removeAt(a));
-            HomeOrder.set(l); // одразу видно на Головній позаду
+            setOrder(l); // одразу видно на Головній позаду
           },
           children: [
             for (final (i, id) in order.indexed)
@@ -102,16 +121,16 @@ class _OrderEditor extends StatelessWidget {
                     : null,
                 child: ListTile(
                   contentPadding: const EdgeInsets.only(left: 12, right: 4),
-                  leading: Icon(homeItems[id]!.$1, color: off.contains(id) ? kMuted : kAccent),
-                  title: Text(homeItems[id]!.$2, style: off.contains(id) ? const TextStyle(color: kMuted) : null),
+                  leading: Icon(items[id]!.$1, color: off.contains(id) ? kMuted : kAccent),
+                  title: Text(items[id]!.$2, style: off.contains(id) ? const TextStyle(color: kMuted) : null),
                   subtitle: Text(
-                    off.contains(id) ? 'сховано' : homeItems[id]!.$3,
+                    off.contains(id) ? 'сховано' : items[id]!.$3,
                     style: const TextStyle(color: kMuted, fontSize: 12),
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Switch(value: !off.contains(id), onChanged: (v) => HomeOrder.show(id, v)),
+                      Switch(value: !off.contains(id), onChanged: (v) => show(id, v)),
                       ReorderableDragStartListener(
                         index: i,
                         child: const Padding(padding: EdgeInsets.all(12), child: Icon(Icons.drag_handle)),

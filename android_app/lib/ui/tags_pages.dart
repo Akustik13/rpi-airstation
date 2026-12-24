@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/air_sensor.dart';
 import '../services/app_mode.dart';
@@ -10,6 +11,7 @@ import '../services/connector.dart';
 import '../services/diary.dart';
 import '../services/feels.dart';
 import '../services/home_layout.dart';
+import '../services/rooms.dart';
 import '../services/tag_last.dart';
 import '../services/tag_stats.dart';
 import '../services/tag_store.dart';
@@ -21,9 +23,11 @@ import 'connect_page.dart';
 import 'diary_page.dart';
 import 'ext_sensor_page.dart';
 import 'home_layouts.dart';
+import 'room_cards.dart' show openRooms;
 import 'sensor_help_page.dart';
 import 'tag_trends.dart';
 import 'settings_home.dart';
+import 'station_sensor_page.dart';
 import 'tags_ui.dart';
 
 void openTag(BuildContext context, Station st, String mac) => Navigator.of(context).push(
@@ -88,6 +92,51 @@ List<String> orderedMacs() => [
       if (t.group == g) t.mac,
 ];
 
+/// Станція серед датчиків: її сторінка гортається поряд зі сторінками міток.
+const kStationSensor = '@station';
+
+/// Кімната станції (як вона сама каже, інакше збережена на телефоні); '' — не задано.
+String stationRoomOf(Station st) => st.state?['room'] is String ? st.state!['room'] as String : Rooms.stationRoom.value;
+
+/// Датчики в порядку гортання: мітки — як [orderedMacs], станція — у своїй кімнаті перед її мітками
+/// (кімната без міток чи не задана — першою). Лише мітки (станції немає) — самі мітки.
+List<String> sensorOrder(Station st) {
+  final macs = orderedMacs();
+  if (st.state == null || AppMode.tagsOnly(st)) return macs;
+  final room = stationRoomOf(st).toLowerCase();
+  final groups = {for (final t in TagStore.tags.value) t.mac: t.group.toLowerCase()};
+  final i = room.isEmpty ? -1 : macs.indexWhere((m) => groups[m] == room);
+  return [...macs]..insert(max(0, i), kStationSensor);
+}
+
+/// Службові значення мітки (про сам пристрій, а не про повітря): на її сторінці вони внизу, у «Пристрій».
+const tagTechKeys = {'battery', 'voltage', 'iaq_cal', 'iaq_acc', 'gas_resistance'};
+
+/// «Зв'язок і подробиці» на сторінці датчика: розгорнуто чи ні (пам'ятається; демо `&dev=1` — розгорнуто).
+class TagDevFold {
+  static final open = ValueNotifier<bool>(false);
+  static bool _loaded = false;
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    _loaded = true;
+    if (Uri.base.queryParameters['dev'] == '1') {
+      open.value = true;
+      return;
+    }
+    try {
+      open.value = (await SharedPreferences.getInstance()).getBool('tag_dev_open') ?? false;
+    } catch (_) {}
+  }
+
+  static Future<void> set(bool v) async {
+    open.value = v;
+    try {
+      await (await SharedPreferences.getInstance()).setBool('tag_dev_open', v);
+    } catch (_) {}
+  }
+}
+
 /// Показник мітки для графіка. Надворі в температури, «відчувається» й вологості — вуличні зони (ключ `…_out`):
 /// кімнатний «комфорт 19–25 °C» і «норма вологості 30–60 %» там нічого не кажуть.
 Metric tagMetric(String k, {bool outdoor = false}) {
@@ -118,23 +167,27 @@ Metric tagMetric(String k, {bool outdoor = false}) {
 
 // ───────────────────────────── Мітка: дані ─────────────────────────────
 
-/// Дані мітки. Свайп уліво / вправо — сусідні мітки.
+/// Дані одного датчика: мітки або станції ([kStationSensor]). Свайп уліво / вправо чи смужка вгорі — сусідні
+/// датчики; на кожній сторінці лише показники цього датчика, а зв'язок, батарея й інше про сам пристрій — унизу.
 class TagPage extends StatefulWidget {
   const TagPage({super.key, required this.station, required this.mac});
   final Station station;
+
+  /// З якого датчика почати: MAC мітки або [kStationSensor].
   final String mac;
   @override
   State<TagPage> createState() => _TagPageState();
 }
 
 class _TagPageState extends State<TagPage> {
-  late String _mac = widget.mac.toUpperCase();
+  late String _mac = widget.mac == kStationSensor ? kStationSensor : widget.mac.toUpperCase();
   late final PageController _pc;
 
   @override
   void initState() {
     super.initState();
-    _pc = PageController(initialPage: max(0, orderedMacs().indexOf(_mac)));
+    _pc = PageController(initialPage: max(0, sensorOrder(widget.station).indexOf(_mac)));
+    TagDevFold.load();
     TagStore.listen();
     OutdoorWind.refresh(); // вітер для «відчувається як» надворі
     TagFw.refresh().then((_) => mounted ? setState(() {}) : null); // новіша прошивка мітки на GitHub
@@ -160,51 +213,176 @@ class _TagPageState extends State<TagPage> {
       widget.station,
     ]),
     builder: (context, _) {
-      final macs = orderedMacs();
-      final v = TagStore.view(widget.station, _mac);
-      if (v == null || macs.isEmpty) {
+      final st = widget.station;
+      final macs = sensorOrder(st);
+      final isSt = _mac == kStationSensor;
+      final v = isSt ? null : TagStore.view(st, _mac);
+      final i = macs.indexOf(_mac);
+      if ((!isSt && v == null) || i < 0) {
         return Scaffold(
           appBar: AppBar(),
-          body: const Center(
-            child: Text('Мітку прибрано', style: TextStyle(color: kMuted)),
+          body: Center(
+            child: Text(isSt ? 'Станції немає' : 'Мітку прибрано', style: const TextStyle(color: kMuted)),
           ),
         );
       }
-      final i = macs.indexOf(_mac);
+      // список змінився (мітку додали, станція з'явилась) — сторінка лишається на тому самому датчику
+      if (_pc.hasClients && (_pc.page ?? i).round() != i) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_pc.hasClients && mounted) _pc.jumpToPage(macs.indexOf(_mac).clamp(0, macs.length - 1));
+        });
+      }
+      final room = isSt ? stationRoomOf(st) : v!.group;
       return Scaffold(
         appBar: AppBar(
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(v.title),
+              Text(isSt ? '${st.state?['name'] ?? 'Станція'}' : v!.title),
               Text(
-                '${roomName(v.group)}${macs.length > 1 ? ' · ${i + 1} з ${macs.length}' : ''}',
+                '${isSt ? (room.isEmpty ? 'станція' : 'станція · $room') : roomName(room)}'
+                '${macs.length > 1 ? ' · ${i + 1} з ${macs.length}' : ''}',
                 style: const TextStyle(fontSize: 12, color: kMuted),
               ),
             ],
           ),
-          actions: [
-            IconButton(
-              tooltip: 'Назва, кімната, картка',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () => showTagMenu(context, widget.station, _mac),
-            ),
-            IconButton(
-              tooltip: 'Налаштування мітки',
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: () => openTagSettings(context, widget.station, _mac),
-            ),
-          ],
+          actions: isSt
+              ? [
+                  IconButton(
+                    tooltip: 'Кімната станції',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () => openRooms(context, st),
+                  ),
+                  IconButton(
+                    tooltip: 'Налаштування станції',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => openSettings(context, st, initial: 'station'),
+                  ),
+                ]
+              : [
+                  IconButton(
+                    tooltip: 'Назва, кімната, картка',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () => showTagMenu(context, st, _mac),
+                  ),
+                  IconButton(
+                    tooltip: 'Налаштування мітки',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => openTagSettings(context, st, _mac),
+                  ),
+                ],
+          bottom: macs.length > 1
+              ? _SensorStrip(
+                  station: st,
+                  ids: macs,
+                  current: _mac,
+                  onPick: (j) => _pc.animateToPage(j, duration: const Duration(milliseconds: 300), curve: Curves.easeOut),
+                )
+              : null,
         ),
         body: PageView.builder(
           controller: _pc,
           itemCount: macs.length,
           onPageChanged: (i) => setState(() => _mac = macs[i]),
-          itemBuilder: (_, i) => _TagBody(key: ValueKey(macs[i]), station: widget.station, mac: macs[i]),
+          itemBuilder: (_, i) => macs[i] == kStationSensor
+              ? StationSensorBody(key: const ValueKey(kStationSensor), station: st)
+              : _TagBody(key: ValueKey(macs[i]), station: st, mac: macs[i]),
         ),
       );
     },
   );
+}
+
+/// Смужка датчиків під заголовком: де який стоїть, поточний підсвічено, дотик — перейти.
+class _SensorStrip extends StatelessWidget implements PreferredSizeWidget {
+  const _SensorStrip({required this.station, required this.ids, required this.current, required this.onPick});
+  final Station station;
+  final List<String> ids;
+  final String current;
+  final ValueChanged<int> onPick;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(62);
+
+  @override
+  Widget build(BuildContext context) {
+    final views = {for (final id in ids) id: id == kStationSensor ? null : TagStore.view(station, id)};
+    final stRoom = stationRoomOf(station);
+    // підпис — кімната; кілька датчиків в одній кімнаті — їхні назви
+    String place(String id) {
+      if (id == kStationSensor) return stRoom.isEmpty ? 'Станція' : stRoom;
+      final v = views[id];
+      if (v == null) return '';
+      return v.carry ? kCarryGroup : (v.group.isNotEmpty ? v.group : v.title);
+    }
+
+    final count = <String, int>{};
+    for (final id in ids) {
+      count.update(place(id).toLowerCase(), (n) => n + 1, ifAbsent: () => 1);
+    }
+    String label(String id) {
+      if ((count[place(id).toLowerCase()] ?? 0) < 2) return place(id);
+      return id == kStationSensor ? 'Станція' : (views[id]?.title ?? '');
+    }
+
+    // значок зелений — датчик на зв'язку, сірий — мовчить (як на Головній)
+    bool on(String id) => id == kStationSensor
+        ? station.connected && !station.stationOffline
+        : (views[id] != null && !views[id]!.stale);
+
+    IconData icon(String id) {
+      if (id == kStationSensor) return stRoom.isEmpty ? Icons.router_outlined : roomIcon(stRoom);
+      final v = views[id];
+      return v == null ? Icons.sensors : (v.carry ? Icons.key_outlined : roomIcon(v.group.isEmpty ? v.place : v.group));
+    }
+
+    return SizedBox(
+      height: 62,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(6, 2, 6, 8),
+        children: [
+          for (final (j, id) in ids.indexed)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Material(
+                color: id == current ? kAccent.withValues(alpha: 0.14) : Colors.transparent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: id == current ? kAccent : Colors.transparent, width: 1.2),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => onPick(j),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 56),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            icon(id),
+                            size: 20,
+                            color: on(id) ? kGood : const Color(0xFF5E6B80),
+                            semanticLabel: on(id) ? 'на зв’язку' : 'мовчить',
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            label(id),
+                            style: TextStyle(fontSize: 11, color: id == current ? Colors.white : kMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _TagBody extends StatefulWidget {
@@ -218,6 +396,7 @@ class _TagBody extends StatefulWidget {
 class _TagBodyState extends State<_TagBody> {
   String? _key;
   final _histKey = GlobalKey(); // плитка «Зараз» торкнута — прокрутити до її графіка
+  final _devKey = GlobalKey(); // дотик по верхньому рядку — розгорнути «Зв'язок і подробиці»
   int _hours = 24;
   List<List<double>>? _pts;
   bool _loading = false, _noServer = false;
@@ -256,7 +435,8 @@ class _TagBodyState extends State<_TagBody> {
     final v = TagStore.view(st, widget.mac);
     if (v == null || !mounted) return;
     final keys = _keys(v);
-    if (_key == null || !keys.contains(_key)) _key = keys.isEmpty ? null : keys.first;
+    final meas = keys.where((k) => !tagTechKeys.contains(k)).toList();
+    if (_key == null || !keys.contains(_key)) _key = meas.isNotEmpty ? meas.first : (keys.isEmpty ? null : keys.first);
     if (_key == null) return;
     setState(() {
       _loading = true;
@@ -307,167 +487,216 @@ class _TagBodyState extends State<_TagBody> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        _status(v),
+        _top(v),
         SectionTitle(v.stale && v.values.isNotEmpty ? 'Останні дані · ${ageText(v.age)}' : 'Зараз'),
         // немає зв'язку — значення давні: пригашені, як сірі значення на екрані станції
         Opacity(opacity: v.stale ? 0.55 : 1, child: _values(v)),
-        _battery(v),
         SectionTitle('Історія', key: _histKey),
         _history(v),
         if (_key != null) ...[SectionTitle('Підсумки · ${paramName(_key!).$1}'), TagTrends(view: v, paramKey: _key!)],
-        const SectionTitle('Про мітку'),
-        _about(context, v),
+        // про сам пристрій — окремо, під даними: батарея, хто чує, датчик, прошивка
+        SectionTitle('Пристрій', key: _devKey),
+        _battery(v),
+        const SizedBox(height: 10),
+        _device(context, v),
       ],
     );
   }
 
-  Widget _status(TagView v) {
+  /// Вибрати показник для графіка й прокрутити до нього (плитки «Зараз», службові рядки в «Пристрій»).
+  void _show(String k) {
+    setState(() => _key = k);
+    _load();
+    final c = _histKey.currentContext;
+    if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+  }
+
+  /// Розгорнути «Зв'язок і подробиці» й прокрутити до них.
+  void _openDevice() {
+    TagDevFold.set(true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _devKey.currentContext;
+      if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+    });
+  }
+
+  /// Хто чує, одним рядком: «на зв'язку · чує станція · щойно», «ніхто не чує · 40 хв», «не поруч · 2 год».
+  String _stateText(TagView v) {
+    final s = v.stationHears, p = v.phoneHears;
+    if (!s && !p) return v.whoText;
+    return 'на зв\'язку · ${s && p ? 'чують' : 'чує'} ${v.whoText}';
+  }
+
+  /// Коротко про батарею для верхнього рядка: «≈ 18 міс.» або «99%».
+  String? _battShort(TagView v) {
+    final e = _battEst(v);
+    if (e.days >= 0) return BattInfo.daysText(e.days);
+    final p = v.values['battery'];
+    return p == null ? null : '${p.round()}%';
+  }
+
+  /// Верх сторінки: чи свіжі дані і що з цим робити. Подробиці зв'язку — внизу, у «Пристрій» (дотик — туди).
+  Widget _top(TagView v) {
     final advice = v.linkAdvice;
     final wait = TagStore.isPending(v.mac);
+    final live = st.connected && !st.offline && !st.stationOffline;
+    final swap = TagStore.swapOf(v.mac);
+    final batt = _battShort(v);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _openDevice,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(color: linkColor(v.link, carry: v.carry), shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(child: Text(_stateText(v), style: const TextStyle(fontSize: 13))),
+                  if (batt != null) ...[
+                    const SizedBox(width: 8),
+                    Icon(
+                      v.lowBattery ? Icons.battery_alert : Icons.battery_std,
+                      size: 16,
+                      color: v.lowBattery ? kBad : kMuted,
+                    ),
+                    const SizedBox(width: 2),
+                    Text(batt, style: TextStyle(color: v.lowBattery ? kBad : kMuted, fontSize: 12)),
+                  ],
+                ],
+              ),
+              if (wait) ...[
+                const SizedBox(height: 8),
+                _note(
+                  Icons.schedule_send,
+                  kWarn,
+                  live
+                      ? 'Нове місце ${TagStore.pendingText(v.mac)}: збережено на телефоні, станція його ще не прийняла. '
+                            'Передам сам, або натисніть «Надіслати».'
+                      : 'Нове місце ${TagStore.pendingText(v.mac)}: збережено на телефоні. Станції зараз немає на '
+                            'зв\'язку — передам, щойно з\'явиться.',
+                ),
+                if (live)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        final m = ScaffoldMessenger.of(context);
+                        final err = await TagStore.retryPending(st, only: v.mac);
+                        m.showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              err == null
+                                  ? 'Станція прийняла: ${placeText(v)}'
+                                  : (err == 'not_bound'
+                                        ? 'Станція не знає цю мітку — прив\'яжіть її, і місце передам'
+                                        : 'Станція не відповіла — спробую ще, коли вона буде на зв\'язку'),
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.send, size: 18),
+                      label: const Text('Надіслати'),
+                    ),
+                  ),
+              ],
+              // датчик на мітці замінили — телефон це помітив і прибрав старі значення
+              if (swap != null) ...[
+                const SizedBox(height: 8),
+                _note(
+                  Icons.swap_horiz,
+                  kAccent,
+                  'Датчик замінено (${sinceText(swap.at)}): ${swap.from} → ${swap.to}. '
+                  'Показую лише те, що міряє новий датчик.',
+                ),
+              ],
+              // дані давні чи з пропусками — сказати одразу, бо від цього залежить, чи вірити цифрам нижче
+              if (advice.isNotEmpty && v.link != 'ok') ...[
+                const SizedBox(height: 8),
+                _note(
+                  v.carry ? Icons.directions_walk : (v.stale ? Icons.link_off : Icons.info_outline),
+                  v.carry ? kMuted : (v.stale ? kLost : kWarn),
+                  advice,
+                ),
+              ],
+              if (v.lowBattery) ...[
+                const SizedBox(height: 8),
+                _note(Icons.battery_alert, kBad, 'Батарея сідає — варто замінити батарейку.'),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Хто чує мітку: станція й телефон окремо, і хто передає її дані на сервер.
+  List<Widget> _whoRows(TagView v) {
+    final advice = v.linkAdvice;
     final live = st.connected && !st.offline && !st.stationOffline;
     // станція вміє мітки (є state.ext), а ця мітка до неї не прив'язана
     final unbound = !v.station && st.state?['ext'] is List;
     final seen = PhoneSeen.of(v.mac);
     final sent = TagStore.sent.value[v.mac];
-    final swap = TagStore.swapOf(v.mac);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => editTagPlace(context, widget.station, v),
-              child: Row(
-                children: [
-                  Icon(v.carry ? Icons.key_outlined : roomIcon(v.group), size: 28, color: kAccent),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(placeText(v), style: const TextStyle(fontWeight: FontWeight.w600)),
-                        Text(
-                          wait ? 'Нове місце ${TagStore.pendingText(v.mac)}' : 'Де мітка — торкніться, щоб змінити',
-                          style: TextStyle(color: wait ? kWarn : kMuted, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(
-                    wait ? Icons.schedule_send : Icons.edit_location_alt_outlined,
-                    size: 20,
-                    color: wait ? kWarn : kMuted,
-                  ),
-                ],
-              ),
-            ),
-            if (wait) ...[
-              const SizedBox(height: 8),
-              _note(
-                Icons.schedule_send,
-                kWarn,
-                live
-                    ? 'Місце збережено на телефоні, станція його ще не прийняла. Передам сам, або натисніть «Надіслати».'
-                    : 'Місце збережено на телефоні. Станції зараз немає на зв\'язку — передам, щойно з\'явиться.',
-              ),
-              if (live)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: () async {
-                      final m = ScaffoldMessenger.of(context);
-                      final err = await TagStore.retryPending(st, only: v.mac);
-                      m.showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            err == null
-                                ? 'Станція прийняла: ${placeText(v)}'
-                                : (err == 'not_bound'
-                                      ? 'Станція не знає цю мітку — прив\'яжіть її, і місце передам'
-                                      : 'Станція не відповіла — спробую ще, коли вона буде на зв\'язку'),
-                          ),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.send, size: 18),
-                    label: const Text('Надіслати'),
-                  ),
-                ),
-            ],
-            // датчик на мітці замінили — телефон це помітив і прибрав старі значення
-            if (swap != null) ...[
-              const SizedBox(height: 8),
-              _note(
-                Icons.swap_horiz,
-                kAccent,
-                'Датчик замінено (${sinceText(swap.at)}): ${swap.from} → ${swap.to}. '
-                'Показую лише те, що міряє новий датчик.',
-              ),
-            ],
-            const SizedBox(height: 10),
-            const Text('Хто чує мітку', style: TextStyle(color: kMuted, fontSize: 12)),
-            const SizedBox(height: 2),
-            // станція рахує свій зв'язок, телефон — свій; кожен може чути або ні
-            if (v.station)
-              _linkRow(
-                Icons.router_outlined,
-                'Станція',
-                v.stationState ?? 'lost',
-                [
-                  TagView.stateLine(v.stationState ?? 'lost', v.stationAge, carry: v.carry, miss: v.stationMiss),
-                  if (v.stationHears && v.stationRssi != null) signalText(v.stationRssi),
-                ].join(' · '),
-                v.carry,
-              )
-            else if (unbound)
-              _linkRow(
-                Icons.router_outlined,
-                'Станція',
-                'none',
-                'не прив\'язана — збирає дані лише телефон, поки він поруч',
-                v.carry,
-                action: live ? ('Прив\'язати', () => openTagsSearch(context, st)) : null,
-              ),
-            _linkRow(
-              Icons.smartphone,
-              'Телефон',
-              v.phoneHears ? v.phoneState! : 'none',
-              v.phoneHears
-                  ? ['чує зараз', if (v.phoneRssi != null) signalText(v.phoneRssi)].join(' · ')
-                  : v.phoneSearching
-                  ? 'шукає мітку поруч…'
-                  : (seen != null
-                        ? 'не чує · востаннє ${sinceText(DateTime.fromMillisecondsSinceEpoch(seen.$1 * 1000))}'
-                        : 'не чує'),
-              v.carry,
-            ),
-            // станція мітку не чує, а телефон чує — він сам передає її дані на сервер (історія без дірок)
-            if (sent != null && DateTime.now().difference(sent).inMinutes < 10)
-              _linkRow(
-                Icons.cloud_upload_outlined,
-                'Сервер',
-                'ok',
-                'дані передає телефон · ${ageText(max(0, DateTime.now().difference(sent).inSeconds))}',
-                v.carry,
-              ),
-            if (advice.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              _note(
-                v.carry ? Icons.directions_walk : (v.stale ? Icons.link_off : Icons.info_outline),
-                v.carry ? kMuted : (v.stale ? kLost : kWarn),
-                advice,
-              ),
-            ],
-            if (v.lowBattery) ...[
-              const SizedBox(height: 8),
-              _note(Icons.battery_alert, kBad, 'Батарея сідає — варто замінити батарейку.'),
-            ],
-          ],
+    return [
+      const Text('Хто чує мітку', style: TextStyle(color: kMuted, fontSize: 12)),
+      const SizedBox(height: 2),
+      // станція рахує свій зв'язок, телефон — свій; кожен може чути або ні
+      if (v.station)
+        _linkRow(
+          Icons.router_outlined,
+          'Станція',
+          v.stationState ?? 'lost',
+          [
+            TagView.stateLine(v.stationState ?? 'lost', v.stationAge, carry: v.carry, miss: v.stationMiss),
+            if (v.stationHears && v.stationRssi != null) signalText(v.stationRssi),
+          ].join(' · '),
+          v.carry,
+        )
+      else if (unbound)
+        _linkRow(
+          Icons.router_outlined,
+          'Станція',
+          'none',
+          'не прив\'язана — збирає дані лише телефон, поки він поруч',
+          v.carry,
+          action: live ? ('Прив\'язати', () => openTagsSearch(context, st)) : null,
         ),
+      _linkRow(
+        Icons.smartphone,
+        'Телефон',
+        v.phoneHears ? v.phoneState! : 'none',
+        v.phoneHears
+            ? ['чує зараз', if (v.phoneRssi != null) signalText(v.phoneRssi)].join(' · ')
+            : v.phoneSearching
+            ? 'шукає мітку поруч…'
+            : (seen != null
+                  ? 'не чує · востаннє ${sinceText(DateTime.fromMillisecondsSinceEpoch(seen.$1 * 1000))}'
+                  : 'не чує'),
+        v.carry,
       ),
-    );
+      // станція мітку не чує, а телефон чує — він сам передає її дані на сервер (історія без дірок)
+      if (sent != null && DateTime.now().difference(sent).inMinutes < 10)
+        _linkRow(
+          Icons.cloud_upload_outlined,
+          'Сервер',
+          'ok',
+          'дані передає телефон · ${ageText(max(0, DateTime.now().difference(sent).inSeconds))}',
+          v.carry,
+        ),
+      // дані свіжі, але є що пояснити (станція не чує, а телефон чує) — давні дані пояснює верхній рядок
+      if (advice.isNotEmpty && v.link == 'ok') ...[
+        const SizedBox(height: 8),
+        _note(v.carry ? Icons.directions_walk : Icons.info_outline, v.carry ? kMuted : kWarn, advice),
+      ],
+    ];
   }
 
   Widget _linkRow(IconData icon, String who, String state, String text, bool carry, {(String, VoidCallback)? action}) =>
@@ -520,7 +749,8 @@ class _TagBodyState extends State<_TagBody> {
   );
 
   Widget _values(TagView v) {
-    final keys = v.values.isEmpty ? const <String>[] : _keys(v);
+    // лише вимірювання: батарея, напруга, калібрування — про сам пристрій, вони внизу
+    final keys = v.values.isEmpty ? const <String>[] : _keys(v).where((k) => !tagTechKeys.contains(k)).toList();
     if (keys.isEmpty) {
       return const Card(
         child: Padding(
@@ -544,14 +774,7 @@ class _TagBodyState extends State<_TagBody> {
                   margin: EdgeInsets.zero,
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
-                    onTap: () {
-                      setState(() => _key = k);
-                      _load();
-                      final c = _histKey.currentContext;
-                      if (c != null) {
-                        Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
-                      }
-                    },
+                    onTap: () => _show(k),
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                       child: Column(
@@ -611,12 +834,12 @@ class _TagBodyState extends State<_TagBody> {
     );
   }
 
-  /// Батарейка: на скільки вистачить при теперішніх налаштуваннях, або чого для прогнозу бракує.
-  Widget _battery(TagView v) {
+  /// Прогноз батарейки: на скільки вистачить при теперішніх налаштуваннях, або чого для прогнозу бракує.
+  BattEstimate _battEst(TagView v) {
     final batt = v.info['batt'] is Map ? v.info['batt'] as Map : null;
     final cfg = v.info['cfg'] is Map ? v.info['cfg'] as Map : TagCfgCache.of(v.mac);
     final volts = v.values['voltage'];
-    final e = BattEstimate.of(
+    return BattEstimate.of(
       batt: batt,
       cfg: cfg,
       sensor: v.info['sensor']?.toString(),
@@ -624,22 +847,25 @@ class _TagBodyState extends State<_TagBody> {
       pct: v.values['battery'],
       mv: volts is num ? (volts < 10 ? volts * 1000 : volts) : null,
     );
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Card(
-        child: ListTile(
-          leading: Icon(e.days >= 0 ? Icons.battery_std : Icons.battery_unknown, color: kAccent),
-          title: Text(e.line, style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: Text(e.note, style: const TextStyle(color: kMuted, fontSize: 12)),
-          trailing: e.needType || e.needCfg ? const Icon(Icons.chevron_right) : null,
-          onTap: () => openTagSettings(context, st, v.mac),
-        ),
+  }
+
+  /// Батарейка: на скільки вистачить, або чого для прогнозу бракує (дотик — налаштування мітки).
+  Widget _battery(TagView v) {
+    final e = _battEst(v);
+    return Card(
+      child: ListTile(
+        leading: Icon(e.days >= 0 ? Icons.battery_std : Icons.battery_unknown, color: kAccent),
+        title: Text(e.line, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text(e.note, style: const TextStyle(color: kMuted, fontSize: 12)),
+        trailing: e.needType || e.needCfg ? const Icon(Icons.chevron_right) : null,
+        onTap: () => openTagSettings(context, st, v.mac),
       ),
     );
   }
 
   Widget _history(TagView v) {
-    final keys = _keys(v)..remove('iaq_cal'); // хід калібрування — не вимірювання
+    // вимірювання; службове значення — лише коли його вибрали в «Пристрій»
+    final keys = _keys(v).where((x) => !tagTechKeys.contains(x) || x == _key).toList();
     final pts = _pts;
     final k = _key;
     return Card(
@@ -718,56 +944,136 @@ class _TagBodyState extends State<_TagBody> {
     return 'Історії ще немає. Вона збирається на сервері, поки станція в інтернеті (або телефон поруч із міткою).';
   }
 
-  Widget _about(BuildContext context, TagView v) => Card(
-    child: Column(
-      children: [
-        ListTile(
-          dense: true,
-          title: const Text('Датчик', style: TextStyle(color: kMuted)),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('${v.info['sensor'] ?? '—'}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(width: 4),
-              const Icon(Icons.help_outline, size: 18, color: kAccent),
+  /// Назва службового значення в «Пристрій».
+  static String _techName(String k) => switch (k) {
+    'battery' => 'Батарея',
+    'voltage' => 'Напруга',
+    'gas_resistance' => 'Газ (опір датчика)',
+    'iaq_cal' => 'Калібрування якості повітря',
+    'iaq_acc' => 'Точність оцінки якості',
+    _ => paramName(k).$1,
+  };
+
+  /// «Зв'язок і подробиці» (згорнуто, пам'ятається): хто чує, службові значення (дотик — їхній графік вище),
+  /// датчик, прошивка, адреса, де стоїть, налаштування мітки.
+  Widget _device(BuildContext context, TagView v) {
+    final fw = v.info['fw'];
+    final newFw = fw != null && fwNum('$fw') >= tagFwOtaMin && fwNum(TagFw.latest.value) > fwNum('$fw');
+    const techOrder = ['battery', 'voltage', 'gas_resistance', 'iaq_cal', 'iaq_acc'];
+    final tech = [
+      for (final k in techOrder)
+        if (v.values[k] != null) k,
+    ];
+    final sub = newFw
+        ? 'є нова прошивка ${TagFw.latest.value} — оновити'
+        : [v.whoText, if (v.info['sensor'] != null) '${v.info['sensor']}', if (fw != null) 'прошивка $fw'].join(' · ');
+    return ValueListenableBuilder<bool>(
+      valueListenable: TagDevFold.open,
+      builder: (context, open, _) => Card(
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.sensors, color: kAccent),
+              title: const Text('Зв\'язок і подробиці'),
+              subtitle: Text(
+                sub,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: newFw ? kAccent : kMuted, fontSize: 12),
+              ),
+              trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
+              onTap: () => TagDevFold.set(!open),
+            ),
+            if (open) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: _whoRows(v)),
+              ),
+              const Divider(height: 1),
+              for (final k in tech)
+                ListTile(
+                  dense: true,
+                  title: Text(_techName(k), style: const TextStyle(color: kMuted)),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(fmtParam(k, v.values[k]), style: const TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(width: 6),
+                      Icon(Icons.show_chart, size: 16, color: _key == k ? kAccent : kMuted),
+                    ],
+                  ),
+                  onTap: () => _show(k),
+                ),
+              ..._aboutRows(context, v),
+              ListTile(
+                dense: true,
+                title: const Text('Де стоїть', style: TextStyle(color: kMuted)),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(placeText(v), style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.edit_location_alt_outlined, size: 18, color: kAccent),
+                  ],
+                ),
+                onTap: () => editTagPlace(context, widget.station, v),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.settings_outlined, color: kAccent),
+                title: const Text('Налаштування мітки'),
+                subtitle: const Text(
+                  'Як часто міряти, потужність, батарея, прив\'язка до станції',
+                  style: TextStyle(color: kMuted, fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => openTagSettings(context, st, v.mac),
+              ),
             ],
-          ),
-          // довідка «Сенсори»: що вимірює цей датчик і що вміють інші
-          onTap: () =>
-              Navigator.of(context)
-                  .push(MaterialPageRoute(builder: (_) => SensorHelpPage(current: '${v.info['sensor'] ?? ''}'))),
+          ],
         ),
-        if (v.info['fw'] != null && fwNum('${v.info['fw']}') >= tagFwOtaMin && fwNum(TagFw.latest.value) > fwNum('${v.info['fw']}'))
-          ListTile(
-            dense: true,
-            title: const Text('Прошивка', style: TextStyle(color: kMuted)),
-            subtitle: Text('є нова ${TagFw.latest.value} — оновити', style: const TextStyle(color: kAccent)),
-            trailing: Text('${v.info['fw']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-            onTap: () => openTagSettings(context, widget.station, v.mac),
-          )
-        else
-          _row('Прошивка', '${v.info['fw'] ?? '—'}'),
-        _row('Адреса', v.mac),
-        _row(
-          'Звідки дані',
-          v.station
-              ? 'станція (цілодобово)${TagStore.heard.value.containsKey(v.mac) ? ' і телефон' : ''}'
-              : 'телефон, коли поруч',
-        ),
-        const Divider(height: 1),
-        ListTile(
-          leading: const Icon(Icons.settings_outlined, color: kAccent),
-          title: const Text('Налаштування мітки'),
-          subtitle: const Text(
-            'Як часто міряти, потужність, батарея, прив\'язка до станції',
-            style: TextStyle(color: kMuted, fontSize: 12),
-          ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => openTagSettings(context, st, v.mac),
-        ),
-      ],
+      ),
+    );
+  }
+
+  /// Датчик, прошивка, адреса, звідки дані.
+  List<Widget> _aboutRows(BuildContext context, TagView v) => [
+    ListTile(
+      dense: true,
+      title: const Text('Датчик', style: TextStyle(color: kMuted)),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('${v.info['sensor'] ?? '—'}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(width: 4),
+          const Icon(Icons.help_outline, size: 18, color: kAccent),
+        ],
+      ),
+      // довідка «Сенсори»: що вимірює цей датчик і що вміють інші
+      onTap: () => Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => SensorHelpPage(current: '${v.info['sensor'] ?? ''}'))),
     ),
-  );
+    if (v.info['fw'] != null && fwNum('${v.info['fw']}') >= tagFwOtaMin && fwNum(TagFw.latest.value) > fwNum('${v.info['fw']}'))
+      ListTile(
+        dense: true,
+        title: const Text('Прошивка', style: TextStyle(color: kMuted)),
+        subtitle: Text('є нова ${TagFw.latest.value} — оновити', style: const TextStyle(color: kAccent)),
+        trailing: Text('${v.info['fw']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        onTap: () => openTagSettings(context, widget.station, v.mac),
+      )
+    else
+      _row('Прошивка', '${v.info['fw'] ?? '—'}'),
+    _row('Адреса', v.mac),
+    _row(
+      'Звідки дані',
+      v.station
+          ? 'станція (цілодобово)${TagStore.heard.value.containsKey(v.mac) ? ' і телефон' : ''}'
+          : 'телефон, коли поруч',
+    ),
+  ];
 
   Widget _row(String a, String b) => ListTile(
     dense: true,

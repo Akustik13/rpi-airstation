@@ -263,6 +263,16 @@ class TagStats {
     }
   }
 
+  /// Те саме для одного показника, навіть коли на картці мітки мін / макс не ввімкнено (Головна «Дім»).
+  static void wantKey(TagView v, String key) {
+    if (!v.values.containsKey(key)) return;
+    final id = '${v.mac}|$key';
+    final now = DateTime.now(), a = _asked[id];
+    if (a != null && now.difference(a) < const Duration(minutes: 10)) return;
+    _asked[id] = now;
+    unawaited(_dayOf(v, key, id));
+  }
+
   static Future<void> _dayOf(TagView v, String key, String id) async {
     try {
       final now = DateTime.now();
