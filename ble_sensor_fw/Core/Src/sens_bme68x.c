@@ -1,5 +1,6 @@
 /* BME68x family backend (Bosch BME68x SensorAPI, forced mode, FPU build). */
 #include "sensor.h"
+#include "power.h"
 #include "stm32wbxx_hal.h"
 #include "bme68x.h"
 
@@ -44,7 +45,7 @@ uint8_t Bme68x_Measure(SensData_t *o, uint8_t gas_en, uint16_t heater_c)
     uint8_t n = 0U;
     int8_t r = bme68x_get_data(BME68X_FORCED_MODE, &data, &n, &s_dev);
     if (r < 0 || n == 0U) {
-        HAL_Delay(20U);    /* conversion may finish a bit later than computed */
+        Power_Nap(20U);    /* conversion may finish a bit later than computed */
         r = bme68x_get_data(BME68X_FORCED_MODE, &data, &n, &s_dev);
         if (r < 0 || n == 0U) return 0U;
     }

@@ -1,5 +1,6 @@
 /* BME280 / BMP280 backend (forced mode, Bosch integer compensation, datasheet BST-BME280-DS002). */
 #include "sensor.h"
+#include "power.h"
 #include "stm32wbxx_hal.h"
 
 static uint8_t s_addr, s_has_hum;
@@ -78,10 +79,12 @@ uint8_t Bme280_Measure(SensData_t *o)
     if (s_has_hum && !wr(0xF2U, 0x01U)) return 0U;   /* osrs_h ×1 */
     if (!wr(0xF4U, (0x02U << 5) | (0x03U << 2) | 0x01U)) return 0U;  /* T×2 P×4 forced */
     uint32_t t0 = HAL_GetTick();
-    do {
-        HAL_Delay(5U);
+    Power_Nap(s_has_hum ? 19U : 16U);       /* T x2, P x4 (H x1): 18.5 / 15.6 ms typ. (datasheet 9.1), asleep */
+    for (;;) {
         if (!rd(0xF3U, b, 1U)) return 0U;
-    } while ((b[0] & 0x08U) && (HAL_GetTick() - t0) < 100U);
+        if (!(b[0] & 0x08U) || (HAL_GetTick() - t0) >= 100U) break;
+        HAL_Delay(1U);
+    }
     if (!rd(0xF7U, b, s_has_hum ? 8U : 6U)) return 0U;
 
     int32_t adc_p = (int32_t)(((uint32_t)b[0] << 12) | ((uint32_t)b[1] << 4) | (b[2] >> 4));

@@ -59,7 +59,9 @@
 #define CFG_BLE_ER  {0xFE,0xDC,0xBA,0x09,0x87,0x65,0x43,0x21,\
                      0xFE,0xDC,0xBA,0x09,0x87,0x65,0x43,0x21}
 
-#define CFG_USE_SMPS    0
+#ifndef CFG_USE_SMPS
+#define CFG_USE_SMPS    1        /* SMPS (inductor is inside the WB1M module) on silicon rev Z; rev B keeps the LDO */
+#endif
 
 /* ── IPCC IRQ redirect ───────────────────────────────────────────────────── */
 /* We call HW_IPCC_Rx/Tx_Handler directly from stm32wbxx_it.c, so no macros

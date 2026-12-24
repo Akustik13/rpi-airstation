@@ -16,6 +16,7 @@
  *  0x51                                      BMP585    sens_bmp5.c
  */
 #include "sensor.h"
+#include "power.h"
 #include "main.h"
 
 uint8_t g_sens_type    = SENS_NONE;
@@ -40,7 +41,7 @@ int8_t sens_i2c_write(uint8_t reg, const uint8_t *data, uint32_t len, void *intf
 void sens_delay_us(uint32_t us, void *intf)
 {
     (void)intf;
-    HAL_Delay((us + 999U) / 1000U);
+    Power_Nap((us + 999U) / 1000U);     /* BME68x: T/P/H + 100 ms heater; the CPU sleeps meanwhile */
 }
 
 static uint8_t _read8(uint8_t addr, uint8_t reg, uint8_t *v)

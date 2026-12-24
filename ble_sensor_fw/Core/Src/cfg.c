@@ -1,9 +1,11 @@
 /* Settings in the last user flash page below the BLE stack (SFSA = 0x08022000).
  * Flash writes while CPU2 runs follow AN5289 §4.7: own HSEM 2, announce erase
- * activity to CPU2, and only touch flash while CPU2 does not hold HSEM 7. */
+ * activity to CPU2 (only around an erase, fw 2.4), and only touch flash while CPU2
+ * does not hold HSEM 7 or suspend flash operations (PESD). */
 #include "cfg.h"
 #include "led.h"
 #include "main.h"
+#include "power.h"
 #include "shci.h"
 #include "stm32wbxx_ll_hsem.h"
 #include <string.h>
@@ -149,6 +151,8 @@ void Cfg_Load(void)
     }
 }
 
+/* Before an erase CPU2 opens flash access only from the end of its next radio event on, up to one
+ * advertising interval (10 s at most) later: sleep meanwhile, keep the watchdog (30 s) fed. */
 static uint8_t _wait_cpu2_allows(void)
 {
     uint32_t t0 = HAL_GetTick();
@@ -159,12 +163,17 @@ static uint8_t _wait_cpu2_allows(void)
             return 1U;        /* returns with IRQs disabled */
         }
         __enable_irq();
-        if ((HAL_GetTick() - t0) > 3000U) return 0U;
+        uint32_t el = HAL_GetTick() - t0;
+        if (el > 12000U) return 0U;
+        if (el >= 5U) {
+            WRITE_REG(IWDG->KR, 0x0000AAAAU);
+            Power_Nap(5U);
+        }
     }
 }
 
 /* Flash access while CPU2 may run (AN5289 §4.7). Flash_Begin returns 0 on HSEM timeout. */
-static uint8_t s_fl_stack;
+static uint8_t s_fl_stack, s_fl_erase;
 
 uint8_t Flash_Begin(void)
 {
@@ -174,7 +183,7 @@ uint8_t Flash_Begin(void)
         if ((HAL_GetTick() - t0) > 3000U) return 0U;
     }
     s_fl_stack = BLE_StackRunning();
-    if (s_fl_stack) (void)SHCI_C2_FLASH_EraseActivity(ERASE_ACTIVITY_ON);
+    s_fl_erase = 0U;
     HAL_FLASH_Unlock();
     __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
     return 1U;
@@ -183,7 +192,8 @@ uint8_t Flash_Begin(void)
 void Flash_End(void)
 {
     HAL_FLASH_Lock();
-    if (s_fl_stack) (void)SHCI_C2_FLASH_EraseActivity(ERASE_ACTIVITY_OFF);
+    if (s_fl_erase) (void)SHCI_C2_FLASH_EraseActivity(ERASE_ACTIVITY_OFF);
+    s_fl_erase = 0U;
     LL_HSEM_ReleaseLock(HSEM, SEM_FLASH, 0U);
 }
 
@@ -194,6 +204,9 @@ uint8_t Flash_ErasePage(uint32_t page)
     er.TypeErase = FLASH_TYPEERASE_PAGES;
     er.Page      = page;
     er.NbPages   = 1U;
+    /* only an erase (22 ms) needs CPU2's radio timing protection; a double-word write (90 us) does not:
+     * announcing erase activity for every log record kept the CPU awake ~0.8 s until the next radio event */
+    if (s_fl_stack && !s_fl_erase) { (void)SHCI_C2_FLASH_EraseActivity(ERASE_ACTIVITY_ON); s_fl_erase = 1U; }
     if (!_wait_cpu2_allows()) return 0U;
     HAL_StatusTypeDef st = HAL_FLASHEx_Erase(&er, &page_err);
     __enable_irq();
