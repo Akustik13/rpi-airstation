@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'whereabouts.dart';
+import 'with_me.dart';
 
 /// Демо «Де я» (?demo=1&page=where|wheremap): мітки демо-станції — спальня 7C22, брелок B40C;
 /// доба: ніч у спальні, ранок біля станції, дорога на роботу з брелоком, обід «не вдома», вечір удома.
@@ -12,14 +13,32 @@ Map<String, dynamic> _h(String mac, int r, String k, String n, double t, int h) 
 };
 
 /// Остання перевірка телефона: чує брелок і спальню (вдень) — повітря спальні, брелок доповнює.
+/// Заодно «Зі мною»: `&withme=away` — не вдома з брелоком, `leaving` — виходите, інакше — удома.
 (WhereRow, WhereDecision) whereDemoNow() {
+  _withMeDemo();
+  final away = Uri.base.queryParameters['withme'] == 'away'; // не вдома — телефон чує лише брелок
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 140;
   final row = WhereRow.fromJson({
     'ts': now,
     'tz': DateTime.now().timeZoneOffset.inMinutes,
-    'heard': {..._h(_fob, -52, 'carry', 'Брелок', 23.4, 46), ..._h(_bed, -77, 'room', 'Спальня', 19.6, 52)},
+    'heard': {
+      ..._h(_fob, -52, 'carry', 'Брелок', away ? 17.6 : 23.4, away ? 52 : 46),
+      if (!away) ..._h(_bed, -77, 'room', 'Спальня', 19.6, 52),
+    },
   });
   return (row, decide(row, wear: const [_fob], bed: _bed));
+}
+
+void _withMeDemo() {
+  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  const why = 'брелок поруч, а міток дому й станції не чути';
+  final fob = WithMeFob(_fob, ts: now - 240, name: 'Брелок', rssi: -58, vals: const {'temperature': 17.6, 'humidity': 52, 'pressure': 1016});
+  WithMe.state.value = switch (Uri.base.queryParameters['withme']) {
+    'away' => WithMeState(away: true, since: now - 47 * 60, homeAt: now - 52 * 60, checked: now - 240, why: why, fob: fob),
+    'leaving' => WithMeState(since: now - 3 * 3600, homeAt: now - 180, awayAt: now - 120, checked: now - 30, why: why, fob: fob),
+    _ => WithMeState(since: now - 3 * 3600, homeAt: now - 140, checked: now - 140, why: 'чути «Спальня»', fob: fob),
+  };
+  WithMe.rememberWifi('Domivka');
 }
 
 /// Сервер: зараз і трек доби (з повітрям біля людини і погодою в кожній точці).

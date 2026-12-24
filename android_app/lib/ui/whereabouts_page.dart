@@ -6,13 +6,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/tag_store.dart';
 import '../services/whereabouts.dart';
+import '../services/with_me.dart';
 import '../station.dart';
 import 'common.dart';
 import 'where_map_page.dart';
 
 /// «Де я — мікроклімат»: брелок, мітки кімнат, спальня, станція і геолокація → щоденник бере повітря там,
-/// де людина. Угорі — де ви зараз і звідки дані; далі — як часто слухати (готові набори + «Детально»),
-/// ваші мітки, день відрізками, як це працює.
+/// де людина. Угорі — де ви зараз і звідки дані; «Зі мною» (не вдома — брелок у віджеті); далі — як часто
+/// слухати (готові набори + «Детально»), ваші мітки, день відрізками, як це працює.
 class WhereaboutsPage extends StatefulWidget {
   const WhereaboutsPage({super.key, required this.station});
   final Station station;
@@ -29,6 +30,11 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
   int queued = 0;
   (double, double)? home;
 
+  /// Домашні мережі «Зі мною», мережа телефона зараз і дозвіл на місце (без нього Android назви не показує).
+  List<String> wifi = [];
+  String? wifiNow;
+  LocationPermission? perm;
+
   @override
   void initState() {
     super.initState();
@@ -36,6 +42,22 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
       if (mounted) setState(() => c = v);
       _reload();
     });
+    _wifi();
+  }
+
+  Future<void> _wifi() async {
+    final l = await WithMe.homeWifi(), n = await WithMe.wifiName();
+    LocationPermission? pm;
+    try {
+      pm = await Geolocator.checkPermission();
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        wifi = l;
+        wifiNow = n;
+        perm = pm;
+      });
+    }
   }
 
   Future<void> _reload() async {
@@ -120,6 +142,8 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
           ),
           ValueListenableBuilder(valueListenable: Whereabouts.problem, builder: (_, p, _) => _problem(p)),
           const SizedBox(height: 12),
+          _withMe(metas),
+          const SizedBox(height: 8),
           Card(
             child: SwitchListTile(
               secondary: const Icon(Icons.my_location, color: kAccent),
@@ -223,24 +247,135 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
       })
       .join(', ');
 
+  Widget _wearTile(List<TagMeta> metas) {
+    final wear = Whereabouts.wearOf(c, metas);
+    return ListTile(
+      leading: const Icon(Icons.key_outlined, color: kAccent),
+      title: const Text('Брелок'),
+      subtitle: Text(
+        wear.isEmpty
+            ? 'Немає. Позначте мітку як «Брелок» (Мітки → Де стоять мітки) або виберіть тут'
+            : '${_names(wear, metas)}${c.wear.isEmpty ? ' · вибрано за типом мітки' : ''}',
+        style: const TextStyle(color: kMuted, fontSize: 12),
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pickWear(metas),
+    );
+  }
+
+  /// «Зі мною»: увімкнути, що зараз (удома, виходите, не вдома з брелоком), брелок і домашній Wi-Fi.
+  Widget _withMe(List<TagMeta> metas) {
+    final hasFob = Whereabouts.wearOf(c, metas).isNotEmpty;
+    return ValueListenableBuilder(
+      valueListenable: WithMe.on,
+      builder: (_, on, _) => ValueListenableBuilder(
+        valueListenable: WithMe.state,
+        builder: (_, s, _) {
+          final (icon, title, sub) = _withMeNow(s, hasFob);
+          return Card(
+            child: Column(children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.key_outlined, color: kAccent),
+                title: const Text('Зі мною'),
+                subtitle: const Text(
+                  'Коли ви не вдома, дані брелока — у віджеті. У фоні телефон слухає його раз на ~15 хв, без сповіщення',
+                  style: TextStyle(color: kMuted, fontSize: 12),
+                ),
+                value: on,
+                onChanged: (v) async {
+                  await WithMe.setOn(v);
+                  if (v) unawaited(Whereabouts.live());
+                },
+              ),
+              if (on) ...[
+                const Divider(height: 1, indent: 56),
+                ListTile(
+                  leading: Icon(icon, color: s.away ? kAccent : kMuted),
+                  title: Text(title),
+                  subtitle: Text(sub, style: const TextStyle(color: kMuted, fontSize: 12)),
+                ),
+                // з «Де я» брелок вибирають у «Мої мітки»; без нього — тут
+                if (!c.on) ...[const Divider(height: 1, indent: 56), _wearTile(metas)],
+                const Divider(height: 1, indent: 56),
+                _wifiTile(),
+              ],
+            ]),
+          );
+        },
+      ),
+    );
+  }
+
+  static String _hm(int ts) {
+    final t = DateTime.fromMillisecondsSinceEpoch(ts * 1000), n = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final hm = '${two(t.hour)}:${two(t.minute)}';
+    if (t.year == n.year && t.month == n.month && t.day == n.day) return hm;
+    final y = n.subtract(const Duration(days: 1));
+    return t.year == y.year && t.month == y.month && t.day == y.day ? 'учора $hm' : '${two(t.day)}.${two(t.month)} $hm';
+  }
+
+  /// Що зараз: значок, заголовок, пояснення.
+  (IconData, String, String) _withMeNow(WithMeState s, bool hasFob) {
+    if (!hasFob) return (Icons.key_off_outlined, 'Немає брелока', 'Виберіть мітку, яку носите з собою');
+    if (s.checked == 0) return (Icons.hourglass_empty, 'Ще не перевіряли', 'Перевірю, щойно телефон почує мітки');
+    String cap(String t) => t.isEmpty ? t : '${t[0].toUpperCase()}${t.substring(1)}';
+    if (s.away) {
+      final f = s.fob;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final t = f?.vals['temperature'], h = f?.vals['humidity'];
+      final fob = f == null
+          ? 'Брелок ще не чули'
+          : s.showAt(now)
+          ? 'Брелок: ${[if (t != null) fmtParam('temperature', t), if (h != null) fmtParam('humidity', h), 'о ${_hm(f.ts)}'].join(' · ')}'
+          : 'Брелок не чути з ${_hm(f.ts)}';
+      return (Icons.directions_walk, 'Не вдома з ${_hm(s.since)}', fob);
+    }
+    if (s.leaving) return (Icons.directions_walk, 'Схоже, ви виходите', 'Ще кілька хвилин перевіряю: ${s.why}');
+    return (Icons.home_outlined, 'Вдома', '${cap(s.why)} · перевірено о ${_hm(s.checked)}');
+  }
+
+  Widget _wifiTile() {
+    final noPerm = perm == LocationPermission.denied || perm == LocationPermission.deniedForever;
+    final String sub;
+    if (wifi.isNotEmpty) {
+      sub = '${wifi.map((n) => '«$n»').join(', ')}${wifiNow != null && wifi.contains(wifiNow) ? ' · телефон зараз у ньому' : ''}';
+    } else if (noPerm) {
+      sub = 'Назву мережі Android показує лише з дозволом на місце. Без нього дім видно з міток і станції';
+    } else {
+      sub = 'Запам\'ятається сам, коли телефон буде вдома в Wi-Fi';
+    }
+    return ListTile(
+      leading: const Icon(Icons.wifi, color: kAccent),
+      title: const Text('Домашній Wi-Fi'),
+      subtitle: Text(sub, style: const TextStyle(color: kMuted, fontSize: 12)),
+      trailing: wifi.isNotEmpty
+          ? TextButton(
+              onPressed: () async {
+                await WithMe.forgetWifi();
+                await _wifi();
+              },
+              child: const Text('Забути'),
+            )
+          : noPerm && perm != LocationPermission.deniedForever
+          ? TextButton(
+              onPressed: () async {
+                await Whereabouts.askLocation();
+                await _wifi();
+              },
+              child: const Text('Дозволити'),
+            )
+          : null,
+    );
+  }
+
   Widget _myTags(List<TagMeta> metas) {
-    final wear = Whereabouts.wearOf(c, metas), bed = Whereabouts.bedOf(c, metas);
+    final bed = Whereabouts.bedOf(c, metas);
     final guess = srv?['bed_guess'] as Map?;
     final showGuess = c.bed.isEmpty && guess != null && guess['mac'] != bed;
     return Card(
       child: Column(children: [
-        ListTile(
-          leading: const Icon(Icons.key_outlined, color: kAccent),
-          title: const Text('Брелок'),
-          subtitle: Text(
-            wear.isEmpty
-                ? 'Немає. Позначте мітку як «Брелок» (Мітки → Де стоять мітки) або виберіть тут'
-                : '${_names(wear, metas)}${c.wear.isEmpty ? ' · вибрано за типом мітки' : ''}',
-            style: const TextStyle(color: kMuted, fontSize: 12),
-          ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _pickWear(metas),
-        ),
+        _wearTile(metas),
         const Divider(height: 1, indent: 56),
         ListTile(
           leading: const Icon(Icons.bed_outlined, color: kAccent),
@@ -517,6 +652,8 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
                       '• чує лише брелок — температура й вологість з брелока (у кишені він трохи теплішає);\n'
                       '• далеко від дому без міток — погода з інтернету там, де телефон.\n'
                       'Брелок доповнює кімнату тим, чого в ній немає. Щоденник шукає зв\'язок самопочуття саме з цим повітрям.\n\n'
+                      '«Зі мною»: телефон чує брелок, а міток дому, станції й домашнього Wi-Fi — ні, і так кілька хвилин. '
+                      'Тоді ви не вдома, і віджет показує повітря брелока. Повернулись — одразу знову дім.\n\n'
                       'Що частіше слухати, то точніше, але більше батареї. Трек бачите лише ви, сервер тримає його 180 днів.'
                 : 'Брелок поруч — ви тут; спальня вночі важливіша; біля станції — її точніші CO₂ і пил.',
             style: const TextStyle(color: kMuted, fontSize: 12.5, height: 1.35),

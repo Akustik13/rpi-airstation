@@ -14,6 +14,7 @@ import 'air_sensor.dart';
 import 'diary.dart' show Diary;
 import 'rooms.dart';
 import 'tag_store.dart';
+import 'with_me.dart';
 
 /// «Де я»: телефон час від часу дивиться, що поруч — свій брелок, мітки в кімнатах (спальня окремо), станція,
 /// за бажанням — де він сам, — і шле це серверу (`POST /api/<id>/whereabouts`). Щоденник самопочуття тоді бере
@@ -21,6 +22,9 @@ import 'tag_store.dart';
 /// (той самий порядок, що в server/hub/whereabouts.py).
 ///
 /// Як часто слухати й чи брати координати — вирішує людина ([WhereCfg], сторінка «Де я»).
+///
+/// Ті самі перевірки живлять «Зі мною» ([WithMe]): не вдома з брелоком — його дані у віджеті. Для цього телефон
+/// слухає мітки у фоні раз на ~15 хв, навіть коли сам «Де я» вимкнено (тоді нічого не шле на сервер).
 
 /// Налаштування «Де я» (prefs `where_*`).
 class WhereCfg {
@@ -384,9 +388,10 @@ class Whereabouts {
   static Future<Object?> Function(String method, String path, Map<String, dynamic>? body)? fake;
 
   static Station? _st;
-  static Timer? _timer;
+  static Timer? _timer, _liveT;
   static StreamSubscription<Position>? _move;
   static bool _visible = true, _busy = false;
+  static int _liveAt = 0;
   static _WhereLife? _life;
   static WhereCfg _cfg = WhereCfg();
   static WhereCfg get cfg => _cfg;
@@ -399,7 +404,11 @@ class Whereabouts {
     _st = st;
     if (_life == null) WidgetsBinding.instance.addObserver(_life = _WhereLife());
     await _restoreNow();
+    await WithMe.load();
     await apply(await WhereCfg.load());
+    // «Зі мною», поки додаток відкритий: щохвилини з того, що телефон і так чує (без окремого пошуку)
+    _liveT ??= Timer.periodic(const Duration(minutes: 1), (_) => unawaited(live()));
+    Timer(const Duration(seconds: 20), () => unawaited(live()));
   }
 
   /// Нові налаштування: зберегти, переналаштувати таймер, службу й трек.
@@ -443,24 +452,94 @@ class Whereabouts {
         if (_nowSec - (p.getInt(_lastKey) ?? 0) > _cfg.every * 60) unawaited(check(why: 'resume'));
       });
     }
+    // повернулись у додаток: за кілька секунд телефон почує мітки поруч — тоді й «Зі мною»
+    if (_visible) Timer(const Duration(seconds: 20), () => unawaited(live()));
   }
 
   static int get _nowSec => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-  /// Фон (Workmanager, раз на ~15 хв): у режимі bg — перевірити; в усіх — дослати чергу.
+  /// Фон (Workmanager, раз на ~15 хв): у режимі bg — перевірити; в усіх — дослати чергу. «Зі мною» з брелоком
+  /// перевіряє тут же, навіть коли «Де я» вимкнено чи слухає лише з відкритим додатком.
   static Future<void> background() async {
     if (kIsWeb) return;
     final c = await WhereCfg.load();
     _cfg = c;
-    if (!c.on) return;
+    final withMe = await withMeWanted();
+    if (!c.on && !withMe) return;
     final last = (await SharedPreferences.getInstance()).getInt(_lastKey) ?? 0;
     // режим fg перевіряє сам (служба тримає додаток), тут лише страховка, якщо його приспали
-    final gap = c.listen == 'fg' ? max(c.every * 3, 10) : 10;
-    if ((c.listen == 'bg' || c.listen == 'fg') && _nowSec - last >= gap * 60) {
-      await check(background: true, why: 'bg');
-    } else {
+    final gap = c.on && c.listen == 'fg' ? max(c.every * 3, 10) : 10;
+    final listen = withMe || (c.on && (c.listen == 'bg' || c.listen == 'fg'));
+    if (listen && _nowSec - last >= gap * 60) {
+      await check(background: true, why: c.on && c.listen != 'open' ? 'bg' : 'withme');
+    } else if (c.on) {
       await flush();
     }
+  }
+
+  /// «Зі мною» має що робити: увімкнено і є брелок (вибраний чи мітка з типом «Брелок»).
+  static Future<bool> withMeWanted() async {
+    await WithMe.load();
+    return WithMe.on.value && wearOf(_cfg, await _metas()).isNotEmpty;
+  }
+
+  /// «Зі мною», поки додаток відкритий: з того, що телефон уже чує ([TagStore]), без окремого пошуку.
+  /// Щойно була перевірка «Де я» — її досить.
+  static Future<void> live() async {
+    if (kIsWeb || _busy || !_visible || !WithMe.on.value || _nowSec - _liveAt < 50) return;
+    final metas = await _metas();
+    final wear = wearOf(_cfg, metas);
+    if (wear.isEmpty) return;
+    final heard = <String, WhereHeard>{}, at = <String, int>{};
+    for (final m in metas) {
+      final h = TagStore.heard.value[m.mac];
+      if (h == null || TagStore.phoneHearing(m.mac) == null) continue;
+      heard[m.mac] = heardOf(m, h.rssi, h.vals);
+      at[m.mac] = h.seen.millisecondsSinceEpoch ~/ 1000;
+    }
+    final st = _st;
+    final stationLink = st != null && st.connected && !st.offline && st.label.startsWith('BLE');
+    _liveAt = _nowSec;
+    await WithMe.note(seenOf(
+      heard,
+      wear: wear,
+      bed: bedOf(_cfg, metas),
+      station: stationNear(stationLink, heard, await _stationHears(), wear),
+      at: at,
+    ));
+  }
+
+  /// Ознаки дому і брелок для «Зі мною» з того, що почув телефон: мітки кімнат, спальні й «Надворі» — дім;
+  /// брелок — найсильніший з брелоків людини. [at] — коли телефон чув мітку, с (інакше — зараз).
+  static WithMeSeen seenOf(
+    Map<String, WhereHeard> heard, {
+    required List<String> wear,
+    String bed = '',
+    bool station = false,
+    String geo = '',
+    Map<String, int> at = const {},
+    int? now,
+  }) {
+    final fobs = [for (final m in wear) ?heard[m]]..sort((a, b) => (b.rssi ?? -200).compareTo(a.rssi ?? -200));
+    final f = fobs.firstOrNull;
+    return WithMeSeen(
+      homeTags: [
+        for (final h in heard.values)
+          if (!wear.contains(h.mac) && (h.kind == 'room' || h.kind == 'outdoor' || h.mac == bed)) h.name.isNotEmpty ? h.name : h.mac,
+      ],
+      station: station,
+      geo: geo,
+      fob: f == null ? null : WithMeFob(f.mac, ts: at[f.mac] ?? now ?? _nowSec, name: f.name, rssi: f.rssi, vals: f.vals),
+    );
+  }
+
+  /// Геолокація для «Зі мною»: home — у радіусі дому, away — точно далі (з запасом на похибку), '' — невідомо.
+  static String geoOf(Position? loc, (double, double)? home, int homeR) {
+    if (loc == null || home == null) return '';
+    final d = distM(home, (loc.latitude, loc.longitude));
+    if (d - loc.accuracy > homeR) return 'away';
+    if (d <= homeR && loc.accuracy <= 2 * homeR) return 'home';
+    return '';
   }
 
   /// Одна перевірка: послухати ефір, (за бажанням) взяти місце, вирішити, поставити в чергу й дослати.
@@ -469,12 +548,22 @@ class Whereabouts {
     _busy = true;
     try {
       final c = _cfg;
+      // «Де я» сам: увімкнено і (у фоні) не «лише з відкритим додатком»; інакше перевірка — лише для «Зі мною»:
+      // без геолокації й без сервера
+      final where = c.on && !(background && c.listen == 'open');
       final p = await SharedPreferences.getInstance();
       await p.setInt(_lastKey, _nowSec);
       final metas = await _metas();
+      final wear = wearOf(c, metas), bed = bedOf(c, metas);
       final heard = await _listen(Duration(seconds: c.scanS), metas, manual: manual);
-      final loc = pos ?? (c.geo == 'off' ? null : await _position(c.geo, background: background));
-      final station = stationNear(heard.$2, heard.$1, await _stationHears(), wearOf(c, metas));
+      final loc = pos ?? (!where || c.geo == 'off' ? null : await _position(c.geo, background: background));
+      final station = stationNear(heard.$2, heard.$1, await _stationHears(), wear);
+      final home = await _home();
+      if (WithMe.on.value && wear.isNotEmpty) {
+        _liveAt = _nowSec;
+        await WithMe.note(seenOf(heard.$1, wear: wear, bed: bed, station: station, geo: geoOf(loc, home, c.homeR)));
+      }
+      if (!where) return null;
       final row = WhereRow(
         _nowSec,
         tz: DateTime.now().timeZoneOffset.inMinutes,
@@ -485,7 +574,7 @@ class Whereabouts {
         acc: loc?.accuracy.roundToDouble(),
         heard: heard.$1,
       );
-      final d = decide(row, wear: wearOf(c, metas), bed: bedOf(c, metas), home: await _home(), homeR: c.homeR);
+      final d = decide(row, wear: wear, bed: bed, home: home, homeR: c.homeR);
       now.value = (row, d);
       await p.setString(_nowKey, jsonEncode({'row': row.toJson(), 'd': _decJson(d)}));
       debugPrint('[where] $why: ${d.src} ${d.name} (${row.heard.length} міток${row.st ? ', станція' : ''}${loc != null ? ', місце' : ''})');
@@ -536,6 +625,19 @@ class Whereabouts {
   /// Призначення мітки так, як його бачать картки (room | outdoor | carry).
   static String kindOf(TagMeta m) => TagView(m).kind;
 
+  /// Службове з пакетів мітки, не виміри.
+  static const _notVals = {'period', 'packet', 'ver', 'fw', 'parts', 'count', 'rssi', 'battery_low'};
+
+  /// Почута мітка: призначення, назва (кімната, а для брелока — його ім'я) і числа вимірів.
+  static WhereHeard heardOf(TagMeta m, int? rssi, Map<String, dynamic> vals) {
+    final kind = kindOf(m);
+    final name = kind == 'carry' ? (m.name.isNotEmpty ? m.name : 'Брелок') : (m.group.isNotEmpty ? m.group : m.name);
+    return WhereHeard(m.mac, rssi: rssi, kind: kind, name: name, room: kind == 'room' ? m.group : '', vals: {
+      for (final e in vals.entries)
+        if (e.value is num && !_notVals.contains(e.key)) e.key: e.value as num,
+    });
+  }
+
   /// Брелоки: вибрані людиною або всі мітки з типом «Брелок».
   static List<String> wearOf(WhereCfg c, List<TagMeta> metas) =>
       c.wear.isNotEmpty ? c.wear : [for (final m in metas) if (kindOf(m) == 'carry') m.mac];
@@ -563,15 +665,7 @@ class Whereabouts {
     final p = await SharedPreferences.getInstance();
     final stMac = (p.getString('last_ble') ?? '').toUpperCase();
 
-    WhereHeard mk(String mac, int? rssi, Map<String, dynamic> vals) {
-      final m = byMac[mac]!;
-      final kind = kindOf(m);
-      final name = kind == 'carry' ? (m.name.isNotEmpty ? m.name : 'Брелок') : (m.group.isNotEmpty ? m.group : m.name);
-      return WhereHeard(mac, rssi: rssi, kind: kind, name: name, room: kind == 'room' ? m.group : '', vals: {
-        for (final e in vals.entries)
-          if (e.value is num && !const {'period', 'packet', 'ver', 'fw'}.contains(e.key)) e.key: e.value as num,
-      });
-    }
+    WhereHeard mk(String mac, int? rssi, Map<String, dynamic> vals) => heardOf(byMac[mac]!, rssi, vals);
 
     // додаток відкритий і мітки вже слухає (TagStore): беремо те, що він чує зараз
     for (final m in metas) {
@@ -609,6 +703,13 @@ class Whereabouts {
                 vals.addAll(parseBthome(e.value));
               } catch (_) {}
             }
+          }
+          // самоопис AirSensor (відповідь на пошук): опір газу, якого в BTHome немає
+          final md = ad.manufacturerData[0xFFFF];
+          if (md != null && md.length >= 14 && md[0] == 0x41 && md[1] == 0x53) {
+            try {
+              vals.addAll(parseDescriptor(md));
+            } catch (_) {}
           }
           out[mac] = mk(mac, r.rssi, {...?out[mac]?.vals, ...vals});
         }

@@ -57,6 +57,7 @@ dependencies:
   flutter_map: ^8.4.0
   latlong2: ^0.10.1
   health: ^14.0.0
+  network_info_plus: ^8.2.1
 
 dev_dependencies:
   flutter_test:
