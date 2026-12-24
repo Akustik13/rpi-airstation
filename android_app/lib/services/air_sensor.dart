@@ -49,7 +49,7 @@ String iaqWord(num iaq) => iaq <= 50
                     : 'шкідливо';
 
 /// Прошивка мітки, вкладена в додаток (assets/firmware/AirSensor.bin).
-const tagFwBundled = '2.3';
+const tagFwBundled = '2.4';
 const tagFwAsset = 'assets/firmware/AirSensor.bin';
 
 /// Найновіша прошивка мітки, яку має телефон: вкладена в додаток або завантажена з GitHub
@@ -676,6 +676,7 @@ class BattInfo {
   String? get left => days < 0 ? null : daysText(days);
 
   static String daysText(int d) {
+    if (d >= 3650) return 'понад 10 років';
     if (d < 60) return '≈ $d дн.';
     final m = (d / 30.44).round();
     if (m < 24) return '≈ $m міс.';
@@ -712,29 +713,97 @@ class TagCfgCache {
 /// Ємність за типом батарейки, мА·год (batt.c).
 const battCapMah = {1: 220, 2: 1000, 3: 2500, 4: 1200, 5: 2400};
 
-/// Середній струм мітки за її налаштуваннями, мкА: та сама модель, що в прошивці (batt_model.h), — оцінка,
-/// доки струми не заміряно PPK2. [cfg] — налаштування як у toJson / станції (meas_period_s, adv_interval_ms…).
-double tagModelUa(Map cfg, String? sensor) {
+/// Яку частку ємності мітка реально візьме: CR2032 погано віддає імпульси 15–20 мА (передавач, нагрів газу),
+/// а з нагрівом газу — ще гірше; лужні й ER14xxx віддають майже все до напруги, нижче якої мітка не працює.
+double battUsable(int type, {bool gas = false}) => type == 1 ? (gas ? 0.5 : 0.8) : 0.95;
+
+/// Саморозряд батарейки як струм, мкА: ≈ 1 %/рік ємності в літієвих, ≈ 2 %/рік у лужних (як у прошивці 2.4).
+double battSelfUa(int type) => (battCapMah[type] ?? 0) * 1000 * (type == 2 || type == 3 ? 0.02 : 0.01) / 8760;
+
+// Модель струму мітки — та сама, що в прошивці 2.4 (batt_model.h): заміряно PPK2 на мітці з BME688.
+const _tagSleepUa = 7.0; // сон 5,9 мкА + калібрування радіо ≈ 1,1 мкА
+const _tagRunMa = 4.4; // процесор не спить: вимір, очікування датчика, публікація
+const _tagWakeMs = 17.0; // на кожен вимір: прокинутись, напруга батарейки, публікація
+const _tagLedMs = 30.0; // спалах світлодіода на кожен вимір
+const _tagHeaterMs = 100.0;
+const _tagLogUc = 3250.0; // запис у журнал: процесор ≈ 0,8 с чекає радіо, мкКл (до прошивки 2.4)
+// Прошивка 2.4: процесор спить, поки датчик міряє, і не чекає радіо перед записом у журнал.
+// Перевірено PPK2 на A460: вимір із газом 1,33 мКл, середній струм 86 мкА (модель 88).
+const _tagNapMs = 2.0; // на кожен вимір: прокинутись після сну, поки датчик міряє
+const _tagLog24Uc = 50.0; // запис у журнал, мкКл
+// Пакет на 3 каналах разом із відповіддю на активне сканування станції, мкКл (без відповіді: +6 дБм 28,8).
+const _tagAdvUc = {0x00: 21.0, 0x01: 21.1, 0x06: 21.5, 0x0A: 22.2, 0x0F: 23.6, 0x19: 29.4, 0x1B: 32.6, 0x1D: 34.4, 0x1F: 36.1};
+const _tagHeaterMa = {200: 9.3, 300: 11.0, 400: 12.1}; // нагрів газу понад процесор
+
+/// Струм світлодіода, мА: падає з напругою (5,4 мА при 3,6 В, 2 мА при 3,0 В, 0 при 2,4 В).
+/// ER14250/ER14505 — 3,6 В; CR2032, 2 × AA і 2 × AAA більшу частину життя 2,6–3,0 В — у середньому ≈ 1,5 мА.
+double tagLedMa(int battType, {num? mv}) {
+  if (battType == 4 || battType == 5) return 5.4;
+  if (battType >= 1 && battType <= 3) return 1.5;
+  if (mv != null && mv > 0) return mv > 2650 ? (mv - 2650) * 0.0057 : 0;
+  return 5.4;
+}
+
+/// Скільки процесор чекає датчик за один вимір, мс: час вимірювання з даташитів і очікування в драйверах.
+const tagSensorWaitMs = {
+  'BME680': 16, 'BME688': 16, 'BME690': 16, 'BME280': 20, 'BMP280': 15,
+  'BMP388': 20, 'BMP390': 20, 'BMP581': 7, 'BMP585': 7, 'AHT10': 85,
+};
+
+double _lin(Map<int, double> pts, num x) {
+  final k = pts.keys.toList()..sort();
+  if (x <= k.first) return pts[k.first]!;
+  for (var i = 1; i < k.length; i++) {
+    if (x <= k[i]) return pts[k[i - 1]]! + (pts[k[i]]! - pts[k[i - 1]]!) * (x - k[i - 1]) / (k[i] - k[i - 1]);
+  }
+  return pts[k.last]!;
+}
+
+/// Куди йде струм мітки за її налаштуваннями, мкА. [cfg] — як у toJson / станції (meas_period_s, adv_interval_ms…),
+/// [battType] — тип батарейки (інакше з cfg), [mv] — напруга, коли тип не вибрано.
+({double sleep, double adv, double meas, double gas, double led, double log}) tagModelParts(Map cfg, String? sensor,
+    {int? battType, num? mv, int? fw}) {
+  final fw24 = (fw ?? 999) >= 204;
   double n(String k, double d) => (cfg[k] as num?)?.toDouble() ?? d;
   final period = n('meas_period_s', 30).clamp(5, 3600);
   final adv = n('adv_interval_ms', 1000).clamp(100, 10000);
-  final tx = n('tx_power', 0x1F);
   final led = n('led_mode', 1).toInt();
+  final logMin = n('log_period_min', 10);
   final s = sensor ?? '';
-  final gas = n('gas_enable', 1) == 1 && (s.startsWith('BME68') || s.startsWith('BME69'));
-  const iStop = 6.0, iRun = 3500.0, qAdv0 = 15.0, qAdv6 = 25.0, iHeater = 12000.0, iLed = 2000.0; // мкА, мкКл
-  final awakeMs = 5 +
-      switch (s) {
-        'AHT10' => 85,
-        _ when s.startsWith('BME68') || s.startsWith('BME69') => gas ? 125 : 30,
-        'BME280' => 15,
-        _ when s.startsWith('BMP') => 20,
-        _ => 10,
-      };
-  var perMeas = awakeMs * iRun / 1000 + (gas ? 100 * iHeater / 1000 : 0) + (led == 1 ? 30 * iLed / 1000 : 0);
-  var ua = iStop + (tx >= 0x1C ? qAdv6 : qAdv0) / (adv / 1000) + perMeas / period;
-  if (led == 4) ua += 15 * iLed / 1000 / 5;
-  return ua;
+  final gasSensor = s.startsWith('BME68') || s.startsWith('BME69');
+  final gas = n('gas_enable', 1) == 1 && gasSensor;
+  final wait = tagSensorWaitMs[s] ?? 20;
+  final ledMa = tagLedMa(battType ?? n('batt_type', 0).toInt(), mv: mv);
+  final meas = (_tagWakeMs + (fw24 ? _tagNapMs : wait + (gas ? _tagHeaterMs : 0))) * _tagRunMa / period;
+  final heat = gas ? _tagHeaterMs * _lin(_tagHeaterMa, n('heater_temp_c', 300)) / period : 0.0;
+  // «серцебиття»: спалах 15 мс кожні 5 с, разом із пробудженням ≈ 86 мкКл при 3,6 В
+  final ledUa = switch (led) { 1 => _tagLedMs * ledMa / period, 4 => (5 + 15 * ledMa) / 5, _ => 0.0 };
+  return (
+    sleep: _tagSleepUa,
+    adv: _lin(_tagAdvUc, n('tx_power', 0x1F)) / (adv / 1000),
+    meas: meas,
+    gas: heat,
+    led: ledUa,
+    log: logMin > 0 ? (fw24 ? _tagLog24Uc : _tagLogUc) / (logMin * 60) : 0.0,
+  );
+}
+
+/// Середній струм мітки за її налаштуваннями, мкА.
+double tagModelUa(Map cfg, String? sensor, {int? battType, num? mv, int? fw}) {
+  final p = tagModelParts(cfg, sensor, battType: battType, mv: mv, fw: fw);
+  return p.sleep + p.adv + p.meas + p.gas + p.led + p.log;
+}
+
+/// «нагрів газу 37 мкА · пакети 36 · виміри 20 · сон 7 · світлодіод 5,4 · журнал 5,4»: що з'їдає батарейку, від більшого.
+String tagModelBreakdown(Map cfg, String? sensor, {int? battType, num? mv, int? fw}) {
+  final p = tagModelParts(cfg, sensor, battType: battType, mv: mv, fw: fw);
+  String f(double v) => v < 10 ? v.toStringAsFixed(1).replaceAll('.', ',') : v.toStringAsFixed(0);
+  final parts = [
+    ('пакети', p.adv), ('виміри', p.meas), ('нагрів газу', p.gas), ('світлодіод', p.led), ('журнал', p.log),
+    ('сон', p.sleep),
+  ].where((e) => e.$2 >= 0.05).toList()
+    ..sort((a, b) => b.$2.compareTo(a.$2));
+  return parts.indexed.map((e) => '${e.$2.$1} ${f(e.$2.$2)}${e.$1 == 0 ? ' мкА' : ''}').join(' · ');
 }
 
 /// На скільки вистачить батарейки: [line] — головне, [note] — звідки й чого бракує; [days] -1 — невідомо.
@@ -746,13 +815,18 @@ class BattEstimate {
   final bool needType, needCfg;
 
   /// [batt] — info "batt" мітки (≥ 2.2), [cfg] — її налаштування, [pct] — заряд %, [mv] — напруга.
-  static BattEstimate of({Map? batt, Map? cfg, String? sensor, num? pct, num? mv}) {
+  /// [own] false — налаштування змінено, але ще не збережено: прогноз мітки вже не про них, рахуємо за моделлю.
+  /// [fw] — прошивка мітки як число (204 = 2.4; null — найновіша).
+  static BattEstimate of({Map? batt, Map? cfg, String? sensor, num? pct, num? mv, int? fw, bool own = true}) {
     final b = batt == null ? null : BattInfo(Map<String, dynamic>.from(batt));
-    final t = (b != null && b.type >= 0) ? b.type : ((cfg?['batt_type'] as num?)?.toInt() ?? 0);
+    final t = (own && b != null && b.type >= 0)
+        ? b.type
+        : ((cfg?['batt_type'] as num?)?.toInt() ?? (b != null && b.type >= 0 ? b.type : 0));
     final tName = battTypes.where((x) => x.$1 == t).firstOrNull?.$2;
-    if (b != null && t > 0 && b.days >= 0) {
+    if (own && b != null && t > 0 && b.days >= 0) {
       return BattEstimate('$tName · вистачить ще ${b.left}',
-          'За витратою, яку рахує сама мітка: середній струм ${b.avgUa.toStringAsFixed(1)} мкА. Прогноз приблизний.',
+          'За витратою, яку рахує сама мітка: середній струм ${b.avgUa.toStringAsFixed(1)} мкА'
+          '${cfg != null ? ' (${tagModelBreakdown(cfg, sensor, battType: t, mv: mv, fw: fw)})' : ''}. Прогноз приблизний.',
           days: b.days);
     }
     final guessEr = t == 0 && mv != null && mv >= 3400;
@@ -767,19 +841,21 @@ class BattEstimate {
           'Відкрийте «Налаштування мітки» один раз: за частотою вимірів і пакетів порахую, на скільки вистачить.',
           needCfg: true, needType: guessEr);
     }
-    final ua = tagModelUa(cfg, sensor);
-    final er = t == 4 || t == 5 || guessEr;
+    final tt = guessEr ? 4 : t;
+    final ua = tagModelUa(cfg, sensor, battType: tt, mv: mv, fw: fw);
+    final gas = (cfg['gas_enable'] as num?)?.toInt() == 1 && (sensor ?? '').startsWith('BME6');
+    final er = tt == 4 || tt == 5;
     var leftUah = cap * 1000.0 * ((pct ?? 100).clamp(0, 100)) / 100;
     if (er && b != null && b.usedMah >= 0 && b.type == t) leftUah = (cap * 1000 - b.usedMah * 1000).clamp(0, cap * 1000.0);
-    final days = (leftUah / ua / 24).floor();
-    final per = (cfg['meas_period_s'] as num?)?.toInt() ?? 30;
-    final gas = (cfg['gas_enable'] as num?)?.toInt() == 1 && (sensor ?? '').startsWith('BME6');
+    leftUah *= battUsable(tt, gas: gas);
+    final days = min(leftUah / (ua + battSelfUa(tt)) / 24, 3650.0).floor();
+    String f(double v) => v < 10 ? v.toStringAsFixed(1).replaceAll('.', ',') : v.toStringAsFixed(0);
     return BattEstimate(
         '${guessEr ? 'Схоже на ER14250' : tName} · вистачить ще ${BattInfo.daysText(days)}',
-        'Оцінка за налаштуваннями: вимір кожні ${per < 120 ? '$per с' : '${per ~/ 60} хв'}'
-        '${gas ? ', з нагрівом газового датчика' : ''}, середній струм ≈ ${ua.toStringAsFixed(0)} мкА. '
+        'Оцінка за налаштуваннями: середній струм ≈ ${f(ua)} мкА (${tagModelBreakdown(cfg, sensor, battType: tt, mv: mv, fw: fw)}). '
+        '${tt == 1 && gas ? 'CR2032 погано тягне нагрів газу (15 мА): краще ER14250 або 2 × AA. ' : ''}'
         '${guessEr ? 'Якщо батарейка інша, виберіть тип у налаштуваннях. ' : ''}'
-        'Змініть частоту вимірів — зміниться й прогноз.',
+        'Змініть налаштування — прогноз зміниться одразу.',
         days: days, needType: guessEr);
   }
 }

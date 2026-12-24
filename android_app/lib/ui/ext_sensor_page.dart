@@ -833,13 +833,18 @@ class _SensorDetailState extends State<_SensorDetail> {
   Widget? _battSummary(SensorState s, SensorCfg c) {
     if (!c.v3) return null;
     final v = s.live['voltage'];
-    // з налаштуваннями на екрані, ще не збереженими: змініть частоту вимірів — прогноз зміниться одразу
+    // з налаштуваннями на екрані, ще не збереженими: змініть будь-яке з тих, що впливають на струм, —
+    // прогноз за моделлю зміниться одразу; поки нічого не змінено, показуємо прогноз самої мітки
+    final o = s.cfg;
+    final same = c.battType == (s.batt?.type ?? -1) && o.measPeriodS == c.measPeriodS &&
+        o.advIntervalMs == c.advIntervalMs && o.txPower == c.txPower && o.ledMode == c.ledMode &&
+        o.gasEnable == c.gasEnable && o.heaterTempC == c.heaterTempC && o.logPeriodMin == c.logPeriodMin;
     final e = BattEstimate.of(
-      batt: s.info?['batt'] is Map && c.battType == (s.batt?.type ?? -1) && s.cfg.measPeriodS == c.measPeriodS
-          ? s.info!['batt'] as Map
-          : null,
+      batt: s.info?['batt'] is Map ? s.info!['batt'] as Map : null,
+      own: same,
       cfg: c.toJson(),
       sensor: '${s.info?['sensor'] ?? s.live['sensor'] ?? ''}',
+      fw: s.fw,
       pct: widget.seen.vals['battery'],
       mv: v is num ? (v < 10 ? v * 1000 : v) : null,
     );

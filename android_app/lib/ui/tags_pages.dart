@@ -620,6 +620,7 @@ class _TagBodyState extends State<_TagBody> {
       batt: batt,
       cfg: cfg,
       sensor: v.info['sensor']?.toString(),
+      fw: v.info['fw'] == null ? null : fwNum('${v.info['fw']}'),
       pct: v.values['battery'],
       mv: volts is num ? (volts < 10 ? volts * 1000 : volts) : null,
     );
