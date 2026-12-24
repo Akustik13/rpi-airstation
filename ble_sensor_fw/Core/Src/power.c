@@ -34,6 +34,8 @@ void HAL_RTC_MspInit(RTC_HandleTypeDef *h)
     __HAL_RCC_RTCAPB_CLK_ENABLE();
 }
 
+static uint8_t s_smps;      /* SMPS on (silicon rev Z): adverts cost about 70 % */
+
 void Power_Init(void)
 {
     hrtc.Instance            = RTC;
@@ -57,6 +59,7 @@ void Power_Init(void)
         LL_PWR_SMPS_SetStartupCurrent(LL_PWR_SMPS_STARTUP_CURRENT_80MA);
         LL_PWR_SMPS_SetOutputVoltageLevel(LL_PWR_SMPS_OUTPUT_VOLTAGE_1V70);
         LL_PWR_SMPS_Enable();
+        s_smps = 1U;
     }
 #endif
     LL_RCC_SetClkAfterWakeFromStop(LL_RCC_STOP_WAKEUPCLOCK_HSI);
@@ -67,6 +70,8 @@ void Power_Init(void)
     SET_BIT(DBGMCU->CR, DBGMCU_CR_DBG_SLEEP | DBGMCU_CR_DBG_STOP);  /* keep SWD alive (higher current) */
 #endif
 }
+
+uint8_t Power_Smps(void) { return s_smps; }
 
 static uint32_t _bcd(uint32_t v) { return (v >> 4) * 10U + (v & 0x0FU); }
 

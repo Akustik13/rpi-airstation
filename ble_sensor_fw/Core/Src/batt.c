@@ -155,7 +155,9 @@ void Batt_Tick(uint32_t now, uint8_t connected)
         uint32_t n = s_adv_ms / g_cfg.adv_interval_ms;
         s_adv_ms -= n * g_cfg.adv_interval_ms;
         uint8_t tx = g_cfg.tx_power < g_tx_cap ? g_cfg.tx_power : g_tx_cap;
-        q += (uint64_t)n * _lin(k_adv_code, k_adv_nc, BM_ADV_N, tx);
+        uint32_t qa = _lin(k_adv_code, k_adv_nc, BM_ADV_N, tx);
+        if (Power_Smps()) qa = qa * 7U / 10U;     /* PPK2: 25.2 instead of 36.1 uC at +6 dBm */
+        q += (uint64_t)n * qa;
     }
     q += (uint64_t)(led - s_led_last) * _led_ua();
     s_used_nc += q;
