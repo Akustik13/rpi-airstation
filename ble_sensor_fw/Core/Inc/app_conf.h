@@ -60,7 +60,7 @@
                      0xFE,0xDC,0xBA,0x09,0x87,0x65,0x43,0x21}
 
 #ifndef CFG_USE_SMPS
-#define CFG_USE_SMPS    0        /* 1: SMPS (inductor is inside the WB1M module) instead of the LDO; bench test */
+#define CFG_USE_SMPS    1        /* SMPS (inductor is inside the WB1M module) on silicon rev Z; rev B keeps the LDO */
 #endif
 
 /* ── IPCC IRQ redirect ───────────────────────────────────────────────────── */

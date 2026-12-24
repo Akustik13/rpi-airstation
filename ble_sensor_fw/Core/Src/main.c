@@ -521,7 +521,7 @@ void SystemClock_Config(void)
     RCC_PeriphCLKInitTypeDef periph = {0};
 
     HAL_PWR_EnableBkUpAccess();
-    __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_MEDIUMHIGH);
+    __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW);    /* -0.22 uA in sleep (PPK2); LSE starts fine */
 
     osc.OscillatorType = RCC_OSCILLATORTYPE_HSE | RCC_OSCILLATORTYPE_LSE;
     osc.HSEState       = RCC_HSE_ON;
