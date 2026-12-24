@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetPlugin
 import es.antonborri.home_widget.HomeWidgetProvider
@@ -29,6 +30,8 @@ class RoomWidget : HomeWidgetProvider() {
 
     fun build(context: Context, d: RoomsData, data: SharedPreferences, id: Int): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.room_widget)
+        // Android оновлює ті самі view: значки попередньої кімнати самі не зникнуть
+        for (x in intArrayOf(R.id.rt_wx, R.id.rt_bat, R.id.rt_bat_t, R.id.rt_si)) v.setViewVisibility(x, View.GONE)
         val sel = data.getString("r_sel_$id", "") ?: ""
         val r = if (sel == RoomsData.ME) d.me else d.rooms.firstOrNull { it.id == sel }
         if (r != null && r.isMe) {

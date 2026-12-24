@@ -6,12 +6,15 @@ import 'package:home_widget/home_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
-import '../ui/common.dart' show bandName, bandOf, metricByKey, normLevel;
+import '../ui/common.dart' show bandOf, metricByKey, normLevel;
+import '../ui/home_house.dart' show houseWorst, roomState;
+import 'air_sensor.dart' show TagCfgCache;
 import 'feels.dart';
 import 'home_widget_sync.dart' show HomeWidgetSync;
 import 'recent_values.dart';
 import 'rooms.dart';
 import 'tag_store.dart';
+import 'weather_widget.dart' show Forecast, WeatherSync;
 import 'with_me.dart';
 import 'with_me_view.dart';
 
@@ -24,12 +27,7 @@ class RoomsWidgetSync {
   static const androidOne = 'com.akustik13.airstation_app.RoomWidget';
   static const maxRooms = 12;
 
-  static const good = '#3DDC97',
-      warn = '#F5C445',
-      bad = '#FF7A85',
-      cool = '#8CC4FF',
-      lostCol = '#FFA45C',
-      muted = '#A9B7C8';
+  static const good = '#3DDC97', warn = '#F5C445', bad = '#FF7A85', cool = '#8CC4FF', lostCol = '#FFA45C', muted = '#A9B7C8';
 
   /// Стільки, с, віримо даним минулого оновлення, коли зараз кімнату ніхто не чує: телефон слухає ефір уривками,
   /// а фон прокидається раз на ~15 хв, тож одне порожнє оновлення — ще не «немає зв'язку».
@@ -56,14 +54,57 @@ class RoomsWidgetSync {
     return level == 1 ? warn : bad;
   }
 
-  /// «дуже волого», «прохолодно», «CO₂ 1450 · погано».
-  static String _word(String key, num v) {
-    final b = bandOf(key, v);
-    final w = b == null ? '' : bandName(key, b.$3);
-    if (key == 'temperature' || key == 'humidity') return w;
+  /// Висновок тими самими словами, що на Головній, без поради: «сухо», «повітря помірне»; для CO₂, запахів і
+  /// пилу — ще й число: «задушливо · CO₂ 1450».
+  static String _word(Room r, String key, num v) {
+    final w = roomState(r).text.split(' — ').first;
+    if (!const {'co2', 'voc_index', 'pm2_5', 'pm10'}.contains(key)) return w;
     final m = metricByKey(key);
-    return '${m?.short ?? m?.label ?? key} ${m?.fmt(v) ?? v}${w.isEmpty ? '' : ' · $w'}';
+    return '$w · ${m?.short ?? m?.label ?? key} ${m?.fmt(v) ?? v}';
   }
+
+  /// Значок біля висновку: сухо, волого, температура, гази (CO₂, запахи), якість повітря, пил.
+  static String subIcon(String key, num v) => switch (key) {
+    'humidity' => v < 30 ? 'dry' : 'wet',
+    'temperature' => 'temp',
+    'co2' || 'voc_index' => 'gas',
+    'iaq' => 'leaf',
+    'pm2_5' || 'pm10' => 'dust',
+    _ => '',
+  };
+
+  /// Погода надворі для значка біля «Надворі»; '' — прогнозу на цю годину немає.
+  static String weather(Forecast? f, DateTime now) {
+    final c = f?.codeAt(now);
+    if (f == null || c == null) return '';
+    int m(DateTime t) => t.hour * 60 + t.minute;
+    final up = f.sunrise, down = f.sunset;
+    final night = up == null || down == null ? now.hour < 7 || now.hour >= 18 : m(now) < m(up) || m(now) >= m(down);
+    return switch (c) {
+      0 || 1 => night ? 'moon' : 'sun',
+      2 => night ? 'cloud' : 'part',
+      45 || 48 => 'fog',
+      >= 71 && <= 77 || 85 || 86 => 'snow',
+      >= 95 => 'storm',
+      >= 51 => 'rain',
+      _ => 'cloud',
+    };
+  }
+
+  /// Скільки лишилось батареї, що сідає: «3 дні», «до доби». Прогнозу немає або він задовгий, як на порожню
+  /// батарею (понад [battDays] днів), — відсоток.
+  static String batteryLeft(TagView t) {
+    final d = tagBattEstimate(t).days;
+    if (d == 0) return 'до доби';
+    if (d > 0 && d <= battDays) {
+      final teen = d % 100 >= 11 && d % 100 <= 14;
+      return '$d ${!teen && d % 10 == 1 ? 'день' : (!teen && d % 10 >= 2 && d % 10 <= 4 ? 'дні' : 'днів')}';
+    }
+    final p = t.values['battery'];
+    return p == null ? '' : '${p.round()}%';
+  }
+
+  static const battDays = 60;
 
   static String _two(int v) => v.toString().padLeft(2, '0');
 
@@ -77,13 +118,14 @@ class RoomsWidgetSync {
 
   static String _fmt(String key, num v) => fmtParam(key, v).replaceFirst('-', '−');
 
-  static Map<String, dynamic> _row(Room r, DateTime now) {
+  static Map<String, dynamic> _row(Room r, DateTime now, Forecast? fc) {
     final b = r.best;
     final main = b.containsKey('temperature')
         ? 'temperature'
         : [...Rooms.keys, 'pressure'].where(b.containsKey).firstOrNull ?? b.keys.firstOrNull;
     final hum = main == 'humidity' ? null : b['humidity'];
     final age = main == null ? null : b[main]!.$2.age;
+    final low = r.sources.map((s) => s.tag).nonNulls.where((t) => t.lowBattery).firstOrNull;
     final row = <String, dynamic>{
       'id': r.name.toLowerCase(),
       'name': r.name,
@@ -97,35 +139,34 @@ class RoomsWidgetSync {
       'sub': '',
       'sc': muted,
       if (r.hasStation) 'st': true,
+      if (low != null) ...{'low': true, 'bat': batteryLeft(low)},
+      if (r.outdoor) 'wx': weather(fc, now),
     };
     if (row['lost'] as bool) return row..['sub'] = lostText(row['ts'] as int, now);
     if (hum != null && !r.outdoor) {
       final l = normLevel('humidity', hum.$1) ?? 0;
       if (l > 0) row['c2'] = _color('humidity', hum.$1, l);
     }
-    final w = r.worst;
+    final w = houseWorst(r);
     final co2 = b['co2'];
     final t = b['temperature'];
-    final feels = r.outdoor ? feelsLike(t?.$1, b['humidity']?.$1, windKmh: OutdoorWind.now.value) : null;
+    final feels = r.outdoor ? feelsLike(t?.$1, b['humidity']?.$1, windKmh: OutdoorWind.now.value ?? fc?.windAt(now)) : null;
     if (w != null && w.$1 > 0) {
       final v = b[w.$2]!.$1;
       row
         ..['lvl'] = w.$1
-        ..['sub'] = _word(w.$2, v)
+        ..['sub'] = _word(r, w.$2, v)
+        ..['si'] = subIcon(w.$2, v)
         ..['sc'] = _color(w.$2, v, w.$1);
-    } else if (r.sources.any((s) => s.tag?.lowBattery == true)) {
-      row
-        ..['sub'] = 'батарея сідає'
-        ..['sc'] = lostCol;
     } else if (feels != null) {
       row['sub'] = 'відчувається ${feels.round()}°'.replaceFirst('-', '−');
     } else if (co2 != null && !r.outdoor) {
       row
-        ..['sub'] = _word('co2', co2.$1)
+        ..['sub'] = '${roomState(r).text} · CO₂ ${co2.$1.round()}'
         ..['sc'] = good;
     } else if (w != null) {
       row
-        ..['sub'] = t == null ? 'норма' : 'комфорт'
+        ..['sub'] = roomState(r).text
         ..['sc'] = good;
     }
     return row;
@@ -154,19 +195,21 @@ class RoomsWidgetSync {
       'lvl': a?.level ?? 0,
       'sub': a?.text ?? (m.warming ? 'повітря: датчик гріється' : ''),
       'sc': a == null ? muted : _color(a.key, a.v, a.level),
+      if (a != null && a.level > 0) 'si': subIcon(a.key, a.v),
       'away': m.away,
     };
   }
 
   /// Дані для віджетів. [prev] — попередній r_data: кімнату, яку зараз ніхто не чує, показуємо з останніми
   /// відомими числами, а не порожньою; без [hasStation] (стану станції немає) її кімната лишається з минулого разу.
-  /// [withMe] — стан «Зі мною» (типово поточний).
+  /// [withMe] — стан «Зі мною» (типово поточний), [forecast] — для значка погоди й вітру надворі.
   static Map<String, dynamic> compose(
     List<Room> rooms, {
     DateTime? now,
     Map<String, dynamic> prev = const {},
     bool hasStation = true,
     WithMeState? withMe,
+    Forecast? forecast,
   }) {
     final t = now ?? DateTime.now();
     final old = <String, Map<String, dynamic>>{
@@ -185,10 +228,7 @@ class RoomsWidgetSync {
         ..['sub'] = lostText(ots, t);
     }
 
-    final out = [
-      for (final r in rooms)
-        if (!r.carry) merge(_row(r, t)),
-    ];
+    final out = [for (final r in rooms) if (!r.carry) merge(_row(r, t, forecast))];
     if (!hasStation) {
       final have = {for (final r in out) r['id']};
       out.insertAll(0, [
@@ -226,10 +266,7 @@ class RoomsWidgetSync {
   /// Найважливіше про дім одним рядком: спершу найгірша кімната, потім — хто не на зв'язку.
   static (String, String) _title(List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return ('Кімнати', muted);
-    final lost = [
-      for (final r in rows)
-        if (r['lost'] == true) '${r['name']}',
-    ];
+    final lost = [for (final r in rows) if (r['lost'] == true) '${r['name']}'];
     Map<String, dynamic>? w;
     for (final r in rows) {
       if (r['lost'] != true && (r['lvl'] as int) > ((w?['lvl'] as int?) ?? 0)) w = r;
@@ -290,7 +327,9 @@ class RoomsWidgetSync {
       RecentValues.record(rooms);
       await RecentValues.save(force: true);
       await WithMe.ensureLoaded(); // у фоні віджет пишеться раніше, ніж перевірка брелока
-      final out = compose(rooms, now: now, prev: await read(), hasStation: state != null);
+      await TagCfgCache.load(); // для прогнозу батареї
+      final fc = rooms.any((r) => r.outdoor) ? await WeatherSync.forecast() : null; // кеш на 30 хв
+      final out = compose(rooms, now: now, prev: await read(), hasStation: state != null, forecast: fc);
       await _save(out);
     } catch (e) {
       debugPrint('[rooms widget] $e');
