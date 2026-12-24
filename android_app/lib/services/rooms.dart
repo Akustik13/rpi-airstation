@@ -189,15 +189,59 @@ class Rooms {
     for (final t in views) {
       // нічого не відомо (мітку не чути, станція після перезапуску значень не пам'ятає) — спитати сервер
       if (t.values.isEmpty) TagLast.want(t, params: (ext[t.mac]?['params'] as List?)?.map((e) => '$e').toList());
-      final carry = t.kind == 'carry';
-      final outdoor = t.kind == 'outdoor';
-      final g = carry ? '' : (outdoor && (t.group.isEmpty || t.group == kOutdoorGroup) ? kOutdoorGroup : t.group);
-      at(carry ? kCarryGroup : g, outdoor: outdoor, carry: carry).sources.add(RoomSource.tag(t));
+      final (g, outdoor, carry) = _placeOf(t);
+      at(g, outdoor: outdoor, carry: carry).sources.add(RoomSource.tag(t));
     }
-    for (final r in rooms.values) {
+    return _finish(rooms.values.toList(), TagStore.groups());
+  }
+
+  /// Те саме без [Station] під рукою — для віджетів, зокрема у фоні: [state] — стан станції (null — станції
+  /// немає), [stationAge] — вік її даних, с. Мітки без кімнати не зливаються в одну «Без кімнати»: у кожної
+  /// своя плитка з її назвою. [order] — порядок кімнат, як у додатку.
+  static List<Room> fromState(
+    Map<String, dynamic>? state,
+    List<TagView> views, {
+    String room = '',
+    int? stationAge,
+    bool fresh = true,
+    List<String> order = const [],
+  }) {
+    final rooms = <String, Room>{};
+    final loose = <Room>[];
+    if (state != null) {
+      final vals = <String, num>{
+        for (final e in ((state['sensors'] as Map?) ?? const {}).entries)
+          if (e.value is num) '${e.key}': e.value as num,
+      };
+      final name = '${state['name'] ?? 'Станція'}';
+      final src = RoomSource.station(name, name, vals, age: stationAge, fresh: fresh);
+      if (vals.isNotEmpty) {
+        room.isEmpty ? loose.add(Room(name)..sources.add(src)) : (rooms[room.toLowerCase()] = Room(room)..sources.add(src));
+      }
+    }
+    for (final t in views) {
+      final (g, outdoor, carry) = _placeOf(t);
+      final r = g.isEmpty
+          ? (Room(t.title, outdoor: outdoor)..sources.add(RoomSource.tag(t)))
+          : ((rooms[g.toLowerCase()] ??= Room(g, outdoor: outdoor, carry: carry))..sources.add(RoomSource.tag(t)));
+      if (g.isEmpty) loose.add(r);
+    }
+    return _finish([...rooms.values, ...loose], order);
+  }
+
+  /// Куди ставить мітку її місце: (кімната, надворі, брелок).
+  static (String, bool, bool) _placeOf(TagView t) {
+    if (t.kind == 'carry') return (kCarryGroup, false, true);
+    final outdoor = t.kind == 'outdoor';
+    return (outdoor && (t.group.isEmpty || t.group == kOutdoorGroup) ? kOutdoorGroup : t.group, outdoor, false);
+  }
+
+  /// Вибрати найкращі значення й поставити кімнати в порядку [groups].
+  static List<Room> _finish(List<Room> rooms, List<String> groups) {
+    for (final r in rooms) {
       _pick(r);
     }
-    final order = [for (final g in TagStore.groups()) g.toLowerCase()];
+    final order = [for (final g in groups) g.toLowerCase()];
     int rank(Room r) {
       if (r.carry) return 1 << 20;
       if (r.name.isEmpty) return 1 << 19;
@@ -206,7 +250,12 @@ class Rooms {
       return r.hasStation ? 0 : 1 << 18;
     }
 
-    return rooms.values.toList()..sort((a, b) => rank(a).compareTo(rank(b)));
+    // sort не зберігає порядок рівних — тримаємо його самі
+    final at = {for (final (i, r) in rooms.indexed) r: i};
+    return [...rooms]..sort((a, b) {
+      final c = rank(a).compareTo(rank(b));
+      return c != 0 ? c : at[a]!.compareTo(at[b]!);
+    });
   }
 
   /// Найкраще значення кожного показника: свіже краще за застаріле; повітря — зі станції;

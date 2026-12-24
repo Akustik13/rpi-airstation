@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:airstation_app/services/air_sensor.dart';
 import 'package:airstation_app/services/tag_store.dart';
-import 'package:airstation_app/services/tags_widget.dart';
-import 'package:airstation_app/services/widget_prefs.dart';
 import 'package:airstation_app/station.dart';
 import 'package:airstation_app/transport/demo_transport.dart';
 import 'package:airstation_app/transport/transport.dart';
@@ -291,52 +289,5 @@ void main() {
     final ext = (await st.request('state'))['ext'] as List;
     expect(ext.firstWhere((e) => e['mac'] == 'D4:8A:FC:12:7C:22')['room'], 'Кабінет');
     await st.disconnect();
-  });
-
-  test('віджет «Мітки»: рядки, пороги для Kotlin, останні відомі значення, тап', () {
-    final now = DateTime(2026, 12, 18, 12);
-    final s = now.millisecondsSinceEpoch / 1000;
-    final views = TagStore.viewsFrom(
-      {
-        'A': {
-          'mac': 'A',
-          'last': s - 20,
-          'pkt_s': 1,
-          'link': 'gaps',
-          'vals': {'temperature': 21.5, 'humidity': 40},
-        },
-      },
-      {},
-      [
-        TagMeta('A', name: 'Спальня', group: 'Спальня'),
-        TagMeta('B', name: 'Брелок', group: kCarryGroup, kind: 'carry'),
-        TagMeta('H', name: 'Схована', hidden: true),
-      ],
-      stateTs: s,
-      now: now,
-    );
-    final hourAgo = '${now.millisecondsSinceEpoch - 3600000}';
-    final out = TagsWidgetSync.compose(
-      views,
-      now: now,
-      cache: {
-        'B': {'val': '24.1°', 'ts': hourAgo, 'gap': '90', 'lost': '300'},
-      },
-    );
-    expect([out['t_n'], out['t_total']], ['2', '2']);
-    expect([out['t_name_0'], out['t_room_0'], out['t_val_0'], out['t_val2_0']], ['Спальня', '', '21.5°', '40%']);
-    expect([out['t_link_0'], out['t_gap_0'], out['t_lost_0'], out['t_src_0']], ['gaps', '15', '60', 'station']);
-    expect(out['t_ts_0'], '${now.millisecondsSinceEpoch - 20000}');
-    // брелок зараз ніхто не чує — останні відомі значення й час
-    expect(
-      [out['t_room_1'], out['t_carry_1'], out['t_val_1'], out['t_ts_1']],
-      ['Брелок, з собою', '1', '24.1°', hourAgo],
-    );
-    expect(out['t_mac_2'], '');
-    final c = TagsWidgetSync.updateCache({}, out);
-    expect(c.keys, containsAll(['A', 'B']));
-    expect((c['A'] as Map)['val'], '21.5°');
-    expect(decodeWidgetLaunch(Uri.parse('airstation://tag?i=2')), (page: 'tag', index: 2));
-    expect(decodeWidgetLaunch(Uri.parse('airstation://tags')), (page: 'tags', index: 0));
   });
 }

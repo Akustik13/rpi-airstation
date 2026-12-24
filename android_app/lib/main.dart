@@ -11,7 +11,7 @@ import 'services/home_order.dart';
 import 'services/nav_menu.dart';
 import 'services/astro_loc.dart';
 import 'services/tag_store.dart';
-import 'services/tags_widget.dart';
+import 'services/rooms_widget.dart';
 import 'services/whereabouts.dart';
 import 'ui/tags_pages.dart';
 import 'services/widget_prefs.dart';
@@ -39,6 +39,7 @@ import 'ui/day_album_page.dart';
 import 'ui/connect_page.dart';
 import 'ui/home_page.dart';
 import 'ui/messages_page.dart';
+import 'ui/room_cards.dart' show RoomPage;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -86,7 +87,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
       BleKeeper(station);
       HomeWidgetSync.attach(station);
       TagSync.attach(station); // журнали BLE-міток, коли телефон поруч, а станція їх не чує
-      TagsWidgetSync.attach(station); // віджет «Мітки»: дані й чи на зв'язку
+      RoomsWidgetSync.attach(station); // віджети «Кімнати» й «Одна кімната»
       Whereabouts.attach(station); // «Де я»: брелок, кімнати, станція → мікроклімат людини для щоденника
       HomeWidgetSync.schedule().then((_) => PhotoToday.schedule());
       SendQueue.init(station); // недосланих з минулого разу — дошле
@@ -98,7 +99,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
                 'allergy' => nav.currentState
                     ?.push(MaterialPageRoute(builder: (_) => AllergyPage(station: station))),
                 'diary' => nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage())),
-                'tag' => _openTagFromWidget(l.index),
+                'room' => _openRoomFromWidget(l.index),
                 'tags' => nav.currentState?.push(MaterialPageRoute(builder: (_) => TagsAllPage(station: station))),
                 _ => _openDay(index: l.index),
               },
@@ -139,11 +140,24 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
 
   void _openAstro() => nav.currentState?.push(MaterialPageRoute(builder: (_) => AstroPage(station: station)));
 
-  /// Тап по рядку віджета «Мітки» → сторінка цієї мітки (MAC — з даних віджета, як він її показав).
-  Future<void> _openTagFromWidget(int i) async {
-    final mac = await HomeWidget.getWidgetData<String>('t_mac_$i');
-    if (mac == null || mac.isEmpty) return;
-    nav.currentState?.push(MaterialPageRoute(builder: (_) => TagPage(station: station, mac: mac)));
+  /// Тап по плитці віджета «Кімнати» чи «Одна кімната» → ця кімната (id — з даних віджета, як він її показав):
+  /// лише одна мітка в ній — одразу сторінка мітки, інакше сторінка кімнати.
+  Future<void> _openRoomFromWidget(int i) async {
+    final rooms = (await RoomsWidgetSync.read())['rooms'];
+    if (rooms is! List || i < 0 || i >= rooms.length) return;
+    final row = rooms[i] as Map;
+    final id = '${row['id']}';
+    // мітка без кімнати має у віджеті свою плитку з назвою мітки
+    final tag = TagStore.views(station).where((t) => t.group.isEmpty && t.title.toLowerCase() == id).firstOrNull;
+    final room = Rooms.build([station]).where((r) => r.name.toLowerCase() == id).firstOrNull;
+    final only = room == null ? tag : room.onlyTag;
+    nav.currentState?.push(
+      MaterialPageRoute(
+        builder: (_) => only != null
+            ? TagPage(station: station, mac: only.mac)
+            : RoomPage(station: station, title: room?.title ?? Room('').title),
+      ),
+    );
   }
 
   void _photoToday() {

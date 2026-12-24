@@ -1,0 +1,110 @@
+package com.akustik13.airstation_app
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.net.Uri
+import android.widget.RemoteViews
+import es.antonborri.home_widget.HomeWidgetLaunchIntent
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** Одна кімната з r_data. [index] — місце в списку: за ним додаток відкриває кімнату. */
+class RoomRow(j: JSONObject, val index: Int) {
+    val id: String = j.optString("id")
+    val name: String = j.optString("name")
+    val icon: String = j.optString("icon")
+    val value: String = j.optString("v", "—")
+    val value2: String = j.optString("v2")
+    val color2: String = j.optString("c2")
+    val sub: String = j.optString("sub")
+    val subColor: String = j.optString("sc")
+    val lost: Boolean = j.optBoolean("lost")
+}
+
+/** Дані віджетів «Кімнати» і «Одна кімната»: JSON r_data, який пише Dart (RoomsWidgetSync). Норми, слова й
+ *  «немає зв'язку» вирішує Dart; тут лише показ і перевірка, чи самі дані не застаріли. */
+class RoomsData(d: SharedPreferences) {
+    private val j: JSONObject = try {
+        JSONObject(d.getString("r_data", "") ?: "")
+    } catch (e: Exception) {
+        JSONObject()
+    }
+    val upd: Long = j.optLong("upd")
+    val title: String = j.optString("title", "Кімнати")
+    val titleColor: Int = color(j.optString("tc"), MUTED)
+
+    /** Брелок: near — поруч, away — ні, "" — брелока немає. */
+    val key: String = j.optString("key")
+    val rooms: List<RoomRow> = j.optJSONArray("rooms")?.let { a ->
+        (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { RoomRow(it, i) } }
+    } ?: emptyList()
+
+    /** Віджет давно не оновлювався (немає інтернету, Android приспав додаток): числа вже не «зараз». */
+    val stale: Boolean = upd > 0 && System.currentTimeMillis() - upd > STALE_MS
+    val time: String = if (upd <= 0) "" else if (stale) "дані о ${hm(upd)}" else hm(upd)
+
+    companion object {
+        const val STALE_MS = 45 * 60 * 1000L
+        const val TEXT = 0xFFEEF3F9.toInt()
+        const val MUTED = 0xFFA9B7C8.toInt()
+        const val DIM = 0xFF8494A6.toInt()
+        const val GREEN = 0xFF3DDC97.toInt()
+        const val YELLOW = 0xFFF5C445.toInt()
+        const val ORANGE = 0xFFFFA45C.toInt()
+
+        fun color(s: String, def: Int): Int = try {
+            if (s.isEmpty()) def else Color.parseColor(s)
+        } catch (e: Exception) {
+            def
+        }
+
+        /** «14:32» сьогодні, інакше «17.12». */
+        fun hm(ms: Long): String {
+            val now = Calendar.getInstance()
+            val c = Calendar.getInstance().apply { timeInMillis = ms }
+            val today = now.get(Calendar.YEAR) == c.get(Calendar.YEAR) &&
+                now.get(Calendar.DAY_OF_YEAR) == c.get(Calendar.DAY_OF_YEAR)
+            return SimpleDateFormat(if (today) "HH:mm" else "dd.MM", Locale.getDefault()).format(Date(ms))
+        }
+
+        fun icon(name: String): Int = when (name) {
+            "sofa" -> R.drawable.wi_sofa
+            "bed" -> R.drawable.wi_bed
+            "bath" -> R.drawable.wi_bath
+            "tree" -> R.drawable.wi_tree
+            "kitchen" -> R.drawable.wi_kitchen
+            "desk" -> R.drawable.wi_desk
+            "child" -> R.drawable.wi_child
+            "cottage" -> R.drawable.wi_cottage
+            "garage" -> R.drawable.wi_garage
+            "balcony" -> R.drawable.wi_balcony
+            "plant" -> R.drawable.wi_plant
+            "home" -> R.drawable.wi_home
+            else -> R.drawable.wi_room
+        }
+
+        fun open(context: Context, uri: String) =
+            HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java, Uri.parse(uri))
+    }
+
+    /** Заповнити плитку (rooms_tile, rooms_mini, room_widget — ті самі id). У rooms_mini немає рядка висновку. */
+    fun bind(context: Context, v: RemoteViews, r: RoomRow, hasSub: Boolean) {
+        val old = r.lost || stale
+        v.setTextViewText(R.id.rt_name, r.name)
+        v.setImageViewResource(R.id.rt_icon, if (r.lost) R.drawable.wi_off else icon(r.icon))
+        v.setInt(R.id.rt_icon, "setColorFilter", if (r.lost) ORANGE else MUTED)
+        v.setTextViewText(R.id.rt_val, r.value)
+        v.setTextColor(R.id.rt_val, if (old) DIM else TEXT)
+        v.setTextViewText(R.id.rt_val2, r.value2)
+        v.setTextColor(R.id.rt_val2, if (old) DIM else color(r.color2, MUTED))
+        if (hasSub) {
+            v.setTextViewText(R.id.rt_sub, r.sub)
+            v.setTextColor(R.id.rt_sub, if (r.lost) ORANGE else if (stale) DIM else color(r.subColor, MUTED))
+        }
+        v.setOnClickPendingIntent(R.id.rt_root, open(context, "airstation://room?i=${r.index}"))
+    }
+}
