@@ -14,7 +14,8 @@ import es.antonborri.home_widget.HomeWidgetPlugin
 import es.antonborri.home_widget.HomeWidgetProvider
 
 /** Віджет «Одна кімната» 2×2: яку саме, вибирають, коли ставлять його (r_sel_<id> = id кімнати, r_nam_<id> — її назва).
- *  Можна поставити кілька поруч. Тап — кімната в додатку; якщо кімнати вже немає — вибрати іншу. */
+ *  Можна поставити кілька поруч. Тап — кімната в додатку; якщо кімнати вже немає — вибрати іншу.
+ *  «Зі мною» (id @me) — брелок, де б людина не була: числа й час, коли телефон його чув. */
 class RoomWidget : HomeWidgetProvider() {
     override fun onUpdate(
         context: Context,
@@ -29,7 +30,13 @@ class RoomWidget : HomeWidgetProvider() {
     fun build(context: Context, d: RoomsData, data: SharedPreferences, id: Int): RemoteViews {
         val v = RemoteViews(context.packageName, R.layout.room_widget)
         val sel = data.getString("r_sel_$id", "") ?: ""
-        val r = d.rooms.firstOrNull { it.id == sel }
+        val r = if (sel == RoomsData.ME) d.me else d.rooms.firstOrNull { it.id == sel }
+        if (r != null && r.isMe) {
+            d.bind(context, v, r, hasSub = true)
+            v.setTextViewText(R.id.rt_time, d.meTimeShort)
+            v.setTextColor(R.id.rt_time, if (d.meStale) RoomsData.YELLOW else RoomsData.MUTED)
+            return v
+        }
         if (r != null) {
             d.bind(context, v, r, hasSub = true)
             v.setTextViewText(R.id.rt_time, if (d.stale) d.time else "")
@@ -37,12 +44,13 @@ class RoomWidget : HomeWidgetProvider() {
             return v
         }
         v.setTextViewText(R.id.rt_name, data.getString("r_nam_$id", "") ?: "")
+        if (sel == RoomsData.ME) v.setImageViewResource(R.id.rt_icon, R.drawable.wi_key)
         v.setInt(R.id.rt_icon, "setColorFilter", RoomsData.MUTED)
         v.setTextViewText(R.id.rt_val, "—")
         v.setTextColor(R.id.rt_val, RoomsData.DIM)
         v.setTextViewText(R.id.rt_val2, "")
         v.setTextViewText(R.id.rt_time, "")
-        v.setTextViewText(R.id.rt_sub, "Виберіть кімнату")
+        v.setTextViewText(R.id.rt_sub, if (sel == RoomsData.ME) "Брелок ще не чули" else "Виберіть кімнату")
         v.setTextColor(R.id.rt_sub, RoomsData.MUTED)
         v.setOnClickPendingIntent(
             R.id.rt_root,
@@ -80,7 +88,9 @@ class RoomWidgetConfig : Activity() {
             return
         }
         val data = HomeWidgetPlugin.getData(this)
-        val rooms = RoomsData(data).rooms
+        val d = RoomsData(data)
+        // брелок є — першим «Зі мною»: його дані, де б людина не була
+        val rooms = listOfNotNull(d.me) + d.rooms
         val b = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Яку кімнату показувати")
             .setOnCancelListener { finish() }
@@ -89,7 +99,8 @@ class RoomWidgetConfig : Activity() {
                 .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
         } else {
             val cur = rooms.indexOfFirst { it.id == data.getString("r_sel_$id", "") }
-            b.setSingleChoiceItems(rooms.map { it.name }.toTypedArray(), cur) { dialog, i ->
+            val names = rooms.map { if (it.isMe) "${it.name} (брелок)" else it.name }
+            b.setSingleChoiceItems(names.toTypedArray(), cur) { dialog, i ->
                 data.edit().putString("r_sel_$id", rooms[i].id).putString("r_nam_$id", rooms[i].name).commit()
                 RoomWidget().onUpdate(this, AppWidgetManager.getInstance(this), intArrayOf(id), data)
                 setResult(RESULT_OK, result)

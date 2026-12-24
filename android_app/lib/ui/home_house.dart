@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../services/air_sensor.dart' show iaqWord;
 import '../services/app_mode.dart';
 import '../services/feels.dart';
+import '../services/here_weather.dart';
 import '../services/house_order.dart';
 import '../services/rooms.dart';
 import '../services/storm_outlook.dart';
@@ -12,10 +13,13 @@ import '../services/tag_last.dart';
 import '../services/tag_stats.dart';
 import '../services/tag_store.dart';
 import '../services/weather_widget.dart';
+import '../services/with_me.dart';
+import '../services/with_me_view.dart';
 import '../station.dart';
 import 'astro_more.dart' show StormAdviceCard;
 import 'common.dart';
 import 'home_order_page.dart' show showHomeOrderEditor;
+import 'home_with_me.dart';
 import 'link_map.dart' show showLinkMapSheet;
 import 'metric_help.dart';
 import 'room_cards.dart';
@@ -27,6 +31,7 @@ import 'well_card.dart';
 /// Головна «Дім»: увесь дім одним екраном, лише головне. Зверху підсумок і попередження (кімната поза
 /// нормою, магнітна буря, дощ), далі погода надворі, плитки кімнат (коротко або детально), самопочуття
 /// й пристрої. Подробиці кожного датчика — на його сторінці (дотик до плитки).
+/// Людина не вдома з брелоком — зверху «Зі мною» (брелок і погода там, де телефон), дім — одним рядком.
 class HouseHome extends StatefulWidget {
   const HouseHome({
     super.key,
@@ -56,13 +61,21 @@ class _HouseHomeState extends State<HouseHome> {
     super.initState();
     if (widget.preview) return;
     WeatherSync.astroVersion.addListener(_loadAstro);
+    WithMe.state.addListener(_here);
     _load();
+    _here();
   }
 
   @override
   void dispose() {
     WeatherSync.astroVersion.removeListener(_loadAstro);
+    WithMe.state.removeListener(_here);
     super.dispose();
+  }
+
+  /// Не вдома — погода там, де телефон (сама не частіше ніж раз на 30 хв на тому ж місці).
+  void _here() {
+    if (WithMe.state.value.away && !widget.station.isDemo) HereWeather.refresh();
   }
 
   Future<void> _load() async {
@@ -95,6 +108,9 @@ class _HouseHomeState extends State<HouseHome> {
       HouseOrder.hidden,
       HouseView.full,
       HouseView.hintOff,
+      WithMe.state,
+      HereWeather.now,
+      HereWeather.noPlace,
     ]),
     builder: (context, _) => _body(context),
   );
@@ -109,7 +125,15 @@ class _HouseHomeState extends State<HouseHome> {
         if (!identical(r, out)) r,
     ];
     final now = DateTime.now();
+    final off = HouseOrder.hidden.value;
+    // не вдома з брелоком: «Зі мною» і дім одним рядком; кімнат і пристроїв звідси однаково не чути
+    final me = preview || off.contains('me')
+        ? null
+        : WithMeView.of(WithMe.state.value, rooms.where((r) => r.carry).firstOrNull, now.millisecondsSinceEpoch ~/ 1000);
+    final away = me != null && me.away;
     Widget? card(String id) => switch (id) {
+      'me' => away ? WithMeCard(station: st, view: me, now: now) : null,
+      'sum' when away => HouseAwayLine(station: st, rooms: rooms),
       'sum' => HouseSummaryCard(
         station: st,
         rooms: rooms,
@@ -120,20 +144,22 @@ class _HouseHomeState extends State<HouseHome> {
         now: now,
         preview: preview,
       ),
+      // погода там, де ви, уже в «Зі мною»; немає її (телефон не дає місця) — хоч надворі вдома
+      'out' when away && HereWeather.now.value != null => null,
       'out' => HouseOutdoorCard(station: st, room: out, forecast: _fc, now: now, preview: preview),
+      'rooms' when away => null,
       'rooms' =>
         tiles.isEmpty && rooms.isNotEmpty
             ? null
             : HouseRooms(station: st, rooms: tiles, onAll: preview ? null : widget.onAll, preview: preview),
       'well' => preview || widget.onWell == null ? null : WellCard(onTap: widget.onWell!),
-      'dev' => preview ? null : HouseDevices(station: st),
+      'dev' => preview || away ? null : HouseDevices(station: st),
       _ => null,
     };
-    final off = HouseOrder.hidden.value;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (rooms.isEmpty)
+        if (rooms.isEmpty && !away)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Card(

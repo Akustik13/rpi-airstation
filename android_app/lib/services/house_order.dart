@@ -6,8 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 class HouseOrder {
   static const _key = 'house_order', _offKey = 'house_off';
 
-  /// Підсумок із попередженнями, надворі, кімнати, самопочуття, пристрої.
-  static const all = ['sum', 'out', 'rooms', 'well', 'dev'];
+  /// «Зі мною» (лише коли людина не вдома з брелоком), підсумок із попередженнями, надворі, кімнати,
+  /// самопочуття, пристрої.
+  static const all = ['me', 'sum', 'out', 'rooms', 'well', 'dev'];
 
   static final order = ValueNotifier<List<String>>(all);
   static final hidden = ValueNotifier<Set<String>>(const {});

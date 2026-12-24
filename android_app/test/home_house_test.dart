@@ -1,14 +1,17 @@
 import 'package:airstation_app/services/app_mode.dart';
+import 'package:airstation_app/services/here_weather.dart';
 import 'package:airstation_app/services/home_layout.dart';
 import 'package:airstation_app/services/house_order.dart';
 import 'package:airstation_app/services/rooms.dart';
 import 'package:airstation_app/services/tag_store.dart';
+import 'package:airstation_app/services/with_me.dart';
 import 'package:airstation_app/station.dart';
 import 'package:airstation_app/transport/demo_transport.dart';
 import 'package:airstation_app/ui/common.dart';
 import 'package:airstation_app/ui/home_house.dart';
 import 'package:airstation_app/ui/home_order_page.dart';
 import 'package:airstation_app/ui/home_page.dart';
+import 'package:airstation_app/ui/home_with_me.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -45,7 +48,8 @@ void main() {
       'house_off': ['dev', 'nope'],
     });
     await HouseOrder.load();
-    expect(HouseOrder.order.value, ['rooms', 'out', 'sum', 'well', 'dev']);
+    // нова картка («Зі мною») стає на своє типове місце й у збереженому порядку
+    expect(HouseOrder.order.value, ['me', 'rooms', 'out', 'sum', 'well', 'dev']);
     expect(HouseOrder.hidden.value, {'dev'});
     expect(HouseOrder.custom, isTrue);
     await HouseOrder.reset();
@@ -131,6 +135,94 @@ void main() {
     await tester.runAsync(() async {
       await HouseOrder.reset();
       await HouseView.setFull(false);
+      await st.disconnect();
+    });
+  });
+
+  test('дім одним рядком, поки ви не вдома', () {
+    final st = Station();
+    List<Room> rooms(List<TagView> tags) => Rooms.build([st], tags: tags);
+    final fob = tag('AA:00:00:00:00:09', '', 'carry', {'temperature': 17.0, 'humidity': 50});
+    final kitchen = tag('AA:00:00:00:00:01', 'Кухня', 'room', {'temperature': 21.6, 'humidity': 45});
+    // брелок — не дім: його клімат у рядок не йде
+    expect(HouseAwayLine.summary(rooms([fob, kitchen])), (0, 'усе добре · 22°'));
+    final dry = HouseAwayLine.summary(rooms([fob, kitchen, tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 20.6, 'humidity': 24})]));
+    expect(dry.$2, 'у спальні сухо, 24%');
+    expect(dry.$1, greaterThan(0));
+    final two = HouseAwayLine.summary(rooms([
+      tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 21.0, 'humidity': 24}),
+      tag('AA:00:00:00:00:03', 'Ванна', 'room', {'temperature': 24.0, 'humidity': 85}),
+    ]));
+    expect(two.$2, endsWith(' · і ще 1'));
+    expect(HouseAwayLine.summary(rooms([tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 21.0}, age: 9000)])),
+        (null, 'датчики зараз не на зв’язку'));
+    expect(HouseAwayLine.summary(rooms([fob])), (null, 'кімнат ще немає'));
+  });
+
+  testWidgets('не вдома з брелоком: зверху «Зі мною» і погода тут, дім одним рядком; удома — як було', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.runAsync(() async {
+      await AppMode.load();
+      await HouseOrder.load();
+      await HouseView.load();
+    });
+    final st = Station();
+    await tester.runAsync(() async {
+      await st.connect(DemoTransport());
+      await TagStore.demo(st);
+    });
+    HomeLayout.layout.value = 'rooms';
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 3200);
+    addTearDown(tester.view.reset);
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    WithMe.state.value = WithMeState(
+      away: true,
+      since: now - 3600,
+      fob: WithMeFob('D4:8A:FC:12:B4:0C', ts: now - 240, name: 'Ключі', vals: {'temperature': 17.6, 'humidity': 52, 'pressure': 1016}, iaq: 38),
+    );
+    HereWeather.now.value = HereWx(t: 4.2, h: 81, wind: 14, code: 3, lat: 50.4, lon: 30.6, at: DateTime.now());
+    Future<void> pump() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(),
+          home: Scaffold(
+            body: DashboardTab(station: st, onOpenChart: (_) {}, onAll: () {}, onWell: () {}, onControl: () {}),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await pump();
+    expect(find.byType(WithMeCard), findsOneWidget);
+    expect(find.text('Зі мною'), findsOneWidget);
+    expect(find.text('17.6°'), findsOneWidget);
+    expect(find.text('Повітря добре'), findsOneWidget);
+    expect(find.textContaining('Погода тут', findRichText: true), findsOneWidget);
+    expect(find.byType(HouseAwayLine), findsOneWidget);
+    // кімнат, підсумку, надворі вдома й пристроїв не видно — дім одним рядком
+    expect(find.byType(RoomTile), findsNothing);
+    expect(find.byType(HouseSummaryCard), findsNothing);
+    expect(find.byType(HouseOutdoorCard), findsNothing);
+    expect(find.byType(HouseDevices), findsNothing);
+    // «Зі мною» сховали в «Картках Головної» — Головна як удома
+    await tester.runAsync(() => HouseOrder.show('me', false));
+    await pump();
+    expect(find.byType(WithMeCard), findsNothing);
+    expect(find.byType(HouseSummaryCard), findsOneWidget);
+    await tester.runAsync(() => HouseOrder.show('me', true));
+    // повернулись додому — звичайна Головна
+    WithMe.state.value = WithMeState(fob: WithMe.state.value.fob);
+    await pump();
+    expect(find.byType(WithMeCard), findsNothing);
+    expect(find.byType(RoomTile), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    WithMe.state.value = const WithMeState();
+    HereWeather.now.value = null;
+    await tester.runAsync(() async {
+      await HouseOrder.reset();
       await st.disconnect();
     });
   });

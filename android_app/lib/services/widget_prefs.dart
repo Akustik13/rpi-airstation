@@ -121,7 +121,8 @@ class WidgetPrefs {
 }
 
 /// Тап по віджету: що відкрити в додатку. airstation://morning?i=3 → альбом дня з 4-го фото,
-/// airstation://astro → сторінка «Астро», airstation://room?i=2 → 3-тя кімната віджета «Кімнати».
+/// airstation://astro → сторінка «Астро», airstation://room?i=2 → 3-тя кімната віджета «Кімнати»,
+/// airstation://withme → брелок «Зі мною».
 typedef WidgetLaunch = ({String page, int index});
 
 WidgetLaunch? decodeWidgetLaunch(Uri u) {
@@ -133,6 +134,7 @@ WidgetLaunch? decodeWidgetLaunch(Uri u) {
     'diary' => (page: 'diary', index: 0),
     'room' => (page: 'room', index: int.tryParse(u.queryParameters['i'] ?? '') ?? 0),
     'tags' => (page: 'tags', index: 0),
+    'withme' => (page: 'withme', index: 0),
     _ => null,
   };
 }

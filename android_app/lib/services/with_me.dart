@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint, kIsWeb;
 import 'package:network_info_plus/network_info_plus.dart';
@@ -14,17 +15,47 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Брелок, як його востаннє чув телефон.
 class WithMeFob {
-  const WithMeFob(this.mac, {required this.ts, this.name = '', this.rssi, this.vals = const {}});
+  const WithMeFob(
+    this.mac, {
+    required this.ts,
+    this.name = '',
+    this.rssi,
+    this.vals = const {},
+    this.sensor = '',
+    this.iaq,
+    this.cal,
+  });
   final String mac, name;
 
   /// Коли телефон його чув, с.
   final int ts;
   final int? rssi;
 
-  /// Що він міряє: temperature, humidity, pressure, co2 (оцінка), tvoc, gas_resistance, battery…
+  /// Що він міряє: temperature, humidity, pressure, gas_resistance, battery…
   final Map<String, num> vals;
 
-  Map<String, dynamic> toJson() => {'mac': mac, 'ts': ts, if (name.isNotEmpty) 'n': name, 'r': ?rssi, 'v': vals};
+  /// Датчик на брелоку (BME688, BME280…; '' — самоопису не чули).
+  final String sensor;
+
+  /// Якість повітря 0…500, яку телефон оцінив з опору газу ([FobAir]); null — газу немає або датчик ще гріється.
+  final int? iaq;
+
+  /// Калібрування оцінки, % (менше 100 — ще вчиться); null — уже відкалібровано або газу немає.
+  final int? cal;
+
+  WithMeFob withAir(int? iaq, int? cal, {Map<String, num>? vals}) =>
+      WithMeFob(mac, ts: ts, name: name, rssi: rssi, vals: vals ?? this.vals, sensor: sensor, iaq: iaq, cal: cal);
+
+  Map<String, dynamic> toJson() => {
+    'mac': mac,
+    'ts': ts,
+    if (name.isNotEmpty) 'n': name,
+    'r': ?rssi,
+    'v': vals,
+    if (sensor.isNotEmpty) 's': sensor,
+    'q': ?iaq,
+    'c': ?cal,
+  };
 
   static WithMeFob? fromJson(Object? j) {
     if (j is! Map || j['mac'] is! String || j['ts'] is! num) return null;
@@ -37,7 +68,72 @@ class WithMeFob {
         for (final e in ((j['v'] as Map?) ?? const {}).entries)
           if (e.value is num) '${e.key}': e.value as num,
       },
+      sensor: '${j['s'] ?? ''}',
+      iaq: (j['q'] as num?)?.toInt(),
+      cal: (j['c'] as num?)?.toInt(),
     );
+  }
+}
+
+/// Якість повітря біля брелока, коли його не чує станція (людина не вдома): та сама оцінка з опору газу BME68x,
+/// що й на станції (ext_sensor.iaq_estimate), і базова лінія так само — найбільший опір за 72 год, але з того,
+/// що чув сам телефон (prefs `with_me_gas`). Інший датчик на брелоку — калібрування з нуля. Це оцінка, не BSEC.
+class FobAir {
+  static const hours = 72;
+
+  /// Перші пів години після початку — датчик гріється, оцінки немає.
+  static const warmS = 30 * 60;
+
+  /// (якість 0…500, eCO₂ ppm) з опору газу, базової лінії й вологості — формула станції.
+  static (int, int) estimate(num gas, num base, num? hum) {
+    final gasScore = base > 0 ? sqrt(min(1.0, gas / base)) * 75.0 : 0.0;
+    final double humScore;
+    if (hum == null || (hum >= 38 && hum <= 42)) {
+      humScore = 25;
+    } else if (hum < 38) {
+      humScore = 25 * max(0, hum) / 40;
+    } else {
+      humScore = 25 * max(0, 100 - hum) / 60;
+    }
+    final iaq = ((100 - gasScore - humScore) * 5).clamp(0.0, 500.0);
+    final eco2 = 400 + 3.2 * iaq + 0.012 * iaq * iaq;
+    return (iaq.round(), (eco2 / 10).round() * 10);
+  }
+
+  /// Додати опір [gas] о [now] (с) до запису брелока [e] — {s: датчик, t0: початок, h: [[година, найбільший
+  /// опір]]} — і повернути новий запис. Інший [sensor] — запис з нуля.
+  static Map<String, dynamic> learn(Map<String, dynamic>? e, String sensor, num gas, int now) {
+    final hr = now ~/ 3600;
+    final was = '${e?['s'] ?? ''}';
+    final restart = e == null || (sensor.isNotEmpty && was.isNotEmpty && was != sensor);
+    final h = <List<num>>[
+      if (!restart)
+        for (final x in (e['h'] as List?) ?? const [])
+          if (x is List && x.length == 2 && x[0] is num && x[1] is num && (x[0] as num) > hr - hours)
+            [x[0] as num, x[1] as num],
+    ];
+    if (h.isNotEmpty && h.last[0] == hr) {
+      h.last[1] = max(h.last[1], gas);
+    } else {
+      h.add([hr, gas]);
+    }
+    return {
+      's': sensor.isNotEmpty ? sensor : (restart ? '' : was),
+      't0': restart ? now : ((e['t0'] as num?)?.toInt() ?? now),
+      'h': h,
+    };
+  }
+
+  /// (якість, калібрування %) з запису [e] і опору зараз: якість null — датчик ще гріється, калібрування
+  /// null — уже 72 год.
+  static (int?, int?) judge(Map<String, dynamic> e, num gas, num? hum, int now) {
+    final run = max(0, now - ((e['t0'] as num?)?.toInt() ?? now));
+    final pct = min(100, run * 100 ~/ (hours * 3600));
+    final cal = pct < 100 ? pct : null;
+    final h = (e['h'] as List?) ?? const [];
+    if (run < warmS || h.isEmpty) return (null, cal);
+    final base = h.map((x) => (x as List)[1] as num).reduce(max);
+    return (estimate(gas, base, hum).$1, cal);
   }
 }
 
@@ -105,6 +201,9 @@ class WithMeState {
   /// Схоже, людина виходить: ознаки «не вдома» вже є, але ще не кілька хвилин.
   bool get leaving => !away && awayAt > 0;
 
+  WithMeState withFob(WithMeFob? f) =>
+      WithMeState(away: away, since: since, homeAt: homeAt, awayAt: awayAt, checked: checked, why: why, fob: f);
+
   /// Показувати брелок «Зі мною»: людина не вдома, і брелок чули нещодавно.
   bool showAt(int now) => away && fob != null && now - fob!.ts <= WithMe.fobFreshS;
 
@@ -150,10 +249,15 @@ class WithMe {
   /// Тести й демо: підмінити назву Wi-Fi, у якому телефон (null — не в Wi-Fi чи назви не видно).
   static Future<String?> Function()? wifiProbe;
 
-  static const _key = 'with_me', _onKey = 'with_me_on', _wifiKey = 'with_me_wifi';
+  static const _key = 'with_me', _onKey = 'with_me_on', _wifiKey = 'with_me_wifi', _gasKey = 'with_me_gas';
   static bool _loaded = false;
 
   static int get _nowSec => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  /// Прочитати стан, якщо ще не читали (фон: віджет пишеться раніше за перевірку брелока).
+  static Future<void> ensureLoaded() async {
+    if (!_loaded) await load();
+  }
 
   static Future<void> load() async {
     final p = await SharedPreferences.getInstance();
@@ -218,13 +322,41 @@ class WithMe {
         await _learn(ssid, t);
       }
     }
-    final old = state.value, n = next(old, s, t);
+    final old = state.value;
+    var n = next(old, s, t);
+    final f = seen.fob;
+    if (f != null) n = n.withFob(await _air(f, old.fob, t));
     state.value = n;
     try {
       await (await SharedPreferences.getInstance()).setString(_key, jsonEncode(n.toJson()));
     } catch (_) {}
     if (n.away != old.away) debugPrint('[withme] ${n.away ? 'не вдома' : 'вдома'}: ${n.why}');
     return n;
+  }
+
+  /// Оцінка повітря для щойно почутого брелока [f] ([FobAir]). Пакет без опору газу (самопис приходить не з
+  /// кожним) — беремо минулу оцінку, якщо їй до 20 хв.
+  static Future<WithMeFob> _air(WithMeFob f, WithMeFob? was, int now) async {
+    final gas = f.vals['gas_resistance'];
+    if (gas == null || gas <= 0) {
+      final keep = was != null && was.mac == f.mac && was.iaq != null && now - was.ts <= 20 * 60;
+      return keep ? f.withAir(was.iaq, was.cal) : f;
+    }
+    try {
+      final p = await SharedPreferences.getInstance();
+      final all = <String, dynamic>{};
+      try {
+        all.addAll((jsonDecode(p.getString(_gasKey) ?? '{}') as Map).cast<String, dynamic>());
+      } catch (_) {}
+      final e = FobAir.learn((all[f.mac] as Map?)?.cast<String, dynamic>(), f.sensor, gas, now);
+      all[f.mac] = e;
+      await p.setString(_gasKey, jsonEncode(all));
+      final (iaq, cal) = FobAir.judge(e, gas, f.vals['humidity'], now);
+      return f.withAir(iaq, cal);
+    } catch (e) {
+      debugPrint('[withme] газ: $e');
+      return f;
+    }
   }
 
   // ── домашній Wi-Fi ─────────────────────────────────────────────────────────

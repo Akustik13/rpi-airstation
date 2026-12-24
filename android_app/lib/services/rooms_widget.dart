@@ -11,10 +11,13 @@ import 'feels.dart';
 import 'home_widget_sync.dart' show HomeWidgetSync;
 import 'rooms.dart';
 import 'tag_store.dart';
+import 'with_me.dart';
+import 'with_me_view.dart';
 
 /// Віджети «Кімнати» (TagsWidget.kt) і «Одна кімната» (RoomWidget.kt): станція й мітки разом, як на сторінці
-/// «Кімнати дому». Усе, що треба віджетам, — один JSON `r_data`: заголовок з найгіршою кімнатою, стан брелока
-/// і рядки кімнат. Норми, слова й порядок — ті самі, що в додатку. Пишеться з додатка і у фоні разом з «Повітрям».
+/// «Кімнати дому». Усе, що треба віджетам, — один JSON `r_data`: заголовок з найгіршою кімнатою, стан брелока,
+/// рядки кімнат і «Зі мною» (`me`: брелок; коли людина не вдома — першим). Норми, слова й порядок — ті самі,
+/// що в додатку. Пишеться з додатка і у фоні разом з «Повітрям», «Зі мною» — ще й після фонової перевірки брелока.
 class RoomsWidgetSync {
   static const androidAll = 'com.akustik13.airstation_app.TagsWidget';
   static const androidOne = 'com.akustik13.airstation_app.RoomWidget';
@@ -122,13 +125,42 @@ class RoomsWidgetSync {
     return row;
   }
 
+  /// «Зі мною» для віджетів: брелок з головними числами, висновком про повітря й часом, коли його чули.
+  /// `away` — людина не вдома: «Кімнати» показують його першим; «Одна кімната», закріплена на брелоку, — завжди.
+  static Map<String, dynamic>? meRow(WithMeView? m, DateTime now) {
+    if (m == null) return null;
+    final v = m.vals;
+    final main = ['temperature', 'humidity', 'pressure'].where(v.containsKey).firstOrNull;
+    final hum = main == 'humidity' ? null : v['humidity'];
+    final p = main == 'pressure' ? null : v['pressure'];
+    final a = m.air;
+    return {
+      'id': '@me',
+      'mac': m.mac,
+      'name': 'Зі мною',
+      'icon': 'key',
+      'v': main == null ? '—' : _fmt(main, v[main]!),
+      'v2': hum == null ? '' : _fmt('humidity', hum),
+      'c2': '',
+      'p': p == null ? '' : _fmt('pressure', p),
+      'ts': m.ts * 1000,
+      'lost': !m.freshAt(now.millisecondsSinceEpoch ~/ 1000),
+      'lvl': a?.level ?? 0,
+      'sub': a?.text ?? (m.warming ? 'повітря: датчик гріється' : ''),
+      'sc': a == null ? muted : _color(a.key, a.v, a.level),
+      'away': m.away,
+    };
+  }
+
   /// Дані для віджетів. [prev] — попередній r_data: кімнату, яку зараз ніхто не чує, показуємо з останніми
   /// відомими числами, а не порожньою; без [hasStation] (стану станції немає) її кімната лишається з минулого разу.
+  /// [withMe] — стан «Зі мною» (типово поточний).
   static Map<String, dynamic> compose(
     List<Room> rooms, {
     DateTime? now,
     Map<String, dynamic> prev = const {},
     bool hasStation = true,
+    WithMeState? withMe,
   }) {
     final t = now ?? DateTime.now();
     final old = <String, Map<String, dynamic>>{
@@ -158,13 +190,28 @@ class RoomsWidgetSync {
     }
     final carry = rooms.where((r) => r.carry).firstOrNull;
     final (title, color) = _title(out);
+    final me = meRow(WithMeView.of(withMe ?? WithMe.state.value, carry, t.millisecondsSinceEpoch ~/ 1000), t);
     return {
       'upd': t.millisecondsSinceEpoch,
       'title': title,
       'tc': color,
       'key': carry == null ? '' : (carry.anyFresh ? 'near' : 'away'),
       'rooms': out.take(maxRooms).toList(),
+      'me': ?me,
     };
+  }
+
+  /// Лише «Зі мною» поверх минулого запису [prev] — після фонової перевірки брелока (решта віджета — як була).
+  /// Удома минулий запис міг прийти від станції (вона ще й рахує якість повітря): свіжіший лишаємо.
+  static Map<String, dynamic>? withMeOnly(Map<String, dynamic> prev, WithMeState s, DateTime now) {
+    final m = WithMeView.of(s, null, now.millisecondsSinceEpoch ~/ 1000);
+    if (m == null) return null;
+    final old = (prev['me'] as Map?)?.cast<String, dynamic>();
+    final me = old != null && !m.away && ((old['ts'] as num?) ?? 0) >= m.ts * 1000
+        ? {...old, 'away': false}
+        : meRow(m, now)!;
+    if (old != null && jsonEncode(old) == jsonEncode(me)) return null;
+    return {...prev, 'me': me};
   }
 
   /// Найважливіше про дім одним рядком: спершу найгірша кімната, потім — хто не на зв'язку.
@@ -226,12 +273,29 @@ class RoomsWidgetSync {
         fresh: age == null || age <= HomeWidgetSync.offlineAfter.inSeconds,
         order: order,
       );
+      await WithMe.ensureLoaded(); // у фоні віджет пишеться раніше, ніж перевірка брелока
       final out = compose(rooms, now: now, prev: await read(), hasStation: state != null);
-      await HomeWidget.saveWidgetData<String>('r_data', jsonEncode(out));
-      await HomeWidget.updateWidget(qualifiedAndroidName: androidAll);
-      await HomeWidget.updateWidget(qualifiedAndroidName: androidOne);
+      await _save(out);
     } catch (e) {
       debugPrint('[rooms widget] $e');
+    }
+  }
+
+  static Future<void> _save(Map<String, dynamic> out) async {
+    await HomeWidget.saveWidgetData<String>('r_data', jsonEncode(out));
+    await HomeWidget.updateWidget(qualifiedAndroidName: androidAll);
+    await HomeWidget.updateWidget(qualifiedAndroidName: androidOne);
+  }
+
+  /// Після фонової перевірки брелока: оновити в віджетах лише «Зі мною».
+  static Future<void> pushMe() async {
+    if (kIsWeb || TagStore.inDemo) return;
+    try {
+      await WithMe.ensureLoaded();
+      final out = withMeOnly(await read(), WithMe.state.value, DateTime.now());
+      if (out != null) await _save(out);
+    } catch (e) {
+      debugPrint('[rooms widget] зі мною: $e');
     }
   }
 
@@ -252,6 +316,6 @@ class RoomsWidgetSync {
       });
     }
 
-    Listenable.merge([TagStore.tags, TagStore.heard, Rooms.stationRoom]).addListener(go);
+    Listenable.merge([TagStore.tags, TagStore.heard, Rooms.stationRoom, WithMe.state]).addListener(go);
   }
 }

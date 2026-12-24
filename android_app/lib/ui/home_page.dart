@@ -100,6 +100,8 @@ class _HomePageState extends State<HomePage> {
         }
       });
     }
+    // &withme=away — «Зі мною»: ви не вдома з брелоком (Головна «Дім» показує його першим)
+    if (Uri.base.queryParameters['withme'] != null) withMeDemo();
     // &order=tags,norm,air,… — свій порядок карток Головної; &off=well,day — сховані (демо)
     final order = Uri.base.queryParameters['order'], off = Uri.base.queryParameters['off'];
     if (order != null) HomeOrder.set(order.split(','));

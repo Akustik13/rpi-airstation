@@ -13,6 +13,7 @@ import '../station.dart';
 import 'air_sensor.dart';
 import 'diary.dart' show Diary;
 import 'rooms.dart';
+import 'rooms_widget.dart' show RoomsWidgetSync;
 import 'tag_store.dart';
 import 'with_me.dart';
 
@@ -175,9 +176,14 @@ class WhereCfg {
 
 /// Мітка, яку телефон почув під час перевірки.
 class WhereHeard {
-  WhereHeard(this.mac, {this.rssi, this.kind = '', this.name = '', this.room = '', Map<String, num>? vals}) : vals = vals ?? {};
+  WhereHeard(this.mac, {this.rssi, this.kind = '', this.name = '', this.room = '', Map<String, num>? vals, this.sensor = ''})
+    : vals = vals ?? {};
   final String mac;
   final int? rssi;
+
+  /// Датчик мітки з її самоопису (BME688, BME280…; '' — не чули). Лише для «Зі мною» (калібрування газу
+  /// брелока), на сервер не йде.
+  final String sensor;
 
   /// room | outdoor | carry ('' — не з наших міток).
   final String kind;
@@ -475,6 +481,8 @@ class Whereabouts {
     } else if (c.on) {
       await flush();
     }
+    // віджети «Кімнати» й «Одна кімната» записано ще до цієї перевірки — «Зі мною» в них оновити зараз
+    if (withMe) await RoomsWidgetSync.pushMe();
   }
 
   /// «Зі мною» має що робити: увімкнено і є брелок (вибраний чи мітка з типом «Брелок»).
@@ -529,7 +537,9 @@ class Whereabouts {
       ],
       station: station,
       geo: geo,
-      fob: f == null ? null : WithMeFob(f.mac, ts: at[f.mac] ?? now ?? _nowSec, name: f.name, rssi: f.rssi, vals: f.vals),
+      fob: f == null
+          ? null
+          : WithMeFob(f.mac, ts: at[f.mac] ?? now ?? _nowSec, name: f.name, rssi: f.rssi, vals: f.vals, sensor: f.sensor),
     );
   }
 
@@ -632,10 +642,18 @@ class Whereabouts {
   static WhereHeard heardOf(TagMeta m, int? rssi, Map<String, dynamic> vals) {
     final kind = kindOf(m);
     final name = kind == 'carry' ? (m.name.isNotEmpty ? m.name : 'Брелок') : (m.group.isNotEmpty ? m.group : m.name);
-    return WhereHeard(m.mac, rssi: rssi, kind: kind, name: name, room: kind == 'room' ? m.group : '', vals: {
-      for (final e in vals.entries)
-        if (e.value is num && !_notVals.contains(e.key)) e.key: e.value as num,
-    });
+    return WhereHeard(
+      m.mac,
+      rssi: rssi,
+      kind: kind,
+      name: name,
+      room: kind == 'room' ? m.group : '',
+      sensor: vals['sensor'] is String ? vals['sensor'] as String : '',
+      vals: {
+        for (final e in vals.entries)
+          if (e.value is num && !_notVals.contains(e.key)) e.key: e.value as num,
+      },
+    );
   }
 
   /// Брелоки: вибрані людиною або всі мітки з типом «Брелок».

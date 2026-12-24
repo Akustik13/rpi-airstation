@@ -17,6 +17,7 @@ const homeItems = <String, (IconData, String, String)>{
 
 /// Картки Головної «Дім».
 const houseItems = <String, (IconData, String, String)>{
+  'me': (Icons.key, 'Зі мною', 'коли ви не вдома: брелок, погода там, де ви, і дім одним рядком'),
   'sum': (Icons.home_outlined, 'Підсумок', 'чи все добре вдома й головні попередження'),
   'out': (Icons.park_outlined, 'Надворі', 'погода, як відчувається, прогноз на кілька годин'),
   'rooms': (Icons.meeting_room_outlined, 'Кімнати', 'плитки кімнат — коротко або детально'),

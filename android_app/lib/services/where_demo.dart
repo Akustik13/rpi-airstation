@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'here_weather.dart';
 import 'whereabouts.dart';
 import 'with_me.dart';
 
@@ -15,7 +16,7 @@ Map<String, dynamic> _h(String mac, int r, String k, String n, double t, int h) 
 /// Остання перевірка телефона: чує брелок і спальню (вдень) — повітря спальні, брелок доповнює.
 /// Заодно «Зі мною»: `&withme=away` — не вдома з брелоком, `leaving` — виходите, інакше — удома.
 (WhereRow, WhereDecision) whereDemoNow() {
-  _withMeDemo();
+  withMeDemo();
   final away = Uri.base.queryParameters['withme'] == 'away'; // не вдома — телефон чує лише брелок
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 140;
   final row = WhereRow.fromJson({
@@ -29,10 +30,22 @@ Map<String, dynamic> _h(String mac, int r, String k, String n, double t, int h) 
   return (row, decide(row, wear: const [_fob], bed: _bed));
 }
 
-void _withMeDemo() {
+/// «Зі мною» для демо (Головна й «Де я»): `&withme=away|leaving|home`; `&fobiaq=168` — якість повітря біля
+/// брелока (типово 38, «добре»). Погода тут — 4°, хмарно.
+void withMeDemo() {
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   const why = 'брелок поруч, а міток дому й станції не чути';
-  final fob = WithMeFob(_fob, ts: now - 240, name: 'Брелок', rssi: -58, vals: const {'temperature': 17.6, 'humidity': 52, 'pressure': 1016});
+  final iaq = int.tryParse(Uri.base.queryParameters['fobiaq'] ?? '') ?? 38;
+  final fob = WithMeFob(
+    _fob,
+    ts: now - 240,
+    name: 'Брелок',
+    rssi: -58,
+    vals: const {'temperature': 17.6, 'humidity': 52, 'pressure': 1016, 'gas_resistance': 182000},
+    sensor: 'BME688',
+    iaq: iaq,
+  );
+  HereWeather.now.value = HereWx(t: 4.2, h: 81, wind: 14, code: 3, lat: _work.$1, lon: _work.$2, at: DateTime.now());
   WithMe.state.value = switch (Uri.base.queryParameters['withme']) {
     'away' => WithMeState(away: true, since: now - 47 * 60, homeAt: now - 52 * 60, checked: now - 240, why: why, fob: fob),
     'leaving' => WithMeState(since: now - 3 * 3600, homeAt: now - 180, awayAt: now - 120, checked: now - 30, why: why, fob: fob),

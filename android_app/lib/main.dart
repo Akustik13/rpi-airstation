@@ -102,6 +102,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
                 'diary' => nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage())),
                 'room' => _openRoomFromWidget(l.index),
                 'tags' => nav.currentState?.push(MaterialPageRoute(builder: (_) => TagsAllPage(station: station))),
+                'withme' => _openWithMe(),
                 _ => _openDay(index: l.index),
               },
           onError: (_) {});
@@ -157,6 +158,17 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
         builder: (_) => only != null
             ? TagPage(station: station, mac: only.mac)
             : RoomPage(station: station, title: room?.title ?? Room('').title),
+      ),
+    );
+  }
+
+  /// Тап по «Зі мною» у віджеті → сторінка брелока (його числа, графіки), а без нього — «Мітки».
+  Future<void> _openWithMe() async {
+    final mac = '${((await RoomsWidgetSync.read())['me'] as Map?)?['mac'] ?? ''}';
+    final known = mac.isNotEmpty && TagStore.tags.value.any((t) => t.mac == mac);
+    nav.currentState?.push(
+      MaterialPageRoute(
+        builder: (_) => known ? TagPage(station: station, mac: mac) : TagsAllPage(station: station),
       ),
     );
   }

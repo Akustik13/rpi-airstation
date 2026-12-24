@@ -4,6 +4,7 @@ import 'package:airstation_app/services/rooms.dart';
 import 'package:airstation_app/services/rooms_widget.dart';
 import 'package:airstation_app/services/tag_store.dart';
 import 'package:airstation_app/services/widget_prefs.dart';
+import 'package:airstation_app/services/with_me.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -29,6 +30,7 @@ void main() {
     Map<String, dynamic> prev = const {},
     DateTime? at,
     bool noStation = false,
+    WithMeState withMe = const WithMeState(),
   }) => RoomsWidgetSync.compose(
     Rooms.fromState(
       noStation
@@ -43,6 +45,7 @@ void main() {
     now: at ?? now,
     prev: prev,
     hasStation: !noStation,
+    withMe: withMe,
   );
   Map row(Map d, String id) => (d['rooms'] as List).firstWhere((r) => r['id'] == id) as Map;
   final all = {'B': tag(19.8, 52), 'W': tag(23.6, 78), 'O': tag(-2.1, 88), 'K': tag(22, 40)};
@@ -97,5 +100,43 @@ void main() {
     expect([row(d, 'спальня')['v'], row(d, 'спальня')['sub']], ['—', 'ще немає даних']);
     expect(RoomsWidgetSync.compose([])['rooms'], isEmpty);
     expect(decodeWidgetLaunch(Uri.parse('airstation://room?i=2')), (page: 'room', index: 2));
+  });
+
+  test('«Зі мною»: удома — брелок з кімнати «З собою» (не першим); не вдома — що чує телефон, першим', () {
+    var d = run(all);
+    final home = d['me'] as Map;
+    expect([home['id'], home['name'], home['icon'], home['v'], home['v2'], home['away'], home['lost']],
+        ['@me', 'Зі мною', 'key', '22.0°', '40%', false, false]);
+    expect(home['ts'], (s - 5) * 1000);
+    // брелок поруч не вдома: числа телефона, висновок з його оцінки, час — коли чув, а не «щойно»
+    final ts = s.round() - 300;
+    final away = WithMeState(
+      away: true,
+      since: ts - 3600,
+      fob: WithMeFob('K', ts: ts, vals: {'temperature': 17.6, 'humidity': 52, 'pressure': 1016}, iaq: 170),
+    );
+    d = run({...all, 'K': tag(22, 40, ago: 4000)}, withMe: away);
+    final me = d['me'] as Map;
+    expect([me['v'], me['v2'], me['p'], me['sub'], me['sc'], me['lvl'], me['away'], me['ts']],
+        ['17.6°', '52%', '1016 гПа', 'Повітря погане', RoomsWidgetSync.bad, 2, true, ts * 1000]);
+    // брелока немає — і «Зі мною» немає
+    expect(run(all, tags: metas.take(3).toList()).containsKey('me'), isFalse);
+    expect(decodeWidgetLaunch(Uri.parse('airstation://withme'))?.page, 'withme');
+  });
+
+  test('після фонової перевірки — лише «Зі мною»; удома свіжіший запис від станції лишається', () {
+    final first = jsonDecode(jsonEncode(run(all))) as Map<String, dynamic>;
+    final ts = s.round();
+    final fobAt = WithMeFob('K', ts: ts - 600, vals: {'temperature': 18.0, 'humidity': 50});
+    // удома: станція чула брелок 5 с тому, телефон — 10 хв тому: лишається станція
+    expect(RoomsWidgetSync.withMeOnly(first, WithMeState(fob: fobAt), now), isNull);
+    // не вдома — телефон, першим; решта даних — як була
+    final out = RoomsWidgetSync.withMeOnly(first, WithMeState(away: true, fob: fobAt), now)!;
+    expect([out['me']['v'], out['me']['away']], ['18.0°', true]);
+    expect([out['rooms'], out['title'], out['upd']], [first['rooms'], first['title'], first['upd']]);
+    // повернулись: «Зі мною» більше не першим, числа — найсвіжіші
+    final back = RoomsWidgetSync.withMeOnly(out, WithMeState(fob: fobAt), now)!;
+    expect([back['me']['v'], back['me']['away']], ['18.0°', false]);
+    expect(RoomsWidgetSync.withMeOnly(first, const WithMeState(), now), isNull);
   });
 }

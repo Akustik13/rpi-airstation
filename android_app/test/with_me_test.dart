@@ -1,5 +1,8 @@
+import 'package:airstation_app/services/rooms.dart';
+import 'package:airstation_app/services/tag_store.dart';
 import 'package:airstation_app/services/whereabouts.dart';
 import 'package:airstation_app/services/with_me.dart';
+import 'package:airstation_app/services/with_me_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -199,6 +202,103 @@ void main() {
       expect(await WithMe.homeWifi(), ['net7', 'net6', 'net5', 'net4', 'net3', 'net2']);
       await WithMe.forgetWifi();
       expect(await WithMe.homeWifi(), isEmpty);
+    });
+  });
+
+  group('повітря біля брелока: оцінка телефона з опору газу', () {
+    test('формула та сама, що на станції (ext_sensor.iaq_estimate)', () {
+      expect(FobAir.estimate(200000, 200000, 40), (0, 400));
+      // чверть опору — «погано», а не «шкідливо»: корінь пом'якшує
+      expect(FobAir.estimate(50000, 200000, 40), (188, 1420));
+      // волого: вологість теж додає
+      expect(FobAir.estimate(200000, 200000, 60).$1, 42);
+      expect(FobAir.estimate(200000, 200000, null).$1, 0);
+      expect(FobAir.estimate(100, 0, 40).$1, 375); // базової лінії ще немає
+    });
+
+    test('базова лінія — найбільший опір за 72 год; інший датчик — з нуля', () {
+      var e = FobAir.learn(null, 'BME688', 150000, t0);
+      e = FobAir.learn(e, 'BME688', 180000, t0 + 60);
+      e = FobAir.learn(e, '', 90000, t0 + 3600);
+      expect(e['h'], [[t0 ~/ 3600, 180000], [t0 ~/ 3600 + 1, 90000]]);
+      expect([e['s'], e['t0']], ['BME688', t0]);
+      // стара година випадає через 72 год
+      e = FobAir.learn(e, 'BME688', 100000, t0 + 72 * 3600 + 10);
+      expect((e['h'] as List).length, 2);
+      expect((e['h'] as List).first, [t0 ~/ 3600 + 1, 90000]);
+      // поставили BME680 замість BME688 — калібрування заново
+      final x = FobAir.learn(e, 'BME680', 120000, t0 + 80 * 3600);
+      expect([x['s'], x['t0'], x['h']], ['BME680', t0 + 80 * 3600, [[(t0 + 80 * 3600) ~/ 3600, 120000]]]);
+    });
+
+    test('перші пів години датчик гріється, далі — оцінка з відсотком калібрування', () {
+      final e = FobAir.learn(null, 'BME688', 200000, t0);
+      expect(FobAir.judge(e, 200000, 40, t0 + 600), (null, 0));
+      expect(FobAir.judge(e, 100000, 40, t0 + 3600), (FobAir.estimate(100000, 200000, 40).$1, 1));
+      expect(FobAir.judge(e, 200000, 40, t0 + 73 * 3600).$2, isNull);
+    });
+
+    test('«Зі мною» запам\'ятовує оцінку; пакет без газу не стирає її одразу', () async {
+      SharedPreferences.setMockInitialValues({'with_me_gas': '{"$fob": {"s": "BME688", "t0": ${t0 - 7200}, "h": [[${t0 ~/ 3600 - 1}, 200000]]}}'});
+      WithMe.wifiProbe = () async => null;
+      await WithMe.load();
+      WithMe.state.value = const WithMeState();
+      WithMeFob gas(int ts, num g) => WithMeFob(fob, ts: ts, sensor: 'BME688', vals: {'temperature': 17.6, 'humidity': 40, 'gas_resistance': g});
+      await WithMe.note(WithMeSeen(fob: gas(t0, 50000)), now: t0);
+      expect(WithMe.state.value.fob?.iaq, FobAir.estimate(50000, 200000, 40).$1);
+      expect(WithMe.state.value.fob?.cal, 2);
+      await WithMe.note(WithMeSeen(fob: f(t0 + 600)), now: t0 + 600);
+      expect(WithMe.state.value.fob?.iaq, FobAir.estimate(50000, 200000, 40).$1);
+      await WithMe.note(WithMeSeen(fob: f(t0 + 3000)), now: t0 + 3000);
+      expect(WithMe.state.value.fob?.iaq, isNull);
+      // переживає перезапуск
+      final j = WithMeFob.fromJson(gas(t0, 1).withAir(77, 12).toJson())!;
+      expect([j.sensor, j.iaq, j.cal], ['BME688', 77, 12]);
+    });
+  });
+
+  group('що показати «Зі мною»', () {
+    Room carry(Map<String, dynamic> vals, {int age = 20}) {
+      final r = Room('', carry: true);
+      r.sources.add(RoomSource.tag(TagView(TagMeta(fob)..kind = 'carry', vals: vals, age: age, phoneAge: age, phonePeriod: 2)));
+      return r;
+    }
+
+    test('не вдома — те, що чує телефон (з його оцінкою); удома — кімната «З собою» зі станцією', () {
+      final phone = WithMeFob(fob, ts: t0 - 120, name: 'Ключі', vals: {'temperature': 17.6, 'humidity': 52}, iaq: 38);
+      final away = WithMeState(away: true, since: t0 - 3600, fob: phone);
+      final room = carry({'temperature': 23.0, 'humidity': 40, 'iaq': 160});
+      final a = WithMeView.of(away, room, t0)!;
+      expect([a.away, a.ts, a.vals['temperature'], a.iaq, a.estimate], [true, t0 - 120, 17.6, 38, true]);
+      expect(a.air?.text, 'Повітря добре');
+      final home = WithMeView.of(WithMeState(fob: phone), room, t0)!;
+      expect([home.away, home.vals['temperature'], home.iaq, home.estimate], [false, 23.0, 160, false]);
+      expect([home.air?.level, home.air?.text], [2, 'Повітря погане']);
+      // удома кімнату давно не чути, а телефон чув брелок пізніше — телефон
+      expect(WithMeView.of(WithMeState(fob: phone), carry({'temperature': 23.0}, age: 9000), t0)!.vals['temperature'], 17.6);
+      // брелок давно не чули — «Зі мною» не першим
+      expect(WithMeView.of(WithMeState(away: true, fob: WithMeFob(fob, ts: t0 - 3 * 3600)), null, t0)!.away, isFalse);
+      expect(WithMeView.of(const WithMeState(), null, t0), isNull);
+    });
+
+    test('висновок: найгірше з CO₂, VOC, пилу й якості з газу; клімат не оцінюємо', () {
+      WithMeView v(Map<String, num> vals, {int? iaq, int? cal}) => WithMeView(mac: fob, ts: t0, vals: vals, iaq: iaq, cal: cal);
+      expect(v({'temperature': 30, 'humidity': 15}).air, isNull);
+      expect(v({'co2': 1600}).air?.text, 'Задушливо · CO₂ 1600');
+      expect(v({'co2': 600, 'pm2_5': 60}).air?.text, 'Пил · PM2.5 60');
+      expect(v({'humidity': 50}, iaq: 120).air?.text, 'Повітря гірше норми');
+      expect(v({'humidity': 50}, iaq: 120).air?.level, 1);
+      // VOC справжнього датчика важливіший за оцінку з газу
+      expect(v({'voc_index': 90}, iaq: 400).air?.text, 'Повітря добре');
+      expect(v({'gas_resistance': 9000}, cal: 0).warming, isTrue);
+      expect([for (final q in [10, 80, 140, 190, 250, 420]) WithMeView.airWord(q)], [
+        'Повітря добре',
+        'Повітря помірне',
+        'Повітря гірше норми',
+        'Повітря погане',
+        'Повітря дуже погане',
+        'Повітря шкідливе',
+      ]);
     });
   });
 }

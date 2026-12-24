@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.net.Uri
+import android.view.View
 import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import org.json.JSONObject
@@ -23,6 +24,14 @@ class RoomRow(j: JSONObject, val index: Int) {
     val sub: String = j.optString("sub")
     val subColor: String = j.optString("sc")
     val lost: Boolean = j.optBoolean("lost")
+
+    /** Коли дані, мс. */
+    val ts: Long = j.optLong("ts")
+
+    /** Лише «Зі мною»: тиск («1016 гПа») і чи людина не вдома (тоді «Кімнати» показують брелок першим). */
+    val pressure: String = j.optString("p")
+    val away: Boolean = j.optBoolean("away")
+    val isMe: Boolean = id == RoomsData.ME
 }
 
 /** Дані віджетів «Кімнати» і «Одна кімната»: JSON r_data, який пише Dart (RoomsWidgetSync). Норми, слова й
@@ -43,11 +52,26 @@ class RoomsData(d: SharedPreferences) {
         (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { RoomRow(it, i) } }
     } ?: emptyList()
 
+    /** «Зі мною»: брелок (null — брелока немає). Коли людина не вдома ([RoomRow.away]) — першим у «Кімнатах». */
+    val me: RoomRow? = j.optJSONObject("me")?.let { RoomRow(it, -1) }
+
     /** Віджет давно не оновлювався (немає інтернету, Android приспав додаток): числа вже не «зараз». */
     val stale: Boolean = upd > 0 && System.currentTimeMillis() - upd > STALE_MS
     val time: String = if (upd <= 0) "" else if (stale) "дані о ${hm(upd)}" else hm(upd)
 
+    /** Брелок чули давно: у фоні телефон читає його раз на ~15 хв, тож «оновлено 11:00», а не «щойно». */
+    val meStale: Boolean = me != null && (me.ts <= 0 || System.currentTimeMillis() - me.ts > STALE_MS)
+    val meTime: String = when {
+        me == null || me.ts <= 0 -> ""
+        meStale -> "дані о ${hm(me.ts)}"
+        else -> "оновлено ${hm(me.ts)}"
+    }
+
+    /** Те саме коротше — для вузького віджета 2×2: «о 11:00». */
+    val meTimeShort: String = if (me == null || me.ts <= 0 || meStale) meTime else "о ${hm(me.ts)}"
+
     companion object {
+        const val ME = "@me"
         const val STALE_MS = 45 * 60 * 1000L
         const val TEXT = 0xFFEEF3F9.toInt()
         const val MUTED = 0xFFA9B7C8.toInt()
@@ -84,6 +108,7 @@ class RoomsData(d: SharedPreferences) {
             "balcony" -> R.drawable.wi_balcony
             "plant" -> R.drawable.wi_plant
             "home" -> R.drawable.wi_home
+            "key" -> R.drawable.wi_key
             else -> R.drawable.wi_room
         }
 
@@ -91,8 +116,13 @@ class RoomsData(d: SharedPreferences) {
             HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java, Uri.parse(uri))
     }
 
-    /** Заповнити плитку (rooms_tile, rooms_mini, room_widget — ті самі id). У rooms_mini немає рядка висновку. */
+    /** Заповнити плитку (rooms_tile, rooms_mini, room_widget — ті самі id). У rooms_mini немає рядка висновку.
+     *  «Зі мною» — зелений ключ (чути) чи сірий (давно не чули); без висновку про повітря — тиск. */
     fun bind(context: Context, v: RemoteViews, r: RoomRow, hasSub: Boolean) {
+        if (r.isMe) {
+            bindMe(context, v, r, hasSub)
+            return
+        }
         val old = r.lost || stale
         v.setTextViewText(R.id.rt_name, r.name)
         v.setImageViewResource(R.id.rt_icon, if (r.lost) R.drawable.wi_off else icon(r.icon))
@@ -106,5 +136,36 @@ class RoomsData(d: SharedPreferences) {
             v.setTextColor(R.id.rt_sub, if (r.lost) ORANGE else if (stale) DIM else color(r.subColor, MUTED))
         }
         v.setOnClickPendingIntent(R.id.rt_root, open(context, "airstation://room?i=${r.index}"))
+    }
+
+    private fun bindMe(context: Context, v: RemoteViews, r: RoomRow, hasSub: Boolean) {
+        val old = meStale
+        v.setTextViewText(R.id.rt_name, r.name)
+        v.setImageViewResource(R.id.rt_icon, R.drawable.wi_key)
+        v.setInt(R.id.rt_icon, "setColorFilter", if (old) DIM else GREEN)
+        v.setTextViewText(R.id.rt_val, r.value)
+        v.setTextColor(R.id.rt_val, if (old) DIM else TEXT)
+        v.setTextViewText(R.id.rt_val2, r.value2)
+        v.setTextColor(R.id.rt_val2, if (old) DIM else color(r.color2, MUTED))
+        if (hasSub) {
+            val sub = r.sub.ifEmpty { r.pressure }
+            v.setTextViewText(R.id.rt_sub, sub)
+            v.setTextColor(R.id.rt_sub, if (old) DIM else if (r.sub.isEmpty()) MUTED else color(r.subColor, MUTED))
+        }
+        v.setOnClickPendingIntent(R.id.rt_root, open(context, "airstation://withme"))
+    }
+
+    /** Широка плитка «Зі мною» (rooms_me): ключ, «оновлено 11:00», температура, вологість, тиск і висновок. */
+    fun bindWide(context: Context, v: RemoteViews, r: RoomRow) {
+        bindMe(context, v, r, hasSub = false)
+        val old = meStale
+        v.setTextViewText(R.id.rt_time, meTime)
+        v.setTextColor(R.id.rt_time, if (old) YELLOW else MUTED)
+        v.setTextViewText(R.id.rt_p, r.pressure)
+        v.setTextColor(R.id.rt_p, if (old) DIM else MUTED)
+        v.setViewVisibility(R.id.rt_p, if (r.pressure.isEmpty()) View.GONE else View.VISIBLE)
+        v.setTextViewText(R.id.rt_sub, r.sub)
+        v.setTextColor(R.id.rt_sub, if (old) DIM else color(r.subColor, MUTED))
+        v.setViewVisibility(R.id.rt_sub, if (r.sub.isEmpty()) View.GONE else View.VISIBLE)
     }
 }
