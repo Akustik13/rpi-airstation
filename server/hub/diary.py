@@ -74,7 +74,7 @@ SCORE_ITEMS = [  # (ключ, назва шкали, емодзі, слова, �
 ]
 SCORE = {k: (n, e, w, t) for k, n, e, w, t in SCORE_ITEMS}
 RATE_KEYS = ('well', 'mood') + tuple(SCORE)    # що можна обрати для оцінки
-RATE_MAX = 4
+RATE_MAX = 6
 # Уточнення — питаємо лише коли погано (1–2), і все необов'язкове.
 CAUSES = [  # «З чим пов'язуєте?»
     ('c_stress', 'Стрес', '😣'),
