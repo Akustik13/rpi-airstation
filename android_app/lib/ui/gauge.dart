@@ -44,6 +44,7 @@ class ArcGauge extends StatelessWidget {
     this.style = GaugeStyle.scan,
     this.band,
     this.bandLabel,
+    this.labelColor,
     this.ranges,
   });
   final Metric m;
@@ -55,6 +56,9 @@ class ArcGauge extends StatelessWidget {
   /// Внутрішня дуга (мін, макс) за період, напр. тиск за добу.
   final (double, double)? band;
   final String? bandLabel;
+
+  /// Колір підпису [bandLabel] у стилі scan (типово синій, як діапазон); напр. «Сухо» — помаранчевим.
+  final Color? labelColor;
 
   /// Стиль scan: діапазони подвійної шкали [(мін, макс, год)], від довгого до 1 год.
   final List<(double, double, int)>? ranges;
@@ -105,7 +109,7 @@ class ArcGauge extends StatelessWidget {
             width: w,
             height: w * 0.92,
             child: CustomPaint(
-                painter: _ScanPainter(m, value?.toDouble(), lo, hi, step, ranges ?? const [], bandLabel)),
+                painter: _ScanPainter(m, value?.toDouble(), lo, hi, step, ranges ?? const [], bandLabel, labelColor)),
           ),
         );
       }
@@ -358,12 +362,13 @@ class _GaugePainter extends CustomPainter {
 /// 270°, дрібні поділки кольору зон, клин від 0 до тонкої червоної стрілки,
 /// зовні — подвійна шкала (мін–макс за довгий період і за 1 год), пурпурова крапка = зараз.
 class _ScanPainter extends CustomPainter {
-  _ScanPainter(this.m, this.v, this.lo, this.hi, this.step, this.ranges, this.bandLabel);
+  _ScanPainter(this.m, this.v, this.lo, this.hi, this.step, this.ranges, this.bandLabel, [this.labelColor]);
   final Metric m;
   final double? v;
   final double lo, hi, step;
   final List<(double, double, int)> ranges;
   final String? bandLabel;
+  final Color? labelColor;
 
   // Екранні кути (за годинниковою): старт знизу ліворуч, 270° за годинниковою.
   static const a0 = 135 * pi / 180, sw = 270 * pi / 180;
@@ -503,9 +508,10 @@ class _ScanPainter extends CustomPainter {
     final zi = m.zone(v);
     final status = bandLabel ?? (zi != null ? zoneNames[zi] : null);
     if (status != null) {
-      final col = bandLabel != null ? kRangeLong : zoneColors[zi!];
+      final col = bandLabel != null ? (labelColor ?? kRangeLong) : zoneColors[zi!];
       final fs = max(9.0, min(14.0, r * 0.11));
-      tp.text = TextSpan(text: status, style: TextStyle(color: bandLabel != null ? const Color(0xFF8FB8FF) : col, fontSize: fs, fontWeight: FontWeight.w700));
+      final tc = bandLabel != null ? (labelColor ?? const Color(0xFF8FB8FF)) : col;
+      tp.text = TextSpan(text: status, style: TextStyle(color: tc, fontSize: fs, fontWeight: FontWeight.w700));
       tp.layout(maxWidth: r * 1.2);
       final cy = c.dy + r * 0.62;
       canvas.drawRRect(
@@ -518,5 +524,11 @@ class _ScanPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScanPainter o) =>
-      o.v != v || o.lo != lo || o.hi != hi || o.step != step || o.ranges != ranges || o.bandLabel != bandLabel;
+      o.v != v ||
+      o.lo != lo ||
+      o.hi != hi ||
+      o.step != step ||
+      o.ranges != ranges ||
+      o.bandLabel != bandLabel ||
+      o.labelColor != labelColor;
 }

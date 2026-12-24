@@ -112,9 +112,14 @@ class TagStats {
     final f = fake;
     if (f != null) return f(t, key, from, to, points);
     if (TagStore.inDemo) return demoRows(t, key, from, to, points);
+    return hubRows(t.outdoor ? 'out_$key' : 'x${t.shortMac.toLowerCase()}_$key', from, to, points);
+  }
+
+  /// Ряди з сервера за його ключем: мітки — «x<4 hex MAC>_<параметр>» чи «out_<параметр>», станції — сам параметр
+  /// (сервер зберігає історію довше, ніж станція свій тиждень).
+  static Future<List<List<double>>> hubRows(String k, DateTime from, DateTime to, int points) async {
     final x = await Diary.ctx();
     if (x == null) throw const NoServer();
-    final k = t.outdoor ? 'out_$key' : 'x${t.shortMac.toLowerCase()}_$key';
     final u = x.$1.replace(
       path: '/api/${x.$3}/history',
       queryParameters: {

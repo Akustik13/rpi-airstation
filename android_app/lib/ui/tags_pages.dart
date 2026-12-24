@@ -7,17 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/air_sensor.dart';
 import '../services/app_mode.dart';
-import '../services/connector.dart';
 import '../services/diary.dart';
 import '../services/feels.dart';
 import '../services/home_layout.dart';
 import '../services/rooms.dart';
 import '../services/tag_last.dart';
-import '../services/tag_stats.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'app_drawer.dart';
-import 'chart.dart';
+import 'block_section.dart';
+import 'block_views.dart' show BlockSrc;
 import 'common.dart';
 import 'connect_page.dart';
 import 'diary_page.dart';
@@ -25,7 +24,6 @@ import 'ext_sensor_page.dart';
 import 'home_layouts.dart';
 import 'room_cards.dart' show openRooms;
 import 'sensor_help_page.dart';
-import 'tag_trends.dart';
 import 'settings_home.dart';
 import 'station_sensor_page.dart';
 import 'tags_ui.dart';
@@ -111,6 +109,40 @@ List<String> sensorOrder(Station st) {
 
 /// Службові значення мітки (про сам пристрій, а не про повітря): на її сторінці вони внизу, у «Пристрій».
 const tagTechKeys = {'battery', 'voltage', 'iaq_cal', 'iaq_acc', 'gas_resistance'};
+
+/// Значення мітки в порядку важливості: що вона шле зараз, а мовчить — відоме раніше чи з її опису на станції
+/// (state.ext[].params); надворі — ще «відчувається як», одразу за температурою.
+List<String> tagKeys(Station st, TagView v) {
+  final params = (TagStore.stationExt(st)[v.mac.toUpperCase()]?['params'] as List?)?.map((e) => '$e').toList();
+  final vals = v.values.isNotEmpty ? v.values.keys.toList() : TagLast.keysFor(v, params: params);
+  final l = [...tagPriority.where(vals.contains), ...vals.where((k) => !tagPriority.contains(k))];
+  if (v.feels != null) l.insert(l.contains('temperature') ? l.indexOf('temperature') + 1 : 0, 'feels');
+  return l;
+}
+
+/// Що датчик міряє (без службових значень): станція — її показники, мітка — [tagKeys].
+List<String> sensorKeys(Station st, String id) {
+  if (id == kStationSensor) {
+    final s = (st.state?['sensors'] as Map?) ?? const {};
+    return [
+      for (final k in stationKeyOrder)
+        if (s[k] is num) k,
+    ];
+  }
+  final v = TagStore.view(st, id);
+  return v == null ? const [] : tagKeys(st, v).where((k) => !tagTechKeys.contains(k)).toList();
+}
+
+/// Датчик одним словом для підписів: кімната станції чи мітки, брелок — «З собою», без кімнати — назва.
+String sensorName(Station st, String id) {
+  if (id == kStationSensor) {
+    final r = stationRoomOf(st);
+    return r.isEmpty ? 'Станція' : r;
+  }
+  final v = TagStore.view(st, id);
+  if (v == null) return '';
+  return v.carry ? kCarryGroup : (v.group.isNotEmpty ? v.group : v.title);
+}
 
 /// «Зв'язок і подробиці» на сторінці датчика: розгорнуто чи ні (пам'ятається; демо `&dev=1` — розгорнуто).
 class TagDevFold {
@@ -394,16 +426,9 @@ class _TagBody extends StatefulWidget {
 }
 
 class _TagBodyState extends State<_TagBody> {
-  String? _key;
-  final _histKey = GlobalKey(); // плитка «Зараз» торкнута — прокрутити до її графіка
   final _devKey = GlobalKey(); // дотик по верхньому рядку — розгорнути «Зв'язок і подробиці»
-  int _hours = 24;
-  List<List<double>>? _pts;
-  bool _loading = false, _noServer = false;
-  String? _err;
 
   Station get st => widget.station;
-  bool get _demo => st.isDemo;
 
   @override
   void initState() {
@@ -411,7 +436,6 @@ class _TagBodyState extends State<_TagBody> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final v = TagStore.view(st, widget.mac);
       if (v != null) TagLast.want(v, params: _params);
-      _load();
     });
   }
 
@@ -419,66 +443,10 @@ class _TagBodyState extends State<_TagBody> {
   List<String>? get _params =>
       (TagStore.stationExt(st)[widget.mac.toUpperCase()]?['params'] as List?)?.map((e) => '$e').toList();
 
-  List<String> _keys(TagView v) {
-    // зараз і раніше нічого не відомо (мітку не чути) — історію все одно можна взяти з сервера
-    final vals = v.values.isNotEmpty ? v.values.keys.toList() : TagLast.keysFor(v, params: _params);
-    final l = [...tagPriority.where(vals.contains), ...vals.where((k) => !tagPriority.contains(k))];
-    // надворі — ще «відчувається як» (з температури, вологості й вітру), одразу за температурою
-    if (v.feels != null) l.insert(l.contains('temperature') ? l.indexOf('temperature') + 1 : 0, 'feels');
-    return l;
-  }
+  List<String> _keys(TagView v) => tagKeys(st, v);
 
   /// Значення для плитки: «відчувається» рахуємо, решта — як прийшло.
   num? _val(TagView v, String k) => k == 'feels' ? v.feels : v.values[k];
-
-  Future<void> _load() async {
-    final v = TagStore.view(st, widget.mac);
-    if (v == null || !mounted) return;
-    final keys = _keys(v);
-    final meas = keys.where((k) => !tagTechKeys.contains(k)).toList();
-    if (_key == null || !keys.contains(_key)) _key = meas.isNotEmpty ? meas.first : (keys.isEmpty ? null : keys.first);
-    if (_key == null) return;
-    setState(() {
-      _loading = true;
-      _err = null;
-    });
-    try {
-      final k = _key!;
-      final now = DateTime.now();
-      final pts = _demo
-          ? _demoPts(v, k)
-          : (k == 'feels'
-                ? [
-                    for (final r in await TagStats.rows(v, k, now.subtract(Duration(hours: _hours)), now, 240))
-                      [r[0], r[1]],
-                  ]
-                : await TagStore.hubHistory(v, k, hours: _hours));
-      _noServer = !_demo && await Connector.savedCloud() == null;
-      if (mounted) setState(() => _pts = pts);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _pts = [];
-          _err = '$e'.replaceFirst('Exception: ', '');
-        });
-      }
-    }
-    if (mounted) setState(() => _loading = false);
-  }
-
-  List<List<double>> _demoPts(TagView v, String k) {
-    final now = DateTime.now().millisecondsSinceEpoch / 1000;
-    final base = (_val(v, k) ?? 20).toDouble();
-    final amp = switch (k) {
-      'temperature' || 'feels' => 2.5,
-      'humidity' => 7.0,
-      _ => max(1.0, base * 0.04),
-    };
-    return [
-      for (var i = 0; i < 96; i++)
-        [now - (95 - i) * _hours * 3600 / 96, base + amp * sin(i / 9 - 1.2) - amp * 0.3 * cos(i / 3.7)],
-    ];
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -491,9 +459,8 @@ class _TagBodyState extends State<_TagBody> {
         SectionTitle(v.stale && v.values.isNotEmpty ? 'Останні дані · ${ageText(v.age)}' : 'Зараз'),
         // немає зв'язку — значення давні: пригашені, як сірі значення на екрані станції
         Opacity(opacity: v.stale ? 0.55 : 1, child: _values(v)),
-        SectionTitle('Історія', key: _histKey),
-        _history(v),
-        if (_key != null) ...[SectionTitle('Підсумки · ${paramName(_key!).$1}'), TagTrends(view: v, paramKey: _key!)],
+        // свої шкали й графіки (типово — дві шкали, графік за добу й підсумки, як було тут раніше)
+        SensorBlocksSection(src: BlockSrc(st, widget.mac)),
         // про сам пристрій — окремо, під даними: батарея, хто чує, датчик, прошивка
         SectionTitle('Пристрій', key: _devKey),
         _battery(v),
@@ -503,13 +470,8 @@ class _TagBodyState extends State<_TagBody> {
     );
   }
 
-  /// Вибрати показник для графіка й прокрутити до нього (плитки «Зараз», службові рядки в «Пристрій»).
-  void _show(String k) {
-    setState(() => _key = k);
-    _load();
-    final c = _histKey.currentContext;
-    if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
-  }
+  /// Графік показника докладно (плитки «Зараз», службові рядки в «Пристрій»).
+  void _show(String k) => showMetricSheet(context, BlockSrc(st, widget.mac), k);
 
   /// Розгорнути «Зв'язок і подробиці» й прокрутити до них.
   void _openDevice() {
@@ -791,7 +753,7 @@ class _TagBodyState extends State<_TagBody> {
                                 ),
                               ),
                               // торкніться — графік цього значення нижче
-                              Icon(Icons.show_chart, size: 14, color: _key == k ? kAccent : kMuted),
+                              const Icon(Icons.show_chart, size: 14, color: kMuted),
                             ],
                           ),
                           const SizedBox(height: 2),
@@ -846,87 +808,6 @@ class _TagBodyState extends State<_TagBody> {
         onTap: () => openTagSettings(context, st, v.mac),
       ),
     );
-  }
-
-  Widget _history(TagView v) {
-    // вимірювання; службове значення — лише коли його вибрали в «Пристрій»
-    final keys = _keys(v).where((x) => !tagTechKeys.contains(x) || x == _key).toList();
-    final pts = _pts;
-    final k = _key;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              height: 40,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final x in keys)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(paramName(x).$1),
-                        selected: x == k,
-                        onSelected: (_) {
-                          setState(() => _key = x);
-                          _load();
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 6),
-            SegmentedButton<int>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 24, label: Text('Доба')),
-                ButtonSegment(value: 168, label: Text('Тиждень')),
-              ],
-              selected: {_hours},
-              onSelectionChanged: (s) {
-                setState(() => _hours = s.first);
-                _load();
-              },
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 200,
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : (k == null || pts == null || pts.length < 2)
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          _noHistory(v),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: kMuted),
-                        ),
-                      ),
-                    )
-                  : () {
-                      final m = tagMetric(k, outdoor: v.kind == 'outdoor');
-                      return LineChart(series: [Series(m, pts, m.line)]);
-                    }(),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _noHistory(TagView v) {
-    if (_err != null) return 'Не вдалося взяти історію: $_err';
-    if (_noServer) return 'Історія зберігається на сервері — підключіть його: Налаштування → Додаток → Підключення.';
-    if (!v.station) {
-      return 'Історії ще немає. Поки телефон поруч, він сам передає дані мітки на сервер. Цілодобово їх '
-          'збирає станція — прив\'яжіть мітку в «Налаштування мітки».';
-    }
-    return 'Історії ще немає. Вона збирається на сервері, поки станція в інтернеті (або телефон поруч із міткою).';
   }
 
   /// Назва службового значення в «Пристрій».
@@ -987,7 +868,7 @@ class _TagBodyState extends State<_TagBody> {
                     children: [
                       Text(fmtParam(k, v.values[k]), style: const TextStyle(fontWeight: FontWeight.w600)),
                       const SizedBox(width: 6),
-                      Icon(Icons.show_chart, size: 16, color: _key == k ? kAccent : kMuted),
+                      const Icon(Icons.show_chart, size: 16, color: kMuted),
                     ],
                   ),
                   onTap: () => _show(k),
