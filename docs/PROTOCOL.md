@@ -703,3 +703,19 @@ heard:{MAC:{r:dBm, k:"room|carry|outdoor", n:"назва", v:{temperature:…, h
 h_in, co2, voc, pm25_in}, wx:{t_out, h_out, p, wind, cloud, pm25_out, pm10_out, pollen_*}}]}` (`air` — повітря людини з
 обраного джерела, `wx` — погода й пил з інтернету в точці, лише з `wx=1`); `DELETE /api/<id>/whereabouts` — стерти трек.
 Записи особисті (з акаунтами — лише свої), зберігаються 180 днів.
+Поле `bt` запису (`1` | `0`) — чи міг телефон чути мітки (Bluetooth увімкнено); старі додатки його не шлють.
+### Хаб: звіти «повітря навколо мене» (`air_report.py`)
+`GET /api/<id>/report/air?period=day|week|month|year&date=YYYY-MM-DD&tz=<хв>` — скільки часу людина провела в яких
+умовах (лише свій звіт). Доба ділиться на відрізки по 10 хв, місце — за записами «де я»: станція чи мітка кімнати —
+удома; лише брелок без координат дому або нічого домашнього при `bt=1` — не вдома (пил, пилок і погода з інтернету для
+координат телефона); без записів — невідомо. Відповідь: `{period, from, to, today, first, days, open, total, prev:{good,
+diff}, ok, head, where, short, facts:[{key, emoji, level, min, text, place}], tip}` + `line:{air, at, names}` для дня (144
+символи: `0..2` рівень, `.` немає датчика, `-` невідомо; `at` — літера місця) або `bars:[{k, home, away, good, warn, bad}]`.
+`total` — хвилини: `home, away, net` (за даними інтернету), `places:{назва:{at, min, good, warn, bad}}`, `air`, `climate`,
+`storm`, `pollen` = `{good, warn, bad}`, `m:{co2|voc|iaq|pm25|pm10|t|h:{good, warn, bad, min, max, max_ts, avg}}`,
+`in:{показник:{місце: хв поза нормою}}`. Межі good/warn: CO₂ 800/1200, VOC 150/250, IAQ 100/150, PM2.5 12/35, PM10 45/75.
+Підсумки діб лежать у `air_day` без координат і живуть довше за трек (180 днів); `DELETE …/whereabouts` стирає і їх.
+
+`GET /api/<id>/report/morning?tz=<хв>` → `{day, short, night:{place, min, items, text, bad, warn}, body, tip:{emoji, title,
+text, why}, guess:{text, strength, sure, n}, risks, wait_sleep, learn:{days, need_days, nights, need_nights}}`. `guess` — один
+помічений зв'язок (припущення), той самий не частіше ніж раз на 14 днів; `wait_sleep` — годинник ще не передав сон.

@@ -85,17 +85,20 @@ PREV_TAGS = {  # що було напередодні (з записів щод�
 }
 NIGHT_NAMES = {'co2': 'CO₂ у спальні вночі', 't_in': 'температура в спальні вночі',
                'h_in': 'вологість у спальні вночі', 'voc': 'леткі речовини (VOC) вночі',
-               'pm25_in': 'пил PM2.5 у кімнаті вночі'}
+               'pm25_in': 'пил PM2.5 у кімнаті вночі',
+               'stuffy_prev': 'годин у задусі (CO₂) напередодні', 'away_prev': 'годин не вдома напередодні'}
+AIR_FACTORS = ('stuffy_prev', 'away_prev')     # зі звітів «повітря навколо мене» (air_report)
 
 
-def body_links(health, nights, tags_by_day, min_days=LINK_MIN):
+def body_links(health, nights, tags_by_day, min_days=LINK_MIN, air=None):
     """Сон і пульс спокою ↔ ніч і напередодні.
+    air {day: {stuffy_prev, away_prev}} — години попереднього дня зі звітів про повітря.
     health {day: {sleep_h, steps, rhr}}; nights {day: фактори о 3:00 тієї ночі}; tags_by_day {day: set(теги)}.
     → {n, need, ready, links:[{target, factor, text, strength, rho|diff, p, q}]}"""
     rows = []
     for day, h in sorted((health or {}).items()):
         prev = _prev_day(day)
-        f = dict(nights.get(day) or {})
+        f = {**(nights.get(day) or {}), **((air or {}).get(day) or {})}
         hp = health.get(prev) or {}
         if hp.get('steps') is not None:
             f['steps_prev'] = hp['steps']
@@ -110,7 +113,7 @@ def body_links(health, nights, tags_by_day, min_days=LINK_MIN):
     tests = []
     acts = sorted({t for _, _, _, tg in rows for t in tg if t.startswith('a_') or t in PREV_TAGS})
     for tk, (tname, tunit, tnd, hi_w, lo_w) in BODY_TARGETS.items():
-        for fk in NIGHT_FACTORS + ('steps_prev', 'sleep_h'):
+        for fk in NIGHT_FACTORS + AIR_FACTORS + ('steps_prev', 'sleep_h'):
             if fk == tk:
                 continue
             pairs = [(f[fk], h[tk]) for _, h, f, _ in rows if f.get(fk) is not None and h.get(tk) is not None]
@@ -133,7 +136,7 @@ def body_links(health, nights, tags_by_day, min_days=LINK_MIN):
             m_lo, m_hi = dm._mean(lo), dm._mean(hi)
             fname, funit, fnd_ = _fname(fk)
             word = hi_w if m_hi > m_lo else lo_w
-            text = (f'{tname[0].upper() + tname[1:]} {word}, коли {fname} вище (≥ {dm._fmt(q3, fnd_, funit, fk == "dp24")}): '
+            text = (f'{tname[0].upper() + tname[1:]} {word}, коли {fname} {"більше" if fk in AIR_FACTORS else "вище"} (≥ {dm._fmt(q3, fnd_, funit, fk == "dp24")}): '
                     f'{dm._fmt(m_hi, tnd, tunit)} проти {dm._fmt(m_lo, tnd, tunit)}')
             tests.append((p, {'kind': 'num', 'target': tk, 'factor': fk, 'rho': round(rho, 2), 'p': round(p, 4),
                               'n': len(pairs), 'hi': {'thr': round(q3, 2), 'mean': round(m_hi, 2)},
@@ -183,7 +186,7 @@ def _fname(fk):
     else:
         name = dm._low(dm.FACTORS[fk][0])
     _, unit, nd, _, _ = dm.FACTORS.get(fk, ('', '', 0, '', ''))
-    return name, unit, nd
+    return (name, 'год', 1) if fk in AIR_FACTORS else (name, unit, nd)
 
 
 # --- поради ---

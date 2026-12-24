@@ -89,7 +89,8 @@ def same_room(a, b):
 
 
 def clean_row(r, now=None):
-    """Один запис телефона → dict або None. {ts, tz, st, lat, lon, acc, heard: {MAC: {r, k, n, v}}}."""
+    """Один запис телефона → dict або None. {ts, tz, st, bt, lat, lon, acc, heard: {MAC: {r, k, n, v}}}.
+    bt — чи міг телефон чути мітки (Bluetooth увімкнено); None — старий додаток цього не каже."""
     now = now or time.time()
     if not isinstance(r, dict):
         return None
@@ -100,7 +101,8 @@ def clean_row(r, now=None):
     if not now - 14 * 86400 < ts < now + 600:
         return None
     out = {'ts': ts, 'tz': 0, 'st': 1 if r.get('st') else 0, 'lat': None, 'lon': None, 'acc': None, 'heard': {},
-           'sr': _room(r.get('sr'))}
+           'sr': _room(r.get('sr')),
+           'bt': None if r.get('bt') is None else 1 if r['bt'] else 0}
     try:
         out['tz'] = max(-840, min(int(r.get('tz') or 0), 840))
     except (TypeError, ValueError):
@@ -197,6 +199,8 @@ class Where:
         ''')
         if 'sr' not in [c[1] for c in self.c.execute('PRAGMA table_info(where_log)')]:
             self.c.execute("ALTER TABLE where_log ADD COLUMN sr TEXT DEFAULT ''")   # v7.04: кімната станції
+        if 'bt' not in [c[1] for c in self.c.execute('PRAGMA table_info(where_log)')]:
+            self.c.execute('ALTER TABLE where_log ADD COLUMN bt INTEGER')            # чи був увімкнений Bluetooth
         self.c.commit()
         self._pruned = 0
 
@@ -220,10 +224,10 @@ class Where:
             r = clean_row(raw, now)
             if r is None:
                 continue
-            self.c.execute('INSERT OR REPLACE INTO where_log(dev, person, ts, tz, st, lat, lon, acc, heard, sr) '
-                           'VALUES(?,?,?,?,?,?,?,?,?,?)',
+            self.c.execute('INSERT OR REPLACE INTO where_log(dev, person, ts, tz, st, lat, lon, acc, heard, sr, bt) '
+                           'VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                            (dev, person or '', r['ts'], r['tz'], r['st'], r['lat'], r['lon'], r['acc'],
-                            json.dumps(r['heard'], ensure_ascii=False), r['sr']))
+                            json.dumps(r['heard'], ensure_ascii=False), r['sr'], r['bt']))
             n += 1
             for mac, h in r['heard'].items():
                 p = prefix(mac)
@@ -242,18 +246,18 @@ class Where:
     @staticmethod
     def _row(r):
         return {'ts': r[0], 'tz': r[1], 'st': r[2], 'lat': r[3], 'lon': r[4], 'acc': r[5],
-                'heard': json.loads(r[6] or '{}'), 'sr': (r[7] if len(r) > 7 else '') or ''}
+                'heard': json.loads(r[6] or '{}'), 'sr': r[7] or '', 'bt': r[8]}
 
     def at(self, dev, person, ts, near=NEAR):
         """Найближчий до ts запис телефона (±near с) або None."""
-        r = self.c.execute('SELECT ts, tz, st, lat, lon, acc, heard, sr FROM where_log WHERE dev=? AND person=? '
+        r = self.c.execute('SELECT ts, tz, st, lat, lon, acc, heard, sr, bt FROM where_log WHERE dev=? AND person=? '
                            'AND ts BETWEEN ? AND ? ORDER BY ABS(ts-?) LIMIT 1',
                            (dev, person or '', int(ts - near), int(ts + near), int(ts))).fetchone()
         return self._row(r) if r else None
 
     def track(self, dev, person, t0, t1, limit=5000):
         return [self._row(r) for r in self.c.execute(
-            'SELECT ts, tz, st, lat, lon, acc, heard, sr FROM where_log WHERE dev=? AND person=? AND ts BETWEEN ? AND ? '
+            'SELECT ts, tz, st, lat, lon, acc, heard, sr, bt FROM where_log WHERE dev=? AND person=? AND ts BETWEEN ? AND ? '
             'ORDER BY ts LIMIT ?', (dev, person or '', int(t0), int(t1), limit))]
 
     def forget(self, dev, person):
