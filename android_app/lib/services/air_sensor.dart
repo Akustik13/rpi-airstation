@@ -268,6 +268,16 @@ class SensorSeen {
   String get title => name.isNotEmpty ? name : mac;
 }
 
+/// Назва мітки з пакета. Прошивка шле скорочене «AirSens» (повна назва «AirSens-XXXX» — кінець адреси — є лише
+/// після з'єднання), тож усі мітки виглядали однаково: доповнюємо кінцем адреси, як у повній назві.
+String tagAdvName(String adv, String mac, bool isAs) {
+  if (isAs && (adv.isEmpty || adv == 'AirSens')) {
+    final h = mac.replaceAll(':', '').toUpperCase();
+    return 'AirSens-${h.substring(h.length - 4)}';
+  }
+  return adv;
+}
+
 /// Ключі вимірювань, які мітка оголошує бітами caps (усе, що вона взагалі може міряти).
 final Set<String> capKeys = {for (final p in capParams) p.$2};
 
@@ -362,7 +372,8 @@ class AirSensorScanner {
       final isAs = md != null && md.length >= 2 && md[0] == 0x41 && md[1] == 0x53;
       if (sd == null && !isAs) continue;
       final s = old ?? (found[mac] = SensorSeen(mac, device: r.device));
-      if (ad.advName.isNotEmpty) s.name = ad.advName;
+      final nm = tagAdvName(ad.advName, mac, isAs);
+      if (nm.isNotEmpty) s.name = nm;
       s.rssi = r.rssi;
       s.seen = r.timeStamp;
       s.airsensor |= isAs;

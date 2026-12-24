@@ -88,6 +88,13 @@ void main() {
     expect(tagModelUa(f, 'BME688', fw: 204), closeTo(tagModelUa({...f, 'log_period_min': 0}, 'BME688', fw: 204), 0.2));
   });
 
+  test('tag name from the advert: the shortened "AirSens" gets the end of the address', () {
+    expect(tagAdvName('AirSens', 'E2:00:E1:0E:a4:60', true), 'AirSens-A460');
+    expect(tagAdvName('', 'E2:00:E1:0E:A4:60', true), 'AirSens-A460');
+    expect(tagAdvName('Kitchen', 'E2:00:E1:0E:A4:60', true), 'Kitchen');
+    expect(tagAdvName('', 'E2:00:E1:0E:A4:60', false), '');
+  });
+
   test('battery estimate: self-discharge, CR2032 with the gas heater, unsaved settings', () {
     final cfg = {'meas_period_s': 600, 'adv_interval_ms': 10000, 'tx_power': 0x19, 'gas_enable': 0, 'led_mode': 0, 'batt_type': 3};
     // 2 × AA, максимальна автономність: обмежує саморозряд і термін, а не мітка

@@ -1431,7 +1431,8 @@ class TagStore {
       final isAs = md != null && md.length >= 2 && md[0] == 0x41 && md[1] == 0x53;
       if (sd == null && !isAs) continue;
       final s = _found.putIfAbsent(mac, () => SensorSeen(mac, device: r.device));
-      if (ad.advName.isNotEmpty) s.name = ad.advName;
+      final nm = tagAdvName(ad.advName, mac, isAs);
+      if (nm.isNotEmpty) s.name = nm;
       s.rssi = r.rssi;
       s.seen = r.timeStamp;
       s.airsensor |= isAs;
