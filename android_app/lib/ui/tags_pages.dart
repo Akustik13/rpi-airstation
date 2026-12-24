@@ -529,7 +529,7 @@ class _TagBodyState extends State<_TagBody> {
 
   /// Коротко про батарею для верхнього рядка: «≈ 18 міс.» або «99%».
   String? _battShort(TagView v) {
-    final e = _battEst(v);
+    final e = tagBattEstimate(v);
     if (e.days >= 0) return BattInfo.daysText(e.days);
     final p = v.values['battery'];
     return p == null ? null : '${p.round()}%';
@@ -834,24 +834,9 @@ class _TagBodyState extends State<_TagBody> {
     );
   }
 
-  /// Прогноз батарейки: на скільки вистачить при теперішніх налаштуваннях, або чого для прогнозу бракує.
-  BattEstimate _battEst(TagView v) {
-    final batt = v.info['batt'] is Map ? v.info['batt'] as Map : null;
-    final cfg = v.info['cfg'] is Map ? v.info['cfg'] as Map : TagCfgCache.of(v.mac);
-    final volts = v.values['voltage'];
-    return BattEstimate.of(
-      batt: batt,
-      cfg: cfg,
-      sensor: v.info['sensor']?.toString(),
-      fw: v.info['fw'] == null ? null : fwNum('${v.info['fw']}'),
-      pct: v.values['battery'],
-      mv: volts is num ? (volts < 10 ? volts * 1000 : volts) : null,
-    );
-  }
-
   /// Батарейка: на скільки вистачить, або чого для прогнозу бракує (дотик — налаштування мітки).
   Widget _battery(TagView v) {
-    final e = _battEst(v);
+    final e = tagBattEstimate(v);
     return Card(
       child: ListTile(
         leading: Icon(e.days >= 0 ? Icons.battery_std : Icons.battery_unknown, color: kAccent),

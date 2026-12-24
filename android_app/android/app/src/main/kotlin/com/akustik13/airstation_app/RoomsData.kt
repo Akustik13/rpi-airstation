@@ -25,6 +25,14 @@ class RoomRow(j: JSONObject, val index: Int) {
     val subColor: String = j.optString("sc")
     val lost: Boolean = j.optBoolean("lost")
 
+    /** Батарея сідає ([low]) і скільки лишилось: «3 дні», без прогнозу — «3%», або "". */
+    val low: Boolean = j.optBoolean("low")
+    val battery: String = j.optString("bat")
+
+    /** Погода надворі (sun, rain, snow…) і що саме не так у кімнаті (dry, gas…): значки, "" — без значка. */
+    val weather: String = j.optString("wx")
+    val subIcon: String = j.optString("si")
+
     /** Коли дані, мс. */
     val ts: Long = j.optLong("ts")
 
@@ -79,6 +87,7 @@ class RoomsData(d: SharedPreferences) {
         const val GREEN = 0xFF3DDC97.toInt()
         const val YELLOW = 0xFFF5C445.toInt()
         const val ORANGE = 0xFFFFA45C.toInt()
+        const val RED = 0xFFF87171.toInt()
 
         fun color(s: String, def: Int): Int = try {
             if (s.isEmpty()) def else Color.parseColor(s)
@@ -112,11 +121,42 @@ class RoomsData(d: SharedPreferences) {
             else -> R.drawable.wi_room
         }
 
+        fun weatherIcon(name: String): Int = when (name) {
+            "sun" -> R.drawable.wx_sun
+            "moon" -> R.drawable.wx_moon
+            "part" -> R.drawable.wx_part
+            "cloud" -> R.drawable.wx_cloud
+            "fog" -> R.drawable.wx_fog
+            "rain" -> R.drawable.wx_rain
+            "snow" -> R.drawable.wx_snow
+            "storm" -> R.drawable.wx_storm
+            else -> 0
+        }
+
+        fun subIcon(name: String): Int = when (name) {
+            "dry" -> R.drawable.wi_dry
+            "wet" -> R.drawable.wi_wet
+            "temp" -> R.drawable.wi_temp
+            "gas" -> R.drawable.wi_gas
+            "leaf" -> R.drawable.wi_leaf
+            "dust" -> R.drawable.wi_dust
+            else -> 0
+        }
+
         fun open(context: Context, uri: String) =
             HomeWidgetLaunchIntent.getActivity(context, MainActivity::class.java, Uri.parse(uri))
     }
 
-    /** Заповнити плитку (rooms_tile, rooms_mini, room_widget — ті самі id). У rooms_mini немає рядка висновку.
+    /** Значок [res] у [id] (0 — сховати); [tint] null — власні кольори малюнка. */
+    private fun image(v: RemoteViews, id: Int, res: Int, tint: Int? = null) {
+        v.setViewVisibility(id, if (res == 0) View.GONE else View.VISIBLE)
+        if (res == 0) return
+        v.setImageViewResource(id, res)
+        if (tint != null) v.setInt(id, "setColorFilter", tint)
+    }
+
+    /** Заповнити плитку (rooms_tile, rooms_mini, room_widget — ті самі id). У rooms_mini немає рядка висновку,
+     *  а червона батарея чи погода стає на місце значка кімнати: поруч із назвою їй вузько.
      *  «Зі мною» — зелений ключ (чути) чи сірий (давно не чули); без висновку про повітря — тиск. */
     fun bind(context: Context, v: RemoteViews, r: RoomRow, hasSub: Boolean) {
         if (r.isMe) {
@@ -125,15 +165,27 @@ class RoomsData(d: SharedPreferences) {
         }
         val old = r.lost || stale
         v.setTextViewText(R.id.rt_name, r.name)
-        v.setImageViewResource(R.id.rt_icon, if (r.lost) R.drawable.wi_off else icon(r.icon))
-        v.setInt(R.id.rt_icon, "setColorFilter", if (r.lost) ORANGE else MUTED)
+        val wx = if (old) 0 else weatherIcon(r.weather)
+        if (!hasSub && r.low) {
+            image(v, R.id.rt_icon, R.drawable.wi_batt, RED)
+        } else if (!hasSub && wx != 0) {
+            image(v, R.id.rt_icon, wx)
+        } else {
+            image(v, R.id.rt_icon, if (r.lost) R.drawable.wi_off else icon(r.icon), if (r.lost) ORANGE else MUTED)
+        }
         v.setTextViewText(R.id.rt_val, r.value)
         v.setTextColor(R.id.rt_val, if (old) DIM else TEXT)
         v.setTextViewText(R.id.rt_val2, r.value2)
         v.setTextColor(R.id.rt_val2, if (old) DIM else color(r.color2, MUTED))
         if (hasSub) {
             v.setTextViewText(R.id.rt_sub, r.sub)
-            v.setTextColor(R.id.rt_sub, if (r.lost) ORANGE else if (stale) DIM else color(r.subColor, MUTED))
+            val c = if (r.lost) ORANGE else if (stale) DIM else color(r.subColor, MUTED)
+            v.setTextColor(R.id.rt_sub, c)
+            image(v, R.id.rt_si, if (r.lost) 0 else subIcon(r.subIcon), c)
+            image(v, R.id.rt_wx, wx)
+            image(v, R.id.rt_bat, if (r.low) R.drawable.wi_batt else 0, RED)
+            v.setTextViewText(R.id.rt_bat_t, r.battery)
+            v.setViewVisibility(R.id.rt_bat_t, if (r.low && r.battery.isNotEmpty()) View.VISIBLE else View.GONE)
         }
         v.setOnClickPendingIntent(R.id.rt_root, open(context, "airstation://room?i=${r.index}"))
     }
@@ -150,7 +202,9 @@ class RoomsData(d: SharedPreferences) {
         if (hasSub) {
             val sub = r.sub.ifEmpty { r.pressure }
             v.setTextViewText(R.id.rt_sub, sub)
-            v.setTextColor(R.id.rt_sub, if (old) DIM else if (r.sub.isEmpty()) MUTED else color(r.subColor, MUTED))
+            val c = if (old) DIM else if (r.sub.isEmpty()) MUTED else color(r.subColor, MUTED)
+            v.setTextColor(R.id.rt_sub, c)
+            image(v, R.id.rt_si, subIcon(r.subIcon), c)
         }
         v.setOnClickPendingIntent(R.id.rt_root, open(context, "airstation://withme"))
     }
@@ -165,7 +219,9 @@ class RoomsData(d: SharedPreferences) {
         v.setTextColor(R.id.rt_p, if (old) DIM else MUTED)
         v.setViewVisibility(R.id.rt_p, if (r.pressure.isEmpty()) View.GONE else View.VISIBLE)
         v.setTextViewText(R.id.rt_sub, r.sub)
-        v.setTextColor(R.id.rt_sub, if (old) DIM else color(r.subColor, MUTED))
+        val c = if (old) DIM else color(r.subColor, MUTED)
+        v.setTextColor(R.id.rt_sub, c)
+        image(v, R.id.rt_si, subIcon(r.subIcon), c)
         v.setViewVisibility(R.id.rt_sub, if (r.sub.isEmpty()) View.GONE else View.VISIBLE)
     }
 }

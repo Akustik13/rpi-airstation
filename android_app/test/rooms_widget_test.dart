@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:airstation_app/services/rooms.dart';
 import 'package:airstation_app/services/rooms_widget.dart';
 import 'package:airstation_app/services/tag_store.dart';
+import 'package:airstation_app/services/weather_widget.dart';
 import 'package:airstation_app/services/widget_prefs.dart';
 import 'package:airstation_app/services/with_me.dart';
+import 'package:airstation_app/ui/home_house.dart' show roomState;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -31,6 +33,7 @@ void main() {
     DateTime? at,
     bool noStation = false,
     WithMeState withMe = const WithMeState(),
+    Forecast? forecast,
   }) => RoomsWidgetSync.compose(
     Rooms.fromState(
       noStation
@@ -46,6 +49,7 @@ void main() {
     prev: prev,
     hasStation: !noStation,
     withMe: withMe,
+    forecast: forecast,
   );
   Map row(Map d, String id) => (d['rooms'] as List).firstWhere((r) => r['id'] == id) as Map;
   final all = {'B': tag(19.8, 52), 'W': tag(23.6, 78), 'O': tag(-2.1, 88), 'K': tag(22, 40)};
@@ -53,9 +57,9 @@ void main() {
   test('станція й мітки разом, порядок як у додатку, найгірша кімната в заголовку', () {
     final d = run(all);
     expect([for (final r in d['rooms']) r['name']], ['Вітальня', 'Спальня', 'Ванна', 'Надворі']);
-    expect([d['title'], d['tc'], d['key']], ['Ванна: дуже волого', RoomsWidgetSync.cool, 'near']);
-    expect([row(d, 'вітальня')['v'], row(d, 'вітальня')['v2'], row(d, 'вітальня')['sub']], ['22.4°', '41%', 'CO₂ 780 · норма']);
-    expect([row(d, 'ванна')['sub'], row(d, 'ванна')['c2']], ['дуже волого', RoomsWidgetSync.cool]);
+    expect([d['title'], d['tc'], d['key']], ['Ванна: волого', RoomsWidgetSync.cool, 'near']);
+    expect([row(d, 'вітальня')['v'], row(d, 'вітальня')['v2'], row(d, 'вітальня')['sub']], ['22.4°', '41%', 'комфорт · CO₂ 780']);
+    expect([row(d, 'ванна')['sub'], row(d, 'ванна')['c2']], ['волого', RoomsWidgetSync.cool]);
     expect(row(d, 'спальня')['sub'], 'комфорт');
     // надворі вологість 88 % — не відхилення; мінус — справжній
     expect([row(d, 'надворі')['v'], row(d, 'надворі')['lvl'], row(d, 'надворі')['c2']], ['−2.1°', 0, '']);
@@ -96,7 +100,7 @@ void main() {
 
   test('погане повітря червоним, нова мітка без даних, порожньо', () {
     final d = run({}, state: {'name': 'A', 'sensors': {'co2': 1450, 'temperature': 22, 'humidity': 40}}, tags: [metas.first]);
-    expect([d['title'], d['tc']], ['Вітальня: CO₂ 1450 · погано', RoomsWidgetSync.bad]);
+    expect([d['title'], d['tc']], ['Вітальня: задушливо · CO₂ 1450', RoomsWidgetSync.bad]);
     expect([row(d, 'спальня')['v'], row(d, 'спальня')['sub']], ['—', 'ще немає даних']);
     expect(RoomsWidgetSync.compose([])['rooms'], isEmpty);
     expect(decodeWidgetLaunch(Uri.parse('airstation://room?i=2')), (page: 'room', index: 2));
@@ -138,5 +142,53 @@ void main() {
     final back = RoomsWidgetSync.withMeOnly(out, WithMeState(fob: fobAt), now)!;
     expect([back['me']['v'], back['me']['away']], ['18.0°', false]);
     expect(RoomsWidgetSync.withMeOnly(first, const WithMeState(), now), isNull);
+  });
+
+  test('віджет каже те саме, що Головна: якість повітря з газу мітки, сухо', () {
+    Map<String, Map> bed(num iaq, [num cal = 100]) =>
+        {...all, 'B': tag(21.9, 34, more: {'iaq': iaq, 'iaq_cal': cal}), 'W': tag(23, 25)};
+    final d = run(bed(84));
+    expect([row(d, 'спальня')['sub'], row(d, 'спальня')['sc'], row(d, 'спальня')['si'], row(d, 'спальня')['lvl']],
+        ['повітря помірне', RoomsWidgetSync.warn, 'leaf', 1]);
+    expect([row(d, 'ванна')['sub'], row(d, 'ванна')['si']], ['сухо', 'dry']);
+    expect(row(run(bed(210)), 'спальня')['sub'], 'повітря погане');
+    // датчик ще калібрується — не судимо
+    expect(row(run(bed(210, 40)), 'спальня')['sub'], 'комфорт');
+    for (final r in Rooms.fromState(null, TagStore.viewsFrom(bed(84), {}, metas, stateTs: s, now: now))) {
+      if (r.carry || r.outdoor) continue;
+      expect(row(d, r.name.toLowerCase())['sub'], roomState(r).text.split(' — ').first);
+    }
+  });
+
+  test('батарея сідає: скільки лишилось, а висновок про кімнату лишається', () {
+    Map bath(int days, {num pct = 3}) => {
+      ...tag(23.4, 45, more: {'battery': pct}),
+      'batt': {'t': 4, 'cap': 1200, 'used': 1160000, 'ua': 500, 'days': days},
+    };
+    Map r(Map b) => row(run({...all, 'W': b}), 'ванна');
+    expect([r(bath(3))['low'], r(bath(3))['bat'], r(bath(3))['sub']], [true, '3 дні', 'комфорт']);
+    expect([for (final d in [0, 1, 5, 11, 21, 22]) r(bath(d))['bat']],
+        ['до доби', '1 день', '5 днів', '11 днів', '21 день', '22 дні']);
+    expect(r(bath(400))['bat'], '3%'); // прогноз не схожий на порожню батарею
+    expect(r(tag(23, 45, more: {'battery': 3}))['bat'], '3%'); // прогнозу немає
+    expect(r(bath(3, pct: 80)).containsKey('low'), isFalse);
+  });
+
+  test('погода біля «Надворі»', () {
+    Forecast fc(int code, DateTime at) => Forecast(
+      codes: [(at, code)],
+      winds: [(at, 20.0)],
+      sunrise: DateTime(2026, 12, 24, 8, 12),
+      sunset: DateTime(2026, 12, 24, 16, 5),
+      at: at,
+    );
+    String wx(int c, [DateTime? t]) => RoomsWidgetSync.weather(fc(c, t ?? now), t ?? now);
+    expect([for (final c in [0, 2, 3, 48, 61, 80, 73, 86, 95]) wx(c)],
+        ['sun', 'part', 'cloud', 'fog', 'rain', 'rain', 'snow', 'snow', 'storm']);
+    expect(wx(0, DateTime(2026, 12, 24, 20)), 'moon');
+    expect(RoomsWidgetSync.weather(fc(0, now.subtract(const Duration(hours: 5))), now), ''); // давній прогноз
+    final d = run(all, forecast: fc(73, now));
+    expect(row(d, 'надворі')['wx'], 'snow');
+    expect(row(d, 'спальня').containsKey('wx'), isFalse);
   });
 }
