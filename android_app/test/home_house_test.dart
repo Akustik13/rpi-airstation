@@ -16,8 +16,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-TagView tag(String mac, String group, String kind, Map<String, dynamic> vals, {int age = 10}) =>
-    TagView(TagMeta(mac)..group = group..kind = kind, vals: vals, age: age, phoneAge: age, phonePeriod: 2);
+TagView tag(String mac, String group, String kind, Map<String, dynamic> vals, {int age = 10}) => TagView(
+  TagMeta(mac)
+    ..group = group
+    ..kind = kind,
+  vals: vals,
+  age: age,
+  phoneAge: age,
+  phonePeriod: 2,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -60,13 +67,26 @@ void main() {
   });
 
   test('плитки: що міряє датчик (з того, що він надсилає), стан кімнати одним рядком', () {
-    final st = Station()..state = {'name': 'AirStation', 'room': 'Вітальня', 'sensors': {'temperature': 22.0}};
-    final rooms = Rooms.build([st], tags: [
-      tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 21.0, 'humidity': 25, 'pressure': 1000, 'battery': 80}),
-      // газ мітки ще калібрується — якість повітря не оцінюємо
-      tag('AA:00:00:00:00:03', 'Кухня', 'room', {'temperature': 22.0, 'humidity': 45, 'iaq': 220, 'iaq_cal': 40}),
-      tag('AA:00:00:00:00:04', '', 'carry', {'temperature': 30.0, 'humidity': 20}, age: 4000),
-    ]);
+    final st = Station()
+      ..state = {
+        'name': 'AirStation',
+        'room': 'Вітальня',
+        'sensors': {'temperature': 22.0},
+      };
+    final rooms = Rooms.build(
+      [st],
+      tags: [
+        tag('AA:00:00:00:00:02', 'Спальня', 'room', {
+          'temperature': 21.0,
+          'humidity': 25,
+          'pressure': 1000,
+          'battery': 80,
+        }),
+        // газ мітки ще калібрується — якість повітря не оцінюємо
+        tag('AA:00:00:00:00:03', 'Кухня', 'room', {'temperature': 22.0, 'humidity': 45, 'iaq': 220, 'iaq_cal': 40}),
+        tag('AA:00:00:00:00:04', '', 'carry', {'temperature': 30.0, 'humidity': 20}, age: 4000),
+      ],
+    );
     Room room(String t) => rooms.firstWhere((r) => r.title == t);
 
     expect(roomCaps(room('Спальня')), ['t', 'h', 'p']);
@@ -86,7 +106,9 @@ void main() {
     expect(quietText(2400), 'мовчить 40 хв');
   });
 
-  testWidgets('Головна «Дім»: підсумок, надворі, кімнати; «Детально» для всіх плиток; сховане не видно', (tester) async {
+  testWidgets('Головна «Дім»: підсумок, надворі, кімнати; «Детально» для всіх плиток; сховане не видно', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     await tester.runAsync(() async {
       await AppMode.load();
@@ -146,16 +168,30 @@ void main() {
     final kitchen = tag('AA:00:00:00:00:01', 'Кухня', 'room', {'temperature': 21.6, 'humidity': 45});
     // брелок — не дім: його клімат у рядок не йде
     expect(HouseAwayLine.summary(rooms([fob, kitchen])), (0, 'усе добре · 22°'));
-    final dry = HouseAwayLine.summary(rooms([fob, kitchen, tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 20.6, 'humidity': 24})]));
+    final dry = HouseAwayLine.summary(
+      rooms([
+        fob,
+        kitchen,
+        tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 20.6, 'humidity': 24}),
+      ]),
+    );
     expect(dry.$2, 'у спальні сухо, 24%');
     expect(dry.$1, greaterThan(0));
-    final two = HouseAwayLine.summary(rooms([
-      tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 21.0, 'humidity': 24}),
-      tag('AA:00:00:00:00:03', 'Ванна', 'room', {'temperature': 24.0, 'humidity': 85}),
-    ]));
+    final two = HouseAwayLine.summary(
+      rooms([
+        tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 21.0, 'humidity': 24}),
+        tag('AA:00:00:00:00:03', 'Ванна', 'room', {'temperature': 24.0, 'humidity': 85}),
+      ]),
+    );
     expect(two.$2, endsWith(' · і ще 1'));
-    expect(HouseAwayLine.summary(rooms([tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 21.0}, age: 9000)])),
-        (null, 'датчики зараз не на зв’язку'));
+    expect(
+      HouseAwayLine.summary(
+        rooms([
+          tag('AA:00:00:00:00:02', 'Спальня', 'room', {'temperature': 21.0}, age: 9000),
+        ]),
+      ),
+      (null, 'датчики зараз не на зв’язку'),
+    );
     expect(HouseAwayLine.summary(rooms([fob])), (null, 'кімнат ще немає'));
   });
 
@@ -179,7 +215,13 @@ void main() {
     WithMe.state.value = WithMeState(
       away: true,
       since: now - 3600,
-      fob: WithMeFob('D4:8A:FC:12:B4:0C', ts: now - 240, name: 'Ключі', vals: {'temperature': 17.6, 'humidity': 52, 'pressure': 1016}, iaq: 38),
+      fob: WithMeFob(
+        'D4:8A:FC:12:B4:0C',
+        ts: now - 240,
+        name: 'Ключі',
+        vals: {'temperature': 17.6, 'humidity': 52, 'pressure': 1016},
+        iaq: 38,
+      ),
     );
     HereWeather.now.value = HereWx(t: 4.2, h: 81, wind: 14, code: 3, lat: 50.4, lon: 30.6, at: DateTime.now());
     Future<void> pump() async {
@@ -225,5 +267,53 @@ void main() {
       await HouseOrder.reset();
       await st.disconnect();
     });
+  });
+
+  testWidgets('затиснути плитку: одна мітка — її меню; кімната зі станцією — що в кімнаті й «Кімнати дому»', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.runAsync(() async {
+      await AppMode.load();
+      await HouseOrder.load();
+      await HouseView.load();
+    });
+    final st = Station();
+    await tester.runAsync(() async {
+      await st.connect(DemoTransport());
+      await TagStore.demo(st);
+    });
+    HomeLayout.layout.value = 'rooms';
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 3200);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(
+          body: DashboardTab(station: st, onOpenChart: (_) {}, onAll: () {}, onWell: () {}, onControl: () {}),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    Finder tile(String room) => find.ancestor(of: find.text(room), matching: find.byType(RoomTile)).first;
+    // кімната станції: станція й «Кімнати дому»
+    await tester.longPress(tile('Вітальня'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Станція AirStation'), findsOneWidget);
+    expect(find.text('Кімнати дому'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Кімнати дому'))).pop();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // одна мітка — її звичне меню (назва, де мітка, на Головній)
+    await tester.longPress(tile('Спальня'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Де мітка'), findsOneWidget);
+    expect(find.text('Показувати на Головній'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(st.disconnect);
   });
 }

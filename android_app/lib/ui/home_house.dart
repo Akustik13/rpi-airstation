@@ -1091,6 +1091,8 @@ class HouseOutdoorCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: preview || tag == null ? null : () => openTag(context, st, tag.mac),
+        // затиснути — меню мітки «Надворі»: назва, де мітка, налаштування
+        onLongPress: preview || tag == null ? null : () => showTagMenu(context, st, tag.mac),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: Column(
@@ -1353,7 +1355,7 @@ class HouseRooms extends StatelessWidget {
         station: station,
         full: full,
         onTap: preview ? null : () => _openRoom(context, station, r),
-        onLongPress: preview ? null : () => openRooms(context, station),
+        onLongPress: preview ? null : () => showRoomTileMenu(context, station, r),
       );
       rows.add(
         Padding(
@@ -1428,6 +1430,87 @@ void _openRoom(BuildContext context, Station st, Room r) {
   final t = r.sources.where((s) => !s.isStation).firstOrNull?.tag;
   if (t != null) return openTag(context, st, t.mac);
   openRoom(context, st, r.title);
+}
+
+/// Затиснути плитку кімнати: одна мітка — її звичне меню (назва, де мітка, показувати на Головній,
+/// налаштування); станція чи кілька датчиків — що в кімнаті, кожне зі своїм меню, і «Кімнати дому».
+Future<void> showRoomTileMenu(BuildContext context, Station st, Room r) {
+  if (r.onlyTag case final t?) return showTagMenu(context, st, t.mac);
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => _RoomTileMenu(station: st, room: r),
+  );
+}
+
+class _RoomTileMenu extends StatelessWidget {
+  const _RoomTileMenu({required this.station, required this.room});
+  final Station station;
+  final Room room;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = room;
+    final nav = Navigator.of(context);
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(roomIconOf(r), color: r.anyFresh ? kGood : _grey),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(r.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text('У кімнаті: ${RoomTile._device(r)}', style: const TextStyle(color: kMuted, fontSize: 12)),
+            const SizedBox(height: 6),
+            for (final s in r.sources)
+              s.isStation
+                  ? ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.router_outlined, color: s.fresh ? kGood : _grey),
+                      title: Text('Станція ${s.title}'),
+                      subtitle: const Text('Перенести в іншу кімнату — у «Кімнатах дому»'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () {
+                        nav.pop();
+                        openRooms(nav.context, station);
+                      },
+                    )
+                  : ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(s.tag!.carry ? Icons.key_outlined : Icons.sensors, color: s.fresh ? kGood : _grey),
+                      title: Text('${s.tag!.carry ? 'Брелок' : 'Мітка'} ${s.title}'),
+                      subtitle: const Text('Назва, де мітка, показувати на Головній, налаштування'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () {
+                        nav.pop();
+                        showTagMenu(nav.context, station, s.id);
+                      },
+                    ),
+            const Divider(height: 20),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.edit_location_alt_outlined, color: kAccent),
+              title: const Text('Кімнати дому'),
+              subtitle: const Text('Що де стоїть, назви й порядок кімнат'),
+              onTap: () {
+                nav.pop();
+                openRooms(nav.context, station);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// «↗ вологість +34% за 5 хв» — різкий стрибок на плитці.
@@ -1535,6 +1618,12 @@ class _CapsHint extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(color: kMuted, fontSize: 11.5),
               ),
+              const SizedBox(height: 2),
+              const Text(
+                'Затисніть плитку — назва, кімната, налаштування',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: kMuted, fontSize: 11.5),
+              ),
               const SizedBox(height: 4),
               Wrap(
                 alignment: WrapAlignment.center,
@@ -1596,7 +1685,14 @@ class RoomTile extends StatelessWidget {
     final s = roomState(r);
     final ring = s.level == null || s.level == 0 ? null : normColors[s.level!];
     final t = r.best['temperature'], h = r.best['humidity'];
-    final mainKey = t != null ? 'temperature' : (h != null ? 'humidity' : r.best.keys.firstOrNull);
+    // одна мітка в кімнаті й у її меню вибрано, що на картці, — перше великим, друге поруч
+    final pick = r.onlyTag?.meta.show.where(r.best.containsKey).toList() ?? const <String>[];
+    final mainKey = pick.isNotEmpty
+        ? pick.first
+        : (t != null ? 'temperature' : (h != null ? 'humidity' : r.best.keys.firstOrNull));
+    final second = pick.length > 1
+        ? pick[1]
+        : (pick.isEmpty && mainKey == 'temperature' && h != null ? 'humidity' : null);
     final main = mainKey == null ? null : r.best[mainKey];
     final valColor = fresh ? null : _old;
     final judgeH = h != null && h.$2.fresh && !r.carry && !r.outdoor;
@@ -1606,7 +1702,7 @@ class RoomTile extends StatelessWidget {
     final caps = roomCaps(r);
     final single = r.sources.length == 1 ? r.sources.first : null;
     final rssi = single?.tag?.hearRssi;
-    final range = full && t != null ? _dayRange(r, station) : null;
+    final range = full && mainKey == 'temperature' && t != null ? _dayRange(r, station) : null;
     final jump = _tileJump(r);
     return Material(
       color: kHouseCard,
@@ -1686,13 +1782,23 @@ class RoomTile extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (!full && mainKey == 'temperature' && h != null) ...[
+                  if (!full && second == 'humidity' && h != null) ...[
                     const SizedBox(width: 8),
                     Text(
                       '${h.$1.round()}%',
                       style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: hCol),
                     ),
                     if ((hLvl ?? 0) > 0) _Info(k: 'humidity', v: h.$1),
+                  ] else if (!full && second != null && r.best[second] != null) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        fmtParam(second, r.best[second]!.$1),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: fresh ? kMuted : _old),
+                      ),
+                    ),
                   ],
                   if (range != null) ...[
                     const SizedBox(width: 8),
