@@ -11,6 +11,7 @@ import '../ui/home_house.dart' show houseWorst, roomState;
 import 'air_sensor.dart' show TagCfgCache;
 import 'feels.dart';
 import 'home_widget_sync.dart' show HomeWidgetSync;
+import 'recent_values.dart';
 import 'rooms.dart';
 import 'tag_store.dart';
 import 'weather_widget.dart' show Forecast, WeatherSync;
@@ -321,6 +322,10 @@ class RoomsWidgetSync {
         fresh: age == null || age <= HomeWidgetSync.offlineAfter.inSeconds,
         order: order,
       );
+      // журнал для «різко змінилось» на Головній: у фоні — раз на ~15 хв, тож стрибок видно й після запуску
+      await RecentValues.ensureLoaded();
+      RecentValues.record(rooms);
+      await RecentValues.save(force: true);
       await WithMe.ensureLoaded(); // у фоні віджет пишеться раніше, ніж перевірка брелока
       await TagCfgCache.load(); // для прогнозу батареї
       final fc = rooms.any((r) => r.outdoor) ? await WeatherSync.forecast() : null; // кеш на 30 хв
