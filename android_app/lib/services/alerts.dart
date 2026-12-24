@@ -172,7 +172,7 @@ class Alerts {
       final e = await NotifLog.add(title, body, channel: channel, target: payload ?? '');
       // ранковий альбом відкриває свою сторінку — там і так усе видно;
       // «як ви?» — одразу швидка відмітка (смужки), а не стрічка повідомлень
-      final pl = channel == 'photo_today' || payload == 'diary_quick' ? payload : NotifLog.payloadFor(e);
+      final pl = channel == 'photo_today' || payload == 'diary_quick' || payload == 'diary_day' ? payload : NotifLog.payloadFor(e);
       await _plugin.show(
         id: id,
         title: title,

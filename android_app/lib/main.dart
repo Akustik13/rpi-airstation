@@ -120,7 +120,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     PhotoToday.onOpen = _openDay;
     // сповіщення щоденника (нагадування, звіт) → сторінка «Самопочуття»
     Alerts.onPayload = (p) {
-      if (p == 'diary') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage()));
+      if (p == 'diary' || p == 'diary_day') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage()));
       // «Як ви?» — лише смужки й «Записати», без усієї форми
       if (p == 'diary_quick') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryQuickPage()));
     };

@@ -17,6 +17,8 @@ Future<void> diaryCheckinBg(NotificationResponse r) async {
   await DiaryCheckin.answer(r);
 }
 
+enum Saved { server, queued, failed }
+
 /// «Як ви?» у звичні години (профіль checkins, напр. 9, 14, 20): сповіщення з трьома кнопками —
 /// відповідь записується одразу, з часом, без відкриття додатка. Так у щоденнику є й добрі дні,
 /// а не лише погані (інакше аналіз викривлюється).
@@ -109,8 +111,33 @@ class DiaryCheckin {
       await HomeWidget.saveWidgetData<String>('d_last', '${diaryFaces[a.$3]} $hh ${ok ? '✓' : 'у черзі'}');
       await HomeWidget.updateWidget(qualifiedAndroidName: DiaryWidgetSync.android);
       await DiaryNudges.sawEntry(now);
+      await _confirm(r, a.$2, hh, ok ? Saved.server : Saved.queued);
     } catch (e) {
       debugPrint('[diary] checkin: $e');
+      await _confirm(r, a.$2, '', Saved.failed);
+    }
+  }
+
+  /// Тексти підтвердження: людина має бачити, що відмітку прийнято (або чому ні).
+  static (String, String) confirmText(String answer, String hm, Saved s) => switch (s) {
+        Saved.server => ('Записано: $answer, $hm', 'Дякую! Щоб змінити чи додати симптоми, натисніть «Змінити».'),
+        Saved.queued => ('Збережено на телефоні: $answer, $hm',
+            'Сервер зараз недоступний, тому відправлю, щойно з\'явиться зв\'язок. Нічого робити не треба.'),
+        Saved.failed => ('Не вдалося записати відмітку', 'Торкніться, щоб відмітити в додатку.'),
+      };
+
+  /// Те саме сповіщення (той самий id) змінюється на «Записано…» з кнопкою «Змінити».
+  static Future<void> _confirm(NotificationResponse r, String answer, String hm, Saved s) async {
+    try {
+      final (t, b) = confirmText(answer, hm, s);
+      await Alerts.notify(r.id ?? id, t, b,
+          channel: 'diary',
+          payload: s == Saved.failed ? 'diary_quick' : 'diary_day',
+          actions: s == Saved.failed
+              ? null
+              : const [AndroidNotificationAction('dg_edit', '✏️ Змінити', showsUserInterface: true, cancelNotification: true)]);
+    } catch (e) {
+      debugPrint('[diary] confirm: $e');
     }
   }
 }
