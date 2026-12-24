@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import '../services/app_mode.dart';
 import '../services/feels.dart';
 import '../services/here_weather.dart';
 import '../services/house_order.dart';
+import '../services/recent_values.dart';
 import '../services/rooms.dart';
 import '../services/storm_outlook.dart';
 import '../services/tag_last.dart';
@@ -60,6 +62,8 @@ class _HouseHomeState extends State<HouseHome> {
   void initState() {
     super.initState();
     if (widget.preview) return;
+    // демо: &jump=1 — у спальні щойно різко зросла вологість (знімки)
+    if (widget.station.isDemo && Uri.base.queryParameters['jump'] == '1') RecentValues.demoJump();
     WeatherSync.astroVersion.addListener(_loadAstro);
     WithMe.state.addListener(_here);
     _load();
@@ -112,13 +116,18 @@ class _HouseHomeState extends State<HouseHome> {
       HereWeather.now,
       HereWeather.noPlace,
     ]),
-    builder: (context, _) => _body(context),
+    builder: (context, _) => Theme(data: houseTheme(Theme.of(context)), child: _body(context)),
   );
 
   Widget _body(BuildContext context) {
     final st = widget.station;
     final preview = widget.preview;
     final rooms = Rooms.build([st]);
+    // короткий журнал — щоб помітити різкий стрибок («68% ↑ +34 за 5 хв»); пишемо не частіше ніж раз на 2 хв
+    if (!preview) {
+      RecentValues.record(rooms);
+      unawaited(RecentValues.save());
+    }
     final out = _mainOutdoor(rooms);
     final tiles = [
       for (final r in rooms)
@@ -129,7 +138,11 @@ class _HouseHomeState extends State<HouseHome> {
     // не вдома з брелоком: «Зі мною» і дім одним рядком; кімнат і пристроїв звідси однаково не чути
     final me = preview || off.contains('me')
         ? null
-        : WithMeView.of(WithMe.state.value, rooms.where((r) => r.carry).firstOrNull, now.millisecondsSinceEpoch ~/ 1000);
+        : WithMeView.of(
+            WithMe.state.value,
+            rooms.where((r) => r.carry).firstOrNull,
+            now.millisecondsSinceEpoch ~/ 1000,
+          );
     final away = me != null && me.away;
     Widget? card(String id) => switch (id) {
       'me' => away ? WithMeCard(station: st, view: me, now: now) : null,
@@ -215,7 +228,14 @@ Room? _mainOutdoor(List<Room> rooms) {
 
 const _grey = Color(0xFF5E6B80);
 const _old = Color(0xFF7F8CA3);
-const _capOn = Color(0xFF7C8AA0), _capOff = Color(0xFF4B5669);
+
+/// Значки «що міряє»: датчик на зв'язку — легка зелена підсвітка, мовчить — сірі,
+/// показник узято з прогнозу в інтернеті — голубі.
+const _capOn = Color(0xFF6CCFA6), _capOff = Color(0xFF4B5669), _capNet = Color(0xFF7DD3FC);
+
+/// Картки Головної трохи світліші за тло й мають тонкий контур — щоб не зливались із темним тлом.
+/// Рамка плитки поза нормою (жовта / червона) — товща й яскравіша, тож виділяється найбільше.
+const kHouseCard = Color(0xFF172238), kHouseEdge = Color(0xFF2B3A56);
 const _blue = Color(0xFF60A5FA);
 
 String _two(int v) => v.toString().padLeft(2, '0');
@@ -228,6 +248,19 @@ String _plural(int n, String one, String few, String many) {
 }
 
 String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+/// Картки на Головній «Дім»: світліший фон і тонкий контур.
+ThemeData houseTheme(ThemeData t) => t.copyWith(
+  cardTheme: t.cardTheme.copyWith(
+    color: kHouseCard,
+    surfaceTintColor: Colors.transparent,
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: const BorderSide(color: kHouseEdge),
+    ),
+  ),
+);
 
 /// Що вміє міряти датчик — значок і назва; значки ті самі, що в показників.
 const houseCaps = <String, (IconData, String)>{
@@ -262,9 +295,12 @@ List<String> roomCaps(Room r) => capsOf([for (final s in r.sources) ...s.values.
 
 /// Рядок дрібних значків «що міряє».
 class CapsRow extends StatelessWidget {
-  const CapsRow(this.caps, {super.key, this.on = true});
+  const CapsRow(this.caps, {super.key, this.on = true, this.net = false});
   final List<String> caps;
   final bool on;
+
+  /// Числа на картці — з прогнозу в інтернеті, а не з датчика.
+  final bool net;
 
   @override
   Widget build(BuildContext context) => Wrap(
@@ -273,11 +309,13 @@ class CapsRow extends StatelessWidget {
     children: [
       for (final c in caps)
         Tooltip(
-          message: 'Міряє: ${houseCaps[c]!.$2}',
+          message: net
+              ? 'З прогнозу в інтернеті: ${houseCaps[c]!.$2}'
+              : 'Міряє: ${houseCaps[c]!.$2}${on ? '' : ' (зараз мовчить)'}',
           child: Icon(
             houseCaps[c]!.$1,
             size: c == 'co2' ? 18 : 13,
-            color: on ? _capOn : _capOff,
+            color: net ? _capNet : (on ? _capOn : _capOff),
             semanticLabel: houseCaps[c]!.$2,
           ),
         ),
@@ -438,7 +476,18 @@ class _Info extends StatelessWidget {
 typedef _Bad = ({String k, num v, int l, RoomSource src});
 
 class _Warn {
-  const _Warn(this.level, this.icon, this.color, this.head, this.rest, {this.room, this.k, this.v, this.onTap});
+  const _Warn(
+    this.level,
+    this.icon,
+    this.color,
+    this.head,
+    this.rest, {
+    this.room,
+    this.k,
+    this.v,
+    this.jump,
+    this.onTap,
+  });
 
   /// 2 — погано, 1 — увага, 0 — до відома (погода).
   final int level;
@@ -448,6 +497,9 @@ class _Warn {
   final Room? room;
   final String? k;
   final num? v;
+
+  /// Різко змінилось щойно — «↗ +34% за 5 хв».
+  final Jump? jump;
   final VoidCallback? onTap;
 }
 
@@ -508,15 +560,20 @@ class HouseSummaryCard extends StatelessWidget {
   _Warn _roomGroup(BuildContext context, Room r, List<_Bad> bad, _Bad w) {
     const air = {'co2', 'voc_index', 'pm2_5', 'iaq'};
     final one = _roomWarn(context, r, w.k, w.v, w.l, w.src);
-    String part(_Bad e) => switch (e.k) {
-      'co2' => 'CO₂ ${e.v.round()}',
-      'voc_index' => 'VOC ${e.v.round()}',
-      'pm2_5' => 'пил ${e.v.round()}',
-      'iaq' => 'якість ${e.v.round()}',
-      'humidity' => 'вологість ${e.v.round()}%',
-      'temperature' => deg(e.v),
-      _ => '${metricByKey(e.k)?.label ?? e.k} ${fmtParam(e.k, e.v)}',
-    };
+    String part(_Bad e) {
+      final base = switch (e.k) {
+        'co2' => 'CO₂ ${e.v.round()}',
+        'voc_index' => 'VOC ${e.v.round()}',
+        'pm2_5' => 'пил ${e.v.round()}',
+        'iaq' => 'якість ${e.v.round()}',
+        'humidity' => 'вологість ${e.v.round()}%',
+        'temperature' => deg(e.v),
+        _ => '${metricByKey(e.k)?.label ?? e.k} ${fmtParam(e.k, e.v)}',
+      };
+      final j = RecentValues.of(r, e.k);
+      return j == null ? base : '$base ${j.up ? '↑' : '↓'}${RecentValues.deltaText(e.k, j.delta)}';
+    }
+
     final head = bad.every((e) => air.contains(e.k))
         ? (w.l >= 2 ? 'Погане повітря ${roomIn(r)}' : 'Повітря гірше норми ${roomIn(r)}')
         : one.head;
@@ -538,26 +595,30 @@ class HouseSummaryCard extends StatelessWidget {
     final m = metricByKey(k);
     final lim = m?.zones?.first ?? m?.levels?.first;
     String n(num x) => x.round().toString();
-    final (IconData icon, String head, String rest) = switch (k) {
-      'humidity' when v < 30 => (Icons.format_color_reset, 'Сухо $at', '· ${n(v)}%, норма від 30%'),
-      'humidity' => (Icons.water_drop, 'Волого $at', '· ${n(v)}%, норма до 60%'),
-      'temperature' when v < 19 => (Icons.thermostat, 'Прохолодно $at', '· ${fmtParam(k, v)}'),
-      'temperature' => (Icons.thermostat, 'Жарко $at', '· ${fmtParam(k, v)}'),
-      'co2' => (Icons.co2, 'Задушливо $at', '· CO₂ ${n(v)} ppm${lim == null ? '' : ', норма до ${n(lim)}'}'),
-      'voc_index' => (Icons.air, 'Запахи $at', '· VOC ${n(v)}${lim == null ? '' : ', норма до ${n(lim)}'}'),
-      'pm2_5' => (Icons.grain, 'Пил $at', '· PM2.5 ${n(v)} мкг/м³${lim == null ? '' : ', норма до ${n(lim)}'}'),
-      'iaq' => (Icons.eco_outlined, 'Погане повітря $at', '· якість ${n(v)}, ${iaqWord(v)}'),
-      _ => (Icons.error_outline, '${m?.label ?? k} $at', '· ${fmtParam(k, v)}'),
+    final upTo = lim == null ? '' : ', норма до ${n(lim)}';
+    final (IconData icon, String head, String val, String norm) = switch (k) {
+      'humidity' when v < 30 => (Icons.format_color_reset, 'Сухо $at', '${n(v)}%', ', норма від 30%'),
+      'humidity' => (Icons.water_drop, 'Волого $at', '${n(v)}%', ', норма до 60%'),
+      'temperature' when v < 19 => (Icons.thermostat, 'Прохолодно $at', fmtParam(k, v), ''),
+      'temperature' => (Icons.thermostat, 'Жарко $at', fmtParam(k, v), ''),
+      'co2' => (Icons.co2, 'Задушливо $at', 'CO₂ ${n(v)} ppm', upTo),
+      'voc_index' => (Icons.air, 'Запахи $at', 'VOC ${n(v)}', upTo),
+      'pm2_5' => (Icons.grain, 'Пил $at', 'PM2.5 ${n(v)} мкг/м³', upTo),
+      'iaq' => (Icons.eco_outlined, 'Погане повітря $at', 'якість ${n(v)}', ', ${iaqWord(v)}'),
+      _ => (Icons.error_outline, '${m?.label ?? k} $at', fmtParam(k, v), ''),
     };
+    // щойно різко змінилось — це важливіше за норму (вона — під ⓘ), рядок лишається коротким
+    final j = RecentValues.of(r, k);
     return _Warn(
       l,
       icon,
       normColors[l],
       head,
-      rest,
+      j == null ? '· $val$norm' : '· $val',
       room: r,
       k: k,
       v: v,
+      jump: j,
       onTap: preview ? null : () => _openSource(context, station, src),
     );
   }
@@ -656,7 +717,9 @@ class HouseSummaryCard extends StatelessWidget {
     return Card(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: bad != null ? BorderSide(color: kBad.withValues(alpha: 0.8), width: 1.5) : BorderSide.none,
+        side: bad != null
+            ? BorderSide(color: kBad.withValues(alpha: 0.85), width: 2)
+            : const BorderSide(color: kHouseEdge),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
@@ -721,22 +784,50 @@ class HouseSummaryCard extends StatelessWidget {
       for (final r in indoor)
         if (r.best[k] case final b? when b.$2.fresh) b.$1,
     ];
-    String span(List<num> l, String Function(num) f) {
+    // «29–68%»: край поза нормою — кольором рівня, щоб було видно, що саме не так
+    InlineSpan span(String k, List<num> l, String unit) {
       final a = l.reduce(min), b = l.reduce(max);
-      return f(a) == f(b) ? f(a) : '${f(a).replaceAll(RegExp(r'[°%]'), '')}–${f(b)}';
+      TextSpan one(num v) {
+        final lv = normLevel(k, v) ?? 0;
+        return TextSpan(
+          text: '${v.round()}',
+          style: lv > 0 ? TextStyle(color: normColors[lv]) : null,
+        );
+      }
+
+      return TextSpan(
+        children: [
+          one(a),
+          if (a.round() != b.round()) ...[const TextSpan(text: '–'), one(b)],
+          TextSpan(text: unit),
+        ],
+      );
     }
 
     final t = vals('temperature'), h = vals('humidity');
     if (t.isEmpty && h.isEmpty) return const [];
-    Widget box(String label, String value) => Expanded(
+    Widget box(IconData icon, String label, InlineSpan value) => Expanded(
       child: Container(
         padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.04), borderRadius: BorderRadius.circular(12)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(12)),
+        child: Row(
           children: [
-            Text(label, style: const TextStyle(color: kMuted, fontSize: 11)),
-            Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            Icon(icon, size: 20, color: kMuted),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: kMuted, fontSize: 11),
+                  ),
+                  Text.rich(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -745,9 +836,9 @@ class HouseSummaryCard extends StatelessWidget {
       const SizedBox(height: 10),
       Row(
         children: [
-          if (t.isNotEmpty) box('У кімнатах', span(t, (v) => '${v.round()}°')),
+          if (t.isNotEmpty) box(Icons.thermostat, 'У кімнатах', span('temperature', t, '°')),
           if (t.isNotEmpty && h.isNotEmpty) const SizedBox(width: 8),
-          if (h.isNotEmpty) box('Вологість', span(h, (v) => '${v.round()}%')),
+          if (h.isNotEmpty) box(Icons.water_drop_outlined, 'Вологість', span('humidity', h, '%')),
         ],
       ),
     ];
@@ -772,10 +863,21 @@ class HouseSummaryCard extends StatelessWidget {
         runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          if (room.isNotEmpty) Text('$room:', style: const TextStyle(color: kMuted, fontSize: 12)),
+          if (room.isNotEmpty)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(homeRoomIcon(room), size: 15, color: kMuted),
+                const SizedBox(width: 4),
+                Text(room, style: const TextStyle(color: kMuted, fontSize: 12)),
+              ],
+            ),
           for (final (k, label, v) in chips)
             _Chip(
-              label: '$label ${v.round()}',
+              icon: metricByKey(k)?.icon,
+              // значок CO₂ і так пише «CO₂» — без повтору
+              label: k == 'co2' ? '${v.round()}' : '$label ${v.round()}',
+              iconSize: k == 'co2' ? 19 : 13,
               level: normLevel(k, v) ?? 0,
               onTap: preview ? null : () => onOpenChart(k),
             ),
@@ -786,7 +888,9 @@ class HouseSummaryCard extends StatelessWidget {
 }
 
 class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.level, this.onTap});
+  const _Chip({required this.label, required this.level, this.icon, this.iconSize = 13, this.onTap});
+  final IconData? icon;
+  final double iconSize;
   final String label;
   final int level;
   final VoidCallback? onTap;
@@ -802,7 +906,13 @@ class _Chip extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          child: Text(label, style: TextStyle(color: c, fontSize: 12)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[Icon(icon, size: iconSize, color: c), const SizedBox(width: 4)],
+              Text(label, style: TextStyle(color: c, fontSize: 12)),
+            ],
+          ),
         ),
       ),
     );
@@ -842,6 +952,19 @@ class _WarnRow extends StatelessWidget {
                         text: ' ${w.rest}',
                         style: const TextStyle(color: kMuted),
                       ),
+                    if (w.jump case final j? when w.k != null) ...[
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 5, right: 3),
+                          child: Icon(j.up ? Icons.trending_up : Icons.trending_down, size: 16, color: w.color),
+                        ),
+                      ),
+                      TextSpan(
+                        text: '${RecentValues.deltaText(w.k!, j.delta)} за ${j.minutes} хв',
+                        style: TextStyle(color: w.color, fontWeight: FontWeight.w600),
+                      ),
+                    ],
                   ],
                 ),
                 style: const TextStyle(fontSize: 13.5),
@@ -949,10 +1072,16 @@ class HouseOutdoorCard extends StatelessWidget {
     final zone = feels == null ? null : bandOf('feels_out', feels);
     // мітку часто й звуть «Надворі» — тоді не повторювати назву
     final tagName = tag == null || Rooms.same(tag.title, kOutdoorGroup) ? 'мітка' : tag.title;
-    final src = tag != null
-        ? (live ? tagName : '$tagName · ${quietText(r?.lastAge)}')
-        : (so != null ? 'датчик станції' : 'прогноз');
-    final caps = tag == null ? const <String>[] : capsOf(tag.values.keys);
+    // звідки числа: мітка, датчик станції чи прогноз з інтернету (тоді значки голубі)
+    final fromNet = !useTag && so == null;
+    // звідки числа — першим (не обріжеться), далі — що з міткою
+    final src = [
+      if (!useTag) so != null ? 'датчик станції' : 'з інтернету',
+      if (tag != null) live ? tagName : '$tagName ${quietText(r?.lastAge)}',
+    ].join(' · ');
+    final caps = useTag && tag != null
+        ? capsOf(tag.values.keys)
+        : (so != null ? capsOf(so.keys) : capsOf([if (t != null) 'temperature', if (h != null) 'humidity']));
     if (tag != null) TagStats.wantKey(tag, 'temperature');
     final day = tag == null ? null : TagStats.day.value['${tag.mac}|temperature'];
     final pressure = ((st.state?['sensors'] as Map?)?['pressure']) as num?;
@@ -969,7 +1098,7 @@ class HouseOutdoorCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(Icons.park_outlined, size: 16, color: live || tag == null ? kGood : _grey),
+                  Icon(Icons.park_outlined, size: 16, color: fromNet ? _capNet : (old ? _grey : kGood)),
                   const SizedBox(width: 6),
                   const Text('Надворі', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                   const SizedBox(width: 6),
@@ -981,7 +1110,7 @@ class HouseOutdoorCard extends StatelessWidget {
                       style: const TextStyle(color: kMuted, fontSize: 12),
                     ),
                   ),
-                  if (caps.isNotEmpty) ...[const SizedBox(width: 8), CapsRow(caps, on: live)],
+                  if (caps.isNotEmpty) ...[const SizedBox(width: 8), CapsRow(caps, on: !old, net: fromNet)],
                   const Spacer(),
                   if (tag != null) TagWho(tag, size: 13),
                   if (tag?.hearRssi != null) ...[
@@ -1301,6 +1430,42 @@ void _openRoom(BuildContext context, Station st, Room r) {
   openRoom(context, st, r.title);
 }
 
+/// «↗ вологість +34% за 5 хв» — різкий стрибок на плитці.
+class _JumpLine extends StatelessWidget {
+  const _JumpLine({required this.k, required this.j, required this.color});
+  final String k;
+  final Jump j;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final what = switch (k) {
+      'humidity' => 'вологість ',
+      'co2' => 'CO₂ ',
+      'pm2_5' => 'пил ',
+      'voc_index' => 'VOC ',
+      _ => '',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(
+        children: [
+          Icon(j.up ? Icons.trending_up : Icons.trending_down, size: 15, color: color),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              '$what${RecentValues.deltaText(k, j.delta)} за ${j.minutes} хв',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Перемикач «Коротко / Детально».
 class _Seg extends StatelessWidget {
   const _Seg({required this.full, this.onChanged});
@@ -1346,8 +1511,27 @@ class _CapsHint extends StatelessWidget {
         Expanded(
           child: Column(
             children: [
-              const Text(
-                'Значок кімнати: зелений — на зв’язку, сірий — мовчить',
+              const Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: 'Значки: '),
+                    TextSpan(
+                      text: 'зелені',
+                      style: TextStyle(color: kGood, fontWeight: FontWeight.w600),
+                    ),
+                    TextSpan(text: ' — датчик на зв’язку, '),
+                    TextSpan(
+                      text: 'сірі',
+                      style: TextStyle(color: _grey, fontWeight: FontWeight.w600),
+                    ),
+                    TextSpan(text: ' — мовчить, '),
+                    TextSpan(
+                      text: 'голубі',
+                      style: TextStyle(color: _capNet, fontWeight: FontWeight.w600),
+                    ),
+                    TextSpan(text: ' — прогноз з інтернету'),
+                  ],
+                ),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: kMuted, fontSize: 11.5),
               ),
@@ -1423,20 +1607,20 @@ class RoomTile extends StatelessWidget {
     final single = r.sources.length == 1 ? r.sources.first : null;
     final rssi = single?.tag?.hearRssi;
     final range = full && t != null ? _dayRange(r, station) : null;
+    final jump = _tileJump(r);
     return Material(
-      color: kCard,
+      color: kHouseCard,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
         borderRadius: BorderRadius.circular(16),
         child: Container(
-          decoration: ring == null
-              ? null
-              : BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: ring, width: 1.5),
-                ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            // поза нормою — товста кольорова рамка, інакше — тонкий контур, щоб плитку було видно
+            border: Border.all(color: ring ?? kHouseEdge, width: ring == null ? 1 : 2),
+          ),
           padding: const EdgeInsets.fromLTRB(12, 10, 10, 9),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1459,29 +1643,34 @@ class RoomTile extends StatelessWidget {
                     ),
                   ),
                   if (low) _Batt(batt),
-                  if (full) ...[
-                    for (final src in r.sources.take(3))
-                      Padding(
-                        padding: const EdgeInsets.only(left: 3),
-                        child: src.isStation
-                            ? Icon(Icons.wifi, size: 14, color: src.fresh ? kGood : _grey, semanticLabel: 'станція')
-                            : TagWho(src.tag!, size: 13),
-                      ),
-                    if (rssi != null) ...[
-                      const SizedBox(width: 3),
-                      SignalBars(rssi, color: single!.tag!.link == 'gaps' ? kWarn : kGood),
-                    ],
-                  ],
                 ],
               ),
+              // детально: пристрій, хто чує і сигнал — окремим рядком, щоб назва кімнати вміщалась
               if (full)
                 Padding(
-                  padding: const EdgeInsets.only(left: 21),
-                  child: Text(
-                    _device(r),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: kMuted, fontSize: 11),
+                  padding: const EdgeInsets.only(left: 21, top: 1),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _device(r),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: kMuted, fontSize: 11),
+                        ),
+                      ),
+                      for (final src in r.sources.take(3))
+                        Padding(
+                          padding: const EdgeInsets.only(left: 3),
+                          child: src.isStation
+                              ? Icon(Icons.wifi, size: 13, color: src.fresh ? kGood : _grey, semanticLabel: 'станція')
+                              : TagWho(src.tag!, size: 12),
+                        ),
+                      if (rssi != null) ...[
+                        const SizedBox(width: 3),
+                        SignalBars(rssi, color: single!.tag!.link == 'gaps' ? kWarn : kGood),
+                      ],
+                    ],
                   ),
                 ),
               const SizedBox(height: 2),
@@ -1537,6 +1726,7 @@ class RoomTile extends StatelessWidget {
                   ),
                 ],
               ),
+              if (jump != null) _JumpLine(k: jump.$1, j: jump.$2, color: _jumpColor(r, jump.$1, jump.$2)),
               const Spacer(),
               if (caps.isNotEmpty)
                 Padding(
@@ -1590,6 +1780,25 @@ class RoomTile extends StatelessWidget {
           ),
       ],
     );
+  }
+
+  /// Найпомітніший різкий стрибок у кімнаті (вологість, температура, CO₂…), відносно порогу.
+  static (String, Jump)? _tileJump(Room r) {
+    (String, Jump)? best;
+    var score = 0.0;
+    for (final k in RecentValues.keys) {
+      final j = RecentValues.of(r, k);
+      if (j == null) continue;
+      final sc = j.delta.abs() / RecentValues.minDelta[k]!;
+      if (sc > score) (best, score) = ((k, j), sc);
+    }
+    return best;
+  }
+
+  static Color _jumpColor(Room r, String k, Jump j) {
+    final b = r.best[k];
+    final l = b == null ? null : normLevel(k, b.$1);
+    return l != null && l > 0 ? normColors[l] : kAccent;
   }
 
   static String _device(Room r) {

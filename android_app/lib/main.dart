@@ -8,6 +8,7 @@ import 'services/tag_sync.dart';
 import 'services/app_mode.dart';
 import 'services/home_layout.dart';
 import 'services/house_order.dart';
+import 'services/recent_values.dart';
 import 'services/home_order.dart';
 import 'services/nav_menu.dart';
 import 'services/astro_loc.dart';
@@ -48,7 +49,7 @@ Future<void> main() async {
   PhotoToday.init();
   HomeCards.load();
   // режим роботи і список міток — до першого кадру, щоб одразу показати потрібне
-  await Future.wait([AppMode.load().then((_) => HomeOrder.load()), TagStore.load(), Rooms.load(), TagLast.load(), HomeLayout.load(), HouseOrder.load(), HouseView.load(), NavMenu.load()]).catchError((_) => <void>[]);
+  await Future.wait([AppMode.load().then((_) => HomeOrder.load()), TagStore.load(), Rooms.load(), TagLast.load(), HomeLayout.load(), HouseOrder.load(), HouseView.load(), RecentValues.load(), NavMenu.load()]).catchError((_) => <void>[]);
   runApp(const AirStationApp());
 }
 

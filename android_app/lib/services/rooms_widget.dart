@@ -9,6 +9,7 @@ import '../station.dart';
 import '../ui/common.dart' show bandName, bandOf, metricByKey, normLevel;
 import 'feels.dart';
 import 'home_widget_sync.dart' show HomeWidgetSync;
+import 'recent_values.dart';
 import 'rooms.dart';
 import 'tag_store.dart';
 import 'with_me.dart';
@@ -23,7 +24,12 @@ class RoomsWidgetSync {
   static const androidOne = 'com.akustik13.airstation_app.RoomWidget';
   static const maxRooms = 12;
 
-  static const good = '#3DDC97', warn = '#F5C445', bad = '#FF7A85', cool = '#8CC4FF', lostCol = '#FFA45C', muted = '#A9B7C8';
+  static const good = '#3DDC97',
+      warn = '#F5C445',
+      bad = '#FF7A85',
+      cool = '#8CC4FF',
+      lostCol = '#FFA45C',
+      muted = '#A9B7C8';
 
   /// Стільки, с, віримо даним минулого оновлення, коли зараз кімнату ніхто не чує: телефон слухає ефір уривками,
   /// а фон прокидається раз на ~15 хв, тож одне порожнє оновлення — ще не «немає зв'язку».
@@ -179,7 +185,10 @@ class RoomsWidgetSync {
         ..['sub'] = lostText(ots, t);
     }
 
-    final out = [for (final r in rooms) if (!r.carry) merge(_row(r, t))];
+    final out = [
+      for (final r in rooms)
+        if (!r.carry) merge(_row(r, t)),
+    ];
     if (!hasStation) {
       final have = {for (final r in out) r['id']};
       out.insertAll(0, [
@@ -217,7 +226,10 @@ class RoomsWidgetSync {
   /// Найважливіше про дім одним рядком: спершу найгірша кімната, потім — хто не на зв'язку.
   static (String, String) _title(List<Map<String, dynamic>> rows) {
     if (rows.isEmpty) return ('Кімнати', muted);
-    final lost = [for (final r in rows) if (r['lost'] == true) '${r['name']}'];
+    final lost = [
+      for (final r in rows)
+        if (r['lost'] == true) '${r['name']}',
+    ];
     Map<String, dynamic>? w;
     for (final r in rows) {
       if (r['lost'] != true && (r['lvl'] as int) > ((w?['lvl'] as int?) ?? 0)) w = r;
@@ -273,6 +285,10 @@ class RoomsWidgetSync {
         fresh: age == null || age <= HomeWidgetSync.offlineAfter.inSeconds,
         order: order,
       );
+      // журнал для «різко змінилось» на Головній: у фоні — раз на ~15 хв, тож стрибок видно й після запуску
+      await RecentValues.ensureLoaded();
+      RecentValues.record(rooms);
+      await RecentValues.save(force: true);
       await WithMe.ensureLoaded(); // у фоні віджет пишеться раніше, ніж перевірка брелока
       final out = compose(rooms, now: now, prev: await read(), hasStation: state != null);
       await _save(out);
