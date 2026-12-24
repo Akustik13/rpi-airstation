@@ -35,6 +35,7 @@ import diary_advice
 import diary_report
 import whereabouts
 import accounts
+import air_report
 import mqtt_guard
 
 log = logging.getLogger('hub')
@@ -1277,7 +1278,7 @@ async def diary_today(request):
     return web.json_response(out)
 
 
-async def _body_links(request, dev, person, ents):
+async def _body_links(request, dev, person, ents, air=None):
     """З чим пов'язані сон і пульс спокою: ніч (повітря в спальні о 3:00, тиск, буря, Місяць) і напередодні
     (кроки, заняття, стрес). Фактори ночей кешуються (минулі ночі не змінюються)."""
     d = request.app['diary']
@@ -1308,7 +1309,7 @@ async def _body_links(request, dev, person, ents):
     for e in ents:
         day = time.strftime('%Y-%m-%d', time.gmtime(e['ts'] + (e.get('tz') or 0) * 60))
         tags.setdefault(day, set()).update(e.get('tags') or ())
-    return diary_advice.body_links(health, cache, tags)
+    return diary_advice.body_links(health, cache, tags, air=air)
 
 
 @routes.get('/api/{dev}/diary/nudge')
@@ -1588,7 +1589,105 @@ async def where_track(request):
 async def where_forget(request):
     """Стерти свій трек «де я» (налаштування брелока й спальні лишаються)."""
     dev = _dev(request)
-    return web.json_response({'deleted': request.app['where'].forget(dev, _where_person(request))})
+    person = _where_person(request)
+    request.app['air'].forget(dev, person)          # і підсумки звітів: вони пораховані з цього треку
+    return web.json_response({'deleted': request.app['where'].forget(dev, person)})
+
+
+# ── звіти «повітря навколо мене» (air_report.py) ─────────────────────────────
+def _tz_arg(request):
+    try:
+        return max(-840, min(int(request.query.get('tz') or 0), 840))
+    except ValueError:
+        raise web.HTTPBadRequest(text='tz: minutes')
+
+
+async def _air_fetch(app, dev, person, t0, t1, home, timeout=25):
+    try:
+        await asyncio.wait_for(app['air'].fetch(app['http'], dev, person, t0, t1, home), timeout)
+    except Exception as ex:
+        log.warning('air report net: %s', ex or type(ex).__name__)
+
+
+@routes.get('/api/{dev}/report/air')
+async def report_air(request):
+    """Скільки часу людина провела в яких умовах: ?period=day|week|month|year&date=YYYY-MM-DD&tz=хв. Лише свій."""
+    dev = _dev(request)
+    person, rep = _where_person(request), request.app['air']
+    period = request.query.get('period', 'day')
+    if period not in ('day', 'week', 'month', 'year'):
+        raise web.HTTPBadRequest(text='period: day|week|month|year')
+    tz = rep.tz_of(dev, person, _tz_arg(request))
+    day = request.query.get('date') or air_report.day_of(time.time(), tz)
+    try:
+        day = air_report.add_days(day, 0)
+        a, b = air_report.period_days(period, day)
+        t0, t1 = air_report.day_start(a, tz), air_report.day_start(b, tz) + 86400
+    except (ValueError, OverflowError):
+        raise web.HTTPBadRequest(text='date: YYYY-MM-DD')
+    home = await _diary_loc(request, dev)
+    if rep.first_day(dev, person, tz):
+        await _air_fetch(request.app, dev, person, t0, t1, home)
+    return web.json_response(rep.period(dev, person, period, day, tz, home))
+
+
+@routes.get('/api/{dev}/report/morning')
+async def report_morning(request):
+    """Ранковий звіт: ніч (повітря там, де спали), сон і пульс з годинника, порада дня, одне припущення."""
+    dev = _dev(request)
+    person, rep, d = _where_person(request), request.app['air'], request.app['diary']
+    prof = d.profile(dev, person) or {}
+    off = diary_mod.mode_of(prof) == 'off'
+    now, ents, f_now, ins = await _diary_now(request, dev, person, prof)
+    tz = rep.tz_of(dev, person, _tz_arg(request))
+    day = air_report.day_of(now, tz)
+    health = {} if 'body' in diary_mod.effective_off(prof) else d.health(dev, person)
+    f_now = {k: v for k, v in f_now.items() if not k.startswith(('sleep_', 'rhr', 'steps_'))}
+    f_now.update(diary_mod.health_factors(health, now, tz))      # за днем людини, а не за UTC
+    home = await _diary_loc(request, dev)
+    t0 = air_report.day_start(day, tz)
+    night = air_report.night_of(rep.slots(dev, person, t0 - 2 * 3600, t0 + 7 * 3600, tz, home), tz)
+    links = None
+    if health and not off:
+        try:
+            links = await _body_links(request, dev, person, ents, rep.prev_days(dev, person, health, tz, home))
+        except Exception as ex:
+            log.warning('morning links: %s', ex)
+    g, key = None, f'airguess:{dev}:{person}'
+    if not off:
+        told = d.kv_get(key) or {}
+        hit = air_report.guess(ins if ins.get('ready') else None, links, told, day)
+        if hit:
+            g = hit[1]
+            if told.get(hit[0]) != day:
+                d.kv_set(key, {**told, hit[0]: day})
+    out = air_report.morning(day, night, f_now, diary_mod.outlook(prof, f_now, ins),
+                             diary_advice.advice(None if off else ins, prof, links), g, health)
+    out['learn'] = {'days': ins.get('days', 0), 'need_days': ins.get('need_days', diary_mod.MIN_DAYS),
+                    'nights': (links or {}).get('n', 0), 'need_nights': diary_advice.LINK_NEED}
+    return web.json_response(out)
+
+
+async def _air_loop(app):
+    """Раз на 3 год підсумувати минулі доби: трек живе 180 днів, а річному звіту треба все."""
+    await asyncio.sleep(120)
+    while True:
+        rep, now = app['air'], time.time()
+        for dev, person in rep.people(now - air_report.KEEP_RAW * 86400):
+            home = app['diary'].kv_get('loc_' + dev)
+            if not home:
+                continue
+            try:
+                tz = rep.tz_of(dev, person)
+                today = air_report.day_of(now, tz)
+                first = max(rep.first_day(dev, person, tz) or today, air_report.add_days(today, -air_report.KEEP_RAW))
+                await _air_fetch(app, dev, person, now - 3 * 86400, now, tuple(home), 120)
+                for day in air_report.days_between(first, air_report.add_days(today, -1)):
+                    rep.day(dev, person, day, tz, tuple(home))
+                    await asyncio.sleep(0)
+            except Exception as ex:
+                log.warning('air report %s: %s', dev, ex)
+        await asyncio.sleep(3 * 3600)
 
 
 @routes.get('/api/{dev}/diary.csv')
@@ -1627,7 +1726,7 @@ async def _prune_loop(app):
 async def _startup(app):
     app['http'] = aiohttp.ClientSession()
     app['tasks'] = [asyncio.ensure_future(app['bus'].run()), asyncio.ensure_future(_prune_loop(app)),
-                    asyncio.ensure_future(app['bus'].links_loop())]
+                    asyncio.ensure_future(app['bus'].links_loop()), asyncio.ensure_future(_air_loop(app))]
 
 
 async def _cleanup(app):
@@ -1644,6 +1743,7 @@ def make_app():
     app['bus'] = Bus(app['db'])
     app['diary'] = diary_mod.Diary(app['db'].c)
     app['where'] = app['diary'].where = whereabouts.Where(app['db'].c)
+    app['air'] = air_report.AirReport(app['db'].c, app['diary'], app['where'])
     app['acc'] = accounts.Accounts(app['db'].c, STATION_ID, STATION_PASS, APP_PASS)
     app['mqtt_users'] = {}
     app['acc'].kick = _kick_mqtt(app)
