@@ -412,7 +412,7 @@ const diaryScores = [
   ('eyes', 'Очі (свербіж, сльози)', '👁️', diaryPainWords),
   ('breath', 'Дихання, кашель', '😮‍💨', diaryPainWords),
 ];
-const diaryRateMax = 4;
+const diaryRateMax = 6;
 
 /// З якої оцінки шкала вважається симптомом (як на сервері: сон, втома, дратівливість — від «погано»).
 int diaryScoreThreshold(String key) => const {'sleep', 'fatigue', 'irritable'}.contains(key) ? 2 : 3;

@@ -216,7 +216,7 @@ final List<Map<String, dynamic>> _demo = () {
         final w = (3.4 + dp / 3 + r.nextDouble() - .5).round().clamp(1, 5);
         return <String, dynamic>{
           'id': i + 1,
-          'ts': i == 45 ? now - 3600 : now - (58 - i) * 86400 * 13 ~/ 10,
+          'ts': i == 45 ? now - 3600 : i >= 34 ? now - (45 - i) * 86400 * 9 ~/ 20 : now - (58 - i) * 86400 * 13 ~/ 10,
           'tz': 60,
           'well': i == 45 ? 2 : w,
           'mood': (3 + r.nextInt(3)).clamp(1, 5),

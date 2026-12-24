@@ -13,11 +13,11 @@ void main() {
     Diary.fake = demoDiary;
   });
 
-  test('rate always starts with well, max 4, unknown dropped', () {
+  test('rate always starts with well, max 6, unknown dropped', () {
     expect(DiaryProfile().rate, ['well', 'mood']);
     expect(DiaryProfile({'rate': ['headache', 'sleep']}).rate, ['well', 'headache', 'sleep']);
-    expect(DiaryProfile({'rate': ['mood', 'bogus', 'headache', 'sleep', 'joints', 'well']}).rate,
-        ['well', 'mood', 'headache', 'sleep']);
+    expect(DiaryProfile({'rate': ['mood', 'bogus', 'headache', 'sleep', 'joints', 'well', 'eyes', 'irritable']}).rate,
+        ['well', 'mood', 'headache', 'sleep', 'joints', 'eyes']);
     expect(DiaryProfile().report, 'off');
     expect(DiaryProfile().remind, isFalse);
   });
@@ -155,11 +155,11 @@ void main() {
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
     await t.pumpWidget(const MaterialApp(home: DiaryPage()));
-    for (var i = 0; i < 10 && find.text('Записи').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 10 && find.textContaining('Відмітки').evaluate().isEmpty; i++) {
       await t.runAsync(() => Future.delayed(const Duration(milliseconds: 300)));
       await t.pump(const Duration(milliseconds: 300));
     }
-    final tiles = find.byWidgetPredicate((w) => w is ListTile && w.onLongPress != null);
+    final tiles = find.byIcon(Icons.edit_outlined);
     for (var i = 0; i < 20 && tiles.hitTestable().evaluate().isEmpty; i++) {
       await t.drag(find.byType(Scrollable).first, const Offset(0, -300));
       await t.pump(const Duration(milliseconds: 300));

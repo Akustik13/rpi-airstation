@@ -785,3 +785,121 @@ class _DiaryAdviceCardState extends State<DiaryAdviceCard> {
     );
   }
 }
+
+/// Календар місяця: кожен день — колір середнього самопочуття (як «рік у пікселях» у трекерах настрою).
+/// Тап по дню — відкрити його у вкладці «День».
+class DiaryMonthCard extends StatefulWidget {
+  const DiaryMonthCard({super.key, required this.entries, required this.onDay});
+  final List<DiaryEntry> entries;
+  final void Function(DateTime day) onDay;
+
+  @override
+  State<DiaryMonthCard> createState() => _DiaryMonthCardState();
+}
+
+class _DiaryMonthCardState extends State<DiaryMonthCard> {
+  late DateTime _m = DateTime(DateTime.now().year, DateTime.now().month);
+  static const _names = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень',
+    'Жовтень', 'Листопад', 'Грудень'];
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final by = <DateTime, List<DiaryEntry>>{};
+    for (final e in widget.entries) {
+      by.putIfAbsent(DateTime(e.time.year, e.time.month, e.time.day), () => []).add(e);
+    }
+    final first = DateTime(_m.year, _m.month);
+    final days = DateTime(_m.year, _m.month + 1, 0).day;
+    final lead = first.weekday - 1;
+    final cur = _m.year == now.year && _m.month == now.month;
+    final w = [for (final d in by.keys) if (d.year == _m.year && d.month == _m.month) ...by[d]!]
+        .where((e) => e.well != null)
+        .map((e) => e.well!)
+        .toList();
+    final marked = by.keys.where((d) => d.year == _m.year && d.month == _m.month).length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+        child: Column(children: [
+          Row(children: [
+            IconButton(
+                onPressed: () => setState(() => _m = DateTime(_m.year, _m.month - 1)), icon: const Icon(Icons.chevron_left)),
+            Expanded(
+              child: Column(children: [
+                Text('${_names[_m.month - 1]} ${_m.year}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                Text(
+                    marked == 0
+                        ? 'відміток немає'
+                        : 'днів з відмітками: $marked${w.isEmpty ? '' : ' · середнє ${(w.reduce((a, b) => a + b) / w.length).toStringAsFixed(1).replaceAll('.', ',')}'}',
+                    style: const TextStyle(fontSize: 12, color: kMuted)),
+              ]),
+            ),
+            IconButton(
+                onPressed: cur ? null : () => setState(() => _m = DateTime(_m.year, _m.month + 1)),
+                icon: const Icon(Icons.chevron_right)),
+          ]),
+          Row(children: [
+            for (final n in const ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд'])
+              Expanded(child: Center(child: Text(n, style: const TextStyle(fontSize: 11, color: kMuted)))),
+          ]),
+          const SizedBox(height: 4),
+          for (var r = 0; r < ((lead + days) / 7).ceil(); r++)
+            Row(children: [
+              for (var c = 0; c < 7; c++)
+                Expanded(child: _cell(r * 7 + c - lead + 1, days, by, today)),
+            ]),
+          const SizedBox(height: 6),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (var v = 1; v <= 5; v++) ...[
+              Container(width: 12, height: 12, decoration: BoxDecoration(color: diaryRateColor(v), borderRadius: BorderRadius.circular(3))),
+              const SizedBox(width: 3),
+              Text(diaryFaces[v], style: const TextStyle(fontSize: 11)),
+              const SizedBox(width: 8),
+            ],
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _cell(int day, int days, Map<DateTime, List<DiaryEntry>> by, DateTime today) {
+    if (day < 1 || day > days) return const SizedBox(height: 40);
+    final d = DateTime(_m.year, _m.month, day);
+    final es = by[d] ?? const [];
+    final w = [for (final e in es) if (e.well != null) e.well!];
+    final avg = w.isEmpty ? null : (w.reduce((a, b) => a + b) / w.length).round().clamp(1, 5);
+    final future = d.isAfter(today);
+    final sym = es.any((e) => e.tags.any((t) => diarySymptoms.any((s) => s.$1 == t)));
+    return Padding(
+      padding: const EdgeInsets.all(2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: future ? null : () => widget.onDay(d),
+        child: Container(
+          height: 36,
+          decoration: BoxDecoration(
+            color: avg != null
+                ? diaryRateColor(avg).withValues(alpha: .75)
+                : es.isNotEmpty
+                    ? kMuted.withValues(alpha: .25)
+                    : Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: future ? .1 : .35),
+            borderRadius: BorderRadius.circular(8),
+            border: d == today ? Border.all(color: Theme.of(context).colorScheme.primary, width: 1.5) : null,
+          ),
+          child: Stack(children: [
+            Center(
+                child: Text('$day',
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: avg != null ? FontWeight.w700 : FontWeight.w400,
+                        color: avg != null ? Colors.black87 : (future ? kMuted.withValues(alpha: .4) : null)))),
+            if (sym)
+              const Positioned(right: 3, top: 2, child: Text('•', style: TextStyle(fontSize: 12, color: Colors.redAccent))),
+          ]),
+        ),
+      ),
+    );
+  }
+}

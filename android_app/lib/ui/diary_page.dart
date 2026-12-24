@@ -21,7 +21,11 @@ class DiaryPage extends StatefulWidget {
   State<DiaryPage> createState() => _DiaryPageState();
 }
 
-class _DiaryPageState extends State<DiaryPage> {
+class _DiaryPageState extends State<DiaryPage> with SingleTickerProviderStateMixin {
+  late final TabController _tabs = TabController(length: 2, vsync: this);
+  DateTime _day = _dateOnly(DateTime.now()); // який день показує вкладка «День»
+  final _formKey = GlobalKey();
+  bool _pastForm = false; // форма «додати відмітку за минулий день»
   final _vals = <String, int>{}; // шкала → 1..5 (well, mood, headache, sleep…)
   int? get _well => _vals['well'];
   int? get _mood => _vals['mood'];
@@ -71,6 +75,7 @@ class _DiaryPageState extends State<DiaryPage> {
     _note.dispose();
     _name.dispose();
     _scroll.dispose();
+    _tabs.dispose();
     super.dispose();
   }
 
@@ -88,7 +93,7 @@ class _DiaryPageState extends State<DiaryPage> {
     try {
       await Diary.flush();
       await DiaryHealth.sync();
-      final r = await Future.wait([Diary.list(person: _query), Diary.insights(person: _query), Diary.profile()]);
+      final r = await Future.wait([Diary.list(days: 180, person: _query), Diary.insights(person: _query), Diary.profile()]);
       _list = r[0] as DiaryList;
       _ins = r[1] as DiaryInsights;
       _prof = r[2] as DiaryProfile;
@@ -226,6 +231,7 @@ class _DiaryPageState extends State<DiaryPage> {
         _tags.clear();
         _note.clear();
         _at = null;
+        _pastForm = false;
       });
 
   /// Тап по своєму запису — форма вгорі заповнюється ним, «Зберегти» змінює запис.
@@ -241,8 +247,39 @@ class _DiaryPageState extends State<DiaryPage> {
       _note.text = e.note;
       _at = e.time;
       _allSym = true;
+      _day = _dateOnly(e.time);
     });
-    if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+    _tabs.animateTo(0);
+    // форма під відмітками дня — прокрутити до неї
+    WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 350), () {
+          final c = _formKey.currentContext;
+          if (c != null && c.mounted) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300));
+        }));
+  }
+
+  /// Додати шкалу у форму (і на віджет, якщо там є місце) — зберігається в анкеті.
+  Future<void> _addScale() async {
+    final free = [for (final k in ['mood', ...diaryScores.map((s) => s.$1)]) if (!_prof.rate.contains(k)) k]
+      ..sort((a, b) => a == 'irritable' ? -1 : b == 'irritable' ? 1 : 0);
+    final k = await showModalBottomSheet<String>(
+        context: context,
+        builder: (c) => SafeArea(
+              child: ListView(shrinkWrap: true, children: [
+                const ListTile(title: Text('Що ще оцінювати щоразу?', style: TextStyle(fontWeight: FontWeight.w600))),
+                for (final k in free)
+                  ListTile(
+                      leading: Text(diaryScale(k).$2, style: const TextStyle(fontSize: 22)),
+                      title: Text(diaryScale(k).$1),
+                      onTap: () => Navigator.pop(c, k)),
+              ]),
+            ));
+    if (k == null || !mounted) return;
+    try {
+      final p = await Diary.saveProfile(DiaryProfile({..._prof.j, 'rate': [..._prof.rate, k]}));
+      if (mounted) setState(() => _prof = p);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Не вдалося зберегти: $e')));
+    }
   }
 
   Future<void> _pickTime() async {
@@ -304,51 +341,257 @@ class _DiaryPageState extends State<DiaryPage> {
             icon: const Icon(Icons.help_outline)),
         IconButton(onPressed: _setup, tooltip: 'Налаштувати щоденник', icon: const Icon(Icons.tune)),
         IconButton(onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh)),
+      ], bottom: TabBar(controller: _tabs, tabs: const [Tab(text: 'День'), Tab(text: 'Загалом')])),
+      body: TabBarView(controller: _tabs, children: [
+        RefreshIndicator(onRefresh: _load, child: _dayView(l, mine)),
+        RefreshIndicator(onRefresh: _load, child: _allView(l, mine)),
       ]),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          controller: _scroll,
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (mine && !_prof.done && !_loading) _setupCard(),
-            if (mine && _maybe.isNotEmpty && _edit == null) _maybeCard(),
-            if (mine && _today != null && _edit == null) _todayCard(_today!),
-            if (mine && _nudge != null && _edit == null) _nudgeCard(_nudge!),
-            if (_ask != null) _askCard(_ask!),
-            if (mine) _entryCard(l),
-            if (mine && _prof.sex == 'f')
-              DiaryCycleCard(
-                profile: _prof,
-                onSave: _saveCycle,
-              ),
-            if (_queued > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text('Не відправлено: $_queued — дошлю, щойно буде зв\'язок із сервером',
-                    style: const TextStyle(color: kWarn, fontSize: 13)),
-              ),
-            if ((_ins?.advice ?? const []).isNotEmpty) DiaryAdviceCard(_ins!.advice, onAction: _adviceAction),
-            const SectionTitle('Результати: що помічено у ваших записах'),
-            _insightsCard(),
-            if ((_ins?.sens ?? const []).isNotEmpty) _sensCard(_ins!.sens),
-            if ((l?.entries.length ?? 0) > 0) _chartCard(l!),
-            if (mine) _bandCard(),
-            if (mine && (l?.entries.isNotEmpty ?? false))
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: OutlinedButton.icon(
-                  onPressed: _report,
-                  icon: const Icon(Icons.picture_as_pdf_outlined),
-                  label: const Text('Звіт для лікаря (за 30 днів, PDF)'),
-                ),
-              ),
-            if (l != null && l.entries.isNotEmpty) ...[
-              const SectionTitle('Записи'),
-              for (final e in l.entries.reversed.take(60)) _entryTile(e, mine),
-            ],
-          ],
+    );
+  }
+
+  bool get _isToday => _day == _dateOnly(DateTime.now());
+
+  List<DiaryEntry> _entriesOf(DateTime d) =>
+      [for (final e in _list?.entries ?? const <DiaryEntry>[]) if (_dateOnly(e.time) == d) e]
+        ..sort((a, b) => b.time.compareTo(a.time));
+
+  /// Вкладка «День»: гортаємо дні; сьогодні — прогноз і форма, будь-який день — його відмітки й умови.
+  Widget _dayView(DiaryList? l, bool mine) {
+    final es = _entriesOf(_day);
+    final form = mine && (_isToday || _edit != null || _pastForm);
+    return ListView(controller: _scroll, padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+      _dayStrip(),
+      const SizedBox(height: 8),
+      _daySummary(es),
+      SectionTitle(es.isEmpty ? 'Відмітки' : 'Відмітки (${es.length})'),
+      if (es.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(_isToday ? 'Сьогодні ще не відмічались.' : 'Цього дня відміток немає.',
+              style: const TextStyle(color: kMuted)),
+        )
+      else
+        for (final e in es) _entryTile(e, mine),
+      if (_queued > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text('Не відправлено: $_queued — дошлю, щойно буде зв\'язок із сервером',
+              style: const TextStyle(color: kWarn, fontSize: 13)),
         ),
+      const SizedBox(height: 8),
+      if (_isToday && mine && !_prof.done && !_loading) _setupCard(),
+      if (_isToday && _ask != null) _askCard(_ask!),
+      if (_isToday && mine && _maybe.isNotEmpty && _edit == null) _maybeCard(),
+      if (form) KeyedSubtree(key: _formKey, child: _entryCard(l)),
+      if (mine && !form)
+        OutlinedButton.icon(
+            onPressed: () => setState(() {
+                  _pastForm = true;
+                  _at = DateTime(_day.year, _day.month, _day.day, 12);
+                }),
+            icon: const Icon(Icons.add),
+            label: Text('Додати відмітку за ${_dayName(_day)}')),
+      if (_isToday && mine && _edit == null) ...[
+        if (_nudge != null) _nudgeCard(_nudge!),
+        if (_today != null) ...[const SectionTitle('Прогноз на сьогодні'), _todayCard(_today!)],
+      ],
+    ]);
+  }
+
+  /// Вкладка «Загалом»: календар місяця, поради, висновки, графік, браслет, звіт — по всіх днях.
+  Widget _allView(DiaryList? l, bool mine) => ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+        if (l != null) DiaryMonthCard(entries: l.entries, onDay: (d) {
+          setState(() => _day = d);
+          _tabs.animateTo(0);
+        }),
+        if ((_ins?.advice ?? const []).isNotEmpty) DiaryAdviceCard(_ins!.advice, onAction: _adviceAction),
+        const SectionTitle('Результати: що помічено у ваших записах'),
+        _insightsCard(),
+        if ((_ins?.sens ?? const []).isNotEmpty) _sensCard(_ins!.sens),
+        if ((l?.entries.length ?? 0) > 0) _chartCard(l!),
+        if (mine) _bandCard(),
+        if (mine && _prof.sex == 'f')
+          DiaryCycleCard(
+            profile: _prof,
+            onSave: _saveCycle,
+          ),
+        if (mine && (l?.entries.isNotEmpty ?? false))
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: OutlinedButton.icon(
+              onPressed: _report,
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: const Text('Звіт для лікаря (за 30 днів, PDF)'),
+            ),
+          ),
+      ]);
+
+  static const _wd = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'нд'];
+  static const _mon = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня',
+    'жовтня', 'листопада', 'грудня'];
+
+  String _dayName(DateTime d) {
+    final today = _dateOnly(DateTime.now());
+    if (d == today) return 'сьогодні';
+    if (d == today.subtract(const Duration(days: 1))) return 'вчора';
+    return '${_wd[d.weekday - 1]}, ${d.day} ${_mon[d.month - 1]}';
+  }
+
+  /// Перемикач днів: ◀ дата ▶ і тиждень з обличчями (середнє самопочуття дня), як у трекерах настрою.
+  Widget _dayStrip() {
+    final today = _dateOnly(DateTime.now());
+    // тиждень, що містить вибраний день (пн–нд), але не далі за сьогодні
+    final mon = _day.subtract(Duration(days: _day.weekday - 1));
+    final week = [for (var i = 0; i < 7; i++) mon.add(Duration(days: i))];
+    void go(DateTime d) {
+      if (d.isAfter(today)) return;
+      setState(() {
+        _day = d;
+        if (_edit == null) _pastForm = false;
+      });
+    }
+
+    return Column(children: [
+      Row(children: [
+        IconButton(onPressed: () => go(_day.subtract(const Duration(days: 1))), icon: const Icon(Icons.chevron_left)),
+        Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () async {
+              final d = await showDatePicker(
+                  context: context, firstDate: today.subtract(const Duration(days: 365)), lastDate: today, initialDate: _day);
+              if (d != null) go(_dateOnly(d));
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const Icon(Icons.calendar_today_outlined, size: 16, color: kMuted),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                      _isToday ? 'Сьогодні, ${_day.day} ${_mon[_day.month - 1]}' : _dayName(_day)[0].toUpperCase() + _dayName(_day).substring(1),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+        IconButton(
+            onPressed: _isToday ? null : () => go(_day.add(const Duration(days: 1))), icon: const Icon(Icons.chevron_right)),
+      ]),
+      Row(children: [
+        for (final d in week)
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: d.isAfter(today) ? null : () => go(d),
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  color: d == _day ? Theme.of(context).colorScheme.primary.withValues(alpha: .18) : null,
+                  border: d == today ? Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: .5)) : null,
+                ),
+                child: Column(children: [
+                  Text(_wd[d.weekday - 1], style: const TextStyle(fontSize: 11, color: kMuted)),
+                  Text('${d.day}',
+                      style: TextStyle(fontWeight: FontWeight.w600, color: d.isAfter(today) ? kMuted.withValues(alpha: .4) : null)),
+                  const SizedBox(height: 2),
+                  Text(_dayFace(d), style: const TextStyle(fontSize: 16)),
+                ]),
+              ),
+            ),
+          ),
+      ]),
+    ]);
+  }
+
+  String _dayFace(DateTime d) {
+    final w = [for (final e in _entriesOf(d)) if (e.well != null) e.well!];
+    if (w.isEmpty) return _entriesOf(d).isEmpty ? '·' : '•';
+    return diaryFaces[(w.reduce((a, b) => a + b) / w.length).round().clamp(1, 5)];
+  }
+
+  /// Підсумок дня: середнє, симптоми, ліки, заняття; умови дня (тиск, буря, Місяць) і браслет.
+  Widget _daySummary(List<DiaryEntry> es) {
+    final w = [for (final e in es) if (e.well != null) e.well!];
+    final m = [for (final e in es) if (e.mood != null) e.mood!];
+    double? avg(List<int> v) => v.isEmpty ? null : v.reduce((a, b) => a + b) / v.length;
+    final cnt = <String, int>{};
+    for (final e in es) {
+      for (final t in {...e.tags, ...e.scores.entries.where((s) => s.value <= diaryScoreThreshold(s.key) && s.key != 'well').map((s) => s.key)}) {
+        if (t.startsWith('c_') || t.startsWith('p_') || t.startsWith('x_') || t.startsWith('d_')) continue;
+        cnt[t] = (cnt[t] ?? 0) + 1;
+      }
+    }
+    final syms = cnt.entries.where((x) => !x.key.startsWith('m_') && !x.key.startsWith('a_')).toList();
+    final meds = cnt.entries.where((x) => x.key.startsWith('m_')).toList();
+    final acts = cnt.entries.where((x) => x.key.startsWith('a_')).toList();
+    // умови дня — з факторів відміток (тиск за добу, найбільший Kp, Місяць)
+    num? f(String k, {bool max = false}) {
+      final v = [for (final e in es) if (e.f[k] is num) e.f[k] as num];
+      if (v.isEmpty) return null;
+      return max ? v.reduce((a, b) => a > b ? a : b) : v.reduce((a, b) => a + b) / v.length;
+    }
+
+    final dk = '${_day.year}-${_day.month.toString().padLeft(2, '0')}-${_day.day.toString().padLeft(2, '0')}';
+    final band = _bandDays.where((d) => d['day'] == dk).firstOrNull;
+    final cond = <(String, String)>[
+      if (f('dp24') != null) ('🌡️', 'тиск ${_signed(f('dp24'))} гПа/добу'),
+      if (f('kp', max: true) != null) ('🧲', 'Kp до ${_d(f('kp', max: true)!.toDouble())}'),
+      if (f('moon_ill') != null) ('🌙', 'Місяць ${f('moon_ill')!.round()} %'),
+      if (f('co2') != null) ('🪟', 'CO₂ ${f('co2')!.round()} ppm'),
+      if (band?['sleep_h'] != null) ('😴', 'сон ${_d((band!['sleep_h'] as num).toDouble())} год'),
+      if (band?['steps'] != null) ('👟', '${band!['steps']} кроків'),
+      if (band?['rhr'] != null) ('❤️', 'пульс ${band!['rhr']}'),
+    ];
+    if (es.isEmpty && cond.isEmpty) return const SizedBox.shrink();
+    Widget chip(String t) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .5),
+              borderRadius: BorderRadius.circular(8)),
+          child: Text(t, style: const TextStyle(fontSize: 12)),
+        );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (es.isNotEmpty)
+            Row(children: [
+              if (avg(w) != null) ...[
+                Text(diaryFaces[avg(w)!.round().clamp(1, 5)], style: const TextStyle(fontSize: 30)),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(
+                      avg(w) != null
+                          ? 'Самопочуття ${_d(avg(w))} з 5${avg(m) != null ? ' · настрій ${_d(avg(m))}' : ''}'
+                          : 'Без оцінки самопочуття',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text('${es.length} ${es.length == 1 ? 'відмітка' : es.length < 5 ? 'відмітки' : 'відміток'}',
+                      style: const TextStyle(fontSize: 12, color: kMuted)),
+                ]),
+              ),
+            ]),
+          if (syms.isNotEmpty || meds.isNotEmpty || acts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final x in [...syms, ...meds, ...acts])
+                chip('${symptomLabel(x.key)}${x.value > 1 ? ' ×${x.value}' : ''}'),
+            ]),
+          ],
+          if (cond.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            const Text('Умови дня', style: TextStyle(fontSize: 12, color: kMuted)),
+            const SizedBox(height: 4),
+            Wrap(spacing: 6, runSpacing: 6, children: [for (final c in cond) chip('${c.$1} ${c.$2}')]),
+          ],
+        ]),
       ),
     );
   }
@@ -389,6 +632,14 @@ class _DiaryPageState extends State<DiaryPage> {
                     (v) => _setScale(k, v), diaryScale(k).$3),
                 const SizedBox(height: 12),
               ],
+              if (_prof.rate.length < diaryRateMax)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                      onPressed: _addScale,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: Text(_prof.rate.contains('irritable') ? 'Ще шкала' : 'Ще шкала (напр. 😤 Дратівливість)')),
+                ),
               const Text('Що турбує (необов\'язково)', style: TextStyle(color: kMuted, fontSize: 13)),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 6, children: _symChips()),
@@ -927,31 +1178,31 @@ class _DiaryPageState extends State<DiaryPage> {
   }
 
   Widget _entryTile(DiaryEntry e, bool mine) {
-    final f = e.f;
-    final bits = <String>[
-      if (f['dp24'] != null) 'тиск ${_signed(f['dp24'])} гПа/добу',
-      if (f['kp'] != null) 'Kp ${(f['kp'] as num).toStringAsFixed(1)}',
-      if (f['moon_ill'] != null) 'Місяць ${(f['moon_ill'] as num).round()}%',
-    ];
-    final sc = e.scores;
+    // умови (тиск, Kp, Місяць) — у підсумку дня, тут лише те, що відмітили; сильніше — вище, «немає» не показуємо
+    final sc = e.scores.entries.where((s) => !(s.value == 5 && diaryScale(s.key).$3 == diaryPainWords)).toList()
+      ..sort((a, b) => a.value.compareTo(b.value));
     final tagText = [
-      for (final s in sc.entries) '${diaryScale(s.key).$2} ${diaryScale(s.key).$1}: ${diaryScale(s.key).$3[s.value].toLowerCase()}',
-      ...e.tags.where((t) => !sc.containsKey(t)).map(symptomLabel),
+      for (final s in sc) '${diaryScale(s.key).$2} ${diaryScale(s.key).$1}: ${diaryScale(s.key).$3[s.value].toLowerCase()}',
+      ...e.tags.where((t) => !e.scores.containsKey(t)).map(symptomLabel),
     ];
     final sub = [
       if (tagText.isNotEmpty) tagText.join(', '),
       if (e.note.isNotEmpty) e.note,
-      if (bits.isNotEmpty) bits.join(' · '),
     ].join('\n');
     return Card(
       margin: const EdgeInsets.only(bottom: 6),
       child: ListTile(
         dense: true,
         leading: Text('${diaryFaces[e.well ?? 0]}${diaryFaces[e.mood ?? 0]}', style: const TextStyle(fontSize: 22)),
-        title: Text(_fmtTime(e.time)),
+        title: Text(_hm(e.time), style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: sub.isEmpty ? null : Text(sub, style: const TextStyle(color: kMuted)),
         onTap: mine && !e.pending ? () => _startEdit(e) : null,
-        onLongPress: mine ? () => _delete(e) : null,
+        trailing: mine && !e.pending
+            ? Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(tooltip: 'Змінити', icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _startEdit(e)),
+                IconButton(tooltip: 'Видалити', icon: const Icon(Icons.delete_outline, size: 20), onPressed: () => _delete(e)),
+              ])
+            : null,
       ),
     );
   }
@@ -962,6 +1213,10 @@ String _signed(Object? v) {
   final n = (v as num).toDouble();
   return '${n > 0 ? '+' : n < 0 ? '−' : ''}${n.abs().toStringAsFixed(1).replaceAll('.', ',')}';
 }
+
+DateTime _dateOnly(DateTime t) => DateTime(t.year, t.month, t.day);
+
+String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
 String _fmtTime(DateTime t) {
   String p(int v) => v.toString().padLeft(2, '0');
