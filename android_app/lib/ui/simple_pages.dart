@@ -445,18 +445,22 @@ class SimpleWeatherPage extends StatefulWidget {
   State<SimpleWeatherPage> createState() => _SimpleWeatherPageState();
 }
 
-/// Прогноз для демо (без інтернету) — щоб було видно, як виглядає сторінка.
-Forecast _demoForecast() {
+/// Прогноз для демо (без інтернету) — щоб було видно, як виглядає сторінка (і Головна).
+Forecast demoForecast() {
   final now = DateTime.now(), h0 = DateTime(now.year, now.month, now.day, now.hour);
   final d0 = DateTime(now.year, now.month, now.day);
   return Forecast(
     t: -2.6,
     h: 81,
-    code: 3,
+    code: 2,
     wind: 14,
     sunrise: d0.add(const Duration(hours: 8, minutes: 17)),
     sunset: d0.add(const Duration(hours: 16, minutes: 28)),
-    hours: [for (var i = 0; i < 27; i++) (h0.add(Duration(hours: i)), -2.6 + 2.4 * sin((i - 2) / 24 * 2 * pi) - i * 0.05, i > 14 ? 40 : 5)],
+    hours: [
+      for (var i = 0; i < 27; i++)
+        (h0.add(Duration(hours: i)), -2.6 + 2.4 * sin((i - 2) / 24 * 2 * pi) - i * 0.05, i >= 9 && i <= 14 ? 70 : 5),
+    ],
+    codes: [for (var i = 0; i < 27; i++) (h0.add(Duration(hours: i)), i < 4 ? 2 : (i >= 9 && i <= 14 ? 61 : 3))],
     days: const [(3, -5.0, -1.0, 10), (71, -4.0, 0.0, 60), (2, -6.0, 1.0, 5), (61, 1.0, 5.0, 70), (0, -3.0, 3.0, 0)],
     dates: [for (var i = 0; i < 5; i++) d0.add(Duration(days: i))],
     at: now,
@@ -475,7 +479,7 @@ class _SimpleWeatherPageState extends State<SimpleWeatherPage> {
 
   Future<void> _load({bool force = false}) async {
     try {
-      final f = await WeatherSync.forecast(force: force) ?? (widget.station.isDemo ? _demoForecast() : null);
+      final f = await WeatherSync.forecast(force: force) ?? (widget.station.isDemo ? demoForecast() : null);
       if (mounted) setState(() => _fc = f ?? _fc);
     } catch (_) {}
     if (mounted) setState(() => _loading = false);

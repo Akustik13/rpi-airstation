@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint, kIsWeb;
 import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,6 +34,7 @@ class Forecast {
     this.hours = const [],
     this.wind,
     this.winds = const [],
+    this.codes = const [],
     required this.at,
   });
   final DateTime? sunrise, sunset;
@@ -51,6 +52,18 @@ class Forecast {
   double? windAt(DateTime t) {
     (DateTime, double)? best;
     for (final e in winds) {
+      if (best == null || e.$1.difference(t).abs() < best.$1.difference(t).abs()) best = e;
+    }
+    return best == null || best.$1.difference(t).abs() > const Duration(minutes: 90) ? null : best.$2;
+  }
+
+  /// Погода щогодини: (час, код WMO) — для картинок погодинного прогнозу на Головній.
+  final List<(DateTime, int)> codes;
+
+  /// Код погоди в найближчу до [t] годину (не далі ніж за 90 хв); null — невідомо.
+  int? codeAt(DateTime t) {
+    (DateTime, int)? best;
+    for (final e in codes) {
       if (best == null || e.$1.difference(t).abs() < best.$1.difference(t).abs()) best = e;
     }
     return best == null || best.$1.difference(t).abs() > const Duration(minutes: 90) ? null : best.$2;
@@ -84,6 +97,7 @@ class Forecast {
     final tt = (hr['temperature_2m'] as List?) ?? [];
     final pp = (hr['precipitation_probability'] as List?) ?? [];
     final ww = (hr['wind_speed_10m'] as List?) ?? [];
+    final wc = (hr['weather_code'] as List?) ?? [];
     final d = (j['daily'] as Map?) ?? {};
     List<dynamic> col(String k) => (d[k] as List?) ?? const [];
     final n = col('weather_code').length;
@@ -95,6 +109,10 @@ class Forecast {
       winds: [
         for (var i = 0; i < times.length && i < ww.length; i++)
           if (times[i] != null && ww[i] is num) (times[i]!, (ww[i] as num).toDouble()),
+      ],
+      codes: [
+        for (var i = 0; i < times.length && i < wc.length; i++)
+          if (times[i] != null && wc[i] is num) (times[i]!, (wc[i] as num).toInt()),
       ],
       pressure: [
         for (var i = 0; i < times.length && i < ps.length; i++)
@@ -219,7 +237,7 @@ class WeatherSync {
       'latitude': lat.toStringAsFixed(3),
       'longitude': lon.toStringAsFixed(3),
       'current': 'temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m',
-      'hourly': 'pressure_msl,temperature_2m,precipitation_probability,wind_speed_10m',
+      'hourly': 'pressure_msl,temperature_2m,precipitation_probability,wind_speed_10m,weather_code',
       'daily': 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset',
       'past_hours': '168', // тиждень історії — гортати дні у віджеті
       'forecast_hours': '120', // 5 діб погодинно — для перегляду окремого дня у віджеті
@@ -344,6 +362,12 @@ class WeatherSync {
     return a;
   }
 
+  /// Змінюється, коли запам'ятали свіже астро (Kp) — Головна перечитує попередження про бурю.
+  static final astroVersion = ValueNotifier<int>(0);
+
+  /// Запам'ятоване астро (Kp, прогноз бур), не старше 6 год; порожньо — нічого свіжого.
+  static Future<Map<String, dynamic>> astroCached() => _astro();
+
   static Future<void> rememberAstro(Map<String, dynamic> a) async {
     final kp = (a['kp'] as Map?)?.cast<String, dynamic>();
     final p = await SharedPreferences.getInstance();
@@ -371,6 +395,7 @@ class WeatherSync {
               },
       }),
     );
+    astroVersion.value++;
   }
 
   /// Вік кешу астро (для фонового оновлення).

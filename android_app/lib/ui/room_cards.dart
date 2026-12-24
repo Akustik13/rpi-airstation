@@ -9,55 +9,6 @@ import 'rooms_page.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart';
 
-/// Головна у вигляді «Кімнати»: підсумок дому (за найгіршою кімнатою), далі картка кожної кімнати.
-/// Кімната бере найточніше з усього, що в ній є (станція + мітки). Торкнутися — що в кімнаті,
-/// затиснути — «Кімнати дому» (що де стоїть, перетягування).
-List<Widget> roomsHome(BuildContext context, Station st, {bool preview = false}) => [
-  // перебудувати, коли з сервера прийшли останні значення мітки, яку зараз не чути
-  ListenableBuilder(
-    listenable: Listenable.merge([TagLast.version, TagStore.tags, TagStore.heard, Rooms.stationRoom]),
-    builder: (context, _) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: _roomsHome(context, st, preview: preview),
-    ),
-  ),
-];
-
-List<Widget> _roomsHome(BuildContext context, Station st, {bool preview = false}) {
-  final rooms = Rooms.build([st]);
-  return [
-    HomeSummaryCard(rooms: rooms, onTap: preview ? null : () => openRooms(context, st)),
-    const SizedBox(height: 8),
-    if (rooms.isEmpty)
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.meeting_room_outlined),
-          title: const Text('Ще немає кімнат'),
-          subtitle: const Text('Задайте, де стоїть станція, і додайте мітки'),
-          onTap: preview ? null : () => openRooms(context, st),
-        ),
-      ),
-    for (final r in rooms)
-      RoomCard(
-        key: ValueKey('room/${r.title}'),
-        room: r,
-        // одна мітка в кімнаті — одразу її сторінка (значення, історія, графіки); інакше — що в кімнаті
-        onTap: preview
-            ? null
-            : () => r.onlyTag != null ? openTag(context, st, r.onlyTag!.mac) : openRoom(context, st, r.title),
-        onLongPress: preview ? null : () => openRooms(context, st),
-      ),
-    if (!preview)
-      Align(
-        child: TextButton.icon(
-          onPressed: () => openRooms(context, st),
-          icon: const Icon(Icons.edit_location_alt_outlined, size: 18),
-          label: const Text('Що в якій кімнаті'),
-        ),
-      ),
-  ];
-}
-
 Future<void> openRooms(BuildContext context, Station st) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => RoomsPage(station: st)));
 
@@ -73,60 +24,6 @@ IconData homeRoomIcon(String name) => switch (name.toLowerCase()) {
   'майстерня' => Icons.handyman_outlined,
   _ => roomIcon(name),
 };
-
-/// «Дім»: найгірша кімната каже, що робити.
-class HomeSummaryCard extends StatelessWidget {
-  const HomeSummaryCard({super.key, required this.rooms, this.onTap});
-  final List<Room> rooms;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final w = Rooms.worst(rooms);
-    final lvl = w?.$1;
-    final c = lvl == null ? kMuted : normColors[lvl];
-    final title = switch (lvl) {
-      null => 'Дім: даних ще немає',
-      0 => 'Дім: усе в нормі',
-      1 => 'Дім: є на що звернути увагу',
-      _ => 'Дім: потрібна дія',
-    };
-    final n = rooms.where((r) => !r.carry && r.anyFresh).length;
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(color: c.withValues(alpha: 0.18), shape: BoxShape.circle),
-                child: Icon(lvl == null || lvl == 0 ? Icons.home_outlined : Icons.priority_high, color: c),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: lvl == null ? null : c)),
-                    const SizedBox(height: 2),
-                    Text(
-                      w == null || w.$1 == 0 ? 'Кімнат на зв\'язку: $n' : Rooms.advice(w.$1, w.$2, w.$3),
-                      style: const TextStyle(color: kMuted, fontSize: 13),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// Картка кімнати: назва, звідки дані (станція / мітки), головні показники кольором норми.
 class RoomCard extends StatelessWidget {

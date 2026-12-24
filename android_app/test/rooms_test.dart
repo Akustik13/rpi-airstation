@@ -50,10 +50,10 @@ void main() {
     expect(rooms.single.hasStation, isTrue);
   });
 
-  test('вигляд «Кімнати» є серед виглядів Головної', () async {
+  test('вигляд «Дім» (кімнати) є серед виглядів Головної', () async {
     await HomeLayout.setLayout('rooms');
     expect(HomeLayout.layout.value, 'rooms');
-    expect(HomeLayout.names['rooms'], 'Кімнати');
+    expect(HomeLayout.names['rooms'], 'Дім');
   });
 
   test('стан станції з room запам\'ятовується для фону', () async {

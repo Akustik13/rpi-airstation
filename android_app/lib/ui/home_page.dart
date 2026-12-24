@@ -268,7 +268,12 @@ class _HomePageState extends State<HomePage> {
             final macs = orderedMacs();
             Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => switch (pg) {
-                      'tag' => TagPage(station: st, mac: macs.isEmpty ? '' : macs[(int.tryParse(Uri.base.queryParameters['i'] ?? '') ?? 0).clamp(0, macs.length - 1)]),
+                      // &i=N — N-та мітка; &i=st — сторінка станції (вона гортається разом із мітками)
+                      'tag' => TagPage(
+                          station: st,
+                          mac: Uri.base.queryParameters['i'] == 'st'
+                              ? kStationSensor
+                              : (macs.isEmpty ? '' : macs[(int.tryParse(Uri.base.queryParameters['i'] ?? '') ?? 0).clamp(0, macs.length - 1)])),
                       'tagsadd' => TagsAddPage(station: st),
                       'tagsorder' => TagsManagePage(station: st),
                       'mode' => AppModePage(station: st),

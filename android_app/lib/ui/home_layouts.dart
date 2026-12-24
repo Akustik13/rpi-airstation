@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/app_mode.dart';
 import '../services/home_layout.dart';
-import 'room_cards.dart';
+import 'home_house.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
 import 'chart.dart' show Sparkline;
@@ -243,7 +243,7 @@ class HomeBody extends StatelessWidget {
         ...switch (layout) {
           'tiles' => _tiles(s, tags, tagsFirst),
           'list' => _list(s, tags, tagsFirst),
-          'rooms' => roomsHome(context, st, preview: preview),
+          'rooms' => [HouseHome(station: st, onOpenChart: onOpenChart, onAll: onAll, onWell: onWell, preview: preview)],
           _ => _big(s, tags),
         },
         if (!preview && st.state?['ts'] != null) ...[
