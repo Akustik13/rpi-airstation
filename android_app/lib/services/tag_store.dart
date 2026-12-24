@@ -436,6 +436,22 @@ class TagView {
   }
 }
 
+/// Прогноз батарейки мітки: на скільки вистачить при теперішніх налаштуваннях, або чого для прогнозу бракує.
+/// Налаштування, які телефон читав сам, — у [TagCfgCache] (спершу load).
+BattEstimate tagBattEstimate(TagView v) {
+  final batt = v.info['batt'] is Map ? v.info['batt'] as Map : null;
+  final cfg = v.info['cfg'] is Map ? v.info['cfg'] as Map : TagCfgCache.of(v.mac);
+  final volts = v.values['voltage'];
+  return BattEstimate.of(
+    batt: batt,
+    cfg: cfg,
+    sensor: v.info['sensor']?.toString(),
+    fw: v.info['fw'] == null ? null : fwNum('${v.info['fw']}'),
+    pct: v.values['battery'],
+    mv: volts is num ? (volts < 10 ? volts * 1000 : volts) : null,
+  );
+}
+
 /// Назва й одиниця параметра мітки.
 (String, String) paramName(String key) {
   if (key == 'feels') return ('Відчувається', '°C');
