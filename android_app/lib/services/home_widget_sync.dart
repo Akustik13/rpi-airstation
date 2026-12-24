@@ -19,9 +19,9 @@ import 'diary.dart';
 import 'connector.dart';
 import 'link_diag.dart';
 import 'photo_today.dart';
+import 'rooms_widget.dart';
 import 'send_queue.dart';
 import 'tag_sync.dart';
-import 'tags_widget.dart';
 import 'weather_widget.dart';
 import 'whereabouts.dart';
 import 'widget_charts.dart';
@@ -284,7 +284,7 @@ class HomeWidgetSync {
     } catch (e) {
       debugPrint('[allergy] $e');
     }
-    await TagsWidgetSync.push(state); // віджет «Мітки» (сам ловить помилки)
+    await RoomsWidgetSync.push(state); // «Кімнати» й «Одна кімната» (сам ловить помилки)
   }
 
   /// Із додатку: щойно приходять нові дані — оновити віджет (не частіше ніж раз на хвилину).

@@ -1,9 +1,7 @@
 import 'dart:async';
 
-import 'package:airstation_app/services/air_sensor.dart';
 import 'package:airstation_app/services/nav_menu.dart';
 import 'package:airstation_app/services/tag_store.dart';
-import 'package:airstation_app/services/tags_widget.dart';
 import 'package:airstation_app/station.dart';
 import 'package:airstation_app/transport/transport.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -311,35 +309,6 @@ void main() {
     expect(v(sa: 2400).whoText, 'ніхто не чує · 40 хв'); // телефон не слухає
     expect(v(sa: 3, listen: 5).phoneSearching, isFalse); // станція чує
     expect(v(sa: 3, listen: 5).hearRssi, isNull); // сигналу станції в цьому записі немає
-  });
-
-  test('віджет «Мітки»: хто чує, сигнал того, хто чує, батарея', () {
-    final now = DateTime(2026, 12, 18, 21);
-    final s = now.millisecondsSinceEpoch / 1000;
-    final heard = SensorSeen('B')
-      ..rssi = -58
-      ..seen = now.subtract(const Duration(seconds: 4));
-    heard.vals.addAll({'temperature': 21.0});
-    final views = TagStore.viewsFrom(
-      {
-        'A': {
-          'mac': 'A',
-          'last': s - 3,
-          'pkt_s': 2,
-          'link': 'ok',
-          'rssi': -67,
-          'vals': {'temperature': 22.5, 'battery': 80},
-        },
-      },
-      {'B': heard},
-      [TagMeta('A', group: 'Спальня'), TagMeta('B'), TagMeta('C')],
-      stateTs: s,
-      now: now,
-    );
-    final out = TagsWidgetSync.compose(views, now: now);
-    expect([out['t_who_0'], out['t_sig_0'], out['t_batp_0'], out['t_bound_0']], ['station', '-67', '80', '1']);
-    expect([out['t_who_1'], out['t_sig_1'], out['t_batp_1'], out['t_bound_1']], ['phone', '-58', '', '0']);
-    expect([out['t_who_2'], out['t_sig_2']], ['', '']);
   });
 
   test('нижнє меню: Головна є завжди, без повторів, до 5 вкладок; «Як було»', () async {
