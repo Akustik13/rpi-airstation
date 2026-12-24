@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../services/home_layout.dart';
 import '../services/app_mode.dart';
 import '../services/feels.dart';
 import '../services/tag_stats.dart';
@@ -928,11 +929,14 @@ class _TagMenu extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              const Text(
-                'Порада: затисніть картку і ведіть — так змінюється порядок і кімната.',
-                style: TextStyle(color: kMuted, fontSize: 11.5),
-              ),
+              // на Головній «Дім» плитки не перетягуються — порядок і кімнати там у «Кімнатах дому»
+              if (HomeLayout.layout.value != 'rooms') ...[
+                const SizedBox(height: 6),
+                const Text(
+                  'Порада: затисніть картку і ведіть — так змінюється порядок і кімната.',
+                  style: TextStyle(color: kMuted, fontSize: 11.5),
+                ),
+              ],
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.edit_outlined, color: kAccent),
