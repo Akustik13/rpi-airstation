@@ -14252,7 +14252,7 @@ def _rooms_line(uk):
             if t.get('outdoor') or t.get('kind') == 'outdoor':
                 continue
             v = t.get('vals') or {}
-            nm = t.get('room') or t.get('name') or ('Мітка ' + t['mac'].replace(':', '')[-4:])
+            nm = t.get('room') or (('мітка ' if uk else 'tag ') + t['mac'].replace(':', '')[-4:])   # v7.29: без «AirSens-…»
             tv = v.get('temperature')
             note, col = '', None
             hv = v.get('humidity')
@@ -14371,9 +14371,9 @@ def draw_amb_air():
     hr2 = _atext(head, 64, (238, 242, 250), x, 196, 'tl', bold=True)
     yy = hr2.bottom + 8
     for ln in _amb_wrap(l1, 27, C.W - x - 60):
-        _atext(ln, 27, sub, x, yy, 'tl'); yy += 36
+        _atext(ln, 30, sub, x, yy, 'tl'); yy += 38
     if l2:
-        _atext(l2, 27, (255, 255, 255), x, yy, 'tl', bold=True); yy += 36
+        _atext(l2, 30, (255, 255, 255), x, yy, 'tl', bold=True); yy += 38
     co2, pm, voc = cget('co2'), cget('pm2_5'), cget('voc_index')
     W_ = (238, 242, 250)
 
@@ -14394,25 +14394,27 @@ def draw_amb_air():
     xx = x
     keys = ['co2', 'pm2_5', 'voc_index', 'pressure']
     for k, parts in zip(keys, chips):
-        w = sum(_afont(21, b).size(tt)[0] for tt, _c, b in parts) + 36
-        MAIN_RECTS[k] = pygame.Rect(xx, cy, w, 47)
-        xx = _chips([parts], xx, cy)
+        w = sum(_afont(27, b).size(tt)[0] for tt, _c, b in parts) + 36
+        if xx + w > C.W - 30:                    # v7.29: крупні плашки — не влізла, другий ряд
+            xx, cy = x, cy + 64
+        MAIN_RECTS[k] = pygame.Rect(xx, cy, w, 53)
+        xx = _chips([parts], xx, cy, size=27, gap=10)
     # кімнати з міток — один рядок
     rl = _rooms_line(uk)
-    yb = C.H - (192 if (db.get_setting('amb_strip', 'bars') or 'bars') == 'bars' else 168)
+    yb = C.H - (208 if (db.get_setting('amb_strip', 'bars') or 'bars') == 'bars' else 176)
     if rl:
-        xx = _atext('Кімнати: ' if uk else 'Rooms: ', 20, (221, 239, 234), 56, yb, 'tl').right
+        xx = _atext('Кімнати: ' if uk else 'Rooms: ', 26, (221, 239, 234), 56, yb, 'tl').right
         for i, (nm, tv, _hv, note, col) in enumerate(rl[:4]):
             if i:
-                xx = _atext(' · ', 20, dim, xx, yb, 'tl').right
-            xx = _atext(f'{nm} {_deg(tv)}', 20, (255, 255, 255), xx, yb, 'tl', bold=True).right
+                xx = _atext(' · ', 26, dim, xx, yb, 'tl').right
+            xx = _atext(f'{nm} {_deg(tv)}', 26, (255, 255, 255), xx, yb, 'tl', bold=True).right
             if note:
-                xx = _atext(' ' + note, 20, col or sub, xx, yb, 'tl').right
+                xx = _atext(' ' + note, 26, col or sub, xx, yb, 'tl').right
             if xx > C.W - 120:
                 break
     # смужка якості повітря за добу: стовпчики (v7.19, висота = наскільки гірше норми) або квадратики
     bars = (db.get_setting('amb_strip', 'bars') or 'bars') == 'bars'
-    _atext('Якість повітря за добу' if uk else 'Air quality, 24 h', 18, dim, 56, C.H - (150 if bars else 118), 'tl')
+    _atext('Якість повітря за добу' if uk else 'Air quality, 24 h', 22, dim, 56, C.H - (164 if bars else 124), 'tl')
     x0, x1 = 56, C.W - 56; gap = 3
     if bars:
         sc = _air_strip_score()
@@ -14439,7 +14441,7 @@ def draw_amb_air():
         xx = x0 + (x1 - x0) * k / 4
         if k in (1, 2, 3):
             lab = (t0 + timedelta(hours=6 * k)).strftime('%H:00')
-        _atext(lab, 17, dim, xx, C.H - 70, 'tl' if k == 0 else ('tr' if k == 4 else 'tc'))
+        _atext(lab, 22, dim, xx, C.H - 70, 'tl' if k == 0 else ('tr' if k == 4 else 'tc'))
     _page_dots(AMB_SCREENS.index('amb_air'), len(AMB_SCREENS))
     _amb_overlay()
     pygame.display.update()
@@ -15362,6 +15364,23 @@ def draw_amb_night():
     _atext(' · '.join(bits), 28, col, C.W // 2, dr.bottom + 18, 'tc')
     MAIN_RECTS['__night__'] = pygame.Rect(0, 0, C.W, C.H)
     pygame.display.update()
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.29 — фон простого режиму світліший (наживо був майже чорний): верх ×1.7, низ ×2.1
+# ════════════════════════════════════════════════════════════════════════════
+_amb_bg_v729 = _amb_bg
+
+
+def _amb_lift(c, k, cap):
+    """Підняти темний колір; уже світлий (небо вдень) майже не чіпаємо — білий текст має лишатися контрастним."""
+    k = max(1.0, min(k, cap / max(1, max(c))))
+    return tuple(min(255, int(v * k + 6)) for v in c)
+
+
+def _amb_bg(top, bottom, glow):
+    return _amb_bg_v729(_amb_lift(top, 1.7, 140), _amb_lift(bottom, 2.1, 100), glow)
 
 
 if __name__ == '__main__':
