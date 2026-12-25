@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:airstation_app/services/air_report.dart';
 import 'package:airstation_app/services/air_report_demo.dart';
+import 'package:airstation_app/services/diary_health.dart';
 import 'package:airstation_app/services/whereabouts.dart';
 import 'package:airstation_app/station.dart';
 import 'package:airstation_app/ui/air_report_page.dart';
@@ -10,7 +13,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
-  tearDown(() => AirReports.fake = null);
+  tearDown(() {
+    AirReports.fake = null;
+    DiaryHealth.fake = null;
+    DiaryHealth.fakeBg = null;
+  });
 
   group('коли надсилати', () {
     const w = Duration(hours: 4);
@@ -53,6 +60,49 @@ void main() {
     });
   });
 
+  group('сон у ранковому сповіщенні', () {
+    final now = DateTime(2026, 12, 25, 8, 5);
+    const r = {
+      'push': {
+        'title': '☀️ Доброго ранку!',
+        'lines': [
+          {'k': 'tip', 'text': '💡 Порада'},
+        ],
+      },
+    };
+    Future<String?> gap(Map<String, Object> diag, String bg, {String? sleepDay}) {
+      SharedPreferences.setMockInitialValues({
+        DiaryHealth.onKey: true,
+        DiaryHealth.diagKey: jsonEncode(diag),
+        if (sleepDay != null) DiaryHealth.daysKey: jsonEncode([{'day': sleepDay, 'sleep_h': 7}]),
+      });
+      DiaryHealth.fakeBg = bg;
+      return DiaryHealth.sleepGap(now: now);
+    }
+
+    test('чому його немає', () async {
+      expect(await DiaryHealth.sleepGap(now: now), 'off');
+      expect(await gap({'sleep_err': true}, 'ask'), 'bg');
+      expect(await gap({'sleep_err': true}, 'none'), 'bg_none');
+      expect(await gap({'sleep_err': true}, 'ok'), 'err');
+      expect(await gap({}, 'ok', sleepDay: '2026-12-24'), 'wait');
+      expect(await gap({}, 'ask', sleepDay: '2026-12-25'), isNull);
+    });
+
+    test('сповіщення каже про це першим рядком', () {
+      expect(AirReports.morningText(r, 'bg').$2, '${AirReports.gapPush['bg']}\n💡 Порада');
+      expect(AirReports.morningText(r, 'off').$2, '💡 Порада');
+      expect(AirReports.morningText({'short': 'x'}, 'bg'), ('Доброго ранку', 'x')); // старий сервер
+      final withSleep = {'push': {'title': 'T', 'lines': [{'k': 'sleep', 'text': '😴 7 год'}]}};
+      expect(AirReports.morningText(withSleep, 'wait').$2, '😴 7 год');
+    });
+
+    test('після перерви перечитуємо пропущені дні', () {
+      int ago(int d) => DiaryHealth.span(now.subtract(Duration(days: d)).millisecondsSinceEpoch, now);
+      expect([DiaryHealth.span(0, now), ago(0), ago(5), ago(90)], [30, 3, 7, 30]);
+    });
+  });
+
   test('чи працював Bluetooth — іде на сервер', () {
     expect(WhereRow(1, bt: true).toJson()['bt'], 1);
     expect(WhereRow(1, bt: false).toJson()['bt'], 0);
@@ -71,6 +121,16 @@ void main() {
     await t.pumpWidget(MaterialApp(theme: buildTheme(), home: AirReportPage(station: Station(), initial: tab)));
     await t.pumpAndSettle();
   }
+
+  testWidgets('сну немає: сторінка каже чому і дає кнопку дозволу', (t) async {
+    SharedPreferences.setMockInitialValues({DiaryHealth.onKey: true, DiaryHealth.diagKey: '{"err":"x"}'});
+    DiaryHealth.fakeBg = 'ask';
+    AirReports.fake = (k, q) async => {...await airReportDemo(k, q), 'body': null};
+    await open(t, 'morning', width: 320);
+    expect(find.textContaining('Не вдалося прочитати сон'), findsOneWidget);
+    expect(find.text('Дозволити у фоні'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
 
   for (final w in [320.0, 412.0]) {
     for (final tab in ['morning', ...AirReports.periods]) {

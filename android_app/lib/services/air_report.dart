@@ -85,14 +85,38 @@ class AirReports {
   }
 
   static Future<void> _morning(SharedPreferences p, DateTime now) async {
-    await DiaryHealth.sync(force: true); // сон минулої ночі, якщо годинник його вже передав
+    await DiaryHealth.sync(force: true, quick: true); // сон минулої ночі, якщо годинник його вже передав
     final r = await morning();
     final waitTill = _at(now, p.getString(morningAt) ?? morningDef).add(sleepWait);
-    if (r['wait_sleep'] == true && now.isBefore(waitTill)) return;
+    final gap = await DiaryHealth.sleepGap(now: now);
+    // без дозволу читати у фоні чекати марно: сон сам не прийде
+    if (r['wait_sleep'] == true && gap != 'bg' && gap != 'bg_none' && now.isBefore(waitTill)) return;
     await p.setString(_morningDay, dayKey(now));
     if (!worthMorning(r)) return;
     await _riskTold(p, r, now);
-    await Alerts.notify(7720, 'Доброго ранку', '${r['short']}', channel: 'air_report', payload: 'air_report:morning');
+    final (title, text) = morningText(r, gap);
+    await Alerts.notify(7720, title, text, channel: 'air_report', payload: 'air_report:morning');
+  }
+
+  /// Чому в ранковому сповіщенні немає сну (див. [DiaryHealth.sleepGap]).
+  static const gapPush = {
+    'bg': '😴 Про сон поки не знаю: телефон не дає читати годинник у фоні. Торкніться, всередині є кнопка дозволу.',
+    'bg_none': '😴 Сон з\'явиться, коли відкриєте звіт: цей телефон не дає читати годинник у фоні.',
+    'err': '😴 Не вдалося прочитати сон із годинника. Торкніться, спробую ще раз.',
+    'wait': '😴 Годинник ще не передав сьогоднішній сон. Відкрийте його застосунок, щоб він синхронізувався.',
+  };
+
+  static List<Map> _lines(Map<String, dynamic> r) =>
+      [for (final x in ((r['push'] as Map?)?['lines'] as List?) ?? const []) if (x is Map) x];
+
+  /// Заголовок і текст ранкового сповіщення: рядки сервера, а якщо сну немає — спершу чому.
+  @visibleForTesting
+  static (String, String) morningText(Map<String, dynamic> r, String? gap) {
+    final push = r['push'];
+    if (push is! Map) return ('Доброго ранку', '${r['short']}'); // сервер ще старий
+    final lines = _lines(r);
+    final why = lines.any((x) => x['k'] == 'sleep') ? null : gapPush[gap];
+    return ('${push['title']}', [?why, for (final x in lines) '${x['text']}'].join('\n'));
   }
 
   static bool _tipToday(Map<String, dynamic> r) {
@@ -123,8 +147,13 @@ class AirReports {
     final t = r['total'] as Map?;
     final known = ((t?['home'] as num?) ?? 0) + ((t?['away'] as num?) ?? 0);
     if (r['ok'] != true || known < minKnown) return;
-    final tip = r['tip'];
-    await Alerts.notify(7721, eveningTitles[period]!, '${r['short']}${period == 'day' && tip is Map ? ' 💡 ${tip['text']}' : ''}',
+    final tip = r['tip'], push = r['push'];
+    await Alerts.notify(
+        7721,
+        push is Map ? '${push['title']}' : eveningTitles[period]!,
+        push is Map
+            ? [for (final x in _lines(r)) '${x['text']}'].join('\n')
+            : '${r['short']}${period == 'day' && tip is Map ? ' 💡 ${tip['text']}' : ''}',
         channel: 'air_report', payload: 'air_report:$period');
   }
 }
