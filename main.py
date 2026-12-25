@@ -14698,16 +14698,16 @@ def draw_amb_wx():
     else:
         _atext('—', 150, W_, 50, 140, 'tl', light=True)
         _atext('Немає мітки надворі й погоди з інтернету' if uk else 'No outdoor tag or internet weather', 22, sub, 56, 330, 'tl')
-    # права колонка: стан погоди + речення прогнозу + пігулки + «Вдома»
+    # права колонка: стан погоди + речення прогнозу + пігулки + «Вдома» (v7.28: усе крупніше, читається здалеку)
     x = 590
-    yy = 176                                   # під великим годинником
+    yy = 172                                   # під великим годинником
     if code is not None:
-        _wx_ico(x + 28, yy + 34, 56, code, day)
-        _atext(_wmo_text(code, uk), 50, W_, x + 74, yy + 6, 'tl', bold=True)
-    yy += 80
-    for ln in _fc_sentence(uk):
-        _atext(ln, 25, sub, x, yy, 'tl'); yy += 34
-    yy = max(yy + 10, 300)
+        _wx_ico(x + 34, yy + 38, 70, code, day)
+        _atext(_wmo_text(code, uk), 54, W_, x + 86, yy + 6, 'tl', bold=True)
+    yy += 82
+    for ln in _fc_sentence(uk)[:2]:
+        _atext(ln, 26, sub, x, yy, 'tl'); yy += 34
+    yy = max(yy + 6, 324)
     chips = []
     hh = o.get('h') if o else None
     if hh is not None:
@@ -14721,46 +14721,57 @@ def draw_amb_wx():
     dp = _dew(o.get('t'), hh) if hh is not None else None
     if dp is not None:                      # точка роси — остання: не влізе — не страшно
         chips.append([('Роса ' if uk else 'Dew ', sub, False), (_deg(dp, dig=0), W_, True)])
-    _chips(chips, x, yy, size=19, gap=8, maxw=C.W - 36)
-    # «Вдома»: станція + кімнати з міток
+    _chips(chips, x, yy, size=23, gap=8, maxw=C.W - 30)
+    # «Вдома»: станція + до двох кімнат з міток; текст не виходить за картку
     yy += 62
     t_in, h_in = cget('temperature'), cget('humidity')
     if t_in is not None:
         lvl, head, _a, _b = _air_verdict(uk)
         rl = _rooms_line(uk)[:2]
-        w = 470 + (230 if rl else 0)
-        card = _glass((x, yy, min(w, C.W - x - 40), 96), 26, 20)
+        card = _glass((x, yy, C.W - x - 36, 104), 26, 20)
         _home_icon(card.x + 24, card.y + 22, dim)
-        _atext(('Вдома · ' if uk else 'Home · ') + (_station_room() or ('станція' if uk else 'station')), 16, dim,
-               card.x + 40, card.y + 13, 'tl')
-        vr = _atext(_deg(t_in), 40, W_, card.x + 22, card.y + 36, 'tl')
-        tail = (f'{h_in:.0f}% · ' if h_in is not None else '')
-        rr = _atext(tail, 19, sub, vr.right + 14, vr.bottom - 10, 'bl')
-        _atext(head.lower() if lvl == 0 else head, 19, _lvl_col(lvl) if lvl else (125, 240, 188), rr.right, vr.bottom - 10, 'bl')
-        MAIN_RECTS['temperature'] = pygame.Rect(card.x, card.y, 460, 96)
+        _atext(('Вдома · ' if uk else 'Home · ') + (_station_room() or ('станція' if uk else 'station')), 19, dim,
+               card.x + 42, card.y + 11, 'tl')
+        vr = _atext(_deg(t_in), 50, W_, card.x + 20, card.y + 36, 'tl')
+        rr = _atext(f'{h_in:.0f}%' if h_in is not None else '', 24, sub, vr.right + 12, vr.bottom - 12, 'bl')
+        left_w = card.w - 230 if rl else card.w - 30
+        verdict = head.lower() if lvl == 0 else head
+        vc = _lvl_col(lvl) if lvl else (125, 240, 188)
+        if rr.right + 12 + _afont(22).size(verdict)[0] < card.x + left_w:
+            _atext(verdict, 22, vc, rr.right + 12, vr.bottom - 12, 'bl')
+        else:                                   # не влізло в рядок — під назвою, дрібніше не робимо
+            pygame.draw.circle(screen, vc, (rr.right + 20, vr.bottom - 26), 8)
+        MAIN_RECTS['temperature'] = pygame.Rect(card.x, card.y, left_w, card.h)
         if rl:
-            sx = card.x + 476
-            pygame.draw.line(screen, (255, 255, 255, 40), (sx - 14, card.y + 14), (sx - 14, card.bottom - 14), 1)
+            sx = card.x + left_w + 16
+            pygame.draw.line(screen, (255, 255, 255, 40), (sx - 12, card.y + 14), (sx - 12, card.bottom - 14), 1)
+            maxx = card.right - 14
             for i, (nm, tv, _hv, note, col) in enumerate(rl):
-                r1 = _atext(f'{nm} ', 17, sub, sx, card.y + 18 + i * 32, 'tl')
-                r2 = _atext(_deg(tv), 17, W_, r1.right, card.y + 18 + i * 32, 'tl', bold=True)
-                if note:
-                    _atext(' ' + note, 17, col or sub, r2.right, card.y + 18 + i * 32, 'tl')
-    # погодинний прогноз (кожні 3 год) або кілька днів
-    hourly = [h_ for h_ in (d.get('hourly') or []) if h_.get('ts', 0) >= time.time() - 1800][:24:3] if cur else []
+                yy2 = card.y + 16 + i * 42
+                stale = bool(note) and ('зв' in note or 'link' in note.lower())
+                val = _deg(tv)
+                vw = _afont(24, True).size(val)[0]
+                name = nm
+                while name and sx + _afont(22).size(name + ' ')[0] + vw > maxx:
+                    name = name[:-1]
+                r1 = _atext(name + ' ', 22, sub, sx, yy2, 'tl')
+                _atext(val, 24, dim if stale else W_, r1.right, yy2 - 1, 'tl', bold=True)
+                if note and not stale and r1.right + vw + 10 + _afont(20).size(note)[0] < maxx:
+                    _atext(' ' + note, 20, col or sub, r1.right + vw, yy2 + 2, 'tl')
+    # погодинний прогноз: 6 стовпців кожні 4 год, великі цифри й значки; або кілька днів
+    hourly = [h_ for h_ in (d.get('hourly') or []) if h_.get('ts', 0) >= time.time() - 1800][:24:4] if cur else []
     x0, x1 = 56, C.W - 56
+    yl = C.H - 214
     if hourly:
-        _atext('Наступні 24 години' if uk else 'Next 24 hours', 18, dim, x0, C.H - 168, 'tl')
         n = len(hourly); cw = (x1 - x0) / n
         for i, h_ in enumerate(hourly):
             cx = int(x0 + cw * (i + 0.5))
-            lab = ('зараз' if uk else 'now') if i == 0 else datetime.fromtimestamp(h_['ts']).strftime('%H')
-            _atext(lab, 18, dim, cx, C.H - 140, 'tc')
-            _wx_ico(cx, C.H - 92, 34, h_.get('code'), bool(h_.get('day', 1)))
-            _atext(_deg(h_.get('temp'), sign=True, dig=0), 22, W_, cx, C.H - 66, 'tc', bold=True)
+            lab = ('зараз' if uk else 'now') if i == 0 else datetime.fromtimestamp(h_['ts']).strftime('%H:00')
+            _atext(lab, 26, sub, cx, yl, 'tc')
+            _wx_ico(cx, yl + 76, 60, h_.get('code'), bool(h_.get('day', 1)))
+            _atext(_deg(h_.get('temp'), sign=True, dig=0), 40, W_, cx, yl + 114, 'tc', bold=True)
     elif cur and d.get('daily'):
-        days = (d.get('daily') or [])[:6]
-        _atext('Прогноз' if uk else 'Forecast', 18, dim, x0, C.H - 168, 'tl')
+        days = (d.get('daily') or [])[:5]
         n = len(days); cw = (x1 - x0) / n
         for i, dd in enumerate(days):
             cx = int(x0 + cw * (i + 0.5))
@@ -14769,12 +14780,12 @@ def draw_amb_wx():
                 lab = ('сьогодні' if uk else 'today') if i == 0 else i18n.weekdays()[dt.weekday()][:2]
             except Exception:
                 lab = ''
-            _atext(lab, 18, dim, cx, C.H - 140, 'tc')
-            _wx_ico(cx, C.H - 92, 34, dd.get('code'), True)
-            _atext(f"{_deg(dd.get('hi'), True, 0)} / {_deg(dd.get('lo'), dig=0)}", 19, W_, cx, C.H - 66, 'tc', bold=True)
+            _atext(lab, 26, sub, cx, yl, 'tc')
+            _wx_ico(cx, yl + 76, 60, dd.get('code'), True)
+            _atext(f"{_deg(dd.get('hi'), True, 0)} / {_deg(dd.get('lo'), dig=0)}", 32, W_, cx, yl + 114, 'tc', bold=True)
     else:
         _atext('Прогноз з’явиться, коли станція буде в інтернеті' if uk else 'Forecast needs internet',
-               19, dim, x0, C.H - 120, 'tl')
+               24, dim, x0, C.H - 120, 'tl')
     _page_dots(AMB_SCREENS.index('amb_wx'), len(AMB_SCREENS))
     _amb_overlay()
     pygame.display.update()
