@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Калькулятор батарейки мітки</title>
+<meta name="claude:search" content="Калькулятор батарейки для Bluetooth-мітки з датчиком повітря. Вибираєш батарейку з малюнком і параметрами, міняєш режими мітки й бачиш термін роботи; або задаєш термін, фіксуєш потрібні параметри, і сторінка підбирає решту та видає готовий конфіг. Мідна шапка з великою батарейкою. Battery life calculator, BLE sensor tag.">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600&family=Commissioner:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#15110e);--ink:light-dark(#1b1613,#f6eee8);--mute:light-dark(#6a5d54,#b3a398);
+--band:light-dark(#dd7a48,#6e3216);--bink:light-dark(#1b1613,#fff3ea);--line:light-dark(#e2d8d0,#3a2f28);--panel:light-dark(#f8f3ef,#211a15);
+--acc:light-dark(#a8431a,#f09a68);--dark:light-dark(#1b1613,#f6eee8);--ondark:light-dark(#fff,#15110e);--bad:light-dark(#b01217,#ff8d84)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Commissioner,system-ui,sans-serif;overflow-x:clip;padding-bottom:84px}
+h1,h2,.big,.dock b{font-family:Unbounded,system-ui,sans-serif;font-weight:600;line-height:1.1}
+h1{font-size:clamp(20px,3vw,28px);margin:0}h2{font-size:21px;margin:0 0 14px}p{margin:0 0 10px;max-width:70ch}
+.in{max-width:1180px;margin:auto;padding:0 max(16px,4vw)}
+.band{background:var(--band);color:var(--bink);padding:20px 0 22px}
+.top{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
+.seg{display:flex;border:2px solid var(--bink);border-radius:12px;overflow:hidden}
+.seg button{border:0;background:none;color:var(--bink);padding:0 16px;min-height:44px;font-weight:600;border-radius:0}
+.seg button[aria-pressed=true]{background:var(--bink);color:var(--band)}
+button,select,input{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}.band :focus-visible{outline-color:var(--bink)}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;align-items:center;margin:14px 0}
+#pic{display:block;width:100%;height:clamp(200px,30vw,300px)}
+.big{font-size:clamp(32px,6vw,58px);margin:4px 0 10px}
+.hero p{font-size:17px;margin:0 0 6px}
+#goal{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+#goal button,#goal label{min-height:44px;border:2px solid var(--bink);border-radius:12px;background:none;padding:0 12px;font-weight:600;display:flex;align-items:center;gap:6px}
+#goal button[aria-pressed=true]{background:var(--bink);color:var(--band)}
+#goal input{width:4.2em;border:0;background:none;font-weight:600;min-height:40px;text-align:right}
+#bats{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+#bats button{border:2px solid transparent;background:color-mix(in srgb,var(--bink) 10%,transparent);border-radius:14px;padding:8px 4px;color:var(--bink);font-weight:600;font-size:14px;line-height:1.2}
+#bats button[aria-pressed=true]{border-color:var(--bink)}
+#bats svg{display:block;width:100%;height:56px;margin-bottom:4px}
+section{padding:30px 0;border-bottom:1px solid var(--line)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px 44px}
+dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);margin:0}dt,dd{margin:0;padding:8px 0;border-top:1px solid var(--line)}dt{color:var(--mute);padding-right:12px}dd{font-weight:500}
+dd input{width:5.6em;min-height:44px;border:1px solid var(--mute);border-radius:9px;background:var(--bg);padding:0 8px;font-weight:600}
+.pre{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.btn,.pre button{min-height:44px;border:1px solid var(--mute);background:var(--bg);border-radius:12px;padding:0 14px;font-weight:500}
+.btn.pri,.pre button[aria-pressed=true]{background:var(--dark);color:var(--ondark);border-color:var(--dark)}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:12px}
+.f{background:var(--panel);border-radius:14px;padding:12px 14px;display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:4px 10px;align-items:center;align-content:start}
+.f>svg,.ic{width:28px;height:28px;color:var(--acc)}
+.f label{font-weight:600}.f .ua{color:var(--mute);font-size:14px;white-space:nowrap}
+.f .r{grid-column:1/-1;display:flex;gap:8px}
+.f select{flex:1;width:100%;min-height:46px;border:1px solid var(--mute);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px}
+.f small{grid-column:1/-1;font-size:14px;color:var(--mute);line-height:1.35}
+.lock{display:flex;align-items:center;gap:6px;min-height:46px;border:1px solid var(--mute);border-radius:10px;background:var(--bg);padding:0 10px;font-size:14px;flex:none}
+.lock svg{width:20px;height:20px}.lock[aria-pressed=true]{background:var(--dark);color:var(--ondark)}
+.bar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 7.6em;gap:10px;align-items:center;min-height:38px;width:100%;border:0;background:none;text-align:left;padding:0;color:inherit}
+button.bar{min-height:44px}.bar i{display:block;height:16px;border-radius:4px;background:color-mix(in srgb,var(--acc) 45%,transparent);min-width:2px}.bar.on i{background:var(--acc)}.bar.on{font-weight:600}
+.bar span:last-child{text-align:right;white-space:nowrap}.trk{position:relative}
+.trk u{position:absolute;top:-8px;bottom:-8px;width:2px;background:var(--ink)}
+.chg{list-style:none;margin:0 0 14px;padding:0}.chg li{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.chg s{color:var(--mute)}.chg b{white-space:nowrap}
+.warn{color:var(--bad);font-weight:600}
+pre{overflow-x:auto;background:var(--panel);border-radius:12px;padding:14px;font-size:14px;line-height:1.5;margin:0 0 10px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}summary{cursor:pointer;min-height:44px;padding:10px 0;font-weight:600}
+a{color:var(--acc)}li{margin-bottom:6px}
+.dock{position:fixed;inset:auto 0 0;background:var(--dark);color:var(--ondark);z-index:5}
+.dock .in{display:flex;gap:4px 16px;align-items:center;justify-content:space-between;min-height:64px;padding-block:8px}
+.dock b{font-size:19px}.dock span{font-size:14px;text-align:right}
+[hidden]{display:none!important}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}#bats{grid-template-columns:repeat(4,minmax(0,1fr))}.seg{width:100%}.seg button{flex:1;padding:0 6px}
+.bar{grid-template-columns:minmax(0,6.6em) minmax(0,1fr) 6.4em;font-size:15px}}
+@media(max-width:560px){.hero{grid-template-columns:minmax(0,1fr);gap:6px}#pic{height:170px}}
+</style></head><body>
+<div class="band"><div class="in">
+ <div class="top"><h1 id="ttl">Калькулятор батарейки мітки</h1>
+  <div class="seg" role="group" aria-label="Що рахувати"><button id="mF">На скільки вистачить</button><button id="mG">Підібрати під термін</button></div></div>
+ <div class="hero"><svg id="pic" role="img"></svg><div>
+  <div id="goal"></div><div id="cap"></div><div class="big" id="life"></div><p id="sub"></p><p id="alert"></p></div></div>
+ <div id="bats"></div></div></div>
+<main class="in">
+<section><h2 id="bn"></h2><div class="two"><div><p id="bd"></p><p id="bw"></p></div><dl id="bs"></dl></div></section>
+<section id="solve"><h2 id="sh"></h2><p id="sp"></p><ul class="chg" id="chg"></ul><button class="btn pri" id="take">Взяти ці налаштування</button></section>
+<section><h2 id="fh"></h2><p id="fp"></p><div class="pre" id="pre"></div><div class="fields" id="fields"></div></section>
+<section class="two"><div><h2>Куди йде струм</h2><div id="parts"></div></div><div><h2>Ті самі налаштування на інших батарейках</h2><div id="cmp"></div></div></section>
+<section><h2>Конфіг для мітки</h2><p id="cp"></p>
+ <div class="acts"><button class="btn pri" id="send" hidden>Записати в мітку</button><button class="btn" id="cJ">Скопіювати конфіг</button><button class="btn" id="cL">Скопіювати список</button><button class="btn" id="cC">Скопіювати команду</button></div>
+ <p id="msg" role="status"></p><div class="two"><dl id="cl"></dl><div><pre id="cj"></pre></div></div></section>
+<section style="border:0"><details><summary>Звідки цифри й чого тут немає</summary><ul>
+<li>Струм рахує та сама модель, що в прошивці 2.4 і в додатку. Її звірено приладом PPK2 на мітці з BME688: модель дає 88 мкА, замір 86. Інші датчики пораховано за даташитами, не виміряно.</li>
+<li>Батарейка не віддає всю ємність. Для CR2032 модель бере 80 %, а з нагрівом газу 50 %, бо монетка погано тягне імпульси 15 мА. Для CR2450 і CR2477 частки 80 і 60 % це моє припущення. Лужні й ER віддають 95 %.</li>
+<li>Саморозряд: 1 % на рік у літієвих, 2 % у лужних. Довше ніж 10 років не рахую.</li>
+<li>Не враховано мороз (монетки й лужні віддають помітно менше) і підключення станції до мітки: раз на 6 годин це ще близько 0,7 мкА, тобто до 6 % терміну в найощадніших режимах.</li>
+<li>Даташити: <a href="https://energy.panasonic.com/dam/master/pdf/en/datasheet/lithium/CR2032_Datasheet_EN.pdf">CR2032</a>, <a href="https://energy.panasonic.com/dam/master/pdf/en/datasheet/lithium/CR2450_Datasheet_EN.pdf">CR2450</a>, <a href="https://energy.panasonic.com/na/business/products/lithium/models/CR2477">CR2477</a>, <a href="https://data.energizer.com/pdfs/EN92EU0126.pdf">AAA</a>, <a href="https://courses.egr.uh.edu/ECE/ECE2100/Archive/Spring%202024%20Honors/E91.pdf">AA</a>, <a href="https://www.farnell.com/datasheets/2946801.pdf">LS 14250</a>. Про імпульси й монетки: <a href="https://TI.com/lit/pdf/swra349">Texas Instruments</a>.</li></ul></details></section>
+</main>
+<div class="dock"><div class="in"><b id="dl"></b><span id="ds"></span></div></div>
+<script>{
+const $=i=>document.getElementById(i),ico=(p)=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const I={batt:'<rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 10v4M6 10v4M10 10v4"/>',pwr:'<path d="M13 2 5 13h6l-1 9 8-12h-6z"/>',
+ radio:'<circle cx="12" cy="12" r="1.8"/><path d="M8 8a5.6 5.6 0 0 0 0 8M16 8a5.6 5.6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
+ ant:'<path d="M12 9v13M8 22h8M12 9 6 3M12 9l6-6M12 9V3"/>',meas:'<path d="M10 13V5a2 2 0 0 0-4 0v8a4.5 4.5 0 1 0 4 0z"/><path d="M8 9v7M14 5h6M14 9h4M14 13h6"/>',
+ led:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.300 1.100 2.200h5c0-.9.4-1.600 1.100-2.200A6 6 0 0 0 12 3z"/>',
+ gas:'<path d="M12 3c1 4 5 5.500 5 10.500a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.500 1 2 1.500 2C10.500 8.500 10.500 6 12 3z"/>',log:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+ chip:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+ lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',open:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.500-2"/>'};
+// d, h — мм; cap — мА·год, як у прошивці; use/gas — яку частку ємності віддасть (без газу / з нагрівом газу); t — batt_type мітки
+const B=[
+ {id:'cr2032',n:'CR2032',t:1,k:'coin',v:'3 В',d:20,h:3.2,w:'2,8 г',cap:220,use:.8,gas:.5,self:.01,temp:'від −30 до +85 °C',a:'Найпоширеніша плоска «монетка», є в кожному магазині. Легка й тонка, підходить для брелока.',c:'Маленька ємність. Нагрів газу її швидко виснажує, а на морозі вона слабшає.'},
+ {id:'cr2450',n:'CR2450',t:0,k:'coin',v:'3 В',d:24.5,h:5,w:'6,2 г',cap:620,use:.8,gas:.6,self:.01,temp:'від −30 до +85 °C',a:'Ширша й товстіша монетка, майже втричі більша ємність за CR2032.',c:'Потрібен інший тримач. У прошивці такого типу ще немає, тож мітка покаже лише відсоток за напругою, без прогнозу днів.'},
+ {id:'cr2477',n:'CR2477',t:0,k:'coin',v:'3 В',d:24.5,h:7.7,w:'10,5 г',cap:1000,use:.8,gas:.6,self:.01,temp:'від −30 до +85 °C',a:'Найбільша зі звичних монеток: діаметр як у CR2450, але вища.',c:'Дорожча, рідше трапляється, тримач високий. Прогнозу днів у самій мітці теж не буде.'},
+ {id:'aaa',n:'2 × AAA',t:2,k:'pair',v:'3 В (2 × 1,5)',d:10.5,h:44.5,w:'23 г пара',cap:1000,use:.95,gas:.95,self:.02,temp:'від −18 до +55 °C',a:'Дві мізинчикові лужні. Дешеві, легко тягнуть нагрів газу.',c:'Великі для брелока. Лужні не люблять морозу й можуть протекти, якщо їх забути.'},
+ {id:'aa',n:'2 × AA',t:3,k:'pair',v:'3 В (2 × 1,5)',d:14.5,h:50.5,w:'46 г пара',cap:2500,use:.95,gas:.95,self:.02,temp:'від −18 до +55 °C',a:'Дві пальчикові лужні. Найдовше працюють за малі гроші, добре для кімнати.',c:'Найважчі й найбільші. Для морозу краще ER14505.'},
+ {id:'er14250',n:'ER14250',t:4,k:'cell',v:'3,6 В',d:14.55,h:25.15,w:'близько 9 г',cap:1200,use:.95,gas:.95,self:.01,temp:'від −60 до +85 °C',a:'Половинка пальчикової, літій-тіонілхлоридна. Зараз стоїть у твоїй мітці. Добре тримає мороз.',c:'Напруга рівна до самого кінця, тому заряд мітка рахує за витратою. Не заряджати.'},
+ {id:'er14505',n:'ER14505',t:5,k:'cell',v:'3,6 В',d:14.6,h:50.3,w:'17 г',cap:2400,use:.95,gas:.95,self:.01,temp:'від −60 до +85 °C',a:'Розмір пальчикової, та напруга 3,6 В. Найкраща для вулиці на роки.',c:'Не ставити замість звичайної AA в інші прилади. Не заряджати.'}];
+const TX=[[0x1F,6],[0x1D,4],[0x1B,2],[0x19,0],[0x0F,-5],[0x0A,-10],[0x06,-15],[0x01,-20],[0,-40]],DB=Object.fromEntries(TX);
+const sec=v=>v<60?String(v).replace('.',',')+' с':v<3600?v/60+' хв':v/3600+' год';
+const F=[
+ {k:'meas_period_s',i:'meas',n:'Як часто міряти',o:[10,30,60,120,300,600,1800,3600].map(v=>[v,sec(v)]),p:'meas'},
+ {k:'adv_interval_ms',i:'radio',n:'Як часто слати пакет',o:[100,250,500,1000,2000,5000,10000].map(v=>[v,sec(v/1000)]),p:'adv',h:'Рідше ніж раз на 5 с: станція пізніше помітить, що мітка зникла.'},
+ {k:'tx_power',i:'ant',n:'Потужність радіо',o:TX.map(([c,d])=>[c,(d>0?'+':d<0?'−':'')+Math.abs(d)+' дБм'+(d===6?', найдалі':'')]),h:'Важить менше, ніж здається, а дальність падає швидко. Нижче 0 дБм мітку може не чути з сусідньої кімнати.'},
+ {k:'gas',i:'gas',n:'Газовий сенсор',o:[[0,'вимкнено'],[200,'нагрів 200 °C'],[250,'нагрів 250 °C'],[300,'нагрів 300 °C'],[350,'нагрів 350 °C'],[400,'нагрів 400 °C']],p:'gas',h:'Без нього немає якості повітря (IAQ), решта показів лишається.'},
+ {k:'led_mode',i:'led',n:'Світлодіод',o:[[1,'спалах при кожному вимірі'],[4,'пульс кожні 5 с'],[3,'лише попередження'],[2,'лише при ввімкненні й магніті'],[0,'вимкнено']],p:'led'},
+ {k:'log_period_min',i:'log',n:"Запис у пам'ять мітки",o:[0,1,5,10,15,30,60,120,240].map(v=>[v,v?'кожні '+sec(v*60):'вимкнено']),p:'log'}];
+const FX=[{k:'sensor',i:'chip',n:'Датчик',o:['BME688','BME680','BME690','BME280','BMP280','BMP388','BMP390','BMP581','BMP585','AHT10'].map(v=>[v,v+(v.startsWith('BME6')?' (з газом)':'')])},
+ {k:'smps',i:'pwr',n:'Модуль живлення',o:[[0,'не знаю або чип Rev B'],[1,'SMPS, чип Rev Z']],h:'На чипі Rev Z пакет коштує на 30 % менше. Мітка A460 саме така.'}];
+const PR=[[1,'Швидкий',10,1000,31,1,1,10],[2,'Звичайний',60,2000,31,3,1,10],[3,'Економний',300,5000,25,3,0,15],[4,'Макс. автономність',600,10000,25,0,0,30]];
+const DEF={mode:'f',bat:'cr2032',years:2,sensor:'BME688',smps:0,v:{meas_period_s:30,adv_interval_ms:1000,tx_power:31,gas:300,led_mode:1,log_period_min:10},lock:{},ov:{}};
+let S=structuredClone(DEF),tag=null;
+// ── модель струму (batt_model.h прошивки 2.4, air_sensor.dart) ──
+const ADV={0:21,1:21.1,6:21.5,10:22.2,15:23.6,25:29.4,27:32.6,29:34.4,31:36.1},HEAT={200:9.3,300:11,400:12.1};
+const lin=(m,x)=>{const k=Object.keys(m).map(Number).sort((a,b)=>a-b);if(x<=k[0])return m[k[0]];
+ for(let i=1;i<k.length;i++)if(x<=k[i])return m[k[i-1]]+(m[k[i]]-m[k[i-1]])*(x-k[i-1])/(k[i]-k[i-1]);return m[k.at(-1)]};
+const hasGas=()=>S.sensor.startsWith('BME6');
+function parts(v,b){const p=v.meas_period_s,g=hasGas()&&v.gas,led=b.t>=4?5.4:1.5;return{sleep:7,adv:lin(ADV,v.tx_power)*(+S.smps?.7:1)/(v.adv_interval_ms/1000),
+ meas:19*4.4/p,gas:g?100*lin(HEAT,v.gas)/p:0,led:v.led_mode===1?30*led/p:v.led_mode===4?(5+15*led)/5:0,log:v.log_period_min?50/(v.log_period_min*60):0}}
+const total=(v,b)=>Object.values(parts(v,b)).reduce((a,c)=>a+c,0);
+const bcap=b=>S.ov[b.id]?.cap??b.cap,buse=(b,v)=>S.ov[b.id]?.use!=null?S.ov[b.id].use/100:hasGas()&&v.gas?b.gas:b.use;
+const days=(v,b)=>Math.min(3650,bcap(b)*1000*buse(b,v)/(total(v,b)+bcap(b)*1000*b.self/8760)/24);
+const pl=(n,a,b,c)=>n%10===1&&n%100!==11?a:n%10>1&&n%10<5&&(n%100<10||n%100>20)?b:c;
+function txt(d){if(d>=3650)return'понад 10 років';d=Math.floor(d);if(d<60)return`${d} ${pl(d,'день','дні','днів')}`;const m=Math.round(d/30.44);if(m<24)return`${m} ${pl(m,'місяць','місяці','місяців')}`;
+ const y=Math.floor(m/12),r=m%12;return`${y} ${pl(y,'рік','роки','років')}${r?` ${r} міс.`:''}`}
+const short=d=>txt(d).replace(/ місяц\S*/,' міс.').replace(/^(\d+) (?:рік|роки|років) /,'$1 р. ').replace('понад 10 років','10+ років');
+const ua=x=>x<10?(Math.round(x*10)/10).toString().replace('.',','):String(Math.round(x));
+// ── підбір: найменша «втрата» від бажаних значень, що дає потрібний термін ──
+function solve(T,b){const v=S.v,ix=(f,ok)=>S.lock[f.k]?[v[f.k]]:[...new Set([v[f.k],...f.o.map(o=>o[0]).filter(ok)])];
+ const [m,a,t,g,l,j]=F,L2=Math.log2,o={m:ix(m,x=>x>v.meas_period_s),a:ix(a,x=>x>v.adv_interval_ms),t:ix(t,x=>DB[x]<DB[v.tx_power]&&x>0),g:hasGas()?ix(g,x=>!x):[v.gas],
+  l:ix(l,x=>x===3&&(v.led_mode===1||v.led_mode===4)),j:ix(j,x=>x>v.log_period_min&&v.log_period_min)};
+ const tx=x=>{const c=DB[v.tx_power],d=DB[x]??c;return c==null?0:.12*(Math.max(c,0)-Math.max(d,0))+.35*(Math.min(c,0)-Math.min(d,0))};
+ let best=null,max=null;
+ for(const M of o.m)for(const A of o.a)for(const P of o.t)for(const G of o.g)for(const E of o.l)for(const J of o.j){
+  const c={meas_period_s:M,adv_interval_ms:A,tx_power:P,gas:G,led_mode:E,log_period_min:J},d=days(c,b);
+  const w=L2(M/v.meas_period_s)+1.2*L2(A/v.adv_interval_ms)+tx(P)+(G!==v.gas?4:0)+(E!==v.led_mode?.3:0)+(J!==v.log_period_min?.3*L2(J/v.log_period_min):0);
+  const r={c,d,w};if(!max||d>max.d+.01)max=r;if(d>=T&&(!best||w<best.w-1e-9||Math.abs(w-best.w)<1e-9&&d>best.d))best=r}
+ return{best,max}}
+// ── малюнки ──
+function draw(b,mini){const cu='#c56a3c',st=(id,a,m,c)=>`<linearGradient id="${id}"><stop offset="0" stop-color="${a}"/><stop offset=".3" stop-color="${m}"/><stop offset="1" stop-color="${c}"/></linearGradient>`;
+ const u=(mini?'m':'p')+b.id,dim=(x,y,t,an='middle')=>mini?'':`<text x="${x}" y="${y}" text-anchor="${an}" font-size="${fs}" fill="currentColor" font-family="Commissioner,sans-serif" font-weight="600">${t}</text>`;let fs=2.1;
+ if(b.k==='coin'){const r=b.d/2,q=r*.5,h=b.h,W=b.d+(mini?0:11),top=q+.5,H=2*q+h+(mini?1:4.5),cx=r+.4;
+  return[`0 0 ${mini?26:W+.8} ${mini?22:H}`,`<defs>${st(u+'s','#8d9192','#f3f4f3','#6d7273')}<linearGradient id="${u}t" x2="1" y2="1"><stop offset="0" stop-color="#fbfbfa"/><stop offset=".55" stop-color="#c9cdcd"/><stop offset="1" stop-color="#e9ebea"/></linearGradient></defs>
+  <g transform="translate(${mini?13-cx:0} ${mini?21-H:0})"><path d="M${cx-r} ${top}v${h}a${r} ${q} 0 0 0 ${2*r} 0v${-h}z" fill="url(#${u}s)"/><path d="M${cx-r} ${top+h*.72}a${r} ${q} 0 0 0 ${2*r} 0" fill="none" stroke="#3a3e3f" stroke-width=".28"/>
+  <ellipse cx="${cx}" cy="${top}" rx="${r}" ry="${q}" fill="url(#${u}t)" stroke="#fff" stroke-width=".25"/><ellipse cx="${cx}" cy="${top}" rx="${r*.9}" ry="${q*.9}" fill="none" stroke="#9da2a2" stroke-width=".2"/>
+  <g transform="translate(${cx} ${top}) scale(1 .55)" fill="#4b5051" text-anchor="middle" font-family="Commissioner,sans-serif" font-weight="600">${mini?`<text y="3" font-size="9">+</text>`:`<text y="-3.600" font-size="4.400">+</text><text y="1.500" font-size="3.500">${b.n}</text><text y="5.600" font-size="2.600">3 V</text>`}</g></g>
+  ${mini?'':`<path d="M${cx-r} ${H-3.1}h${2*r}M${cx-r} ${H-3.7}v1.200M${cx+r} ${H-3.7}v1.200M${cx+r+1.2} ${top}v${h}M${cx+r+.6} ${top}h1.200M${cx+r+.6} ${top+h}h1.200" stroke="currentColor" stroke-width=".2" fill="none"/>`}${dim(cx,H-.6,'Ø '+String(b.d).replace('.',',')+' мм')}${dim(cx+r+2.200,top+h/2+.7,String(b.h).replace('.',',')+' мм','start')}`]}
+ const n=b.k==='pair'?2:1,d=b.d,h=b.h,gap=2,w=n*d+(n-1)*gap,H=h+(mini?1:8);fs=h>40?3.6:2.300;const W=mini?34:w+fs*8,ox=mini?17-w/2:fs*3.6;
+ const er=b.k==='cell',one=(x,flip)=>{const y=.5+(mini?51-h:0),ry=d*.13,nb=h*.03+.7;return`<g transform="translate(${x} ${y})${flip?` rotate(180 ${d/2} ${h/2})`:''}">
+  <rect x="${d*.33}" y="0" width="${d*.34}" height="${nb+ry}" rx=".6" fill="url(#${u}s)"/><path d="M0 ${nb+ry}a${d/2} ${ry} 0 0 1 ${d} 0V${h-ry}a${d/2} ${ry} 0 0 1 ${-d} 0z" fill="url(#${u}b)"/>
+  <path d="M0 ${nb+ry}a${d/2} ${ry} 0 0 1 ${d} 0V${h*(er?.16:.3)}a${d/2} ${ry} 0 0 1 ${-d} 0z" fill="url(#${u}c)"/></g>
+  ${mini?'':`<text transform="translate(${x+d/2+d*.12} ${y+h*(flip?.36:.62)}) rotate(-90)" text-anchor="middle" font-size="${d*.3}" fill="${er?'#1b1613':'#fff'}" font-family="Unbounded,sans-serif" font-weight="600">${er?b.n:b.n.slice(4)}</text>`}`};
+ return[`0 0 ${W} ${mini?52:H}`,`<defs>${st(u+'s','#8d9192','#f3f4f3','#6d7273')}${er?st(u+'b','#cfcac4','#fff','#a9a39c')+st(u+'c','#5d2a13','#a5522b','#45200f'):st(u+'b','#0f0d0c','#4a423d','#0b0909')+st(u+'c','#a55327','#f0b28d','#8b431d')}</defs>
+ ${one(ox)}${n>1?one(ox+d+gap,1):''}${mini?'':`<path d="M${ox} ${h+2.500}h${d}M${ox} ${h+1.700}v1.600M${ox+d} ${h+1.700}v1.600M${ox+w+1.600} .5v${h}M${ox+w+.8} .5h1.600M${ox+w+.8} ${h+.5}h1.600" stroke="currentColor" stroke-width=".25" fill="none"/>`}${dim(ox+d/2,h+3+fs,'Ø '+String(d).replace('.',',')+' мм')}${dim(ox+w+3,h/2,String(h).replace('.',',')+' мм','start')}`]}
+// ── конфіг ──
+function config(v,b){const g=hasGas(),pr=PR.find(p=>p[2]===v.meas_period_s&&p[3]===v.adv_interval_ms&&p[4]===v.tx_power&&p[5]===v.led_mode&&p[7]===v.log_period_min&&p[6]===(v.gas?1:0));
+ const c={meas_period_s:v.meas_period_s,adv_interval_ms:v.adv_interval_ms,tx_power:v.tx_power,led_mode:v.led_mode,log_period_min:v.log_period_min};
+ c.gas_enable=v.gas?1:0;if(g&&v.gas)c.heater_temp_c=v.gas;c.profile=pr?pr[0]:0;c.batt_type=b.t;
+ if(!b.t)Object.assign(c,{batt_min_mv:2000,batt_max_mv:3000,vlow_mv:2300,vcrit_mv:2050});return c}
+const name=(f,x)=>f.o.find(o=>o[0]===x)?.[1]??(f.k==='adv_interval_ms'?sec(x/1000):f.k==='log_period_min'?'кожні '+x+' хв':f.k==='meas_period_s'?sec(x):x);
+const flds=()=>F.filter(f=>f.k!=='gas'||hasGas());
+let cur=null,sol=null;
+function save(){try{if(!tag)localStorage.setItem('tagcalc',JSON.stringify(S))}catch(e){}}
+function render(){const b=B.find(x=>x.id===S.bat),G=S.mode==='g',T=S.years*365.25;
+ sol=G?solve(T,b):null;const pick=G?(sol.best||sol.max).c:S.v,d=days(pick,b),I0=total(pick,b),end=new Date(Date.now()+d*864e5);cur={v:pick,b};
+ $('mF').setAttribute('aria-pressed',!G);$('mG').setAttribute('aria-pressed',G);
+ const[vb,pic]=draw(b);$('pic').setAttribute('viewBox',vb);$('pic').setAttribute('aria-label','Батарейка '+b.n);$('pic').innerHTML=pic;
+ $('goal').hidden=!G;for(const e of $('goal').querySelectorAll('button'))e.setAttribute('aria-pressed',+e.dataset.y===S.years);
+ $('cap').textContent=G?(sol.best?`Хочу ${txt(T)}, з новими налаштуваннями буде`:`Хочу ${txt(T)}, але найбільше вийде`):`${b.n} з цими налаштуваннями протримається`;
+ $('life').textContent=(d<3650?'≈ ':'')+txt(d);
+ $('sub').textContent=`Середній струм ${ua(I0)} мкА. ${d<3650?'Міняти приблизно в '+end.toLocaleDateString('uk-UA',{month:'long',year:'numeric'}).replace(/ р\.$/,'')+'.':''}`.replace(/приблизно в (.+)\.$/,(m,x)=>'батарейку приблизно: '+x+'.');
+ const al=b.k==='coin'&&hasGas()&&pick.gas;$('alert').innerHTML=al?'<b>Газ і монетка погано дружать:</b> через нагрів вона віддасть лише частину ємності. Краще ER14250 або 2 × AA.':'';
+ $('dl').textContent=(d<3650?'≈ ':'')+txt(d);$('ds').textContent=`${b.n}, ${ua(I0)} мкА`;
+ for(const e of $('bats').children)e.setAttribute('aria-pressed',e.dataset.b===b.id);
+ $('bn').textContent='Батарейка '+b.n;$('bd').textContent=b.a;$('bw').textContent=b.c;
+ $('bs').innerHTML=[['Напруга',b.v],['Розмір',`${b.k==='pair'?'2 × ':''}Ø ${b.d} × ${b.h} мм`.replace(/\./g,',')],['Вага',b.w],['Робоча температура',b.temp],['Саморозряд',`близько ${b.self*100} % на рік`],
+  ['<label for="icap">Ємність</label>',`<input id="icap" type="number" inputmode="numeric" min="10" max="20000" value="${bcap(b)}"> мА·год`],['<label for="iuse">Реально віддасть</label>',`<input id="iuse" type="number" inputmode="numeric" min="5" max="100" value="${Math.round(buse(b,pick)*100)}"> %`]]
+  .map(([a,c])=>`<dt>${a}</dt><dd>${c}</dd>`).join('')+(S.ov[b.id]?'<dt></dt><dd><button class="btn" id="rst">Повернути типові</button></dd>':'');
+ $('icap').onchange=e=>ov(b,'cap',+e.target.value,10,20000);$('iuse').onchange=e=>ov(b,'use',+e.target.value,5,100);if($('rst'))$('rst').onclick=()=>{delete S.ov[b.id];render()};
+ // підбір
+ $('solve').hidden=!G;if(G){const ch=flds().filter(f=>pick[f.k]!==S.v[f.k]),lk=flds().filter(f=>S.lock[f.k]),ok=B.filter(x=>x!==b&&solve(T,x).best);
+  $('sh').textContent=sol.best?(ch.length?'Що змінити в мітці':'Міняти нічого не треба'):'На цій батарейці стільки не вийде';
+  const pw=parts(pick,b),big=lk.filter(f=>f.p||f.k==='tx_power').map(f=>[f,pw[f.p||'adv']]).sort((a,c)=>c[1]-a[1])[0];
+  $('sp').textContent=sol.best?(ch.length?'Решта параметрів лишається як є. Підібрано так, щоб змінити якомога менше.':`З бажаними налаштуваннями батарейки вистачить на ${txt(d)}.`)
+   :`Навіть якщо змінити все дозволене, вийде ${txt(d)}. `+(big&&big[1]>1?`Найбільше з закріпленого бере «${big[0].n}»: ${ua(big[1])} мкА. `:'')+(ok.length?`Такий термін можливий на ${ok.map(x=>x.n).join(', ')}.`:'Жодна з батарейок тут не дасть такого терміну: відкріпи щось із параметрів.');
+  $('chg').innerHTML=ch.map(f=>`<li><span class="ic">${ico(I[f.i])}</span><span>${f.n}: <s>${name(f,S.v[f.k])}</s> → <b>${name(f,pick[f.k])}</b></span></li>`).join('');$('take').hidden=!ch.length}
+ // поля
+ $('fh').textContent=G?'Що б ти хотів і що можна міняти':'Режими мітки';$('fp').textContent=G?'Вистав бажані значення. Замок означає «не міняти», решту калькулятор послабить, якщо треба.':'Міняй будь-що, термін перерахується одразу.';
+ for(const e of $('pre').children){const p=PR.find(x=>x[0]===+e.dataset.p),v=S.v;e.setAttribute('aria-pressed',e.dataset.p==='0'?JSON.stringify(v)===JSON.stringify({...v,...DEF.v}):p[2]===v.meas_period_s&&p[3]===v.adv_interval_ms&&p[4]===v.tx_power&&p[5]===v.led_mode&&p[7]===v.log_period_min&&(p[6]?300:0)===v.gas)}
+ const ps=parts(S.v,b);for(const f of F){const el=$('w-'+f.k),s=$('s-'+f.k);el.hidden=f.k==='gas'&&!hasGas();if(![...s.options].some(o=>+o.value===S.v[f.k]))s.add(new Option(name(f,S.v[f.k]),S.v[f.k]));s.value=S.v[f.k];
+  $('u-'+f.k).textContent=f.p?ua(ps[f.p])+' мкА':'';const l=$('l-'+f.k);l.hidden=!G;l.setAttribute('aria-pressed',!!S.lock[f.k]);l.innerHTML=ico(S.lock[f.k]?I.lock:I.open)+(S.lock[f.k]?'не міняти':'можна')}
+ for(const f of FX)$('s-'+f.k).value=S[f.k];
+ const P=parts(pick,b),N={gas:'Нагрів газу',adv:'Радіо, пакети',sleep:'Сон чипа',meas:'Виміри',led:'Світлодіод',log:"Запис у пам'ять"},mx=Math.max(...Object.values(P));
+ $('parts').innerHTML=Object.entries(P).filter(e=>e[1]>=.05).sort((a,c)=>c[1]-a[1]).map(([k,x],i)=>`<div class="bar${i?'':' on'}"><span>${N[k]}</span><span class="trk"><i style="width:${x/mx*100}%"></i></span><span>${ua(x)} мкА</span></div>`).join('');
+ const D=B.map(x=>[x,days(pick,x)]),dm=Math.max(...D.map(x=>x[1]),G?T:0);
+ $('cmp').innerHTML=D.map(([x,y])=>`<button class="bar${x===b?' on':''}" data-b="${x.id}"><span>${x.n}</span><span class="trk"><i style="width:${y/dm*100}%"></i>${G?`<u style="left:${T/dm*100}%"></u>`:''}</span><span>${short(y)}</span></button>`).join('')+(G?`<p>Вертикальна риска: потрібні ${txt(T)}.</p>`:'');
+ const c=config(pick,b);$('cj').textContent=JSON.stringify(c,null,1);
+ $('cl').innerHTML=[...flds().map(f=>[f.n,name(f,pick[f.k])]),['Батарейка',b.t?b.n:'свій діапазон, 2,0–3,0 В']].map(([a,x])=>`<dt>${a}</dt><dd>${x}</dd>`).join('');
+ $('cp').textContent=tag?'Станція запише ці налаштування в мітку по Bluetooth. Мітка має бути поруч зі станцією. Тип батарейки запишеться теж, тож вибери ту, що справді стоїть.':'Ці самі пункти є в додатку: мітка → «Налаштування мітки». Конфіг у форматі JSON розуміє станція, команда працює з комп’ютера поруч із міткою.';
+ $('msg').textContent='';save()}
+function ov(b,k,x,lo,hi){if(x>=lo&&x<=hi)(S.ov[b.id]??={})[k]=x;render()}
+const copy=async(t,w)=>{try{await navigator.clipboard.writeText(t);$('msg').textContent=w+' скопійовано.'}catch(e){$('msg').textContent='Не вдалося скопіювати. Виділи текст конфігу вручну.'}};
+// ── побудова ──
+$('goal').innerHTML=[[.5,'Пів року'],[1,'1 рік'],[2,'2 роки'],[3,'3 роки'],[5,'5 років']].map(([y,t])=>`<button data-y="${y}">${t}</button>`).join('')+'<label for="yrs"><input id="yrs" type="number" inputmode="decimal" min="0.1" max="9.9" step="0.5"> років</label>';
+$('goal').onclick=e=>{const y=e.target.dataset?.y;if(y){S.years=+y;$('yrs').value=y;render()}};$('yrs').onchange=e=>{const y=+e.target.value;if(y>=.1&&y<=9.9){S.years=y}else e.target.value=S.years;render()};
+$('bats').innerHTML=B.map(b=>{const[v,p]=draw(b,1);return`<button data-b="${b.id}"><svg viewBox="${v}" aria-hidden="true">${p}</svg>${b.n}</button>`}).join('');
+const pickB=e=>{const x=e.target.closest('[data-b]');if(x){S.bat=x.dataset.b;render()}};$('bats').onclick=pickB;$('cmp').onclick=pickB;
+$('pre').innerHTML=`<button data-p="0">Заводський</button>`+PR.map(p=>`<button data-p="${p[0]}">${p[1]}</button>`).join('');
+$('pre').onclick=e=>{const p=e.target.dataset.p;if(p==null)return;if(p==='0')S.v={...DEF.v};else{const x=PR.find(q=>q[0]===+p);S.v={meas_period_s:x[2],adv_interval_ms:x[3],tx_power:x[4],gas:x[6]?300:0,led_mode:x[5],log_period_min:x[7]}}render()};
+const fld=(f,l)=>`<div class="f" id="w-${f.k}">${ico(I[f.i])}<label for="s-${f.k}">${f.n}</label><span class="ua" id="u-${f.k}"></span><div class="r"><select id="s-${f.k}">${f.o.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select>${l?`<button class="lock" id="l-${f.k}"></button>`:''}</div>${f.h?`<small>${f.h}</small>`:''}</div>`;
+$('fields').innerHTML=F.map(f=>fld(f,1)).join('')+FX.map(f=>fld(f)).join('');
+for(const f of F){$('s-'+f.k).onchange=e=>{S.v[f.k]=+e.target.value;render()};$('l-'+f.k).onclick=()=>{S.lock[f.k]=!S.lock[f.k];render()}}
+$('s-sensor').onchange=e=>{S.sensor=e.target.value;render()};$('s-smps').onchange=e=>{S.smps=+e.target.value;render()};
+$('mF').onclick=()=>{S.mode='f';render()};$('mG').onclick=()=>{S.mode='g';render()};
+$('take').onclick=()=>{S.v={...cur.v};S.mode='f';render();scrollTo({top:0})};
+$('cJ').onclick=()=>copy(JSON.stringify(config(cur.v,cur.b)),'Конфіг');
+$('cL').onclick=()=>copy([...flds().map(f=>f.n+': '+name(f,cur.v[f.k])),'Батарейка: '+cur.b.n].join('\n'),'Список');
+$('cC').onclick=()=>copy('python airsensor_cfg.py '+Object.entries(config(cur.v,cur.b)).map(([k,x])=>k+'='+x).join(' '),'Команду');
+// ── у вебпанелі сервера: панель передає мітку й записує конфіг через станцію ──
+$('send').onclick=()=>{$('send').disabled=true;$('msg').textContent='Записую в мітку…';parent.postMessage({calc:'write',mac:tag.mac,cfg:config(cur.v,cur.b)},location.origin)};
+addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==parent||parent===self)return;const m=e.data||{};
+ if(m.calc==='tag'){const c=m.cfg||{};tag=m;document.documentElement.dataset.theme='dark';S=structuredClone(DEF);S.lock={};
+  for(const f of F)if(f.k!=='gas'&&c[f.k]!=null)S.v[f.k]=+c[f.k];S.v.gas=c.gas_enable?+c.heater_temp_c||300:0;
+  if(FX[0].o.some(o=>o[0]===m.sensor))S.sensor=m.sensor;S.bat=(B.find(b=>b.t&&b.t===c.batt_type)||B.find(b=>b.id==='er14250')).id;
+  $('ttl').textContent='Батарейка мітки '+(m.name||m.mac);$('send').hidden=false;render()}
+ if(m.calc==='done'){$('send').disabled=false;$('msg').textContent=m.ok?'Записано в мітку.':'Не записано: '+m.err}});
+function start(d){try{const s=d&&d.v?d:JSON.parse(localStorage.getItem('tagcalc')||'null');if(s?.v)S={...structuredClone(DEF),...s,v:{...DEF.v,...s.v}};if(!B.some(b=>b.id===S.bat))S.bat='cr2032'}catch(e){}$('yrs').value=S.years;render()}
+start();const hot=self.claude?.hot;hot?.snapshot(()=>S);hot?.ready?.(d=>{if(d?.v)start(d)});
+if(parent!==self)try{parent.postMessage({calc:'ready'},location.origin)}catch(e){}
+}</script></body></html>
