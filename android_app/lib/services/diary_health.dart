@@ -10,7 +10,7 @@ import 'diary.dart';
 /// Garmin Connect сам передає їх у Health Connect (у Garmin Connect: Налаштування › Health Connect).
 /// Читаємо лише ці три типи, по днях, і надсилаємо на свій сервер — аналіз шукає, як вони впливають.
 class DiaryHealth {
-  static const onKey = 'diary_health_on', syncKey = 'diary_health_sync', lastKey = 'diary_health_last';
+  static const onKey = 'diary_health_on', syncKey = 'diary_health_sync2', lastKey = 'diary_health_last';
   static const daysKey = 'diary_health_days', diagKey = 'diary_health_diag';
   /// HEART_RATE — запасний варіант: Garmin не завжди передає пульс спокою, тоді рахуємо його з нічного пульсу.
   static const types = [
@@ -68,8 +68,51 @@ class DiaryHealth {
     final ok = await _h.requestAuthorization(types, permissions: [for (final _ in types) HealthDataAccess.READ]);
     final p = await SharedPreferences.getInstance();
     await p.setBool(onKey, ok);
-    if (ok) await sync(force: true);
+    if (ok) {
+      await allowBg();
+      await sync(force: true);
+    }
     return ok;
+  }
+
+  /// Для тестів і демо: відповідь [bg].
+  static String? fakeBg;
+
+  /// Чи віддасть Health Connect дані, поки додаток закритий (саме так збирається ранковий звіт):
+  /// ok | ask (можна попросити дозвіл) | none (Health Connect на цьому телефоні такого не вміє).
+  static Future<String> bg() async {
+    if (fakeBg != null) return fakeBg!;
+    if (fake != null || kIsWeb) return 'ok';
+    try {
+      await _cfg();
+      if (!await _h.isHealthDataInBackgroundAvailable()) return 'none';
+      return await _h.isHealthDataInBackgroundAuthorized() ? 'ok' : 'ask';
+    } catch (e) {
+      debugPrint('[health] bg: $e');
+      return 'none';
+    }
+  }
+
+  /// Попросити дозвіл читати у фоні (вікно Health Connect; лише з відкритого додатка).
+  static Future<bool> allowBg() async {
+    try {
+      if (await bg() == 'ask') await _h.requestHealthDataInBackgroundAuthorization();
+    } catch (e) {
+      debugPrint('[health] allowBg: $e');
+    }
+    return await bg() == 'ok';
+  }
+
+  /// Чому немає сьогоднішнього сну: null — є; off — годинник не підключено; bg / bg_none — телефон не дав
+  /// прочитати у фоні; err — не прочиталось; wait — прочиталось, але годинник ще не передав ніч.
+  static Future<String?> sleepGap({DateTime? now}) async {
+    if (!await enabled()) return 'off';
+    final n = now ?? DateTime.now();
+    final k = '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+    if ((fake ?? await days()).any((d) => d['day'] == k && d['sleep_h'] != null)) return null;
+    final d = await diag();
+    if (d['sleep_err'] != true && d['err'] == null) return 'wait';
+    return switch (await bg()) { 'ask' => 'bg', 'none' => 'bg_none', _ => 'err' };
   }
 
   static Future<void> disconnect() async => (await SharedPreferences.getInstance()).setBool(onKey, false);
@@ -140,9 +183,15 @@ class DiaryHealth {
   static Map<String, int> _raw = {};
   static List<String> _errs = [];
 
-  /// Раз на 3 год (або одразу з force — тоді за 30 днів): прочитати, зберегти на телефоні й надіслати на сервер.
+  /// Скільки днів перечитати: від останнього вдалого читання (щонайменше 3), уперше — 30.
+  static int span(int lastMs, DateTime now) => lastMs == 0
+      ? 30
+      : (now.difference(DateTime.fromMillisecondsSinceEpoch(lastMs)).inDays + 2).clamp(3, 30);
+
+  /// Раз на 3 год (або одразу з force; з [quick] — лише дні від останнього разу, а не всі 30):
+  /// прочитати, зберегти на телефоні й надіслати на сервер.
   /// Що вийшло (скільки вимірів, помилка, дозвіл) — у diag(), щоб людина бачила, чому даних немає.
-  static Future<int> sync({bool force = false}) async {
+  static Future<int> sync({bool force = false, bool quick = false}) async {
     if (!await enabled()) return 0;
     final p = await SharedPreferences.getInstance();
     final at = p.getInt(syncKey) ?? 0;
@@ -155,14 +204,17 @@ class DiaryHealth {
         if (kIsWeb) return 0;
         diag['perm'] = await perm();
       }
-      final days = fake ?? await read(days: force || at == 0 ? 30 : 3);
+      final days = fake ?? await read(days: force && !quick ? 30 : span(at, DateTime.now()));
       diag['raw'] = _raw;
+      final sleepErr = fake == null && _errs.any((x) => x.startsWith('SLEEP'));
+      if (sleepErr) diag['sleep_err'] = true;
       if (_errs.isNotEmpty) diag['warn'] = _errs.join('\n');
       diag['days'] = days.length;
       await _store(p, days);
       final n = await Diary.saveHealth([for (final d in days) {...d}..remove('rhr_est')]);
       diag['sent'] = n;
-      await p.setInt(syncKey, DateTime.now().millisecondsSinceEpoch);
+      // сон не прочитався (фон без дозволу) — це не вдале читання: щойно додаток відкриють, спробуємо знову
+      if (!sleepErr) await p.setInt(syncKey, DateTime.now().millisecondsSinceEpoch);
       final all = local(p);
       if (all.isNotEmpty) await p.setString(lastKey, summary(all.last));
       return n;

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/air_report.dart';
 import '../services/alerts.dart';
+import '../services/diary_health.dart';
 import '../services/whereabouts.dart';
 import '../station.dart';
 import 'common.dart';
@@ -49,6 +50,8 @@ class _AirReportPageState extends State<AirReportPage> {
   Map<String, dynamic>? _r;
   String? _err;
   int _gen = 0;
+  String? _gap; // чому немає сьогоднішнього сну
+  bool _askBg = false; // годинник підключено, але у фоні його читати не можна
 
   @override
   void initState() {
@@ -65,6 +68,12 @@ class _AirReportPageState extends State<AirReportPage> {
       _err = null;
     });
     try {
+      if (_tab == 'morning') {
+        // додаток відкрито — тут сон прочитається і без дозволу на фон
+        await DiaryHealth.sync(force: true, quick: true).timeout(const Duration(seconds: 15), onTimeout: () => 0);
+        _gap = await DiaryHealth.sleepGap();
+        _askBg = _gap != 'off' && await DiaryHealth.bg() == 'ask';
+      }
       final r = _tab == 'morning' ? await AirReports.morning() : await AirReports.load(_tab, _date);
       if (mounted && g == _gen) setState(() => _r = r);
     } catch (e) {
@@ -345,13 +354,34 @@ class _AirReportPageState extends State<AirReportPage> {
           ),
         ])),
       const SectionTitle('Сон і тіло'),
-      _Pad(body != null
-          ? items(body['items'] as List, (x) => [x['note'], x['norm']].where((s) => '${s ?? ''}'.isNotEmpty).join(' · '))
-          : Text(
-              r['wait_sleep'] == true
-                  ? 'Годинник ще не передав сьогоднішній сон.'
-                  : 'Даних годинника немає. Підключити: Налаштування › Додаток › Щоденник самопочуття.',
-              style: const TextStyle(color: kMuted))),
+      _Pad(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (body != null)
+          items(body['items'] as List, (x) => [x['note'], x['norm']].where((s) => '${s ?? ''}'.isNotEmpty).join(' · ')),
+        if (!((body?['items'] as List?) ?? const []).any((x) => x is Map && x['key'] == 'sleep'))
+          Text(
+              switch (_gap) {
+                'off' => r['wait_sleep'] == true
+                    ? 'Годинник ще не передав сьогоднішній сон.'
+                    : 'Годинник не підключено. Підключити: Налаштування › Додаток › Щоденник самопочуття.',
+                'wait' => 'Годинник ще не передав сьогоднішній сон. Відкрийте його застосунок '
+                    '(наприклад, Garmin Connect), дочекайтеся синхронізації й поверніться сюди.',
+                null => 'Сон є на телефоні, але сервер його ще не отримав. Відкрийте звіт ще раз трохи згодом.',
+                _ => 'Не вдалося прочитати сон із Health Connect. Подробиці: щоденник › картка годинника.',
+              },
+              style: const TextStyle(color: kMuted)),
+        if (_askBg) ...[
+          const SizedBox(height: 10),
+          const Text('Щоб сон потрапляв і в ранкове сповіщення, дозвольте читати годинник, коли додаток закритий.'),
+          const SizedBox(height: 8),
+          FilledButton.tonal(
+            onPressed: () async {
+              await DiaryHealth.allowBg();
+              if (mounted) await _load();
+            },
+            child: const Text('Дозволити у фоні'),
+          ),
+        ],
+      ])),
       const SectionTitle('Повітря вночі'),
       _Pad(night != null
           ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
