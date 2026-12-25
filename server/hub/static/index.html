@@ -691,7 +691,9 @@ function renderExt(){const A=document.activeElement;if(A?.matches?.('#ext select
   $$('[data-extgas]').forEach(s=>s.onchange=()=>extWrite(s,s.dataset.extgas,+s.value?{gas_enable:1,heater_temp_c:+s.value}:{gas_enable:0}));
   $$('[data-extbit]').forEach(s=>s.onchange=()=>{const m=+s.dataset.m,b=+s.dataset.b;extWrite(s,s.dataset.extbit,{low_mode:s.checked?m|b:m&~b})});
   $$('[data-extlogper]').forEach(s=>s.onchange=()=>extWrite(s,s.dataset.extlogper,{log_period_min:+s.value}));
-  async function extWrite(s,mac,cfg){s.blur();s.disabled=true;toast('Записую в мітку…');
+  async function extWrite(s,mac,cfg){s.blur();
+    if(cfg.conn_mode===0&&!confirm('Після цього міняти налаштування можна буде лише 2 хв після ввімкнення мітки або з магнітом біля неї. Здалеку не вийде. Записати?')){renderExt();return}
+    s.disabled=true;toast('Записую в мітку…');
     try{await extWriteCfg(mac,cfg);toast('Збережено в мітку')}
     catch(e){toast(e.message);renderExt()}finally{s.disabled=false}}
   $$('[data-extread]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Читаю…';
