@@ -14350,6 +14350,13 @@ def draw_amb_air():
     hr_ = _atext((f'вологість {h:.0f}%' if uk else f'humidity {h:.0f}%') if h is not None else '', 26, sub, 56, tr.bottom + 4, 'tl')
     if h is not None:
         MAIN_RECTS['humidity'] = hr_
+    p = pressure_disp()                           # v7.30: тиск — у рядку під температурою (бокс — лише повітря)
+    if p is not None:
+        pv = _v12_fmt(p, _pdig()) + ' ' + _ptrend_arrow()
+        pt = ((' · тиск ' if uk else ' · pressure ') if h is not None else ('тиск ' if uk else 'pressure ')) + pv
+        if hr_.right + _afont(26).size(pt)[0] > 505:
+            pt = (' · ' if h is not None else '') + pv
+        MAIN_RECTS['pressure'] = _atext(pt, 26, sub, hr_.right, tr.bottom + 4, 'tl')
     o = _out_tag()
     if o and o.get('t') is not None:
         card = _glass((56, hr_.bottom + 18, 450, 138), 26, 20)
@@ -14357,6 +14364,8 @@ def draw_amb_air():
             else ('Outdoor · ' + (o['name'] or ('tag' if o['src'] == 'tag' else 'internet')))
         if o['src'] == 'tag':
             _tag_icon(card.x + 26, card.y + 28, dim)
+        else:                                     # v7.30: значок інтернету замість порожнього місця
+            _cell_icon('globe', card.x + 27, card.y + 28, dim, 0.8)
         _atext(lab, 20, dim, card.x + 44, card.y + 16, 'tl')
         vr = _atext(_deg(o['t']), 72, (238, 242, 250), card.x + 20, card.y + 44, 'tl')
         bits = []
@@ -14379,39 +14388,17 @@ def draw_amb_air():
 
     def cv(key, v, fmt):
         return (fmt.format(v) if v is not None else '—'), (_lvl_col(_lvl(key, v)) if _lvl(key, v) else W_)
-    chips = []
-    for key, lab, v, fmt in (('co2', 'CO₂ ', co2, '{:.0f}'), ('pm2_5', ('Пил ' if uk else 'Dust '), pm, '{:.0f}'),
-                             ('voc_index', 'VOC ', voc, '{:.0f}')):
-        s, c = cv(key, v, fmt)
+    cells = []                                    # v7.30: один бокс-сітка 3×2 — зверху повітря, знизу кімнати
+    for key, lab, v, ico, unit in (('co2', 'CO₂', co2, 'co2', 'ppm'),
+                                   ('pm2_5', 'Пил' if uk else 'Dust', pm, 'dust', 'мкг/м³' if uk else 'µg/m³'),
+                                   ('voc_index', 'VOC', voc, 'voc', '')):
+        s, c = cv(key, v, '{:.0f}')
         if key == 'co2' and _lvl('co2', co2) and _co2_rise_min() >= 10:
             s += ' ↑'
-        chips.append([(lab, sub, False), (s, c, True)])
-    p = pressure_disp()
-    if p is not None:
-        tr3 = _ptrend_arrow()
-        chips.append([(('Тиск ' if uk else 'Pressure '), sub, False), (_v12_fmt(p, _pdig()) + ' ' + tr3, W_, True)])
-    cy = max(yy + 18, 360)
-    xx = x
-    keys = ['co2', 'pm2_5', 'voc_index', 'pressure']
-    for k, parts in zip(keys, chips):
-        w = sum(_afont(27, b).size(tt)[0] for tt, _c, b in parts) + 36
-        if xx + w > C.W - 30:                    # v7.29: крупні плашки — не влізла, другий ряд
-            xx, cy = x, cy + 64
-        MAIN_RECTS[k] = pygame.Rect(xx, cy, w, 53)
-        xx = _chips([parts], xx, cy, size=27, gap=10)
-    # кімнати з міток — один рядок
-    rl = _rooms_line(uk)
-    yb = C.H - (208 if (db.get_setting('amb_strip', 'bars') or 'bars') == 'bars' else 176)
-    if rl:
-        xx = _atext('Кімнати: ' if uk else 'Rooms: ', 26, (221, 239, 234), 56, yb, 'tl').right
-        for i, (nm, tv, _hv, note, col) in enumerate(rl[:4]):
-            if i:
-                xx = _atext(' · ', 26, dim, xx, yb, 'tl').right
-            xx = _atext(f'{nm} {_deg(tv)}', 26, (255, 255, 255), xx, yb, 'tl', bold=True).right
-            if note:
-                xx = _atext(' ' + note, 26, col or sub, xx, yb, 'tl').right
-            if xx > C.W - 120:
-                break
+        cells.append({'icon': ico, 'label': lab, 'value': s, 'vcol': c, 'extra': unit if v is not None else '', 'key': key})
+    rooms = [_room_cell(*rw, key=f'__room{i}__', uk=uk) for i, rw in enumerate(_rooms_line(uk))]
+    by = max(yy + 16, 348)
+    _grid_box([(cells, 92), (rooms, 92)], x, by, C.W - x - 30, C.H - 176 - by, sub, dim)
     # смужка якості повітря за добу: стовпчики (v7.19, висота = наскільки гірше норми) або квадратики
     bars = (db.get_setting('amb_strip', 'bars') or 'bars') == 'bars'
     _atext('Якість повітря за добу' if uk else 'Air quality, 24 h', 22, dim, 56, C.H - (164 if bars else 124), 'tl')
@@ -14615,7 +14602,7 @@ def _fc_sentence(uk):
     if now.hour >= 15:
         lo = t1.get('lo')
         if lo is not None:
-            out.append((f'Вночі до {_deg(lo, dig=0)}' if uk else f'Tonight down to {_deg(lo, dig=0)}') + '.')
+            out.append((f'Вночі до {_sgn0(lo)}' if uk else f'Tonight down to {_sgn0(lo)}') + '.')
         if t1.get('hi') is not None:
             w = _wmo_text(t1.get('code'), uk).lower()
             out.append((f'Завтра {w}, вдень до {_deg(t1["hi"], True, 0)}.' if uk else
@@ -14625,7 +14612,7 @@ def _fc_sentence(uk):
             w = _wmo_text(t0.get('code'), uk).lower()
             out.append((f'Сьогодні {w}, до {_deg(t0["hi"], True, 0)}.' if uk else f'Today {w}, up to {_deg(t0["hi"], True, 0)}.'))
         if t1.get('lo') is not None:
-            out.append((f'Вночі до {_deg(t1["lo"], dig=0)}.' if uk else f'Tonight down to {_deg(t1["lo"], dig=0)}.'))
+            out.append((f'Вночі до {_sgn0(t1["lo"])}.' if uk else f'Tonight down to {_sgn0(t1["lo"])}.'))
     if (t0.get('pop') or 0) >= 60:
         out.append(f'Ймовірність опадів {t0["pop"]:.0f}%.' if uk else f'Rain chance {t0["pop"]:.0f}%.')
     return out[:2]
@@ -14683,12 +14670,12 @@ def draw_amb_wx():
         lo, lot, hi, src = _out_minmax(o)
         if lo is not None and hi is not None:
             if src == 'tag':
-                s = (f'Сьогодні: мін {_deg(lo)}' + (f' о {datetime.fromtimestamp(lot).strftime("%H:%M")}' if lot else '') +
-                     f' · макс {_deg(hi, True)}') if uk else f'Today: min {_deg(lo)} · max {_deg(hi, True)}'
-            else:
-                s = (f'Прогноз на сьогодні: {_deg(lo, dig=0)} … {_deg(hi, True, 0)}' if uk else
-                     f'Today: {_deg(lo, dig=0)} … {_deg(hi, True, 0)}')
-            _atext(s, 22, sub, 56, yy, 'tl'); yy += 34
+                s = (f'Сьогодні: мін {_deg(lo, _tconv(lo) > 0)}' + (f' о {datetime.fromtimestamp(lot).strftime("%H:%M")}' if lot else '') +
+                     f' · макс {_deg(hi, _tconv(hi) > 0)}') if uk else f'Today: min {_deg(lo)} · max {_deg(hi, True)}'
+                _atext(s, 22, sub, 56, yy, 'tl'); yy += 34
+            else:                                 # v7.30: коротше й крупніше, зі знаком «+»
+                s = f'Сьогодні від {_sgn0(lo)} до {_sgn0(hi)}' if uk else f'Today {_sgn0(lo)} to {_sgn0(hi)}'
+                _atext(s, 26, sub, 56, yy, 'tl'); yy += 38
         if o['src'] == 'tag':
             bits = ['з мітки' if uk else 'from tag', (f'{_ago_s(o["age"], uk)} тому' if uk else f'{_ago_s(o["age"], uk)} ago')]
             if o.get('batt') is not None:
@@ -14696,74 +14683,47 @@ def draw_amb_wx():
             _tag_icon(64, yy + 13, dim)
             _atext(' · '.join(bits), 19, dim, 80, yy, 'tl')
         else:
-            _atext('з інтернету' if uk else 'from internet', 17, dim, 56, yy, 'tl')
+            _cell_icon('globe', 66, yy + 12, dim, 0.8)
+            _atext('з інтернету' if uk else 'from internet', 20, dim, 84, yy, 'tl')
     else:
         _atext('—', 150, W_, 50, 140, 'tl', light=True)
         _atext('Немає мітки надворі й погоди з інтернету' if uk else 'No outdoor tag or internet weather', 22, sub, 56, 330, 'tl')
-    # права колонка: стан погоди + речення прогнозу + пігулки + «Вдома» (v7.28: усе крупніше, читається здалеку)
+    # права колонка: стан погоди + два речення (коли дощ) + один бокс-сітка, як на «Повітрі» (v7.30)
     x = 590
-    yy = 172                                   # під великим годинником
+    yy = 160                                   # під великим годинником
     if code is not None:
         _wx_ico(x + 34, yy + 38, 70, code, day)
         _atext(_wmo_text(code, uk), 54, W_, x + 86, yy + 6, 'tl', bold=True)
-    yy += 82
-    for ln in _fc_sentence(uk)[:2]:
+    yy += 74
+    for ln in _fc_lines(uk, C.W - x - 36):
         _atext(ln, 26, sub, x, yy, 'tl'); yy += 34
-    yy = max(yy + 6, 324)
-    chips = []
+    by = max(yy + 8, 300)
+    top = []
     hh = o.get('h') if o else None
     if hh is not None:
-        chips.append([('Вологість ' if uk else 'Humidity ', sub, False), (f'{hh:.0f}%', W_, True)])
+        top.append({'icon': 'drop', 'label': 'Вологість' if uk else 'Humidity', 'value': f'{hh:.0f}%'})
     wk = d.get('wind_kmh') if cur else None
     if wk is not None:
-        chips.append([('Вітер ' if uk else 'Wind ', sub, False), (f'{wk / 3.6:.0f} м/с' if uk else f'{wk / 3.6:.0f} m/s', W_, True)])
+        top.append({'icon': 'wind', 'label': 'Вітер' if uk else 'Wind', 'value': f'{wk / 3.6:.0f}',
+                    'extra': 'м/с' if uk else 'm/s'})
     p = pressure_disp()
     if p is not None:
-        chips.append([('Тиск ' if uk else 'Pressure ', sub, False), (_v12_fmt(p, _pdig()) + ' ' + _ptrend_arrow(), W_, True)])
-    dp = _dew(o.get('t'), hh) if hh is not None else None
-    if dp is not None:                      # точка роси — остання: не влізе — не страшно
-        chips.append([('Роса ' if uk else 'Dew ', sub, False), (_deg(dp, dig=0), W_, True)])
-    _chips(chips, x, yy, size=23, gap=8, maxw=C.W - 30)
-    # «Вдома»: станція + до двох кімнат з міток; текст не виходить за картку
-    yy += 62
+        top.append({'icon': 'gauge', 'label': 'Тиск' if uk else 'Pressure', 'key': 'pressure',
+                    'value': _v12_fmt(p, _pdig()) + ' ' + _ptrend_arrow()})
+    home = []
     t_in, h_in = cget('temperature'), cget('humidity')
-    if t_in is not None:
-        lvl, head, _a, _b = _air_verdict(uk)
-        rl = _rooms_line(uk)[:2]
-        card = _glass((x, yy, C.W - x - 36, 104), 26, 20)
-        _home_icon(card.x + 24, card.y + 22, dim)
-        _atext(('Вдома · ' if uk else 'Home · ') + (_station_room() or ('станція' if uk else 'station')), 19, dim,
-               card.x + 42, card.y + 11, 'tl')
-        vr = _atext(_deg(t_in), 50, W_, card.x + 20, card.y + 36, 'tl')
-        rr = _atext(f'{h_in:.0f}%' if h_in is not None else '', 24, sub, vr.right + 12, vr.bottom - 12, 'bl')
-        left_w = card.w - 230 if rl else card.w - 30
-        verdict = head.lower() if lvl == 0 else head
-        vc = _lvl_col(lvl) if lvl else (125, 240, 188)
-        if rr.right + 12 + _afont(22).size(verdict)[0] < card.x + left_w:
-            _atext(verdict, 22, vc, rr.right + 12, vr.bottom - 12, 'bl')
-        else:                                   # не влізло в рядок — під назвою, дрібніше не робимо
-            pygame.draw.circle(screen, vc, (rr.right + 20, vr.bottom - 26), 8)
-        MAIN_RECTS['temperature'] = pygame.Rect(card.x, card.y, left_w, card.h)
-        if rl:
-            sx = card.x + left_w + 16
-            pygame.draw.line(screen, (255, 255, 255, 40), (sx - 12, card.y + 14), (sx - 12, card.bottom - 14), 1)
-            maxx = card.right - 14
-            for i, (nm, tv, _hv, note, col) in enumerate(rl):
-                yy2 = card.y + 16 + i * 42
-                stale = bool(note) and ('зв' in note or 'link' in note.lower())
-                val = _deg(tv)
-                vw = _afont(24, True).size(val)[0]
-                name = nm
-                while name and sx + _afont(22).size(name + ' ')[0] + vw > maxx:
-                    name = name[:-1]
-                r1 = _atext(name + ' ', 22, sub, sx, yy2, 'tl')
-                _atext(val, 24, dim if stale else W_, r1.right, yy2 - 1, 'tl', bold=True)
-                if note and not stale and r1.right + vw + 10 + _afont(20).size(note)[0] < maxx:
-                    _atext(' ' + note, 20, col or sub, r1.right + vw, yy2 + 2, 'tl')
+    if t_in is not None:                       # станція (крапка, якщо повітря не чисте) + кімнати з міток
+        lvl, _hd, _a, _b = _air_verdict(uk)
+        nm = _station_room() or ('Вдома' if uk else 'Home')
+        kd = _room_kind(nm)
+        home.append({'icon': 'home' if kd == 'tag' else kd, 'label': nm, 'value': _deg(t_in), 'key': 'temperature',
+                     'extra': f'{h_in:.0f}%' if h_in is not None else '', 'mark': _lvl_col(lvl) if lvl else None})
+    home += [_room_cell(*rw, key=f'__room{i}__', uk=uk) for i, rw in enumerate(_rooms_line(uk))]
+    _grid_box([(top, 92), (home, 92)], x, by, C.W - x - 36, C.H - 220 - by, sub, dim)
     # погодинний прогноз: 6 стовпців кожні 4 год, великі цифри й значки; або кілька днів
     hourly = [h_ for h_ in (d.get('hourly') or []) if h_.get('ts', 0) >= time.time() - 1800][:24:4] if cur else []
     x0, x1 = 56, C.W - 56
-    yl = C.H - 214
+    yl = C.H - 204                             # v7.30: на 10 px нижче — місце для боксу
     if hourly:
         n = len(hourly); cw = (x1 - x0) / n
         for i, h_ in enumerate(hourly):
@@ -14955,7 +14915,14 @@ def _sidebar(active_key):
     try:
         for k in ('__graphs__', '__data__', '__pair__', '__exit__'):
             MAIN_RECTS.pop(k, None)
-        screen.fill(C.SIDEBAR, (0, 86, left, C.H - 100 - 86))
+        bt = MAIN_RECTS.get('__bt__')                 # v7.30: до схеми зв'язку внизу, не зачіпаючи її рамку
+        if bt and not (bt.right <= left + 12 and bt.top > C.H - 140):
+            bt = None                                 # це не пігулка внизу панелі — як раніше
+        y_end = min(C.H - 100, bt.top + 6) if bt else C.H - 100
+        screen.fill(C.SIDEBAR, (0, 86, left, y_end - 86))
+        if bt:
+            rb = bt.inflate(-8, -10)
+            _bt_badge(rb.left, rb.centery)            # перемалювати рамку схеми, яку зачепило тло
         simple = _simple_on()
         frame = PF is not None and _pf_active()
         items = [('__main__', 'home', T('nav_home')), ('__menu__', 'menu', T('nav_settings'))]
@@ -14981,7 +14948,7 @@ def _sidebar(active_key):
                 _simple_icon(42, rect.centery, col)
             else:
                 GUI.info_icon(screen, 42, rect.centery, 10, col)
-            text_at(screen, lab, GUI.fit_font(lab, left - 86, 21, False), C.WHITE if on else C.TEXT2, 72,
+            text_at(screen, lab, GUI.fit_font(lab, left - 96, 21, False), C.WHITE if on else C.TEXT2, 70,
                     rect.centery, 'ml')
             if key == '__simple__':
                 GUI.HITS.append(('photo:simple', rect))
@@ -15381,6 +15348,219 @@ def _amb_lift(c, k, cap):
 
 def _amb_bg(top, bottom, glow):
     return _amb_bg_v729(_amb_lift(top, 1.7, 140), _amb_lift(bottom, 2.1, 100), glow)
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.30 — «Повітря» й «Погода»: один бокс-сітка 3×2 зі значками (зверху показники, знизу кімнати
+#  з міток). Позначки лише коли щось не так: перекреслений сигнал — немає зв'язку, крапка — повітря
+#  не чисте. Під станом погоди — коли почнуться / скінчаться опади.
+# ════════════════════════════════════════════════════════════════════════════
+def _room_kind(name):
+    n = (name or '').lower()
+    for keys, k in ((('спальн', 'bed'), 'bed'), (('ванн', 'bath', 'туалет'), 'bath'), (('дитяч', 'kid', 'child'), 'kid'),
+                    (('кухн', 'kitch'), 'kitchen'), (('вітальн', 'зал', 'living'), 'sofa'),
+                    (('кабінет', 'office', 'study'), 'desk')):
+        if any(x in n for x in keys):
+            return k
+    return 'tag'
+
+
+def _room_icon(kind, cx, cy, col, s=1.0):
+    def R(x, y, w, h, wd=0, rad=3):
+        pygame.draw.rect(screen, col, (int(cx + x * s), int(cy + y * s), int(w * s), int(h * s)), wd, border_radius=int(rad * s))
+    def L(pts, wd=3):
+        pygame.draw.lines(screen, col, False, [(int(cx + x * s), int(cy + y * s)) for x, y in pts], max(2, int(wd * s)))
+    if kind == 'bed':
+        R(-14, -10, 4, 20, 0, 1); R(-12, 0, 28, 7, 0, 2); R(-9, -6, 9, 6, 0, 3); R(12, 2, 4, 8, 0, 1)
+    elif kind == 'bath':
+        R(-15, -1, 30, 10, 0, 5); R(-11, 8, 4, 4, 0, 1); R(7, 8, 4, 4, 0, 1); L([(-11, -1), (-11, -11), (-5, -11), (-5, -8)], 3)
+    elif kind == 'sofa':
+        R(-15, -4, 6, 14, 0, 3); R(9, -4, 6, 14, 0, 3); R(-10, -8, 20, 10, 0, 3); R(-10, 2, 20, 6, 0, 2)
+    elif kind == 'kid':
+        pygame.draw.circle(screen, col, (int(cx), int(cy + 2 * s)), int(10 * s))
+        pygame.draw.circle(screen, col, (int(cx - 9 * s), int(cy - 7 * s)), int(5 * s))
+        pygame.draw.circle(screen, col, (int(cx + 9 * s), int(cy - 7 * s)), int(5 * s))
+    elif kind == 'kitchen':
+        R(-12, -4, 24, 14, 0, 4); R(-16, -4, 32, 4, 0, 2); R(-3, -9, 6, 4, 0, 2)
+    elif kind == 'desk':
+        R(-15, -6, 30, 4, 0, 1); R(-13, -2, 4, 13, 0, 1); R(6, -2, 7, 13, 0, 1)
+    else:
+        for r in (13, 7):
+            pygame.draw.arc(screen, col, (int(cx - r * s), int(cy - r * s + 4 * s), int(2 * r * s), int(2 * r * s)),
+                            _m713.radians(30), _m713.radians(150), max(2, int(3 * s)))
+        pygame.draw.circle(screen, col, (int(cx), int(cy + 4 * s)), int(3 * s))
+
+
+def _cell_icon(kind, cx, cy, col, s=1.0):
+    """значки для боксу: показники повітря й погоди + кімнати (_room_icon)"""
+    P = lambda x, y: (int(cx + x * s), int(cy + y * s))
+    wd = max(2, int(3 * s))
+    if kind == 'co2':                             # хмаринка
+        for x, y, r in ((-7, 2, 7), (1, -4, 9), (9, 3, 6)):
+            pygame.draw.circle(screen, col, P(x, y), int(r * s))
+        pygame.draw.rect(screen, col, (*P(-14, 2), int(29 * s), int(8 * s)), 0, border_radius=int(4 * s))
+    elif kind == 'dust':                          # порошинки
+        for x, y, r in ((-10, -6, 3), (0, -10, 2), (8, -4, 3), (-3, 2, 4), (11, 6, 2), (-12, 8, 2), (4, 10, 3)):
+            pygame.draw.circle(screen, col, P(x, y), max(2, int(r * s)))
+    elif kind == 'voc':                           # колба
+        pygame.draw.polygon(screen, col, [P(-5, -11), P(5, -11), P(5, -4), P(13, 11), P(-13, 11), P(-5, -4)], wd)
+        pygame.draw.polygon(screen, col, [P(-8, 3), P(8, 3), P(13, 11), P(-13, 11)])
+        pygame.draw.line(screen, col, P(-8, -12), P(8, -12), wd)
+    elif kind == 'drop':                          # крапля
+        pygame.draw.circle(screen, col, P(0, 4), int(9 * s))
+        pygame.draw.polygon(screen, col, [P(0, -13), P(-8, 1), P(8, 1)])
+    elif kind == 'wind':                          # вітер
+        pygame.draw.line(screen, col, P(-14, -6), P(7, -6), wd)
+        pygame.draw.arc(screen, col, (*P(3, -14), int(9 * s), int(9 * s)), -_m713.pi / 2, _m713.pi, wd)
+        pygame.draw.line(screen, col, P(-14, 1), P(12, 1), wd)
+        pygame.draw.line(screen, col, P(-14, 8), P(3, 8), wd)
+        pygame.draw.arc(screen, col, (*P(-1, 4), int(9 * s), int(9 * s)), _m713.pi, 2.5 * _m713.pi, wd)
+    elif kind == 'gauge':                         # барометр
+        pygame.draw.arc(screen, col, (*P(-14, -10), int(28 * s), int(28 * s)), 0, _m713.pi, wd)
+        pygame.draw.line(screen, col, P(0, 4), P(7, -5), wd)
+        pygame.draw.circle(screen, col, P(0, 4), max(2, int(3 * s)))
+    elif kind == 'home':                          # будиночок
+        pygame.draw.lines(screen, col, False, [P(-14, 0), P(0, -12), P(14, 0)], wd)
+        pygame.draw.rect(screen, col, (*P(-9, -2), int(18 * s), int(14 * s)), wd)
+    elif kind == 'globe':                         # інтернет
+        r = int(11 * s)
+        pygame.draw.circle(screen, col, P(0, 0), r, max(2, int(2 * s)))
+        pygame.draw.ellipse(screen, col, (*P(-5, -11), int(10 * s), 2 * r), max(2, int(2 * s)))
+        pygame.draw.line(screen, col, P(-11, 0), P(11, 0), max(2, int(2 * s)))
+    elif kind == 'nolink':                        # немає зв'язку: сигнал, перекреслений
+        for r in (12, 6):
+            pygame.draw.arc(screen, col, (*P(-r, -r + 4), int(2 * r * s), int(2 * r * s)),
+                            _m713.radians(30), _m713.radians(150), wd)
+        pygame.draw.circle(screen, col, P(0, 4), max(2, int(3 * s)))
+        pygame.draw.line(screen, col, P(-12, -10), P(12, 12), wd)
+    else:
+        _room_icon(kind, cx, cy, col, s)
+
+
+def _aline(x0, y0, x1, y1, a=46):
+    """тонка напівпрозора лінія-розділювач (горизонтальна або вертикальна)"""
+    sf = pygame.Surface((max(1, x1 - x0), max(1, y1 - y0)), pygame.SRCALPHA)
+    sf.fill((255, 255, 255, a))
+    screen.blit(sf, (x0, y0))
+
+
+def _fit_txt(t, size, bold, maxw):
+    f = _afont(size, bold)
+    if f.size(t)[0] <= maxw:
+        return t
+    while t and f.size(t + '…')[0] > maxw:
+        t = t[:-1]
+    return t.rstrip() + '…'
+
+
+def _room_cell(nm, tv, hv, note, col, key=None, uk=True):
+    """клітинка кімнати з мітки: назва, температура, вологість або примітка (сухо/волого/задушливо)"""
+    stale = bool(note) and ('зв' in note or 'link' in note.lower())
+    return {'icon': _room_kind(nm), 'label': nm, 'value': _deg(tv), 'stale': stale, 'key': key,
+            'extra': ('офлайн' if uk else 'offline') if stale else (note or (f'{hv:.0f}%' if hv is not None else '')),
+            'xcol': col if (note and not stale) else None}
+
+
+def _grid_cell(c, x, y, w, h, sub, dim):
+    W_, G = (238, 242, 250), (150, 160, 170)
+    stale = c.get('stale')
+    _cell_icon(c['icon'], x + 30, y + 26, G if stale else (226, 238, 240), 0.95)
+    right = x + w - 10
+    if stale:                                     # позначки лише коли щось не так: зелених крапок немає
+        _cell_icon('nolink', x + w - 24, y + 22, (172, 182, 192), 0.9); right -= 32
+    elif c.get('mark'):
+        pygame.draw.circle(screen, c['mark'], (x + w - 22, y + 24), 8); right -= 26
+    _atext(_fit_txt(c['label'], 22, True, right - x - 56), 22, dim if stale else sub, x + 56, y + 12, 'tl', bold=True)
+    vs = 36
+    while vs > 26 and 16 + _afont(vs, True).size(c['value'])[0] > w - 8:
+        vs -= 2
+    vr = _atext(c['value'], vs, G if stale else (c.get('vcol') or W_), x + 16, y + h - 8, 'bl', bold=True)
+    ex = c.get('extra') or ''
+    for es in (20, 18):                           # не влізло — на крок дрібніше, інакше не показуємо
+        if ex and vr.right + 8 + _afont(es).size(ex)[0] < x + w - 6:
+            _atext(ex, es, G if stale else (c.get('xcol') or dim), vr.right + 8, y + h - 14, 'bl')
+            break
+    if c.get('key'):
+        MAIN_RECTS[c['key']] = pygame.Rect(x, y, w, h)
+
+
+def _grid_box(rows, x, y, w, avail, sub, dim):
+    """v7.30: один бокс-сітка на 3 колонки; rows = [(клітинки, висота), …]. Порожні ряди пропускає;
+    не влізає по висоті — трохи стискає, а як ні — відкидає нижній ряд. Більше 3 у ряду — гортає кожні 8 с."""
+    rows = [(cs, hh) for cs, hh in rows if cs]
+    while rows and sum(hh for _c, hh in rows) > avail:
+        tot = sum(hh for _c, hh in rows)
+        if tot * 0.88 <= avail:
+            rows = [(cs, int(hh * avail / tot)) for cs, hh in rows]
+            break
+        rows = rows[:-1]
+    if not rows:
+        return None
+    box = _glass((x, y, w, sum(hh for _c, hh in rows)), 30, 20)
+    cw = w / 3
+    yy = y
+    for ri, (cells, hh) in enumerate(rows):
+        if ri:
+            _aline(x + 16, yy, x + w - 16, yy + 1)
+        pages = (len(cells) + 2) // 3
+        pg = int(time.time() // 8) % pages if pages > 1 else 0
+        for ci, c in enumerate(cells[pg * 3:pg * 3 + 3]):
+            cx0 = int(x + ci * cw)
+            if ci:
+                _aline(cx0, yy + 12, cx0 + 1, yy + hh - 12)
+            _grid_cell(c, cx0, yy, int(cw), hh, sub, dim)
+        if pages > 1:                             # крапки сторінок — під боксом, посередині
+            for k in range(pages):
+                pygame.draw.circle(screen, (238, 242, 250) if k == pg else (150, 160, 170),
+                                   (int(x + w / 2 + (k - (pages - 1) / 2) * 16), y + sum(h_ for _c, h_ in rows) + 9), 4)
+        yy += hh
+    return box
+
+
+def _sgn0(v):
+    """температура цілим числом зі знаком «+» для плюсових (як у прогнозі по годинах)"""
+    return _deg(v, v is not None and round(_tconv(v)) > 0, 0)
+
+
+def _rain_when(uk, maxw=None):
+    """v7.30: коли почнуться / скінчаться опади в найближчі 12 год — одним реченням. (текст, чи є опади)"""
+    d = net.get()
+    hh = [h for h in (d.get('hourly') or []) if h.get('ts', 0) >= time.time() - 1800][:13]
+    if len(hh) < 2:
+        return None, False
+    wet = lambda h: _wmo_kind(h.get('code')) in ('rain', 'snow', 'storm')
+    hm = lambda h: datetime.fromtimestamp(h['ts']).strftime('%H:00')
+    fits = lambda t: maxw is None or _afont(26).size(t)[0] <= maxw
+    if wet(hh[0]):
+        w = _wmo_text(hh[0].get('code'), uk) or ('Опади' if uk else 'Rain')
+        for h in hh[1:]:
+            if not wet(h):
+                nxt = _wmo_text(h.get('code'), uk).lower()
+                t = f'{w} до {hm(h)}, далі {nxt}.' if uk else f'{w} until {hm(h)}, then {nxt}.'
+                return (t if fits(t) else (f'{w} до {hm(h)}.' if uk else f'{w} until {hm(h)}.')), True
+        return (f'{w} щонайменше до {hm(hh[-1])}.' if uk else f'{w} at least until {hm(hh[-1])}.'), True
+    for h in hh[1:]:
+        if wet(h):
+            k = _wmo_kind(h.get('code'))
+            w = _wmo_text(h.get('code'), uk).lower()
+            if k == 'snow':
+                return (f'З {hm(h)} {w}.' if uk else f'{w.capitalize()} from {hm(h)}.'), True
+            t = f'З {hm(h)} {w}, візьміть парасольку.' if uk else f'{w.capitalize()} from {hm(h)}, take an umbrella.'
+            return (t if fits(t) else (f'З {hm(h)} {w}.' if uk else f'{w.capitalize()} from {hm(h)}.')), True
+    return ('Найближчі 12 год без опадів.' if uk else 'No rain in the next 12 hours.'), False
+
+
+def _fc_lines(uk, maxw=None):
+    """два речення під станом погоди: опади (коли почнуться/скінчаться) + ніч або завтра.
+    «Сьогодні …, до +8°» не повторюємо — діапазон на сьогодні вже в лівій колонці."""
+    rw, wet = _rain_when(uk, maxw)
+    rest = [ln for ln in _fc_sentence(uk) if not ln.startswith(('Сьогодні', 'Today'))
+            and not (wet and ln.startswith(('Ймовірність', 'Rain chance')))]
+    if not rw:
+        return rest[:2]
+    # опади — першим рядком; увечері без опадів важливіше «вночі / завтра»
+    out = ([rw] + rest) if (wet or datetime.now().hour < 15) else (rest + [rw])
+    return out[:2]
 
 
 if __name__ == '__main__':
