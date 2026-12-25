@@ -7,8 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/whereabouts.dart';
+import '../station.dart';
 import 'common.dart';
-import 'whereabouts_page.dart' show whereIcon;
+import 'settings_home.dart' show openConnections;
+import 'whereabouts_page.dart' show whereIcon, WhereaboutsPage;
 
 /// Що можна показати кольором на карті: ключ у точці треку (air.* — повітря людини, wx.* — інтернет).
 class MapParam {
@@ -124,10 +126,14 @@ const mapStyles = [
 /// Карта треку «Де я»: точки, де був телефон, кольором за вибраним параметром (повітря біля людини, погода
 /// й пил з інтернету, де я був). Тап по точці — час, місце й усі значення. Карта — OpenStreetMap.
 class WhereMapPage extends StatefulWidget {
-  const WhereMapPage({super.key, this.param = 'src'});
+  const WhereMapPage({super.key, this.param = 'src', this.station});
 
   /// Що показати кольором спершу (ключ з [mapParams]).
   final String param;
+
+  /// Є — у шапці шестерня «Налаштування «Де я»», а порожня карта пояснює, що ввімкнути, і веде туди.
+  /// Немає (відкрили з самих «Де я») — без цього, щоб не ходити по колу.
+  final Station? station;
 
   @override
   State<WhereMapPage> createState() => _WhereMapPageState();
@@ -140,7 +146,8 @@ class _WhereMapPageState extends State<WhereMapPage> {
   late String param = widget.param;
   List<Map<String, dynamic>>? rows;
   Map<String, dynamic>? sel;
-  String? err;
+  String? err, errCode;
+  WhereCfg? cfg;
   final ctl = MapController();
 
   @override
@@ -163,7 +170,12 @@ class _WhereMapPageState extends State<WhereMapPage> {
       rows = null;
       sel = null;
       err = null;
+      errCode = null;
     });
+    try {
+      final c = await WhereCfg.load(); // щоб порожня карта одразу сказала, чого бракує
+      if (mounted) setState(() => cfg = c);
+    } catch (_) {}
     try {
       final r = await Whereabouts.track(hours: hours, wx: true);
       if (!mounted) return;
@@ -173,6 +185,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
       if (mounted) {
         setState(() {
           rows = [];
+          errCode = e is WhereException ? e.code : null;
           err = e is WhereException && e.code == 'old_server'
               ? 'Сервер ще не вміє «Де я» — оновіть його: Налаштування › Додаток › Оновлення'
               : e is WhereException && e.code == 'no_server'
@@ -217,6 +230,8 @@ class _WhereMapPageState extends State<WhereMapPage> {
             ],
           ),
           IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: 'Оновити'),
+          if (widget.station != null)
+            IconButton(onPressed: _setup, icon: const Icon(Icons.tune), tooltip: 'Налаштування «Де я»'),
         ],
       ),
       body: Column(children: [
@@ -308,20 +323,60 @@ class _WhereMapPageState extends State<WhereMapPage> {
     );
   }
 
-  Widget _empty() => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.map_outlined, size: 48, color: kMuted),
-        const SizedBox(height: 12),
-        Text(
-          err ?? 'Немає точок з координатами за цей час.\nУвімкніть геолокацію в «Де я» (Детально → Геолокація).',
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: kMuted),
+  /// Відкрити «Де я» (там вмикається запис місць і геолокація), а повернувшись — перечитати трек.
+  Future<void> _setup() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => WhereaboutsPage(station: widget.station!)));
+    if (mounted) _load();
+  }
+
+  /// Порожня карта: чому порожньо простими словами і кнопка, що це виправляє.
+  Widget _empty() {
+    final st = widget.station, c = cfg;
+    final (String text, String? btn, VoidCallback? go) = switch (errCode) {
+      'no_server' when st != null => (err!, 'Підключити сервер', () => openConnections(context, st)),
+      _ when err != null => (err!, null, null),
+      _ when st == null || c == null =>
+        ('Немає точок з координатами за цей час.\nУвімкніть геолокацію в «Де я» (Детально → Геолокація).', null, null),
+      _ when !c.on => (
+          'Тут буде видно, де ви були з телефоном і яке там було повітря.\n'
+              'Щоб карта заповнювалась, увімкніть «Де я».',
+          'Увімкнути «Де я»',
+          _setup,
         ),
-      ]),
-    ),
-  );
+      _ when c.geo == 'off' => (
+          '«Де я» знає лише, біля якої мітки ви були, — місць на карті без геолокації немає.\n'
+              'Увімкніть її в «Де я» → Детально → Геолокація.',
+          'Налаштування «Де я»',
+          _setup,
+        ),
+      _ when !c.send => (
+          'Карта будується на сервері, а «Де я» зараз нічого туди не надсилає.\n'
+              'Увімкніть «Надсилати на сервер» у «Де я» → Детально.',
+          'Налаштування «Де я»',
+          _setup,
+        ),
+      _ => (
+          'За цей час точок немає. Спробуйте «Тиждень» або «Місяць».\n'
+              'Нова точка додається під час кожної перевірки «Де я».',
+          'Налаштування «Де я»',
+          _setup,
+        ),
+    };
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.map_outlined, size: 48, color: kMuted),
+          const SizedBox(height: 12),
+          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+          if (btn != null && go != null) ...[
+            const SizedBox(height: 16),
+            FilledButton.icon(onPressed: go, icon: const Icon(Icons.my_location), label: Text(btn)),
+          ],
+        ]),
+      ),
+    );
+  }
 
   /// Легенда: які кольори є на карті для вибраного параметра (і скільки точок).
   Widget _legend(List<Map<String, dynamic>> r, MapParam p) {

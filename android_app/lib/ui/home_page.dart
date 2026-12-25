@@ -42,6 +42,7 @@ import 'home_layouts.dart';
 import 'room_cards.dart';
 import 'home_order_page.dart';
 import 'nav_menu_page.dart';
+import 'notifications_page.dart';
 import 'link_map.dart';
 import 'about_page.dart';
 import 'account_page.dart';
@@ -180,14 +181,16 @@ class _HomePageState extends State<HomePage> {
     } else if (pg == 'where' || pg == 'wheremap') {
       // ?demo=1&page=where — «Де я — мікроклімат» (Мітки → Де я): брелок і спальня поруч, трек доби;
       // &page=wheremap&mp=wx.pm25_out — карта треку (кольором за параметром)
-      Whereabouts.fake = whereDemo;
-      Whereabouts.now.value = whereDemoNow();
+      // &off=1 — «Де я» вимкнено, трек порожній (що бачить людина, яка ще не вмикала)
+      final off = Uri.base.queryParameters['off'] == '1';
+      Whereabouts.fake = off ? (_, _, _) async => {'rows': <Object>[]} : whereDemo;
+      if (!off) Whereabouts.now.value = whereDemoNow();
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () async {
-            await (WhereCfg(on: true)..applyPreset(Uri.base.queryParameters['preset'] ?? 'balanced')).save();
+            await (WhereCfg(on: !off)..applyPreset(Uri.base.queryParameters['preset'] ?? 'balanced')).save();
             if (mounted) {
               Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) => pg == 'wheremap'
-                      ? WhereMapPage(param: Uri.base.queryParameters['mp'] ?? 'src')
+                      ? WhereMapPage(param: Uri.base.queryParameters['mp'] ?? 'src', station: widget.station)
                       : WhereaboutsPage(station: widget.station)));
             }
           }));
@@ -198,7 +201,7 @@ class _HomePageState extends State<HomePage> {
             if (!mounted) return;
             Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => pg == 'reportset'
-                    ? AirReportSettingsPage(station: widget.station)
+                    ? NotificationsPage(station: widget.station)
                     : AirReportPage(station: widget.station, initial: Uri.base.queryParameters['rep'])));
           }));
     } else if (pg == 'rooms' || pg == 'room') {
@@ -209,8 +212,9 @@ class _HomePageState extends State<HomePage> {
                 ? openRooms(context, widget.station)
                 : openRoom(context, widget.station, Uri.base.queryParameters['name'] ?? 'Вітальня');
           }));
-    } else if (pg == 'msgs') {
-      // ?demo=1&page=msgs — «Повідомлення»: як після тапу по сповіщенню (верхнє — повністю)
+    } else if (pg == 'msgs' || pg == 'notif' || pg == 'bell') {
+      // ?demo=1&page=msgs — «Повідомлення»: як після тапу по сповіщенню (верхнє — повністю);
+      // &page=notif — «Сповіщення» (дзвіночок у шапці); &page=bell — Головна з двома новими на дзвіночку
       final n = DateTime.now();
       NotifLog.fake = [
         NotifEntry(key: 'd1', at: n.subtract(const Duration(minutes: 3)), channel: 'diary', target: 'diary',
@@ -229,10 +233,16 @@ class _HomePageState extends State<HomePage> {
             body: 'Станція не на зв\'язку 25 хв. Сервер працює — перевірте живлення і Wi-Fi станції.'),
       ];
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
-            if (mounted) {
-              Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => MessagesPage(station: widget.station, focus: Uri.base.queryParameters['focus'] ?? 'd1')));
+            if (!mounted) return;
+            if (pg == 'bell') {
+              NotifLog.unread.value = 2;
+              return;
             }
+            Diary.fake = demoDiary; // рядок щоденника — як у налаштованого
+            Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => pg == 'notif'
+                    ? NotificationsPage(station: widget.station)
+                    : MessagesPage(station: widget.station, focus: Uri.base.queryParameters['focus'] ?? 'd1')));
           }));
     } else if (pg == 'pult') {
       // ?demo=1&page=pult — «Пульт станції»
@@ -475,6 +485,8 @@ class _HomePageState extends State<HomePage> {
             if (!NavMenu.ids.value.contains('control'))
               IconButton(tooltip: 'Пульт станції', onPressed: _openControl, icon: const Icon(Icons.settings_remote_outlined)),
           ],
+          // дзвіночок: усі сповіщення й історія одним тапом, крапка — коли прийшло нове
+          NotifBell(station: st, compact: !AppMode.simple.value && AppMode.hasStation(st)),
           IconButton(
             tooltip: 'Налаштування',
             icon: const Icon(Icons.settings_outlined),
