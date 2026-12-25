@@ -11,7 +11,6 @@ import '../services/nav_menu.dart';
 import '../services/tag_store.dart';
 import '../services/update_check.dart';
 import 'about_page.dart';
-import 'air_report_page.dart';
 import 'account_page.dart';
 import 'albums_page.dart';
 import 'all_settings_page.dart';
@@ -28,6 +27,7 @@ import 'home_layouts.dart';
 import 'home_order_page.dart';
 import 'home_page.dart' show ScheduleTab;
 import 'nav_menu_page.dart';
+import 'notifications_page.dart';
 import 'pair_scan_page.dart';
 import 'screens.dart';
 import 'sensor_help_page.dart';
@@ -487,9 +487,9 @@ class SettingsHome extends StatelessWidget {
         SetItem(
           Icons.my_location,
           'Де я: мікроклімат людини',
-          'Брелок, спальня, станція → щоденник бере повітря там, де ви',
+          'Брелок, спальня, геолокація · саму карту відкриває меню › Для мене',
           () => _go(context, () => WhereaboutsPage(station: station)),
-          words: 'брелок трек карта спальня',
+          words: 'брелок трек карта спальня де я був маршрут геолокація',
         ),
         SetItem(
           Icons.help_outline,
@@ -570,6 +570,17 @@ class SettingsHome extends StatelessWidget {
   List<SetSection> _app(BuildContext context) {
     final full = !AppMode.simple.value;
     return [
+      // усе про сповіщення — одна сторінка (її ж відкриває дзвіночок у шапці й меню)
+      SetSection('Сповіщення', [
+        SetItem(
+          Icons.notifications_outlined,
+          'Сповіщення',
+          'Погане повітря, станція офлайн, звіти, щоденник · що приходило',
+          () => openNotifications(context, station),
+          words: 'повідомлення поріг тривога co2 пил voc офлайн звіт ранковий вечірній нагадування спогади '
+              'дзвіночок історія тестове',
+        ),
+      ]),
       SetSection('Що показувати', [
         if (full)
           SetItem(
@@ -603,25 +614,7 @@ class SettingsHome extends StatelessWidget {
           words: 'режим роботи станція мітки фоторамка лише',
         ),
       ]),
-      SetSection('Сповіщення і віджети', [
-        SetItem(
-          Icons.notifications_outlined,
-          'Сповіщення й фон',
-          'Пороги CO₂ і пилу, станція офлайн, Bluetooth у фоні',
-          () => _push(
-            context,
-            'Сповіщення й фон',
-            () => ListView(padding: const EdgeInsets.all(16), children: const [AppSettingsCard()]),
-          ),
-          words: 'поріг тривога автопідключення фон',
-        ),
-        SetItem(
-          Icons.assessment_outlined,
-          'Звіти про повітря',
-          'Ранковий і вечірній: коли надсилати',
-          () => _go(context, () => AirReportSettingsPage(station: station)),
-          words: 'звіт ранок вечір тиждень місяць рік підсумок порада дня',
-        ),
+      SetSection('Віджети і щоденник', [
         SetItem(
           Icons.widgets_outlined,
           'Віджети',
@@ -632,7 +625,7 @@ class SettingsHome extends StatelessWidget {
         SetItem(
           Icons.favorite_outline,
           'Щоденник самопочуття',
-          'Що питати, нагадування, ліки',
+          'Що питати, ліки, нагадування',
           () async {
             final p = await Diary.cachedProfile();
             if (context.mounted) _go(context, () => DiarySetupPage(initial: p.done ? p : null, wizard: !p.done));
@@ -651,9 +644,11 @@ class SettingsHome extends StatelessWidget {
         SetItem(
           Icons.link,
           'Підключення',
-          station.connected ? 'Зараз: ${station.label}' : 'QR зі станції, через інтернет, PIN',
+          station.connected
+              ? 'Зараз: ${station.label} · автопідключення, Bluetooth у фоні'
+              : 'QR зі станції, через інтернет, автопідключення, PIN',
           () => _go(context, () => _ConnectionsPage(station: station)),
-          words: 'qr пін pin інтернет сервер відключитися bluetooth',
+          words: 'qr пін pin інтернет сервер відключитися bluetooth автопідключення фон',
         ),
       ]),
       SetSection('Оновлення', [
@@ -845,6 +840,10 @@ String tagsCount(int n) {
   return '$n $w';
 }
 
+/// Відкрити «Підключення» звідусіль (напр. порожня карта «Де я» без сервера).
+void openConnections(BuildContext context, Station st) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => _ConnectionsPage(station: st)));
+
 /// Підключення: QR, інтернет, відключитися (раніше — три кнопки внизу налаштувань).
 class _ConnectionsPage extends StatelessWidget {
   const _ConnectionsPage({required this.station});
@@ -887,6 +886,7 @@ class _ConnectionsPage extends StatelessWidget {
           ),
         ),
         _LocalPin(station: station),
+        const ConnectionPrefsCard(),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: () {

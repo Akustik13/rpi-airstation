@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Одне показане сповіщення: повний текст зберігаємо, щоб по тапу його можна було прочитати цілком.
@@ -60,6 +61,38 @@ class NotifLog {
   /// Для демо (?demo=1&page=msgs) — список замість prefs.
   static List<NotifEntry>? fake;
 
+  /// Скільки нових з часу, як людина востаннє відкривала «Сповіщення» (крапка на дзвіночку в шапці).
+  static final unread = ValueNotifier<int>(0);
+  static const seenKey = 'notif_seen';
+
+  /// Перерахувати нові (на старті й коли повертаємось у додаток: фонові задачі теж пишуть у журнал).
+  static Future<void> refreshUnread() async {
+    try {
+      var seen = 0;
+      if (fake == null) {
+        final p = await SharedPreferences.getInstance();
+        final s = p.getInt(seenKey);
+        if (s == null) {
+          // перший запуск з дзвіночком: усе, що прийшло раніше, вважаємо прочитаним
+          await p.setInt(seenKey, DateTime.now().millisecondsSinceEpoch);
+          unread.value = 0;
+          return;
+        }
+        seen = s;
+      }
+      unread.value = (await all()).where((e) => e.at.millisecondsSinceEpoch > seen).length;
+    } catch (_) {}
+  }
+
+  /// Людина подивилась — крапка зникає.
+  static Future<void> markSeen() async {
+    unread.value = 0;
+    if (fake != null) return;
+    try {
+      await (await SharedPreferences.getInstance()).setInt(seenKey, DateTime.now().millisecondsSinceEpoch);
+    } catch (_) {}
+  }
+
   static Future<NotifEntry> add(String title, String body, {String channel = '', String target = '', DateTime? at}) async {
     final t = at ?? DateTime.now();
     final e = NotifEntry(
@@ -70,6 +103,7 @@ class NotifLog {
       channel: channel,
       target: target,
     );
+    unread.value++;
     if (fake != null) {
       fake!.insert(0, e);
       return e;
@@ -99,6 +133,7 @@ class NotifLog {
   }
 
   static Future<void> clear() async {
+    unread.value = 0;
     if (fake != null) {
       fake!.clear();
       return;

@@ -73,6 +73,17 @@ class Alerts {
     return await a?.requestNotificationsPermission() ?? true;
   }
 
+  /// Чи дозволені сповіщення AirStation в Android (null — невідомо: веб, тест, плагін не готовий).
+  static Future<bool?> permitted() async {
+    if (!_ready) return null;
+    try {
+      final a = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      return await a?.areNotificationsEnabled();
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<void> save() async {
     final p = await SharedPreferences.getInstance();
     await p.setBool('alerts_on', enabled);

@@ -23,6 +23,7 @@ import 'ui/diary_quick_page.dart';
 import 'services/diary.dart';
 import 'ui/astro_more.dart';
 import 'services/alerts.dart';
+import 'services/notif_log.dart';
 import 'ui/air_report_page.dart';
 import 'services/connector.dart';
 import 'services/home_cards.dart';
@@ -47,6 +48,7 @@ import 'ui/room_cards.dart' show RoomPage;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   Alerts.init();
+  NotifLog.refreshUnread();
   PhotoToday.init();
   HomeCards.load();
   // режим роботи і список міток — до першого кадру, щоб одразу показати потрібне
@@ -188,6 +190,7 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     // повернулись у додаток без зв'язку — пробуємо одразу
     if (s == AppLifecycleState.resumed && connector.enabled && (station.offline || station.lost)) connector.run();
     if (s == AppLifecycleState.resumed) Updater.check().catchError((_) => null); // не частіше ніж раз на годину
+    if (s == AppLifecycleState.resumed) NotifLog.refreshUnread(); // фонові задачі могли щось надіслати
   }
 
   @override

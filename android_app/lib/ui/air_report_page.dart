@@ -1,14 +1,14 @@
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/air_report.dart';
-import '../services/alerts.dart';
 import '../services/diary_health.dart';
 import '../services/whereabouts.dart';
 import '../station.dart';
 import 'common.dart';
+import 'notifications_page.dart';
+import 'where_map_page.dart';
 import 'whereabouts_page.dart';
 
 const _levels = ['good', 'warn', 'bad'];
@@ -125,10 +125,16 @@ class _AirReportPageState extends State<AirReportPage> {
           title: const Text('Звіти про повітря'),
           actions: [
             IconButton(
-              tooltip: 'Коли надсилати',
-              icon: const Icon(Icons.settings_outlined),
+              tooltip: 'Карта: де я був',
+              icon: const Icon(Icons.map_outlined),
               onPressed: () => Navigator.of(context)
-                  .push(MaterialPageRoute(builder: (_) => AirReportSettingsPage(station: widget.station))),
+                  .push(MaterialPageRoute(builder: (_) => WhereMapPage(station: widget.station))),
+            ),
+            // о котрій надсилати ранковий і вечірній — разом з усіма сповіщеннями
+            IconButton(
+              tooltip: 'Коли надсилати',
+              icon: const Icon(Icons.notifications_outlined),
+              onPressed: () => openNotifications(context, widget.station),
             ),
           ],
         ),
@@ -749,95 +755,4 @@ class _BarsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BarsPainter o) => o.at != at || o.bars != bars;
-}
-
-/// Коли надсилати звіти (Налаштування › Додаток › Звіти про повітря).
-class AirReportSettingsPage extends StatefulWidget {
-  const AirReportSettingsPage({super.key, required this.station});
-  final Station station;
-  @override
-  State<AirReportSettingsPage> createState() => _AirReportSettingsPageState();
-}
-
-class _AirReportSettingsPageState extends State<AirReportSettingsPage> {
-  SharedPreferences? _p;
-
-  @override
-  void initState() {
-    super.initState();
-    SharedPreferences.getInstance().then((p) => mounted ? setState(() => _p = p) : null);
-  }
-
-  Widget _one(IconData icon, String title, String sub, String onKey, String atKey, String def) {
-    final p = _p!, on = p.getBool(onKey) ?? true, at = p.getString(atKey) ?? def;
-    return Column(children: [
-      SwitchListTile(
-        secondary: Icon(icon),
-        title: Text(title),
-        subtitle: Text(sub, style: const TextStyle(color: kMuted, fontSize: 12)),
-        value: on,
-        onChanged: (v) async {
-          if (v) await Alerts.requestPermission();
-          await p.setBool(onKey, v);
-          if (mounted) setState(() {});
-        },
-      ),
-      if (on)
-        ListTile(
-          contentPadding: const EdgeInsets.only(left: 72, right: 24),
-          dense: true,
-          title: const Text('О котрій'),
-          trailing: Text(at, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-          onTap: () async {
-            final t = await pickHHMM(context, at);
-            if (t == null) return;
-            await p.setString(atKey, hhmm(t));
-            if (mounted) setState(() {});
-          },
-        ),
-    ]);
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Звіти про повітря')),
-        body: _p == null
-            ? const SizedBox.shrink()
-            : ListView(padding: const EdgeInsets.all(16), children: [
-                Card(
-                  child: Column(children: [
-                    _one(Icons.wb_sunny_outlined, 'Ранковий звіт', 'Ніч, сон і пульс із годинника, порада дня, помічений зв\'язок',
-                        AirReports.morningOn, AirReports.morningAt, AirReports.morningDef),
-                    const Divider(height: 1),
-                    _one(
-                        Icons.nights_stay_outlined,
-                        'Вечірній звіт',
-                        'Підсумок дня; у неділю — тижня, в останній день місяця — місяця, 31 грудня — року',
-                        AirReports.eveningOn,
-                        AirReports.eveningAt,
-                        AirReports.eveningDef),
-                  ]),
-                ),
-                const SizedBox(height: 10),
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.my_location),
-                    title: const Text('Де я'),
-                    subtitle: const Text('Звіт рахується з цього: станція, мітки кімнат, брелок, місце',
-                        style: TextStyle(color: kMuted, fontSize: 12)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context)
-                        .push(MaterialPageRoute(builder: (_) => WhereaboutsPage(station: widget.station))),
-                  ),
-                ),
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(4, 12, 4, 0),
-                  child: Text(
-                    'Сповіщення може прийти на 15–30 хвилин пізніше: телефон сам вирішує, коли прокидатися у фоні. '
-                    'Ранковий звіт чекає сон із годинника до двох годин.',
-                    style: TextStyle(color: kMuted, fontSize: 12),
-                  ),
-                ),
-              ]),
-      );
 }

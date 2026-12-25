@@ -9,11 +9,12 @@ import 'allergy_page.dart';
 import 'astro_more.dart' show AstroPage;
 import 'common.dart';
 import 'diary_page.dart';
-import 'messages_page.dart';
+import 'notifications_page.dart';
 import 'photos_page.dart';
 import 'room_cards.dart';
 import 'tags_pages.dart';
 import 'tags_ui.dart' show roomIcon;
+import 'where_map_page.dart';
 
 /// Пункт меню: значок, назва, коротко що там, дія.
 class MenuEntry {
@@ -105,14 +106,20 @@ List<MenuSection> appMenu(
         ),
   ];
 
+  // «Для мене»: усе про людину, а не про станцію. Карта — першою: її шукають найчастіше і раніше не знаходили.
   final you = <MenuEntry>[
-    if (has && !tabs.contains('astro'))
-      MenuEntry(
-        Icons.nightlight_outlined,
-        'Астро',
-        'небо, Місяць, магнітні бурі',
-        () => page(() => AstroPage(station: st)),
-      ),
+    MenuEntry(
+      Icons.map_outlined,
+      'Карта: де я був',
+      'де ви ходили і яке там було повітря',
+      () => page(() => WhereMapPage(station: st)),
+    ),
+    MenuEntry(
+      Icons.assessment_outlined,
+      'Звіти про повітря',
+      'скільки часу і в якому повітрі ви були',
+      () => page(() => AirReportPage(station: st)),
+    ),
     if (!tabs.contains('well'))
       MenuEntry(
         Icons.favorite_outline,
@@ -121,24 +128,31 @@ List<MenuSection> appMenu(
         () => page(() => const DiaryPage()),
       ),
     MenuEntry(
-      Icons.assessment_outlined,
-      'Звіти про повітря',
-      'скільки часу і в якому повітрі ви були',
-      () => page(() => AirReportPage(station: st)),
-    ),
-    MenuEntry(
       Icons.local_florist_outlined,
       'Пилок і алергія',
       'що цвіте зараз і що буде',
       () => page(() => AllergyPage(station: st)),
     ),
+    if (has && !tabs.contains('astro'))
+      MenuEntry(
+        Icons.nightlight_outlined,
+        'Астро',
+        'небо, Місяць, магнітні бурі',
+        () => page(() => AstroPage(station: st)),
+      ),
   ];
 
   return [
     if (station.isNotEmpty) MenuSection('Станція', station),
+    MenuSection('Для мене', you),
     if (home.isNotEmpty) MenuSection(has ? 'Дім і мітки' : 'Мітки', home),
-    MenuSection('Самопочуття і небо', you),
     MenuSection('Налаштування', [
+      MenuEntry(
+        Icons.notifications_none,
+        'Сповіщення',
+        'про що повідомляти, о котрій звіти, що приходило',
+        () => openNotifications(context, st),
+      ),
       if (has)
         MenuEntry(
           Icons.router_outlined,
@@ -156,7 +170,7 @@ List<MenuSection> appMenu(
       MenuEntry(
         Icons.smartphone,
         'Додаток',
-        'простий чи повний вигляд, меню, сповіщення, акаунт',
+        'простий чи повний вигляд, меню, віджети, акаунт',
         () => openSettings(context, st, initial: 'app'),
       ),
     ]),
@@ -170,12 +184,6 @@ List<MenuSection> appMenu(
                 onConnectStation,
               )
             : MenuEntry(Icons.link, 'Підключити станцію', 'мітки збиратимуть історію цілодобово', onConnectStation),
-      MenuEntry(
-        Icons.notifications_none,
-        'Повідомлення',
-        'повний текст сповіщень додатка',
-        () => page(() => MessagesPage(station: st)),
-      ),
       MenuEntry(
         Icons.help_outline,
         'Довідка і про додаток',

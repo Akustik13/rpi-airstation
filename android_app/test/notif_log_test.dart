@@ -23,4 +23,24 @@ void main() {
     expect(all.first.target, 'diary');
     expect(all.last.channel, 'station');
   });
+
+  test('дзвіночок: старе після оновлення прочитане, нове рахується, переглянули — нуль', () async {
+    SharedPreferences.setMockInitialValues({});
+    await NotifLog.add('Ще до дзвіночка', 'старе', at: DateTime.now().subtract(const Duration(hours: 1)));
+    NotifLog.unread.value = 0;
+    await NotifLog.refreshUnread(); // перший запуск: усе наявне — прочитане
+    expect(NotifLog.unread.value, 0);
+
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await NotifLog.add('Нове', 'щойно', channel: 'station');
+    expect(NotifLog.unread.value, 1);
+    NotifLog.unread.value = 0;
+    await NotifLog.refreshUnread(); // напр. повернулись у додаток після фонового сповіщення
+    expect(NotifLog.unread.value, 1);
+
+    await NotifLog.markSeen();
+    expect(NotifLog.unread.value, 0);
+    await NotifLog.refreshUnread();
+    expect(NotifLog.unread.value, 0);
+  });
 }

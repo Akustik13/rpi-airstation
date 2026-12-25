@@ -22,6 +22,7 @@ import 'connect_page.dart';
 import 'diary_page.dart';
 import 'ext_sensor_page.dart';
 import 'home_layouts.dart';
+import 'notifications_page.dart';
 import 'room_cards.dart' show openRooms;
 import 'sensor_help_page.dart';
 import 'settings_home.dart';
@@ -1416,6 +1417,7 @@ class _TagsHomeState extends State<TagsHome> {
                 ],
               ),
               actions: [
+                NotifBell(station: st),
                 IconButton(
                   tooltip: 'Налаштування',
                   icon: const Icon(Icons.settings_outlined),

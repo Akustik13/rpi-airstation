@@ -6,14 +6,18 @@ import 'account_page.dart';
 import 'air_report_page.dart';
 import 'common.dart';
 import 'diary_page.dart';
+import 'notifications_page.dart';
 
 /// «Повідомлення»: повний текст сповіщень, які показував додаток.
 ///
 /// Тап по сповіщенню відкриває цю сторінку з ним угорі (повністю, текст можна виділити й скопіювати)
 /// і кнопкою «Відкрити…», якщо воно стосується якоїсь сторінки. Нижче — попередні, тап розгортає.
 class MessagesPage extends StatefulWidget {
-  const MessagesPage({super.key, required this.station, this.focus});
+  const MessagesPage({super.key, required this.station, this.focus, this.settings = true});
   final Station station;
+
+  /// Кнопка «Що надсилати» → «Сповіщення» (немає, коли прийшли саме звідти).
+  final bool settings;
 
   /// Ключ сповіщення, по якому тапнули ([NotifEntry.key]).
   final String? focus;
@@ -52,6 +56,7 @@ class _MessagesPageState extends State<MessagesPage> {
   void initState() {
     super.initState();
     _load();
+    NotifLog.markSeen();
   }
 
   Future<void> _load() async {
@@ -105,6 +110,12 @@ class _MessagesPageState extends State<MessagesPage> {
         actions: [
           if (all != null && all.isNotEmpty)
             IconButton(tooltip: 'Очистити', icon: const Icon(Icons.delete_sweep_outlined), onPressed: _clear),
+          if (widget.settings)
+            IconButton(
+              tooltip: 'Що надсилати',
+              icon: const Icon(Icons.tune),
+              onPressed: () => openNotifications(context, widget.station),
+            ),
         ],
       ),
       body: all == null

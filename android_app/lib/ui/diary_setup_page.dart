@@ -8,8 +8,11 @@ import 'common.dart';
 /// показує віджет), у що вона вірить, що система враховує сама, нагадування й звіти.
 /// Усе необов'язкове й приватне: профіль бачить лише сама людина. Повертає збережений профіль.
 class DiarySetupPage extends StatefulWidget {
-  const DiarySetupPage({super.key, this.initial, this.wizard = false});
+  const DiarySetupPage({super.key, this.initial, this.wizard = false, this.only});
   final DiaryProfile? initial;
+
+  /// Лише один розділ анкети (напр. «Нагадування й звіти» зі сторінки «Сповіщення»); решта зберігається як була.
+  final String? only;
 
   /// Помічник: вступ і анкета по кроках з поясненнями (перший запуск, після «Почати заново»).
   final bool wizard;
@@ -30,7 +33,7 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
   final _own = <(String, String, String)>[]; // свої ліки й заняття: (m_u1|a_u1, назва, емодзі)
   final _chk = <int>[]; // «як ви?» о цих годинах; порожньо — вимкнено
   bool _chkOn = false;
-  late bool _wizard = widget.wizard;
+  late bool _wizard = widget.wizard && widget.only == null;
   int _stepI = 0; // 0 — вступ, далі кроки анкети
 
   @override
@@ -525,32 +528,35 @@ class _DiarySetupPageState extends State<DiarySetupPage> {
   Widget build(BuildContext context) {
     if (_wizard && !_loading) return _wizardView();
     return Scaffold(
-      appBar: AppBar(title: const Text('Налаштування щоденника'), actions: [
+      appBar: AppBar(title: Text(widget.only ?? 'Налаштування щоденника'), actions: [
         TextButton(onPressed: _busy || _loading ? null : _save, child: const Text('Зберегти')),
       ]),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-              const Text('Усе необов\'язково й видно лише вам. Від цього залежить, що показувати, про що питати '
-                  'і що перевіряти першим.', style: TextStyle(color: kMuted, fontSize: 13)),
-              for (final st in _steps()) _section(st.$1, st.$2, st.$3),
+              if (widget.only == null)
+                const Text('Усе необов\'язково й видно лише вам. Від цього залежить, що показувати, про що питати '
+                    'і що перевіряти першим.', style: TextStyle(color: kMuted, fontSize: 13)),
+              for (final st in _steps())
+                if (widget.only == null || st.$1 == widget.only) _section(st.$1, st.$2, st.$3),
               const SizedBox(height: 16),
               FilledButton(onPressed: _busy ? null : _save, child: const Text('Зберегти')),
               const SizedBox(height: 8),
-              _section('Почати заново', 'Стосується лише вашого щоденника', [
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _reset(false),
-                  icon: const Icon(Icons.restart_alt),
-                  label: const Text('Скинути анкету й пройти заново'),
-                ),
-                const SizedBox(height: 6),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(foregroundColor: kBad),
-                  onPressed: _busy ? null : () => _reset(true),
-                  icon: const Icon(Icons.delete_forever_outlined),
-                  label: const Text('Видалити всі мої записи й анкету'),
-                ),
-              ]),
+              if (widget.only == null)
+                _section('Почати заново', 'Стосується лише вашого щоденника', [
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : () => _reset(false),
+                    icon: const Icon(Icons.restart_alt),
+                    label: const Text('Скинути анкету й пройти заново'),
+                  ),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: kBad),
+                    onPressed: _busy ? null : () => _reset(true),
+                    icon: const Icon(Icons.delete_forever_outlined),
+                    label: const Text('Видалити всі мої записи й анкету'),
+                  ),
+                ]),
             ]),
     );
   }
