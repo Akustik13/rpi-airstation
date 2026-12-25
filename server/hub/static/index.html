@@ -534,6 +534,11 @@ const RSTI=[,'power','wdg','wwdg','lowpwr','cmd','fault','pin','ble','sensor','o
 function evText([ts,c,d,x]){return c===1?'Перезапуск: '+(RSTN[RSTI[d]]||d)+(d===6&&x?` (адреса 0x${(0x08000000|x).toString(16).toUpperCase()})`:''):
   c===2?`Низька напруга ${(d/1000).toFixed(2)} В — економія`:c===3?`Критична напруга ${(d/1000).toFixed(2)} В — мітка майже не працює`:
   c===4?`Напруга в нормі ${(d/1000).toFixed(2)} В`:c===5?'Датчик не відповідає — перезапуск шини I2C':c===6?`Датчик знову працює (після ${x} невдач)`:`Подія ${c}`}
+// вибір будь-якого поля налаштувань мітки; значення, якого немає у списку, лишається окремим пунктом
+const CSEL=(mac,k,cur,list,f)=>`<select data-extcfg="${esc(mac)}" data-k="${k}">${(list.some(o=>o[0]==cur)?list:[[cur,f?f(cur):cur],...list])
+  .map(([v,n])=>`<option value="${v}"${v==cur?' selected':''}>${n}</option>`).join('')}</select>`;
+const SECT=v=>v<60?String(v).replace('.',',')+' с':v<3600?+(v/60).toFixed(1)+' хв':+(v/3600).toFixed(1)+' год';
+const PER=v=>'кожні '+SECT(v),DBT=v=>TXDBM[v]!=null?(TXDBM[v]>0?'+':TXDBM[v]<0?'−':'')+Math.abs(TXDBM[v])+' дБм'+(v==31?', найдалі':''):'код '+v;
 const VSEL=(mac,k,cur,list)=>`<select data-extcfg="${esc(mac)}" data-k="${k}">${[[0,'вимкнено']].concat(list.map(v=>[v,(v/1000).toFixed(2)+' В']))
   .map(([v,n])=>`<option value="${v}"${v==cur?' selected':''}>${n}</option>`).join('')}${cur&&!list.includes(cur)?`<option value="${cur}" selected>${(cur/1000).toFixed(2)} В</option>`:''}</select>`;
 const LOWB=[[1,'газ вимкнути'],[2,'вимірювати вчетверо рідше'],[4,'світлодіод вимкнути'],[8,'потужність до 0 дБм']];
@@ -572,7 +577,8 @@ addEventListener('message',async e=>{const f=$('#calcf');if(e.origin!==location.
   if(m.calc==='write'&&m.mac===calcT.mac){let r;try{await extWriteCfg(m.mac,m.cfg);r={ok:true};toast('Збережено в мітку')}catch(x){r={ok:false,err:x.message}}
     f.contentWindow?.postMessage({calc:'done',...r},location.origin)}});
 async function extWriteCfg(mac,cfg){const j=(await cmd('ext_write',{mac,cfg})).job;
-  for(let i=0;i<75;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});if(r.state==='done')return r.result;
+  for(let i=0;i<75;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});if(r.state==='done'){const t=(state?.ext||[]).find(x=>x.mac===mac);
+      if(t&&r.result?.cfg){t.cfg=r.result.cfg;t.cfg_age=0;document.activeElement?.closest?.('#ext')&&document.activeElement.blur();renderExt()}return r.result}
     if(r.state==='error')throw new Error('Станція: '+(r.err==='not_found'?'не бачить мітку':r.err))}
   throw new Error('Станція не відповіла')}
 function extCard(t){const v=t.vals||{},c=t.cfg,live=t.link?(t.link==='ok'||t.link==='gaps'):(t.age!=null&&t.age<600);
@@ -589,13 +595,16 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.link?(t.link==='ok'||t.lin
   if(c){const PR=[[1,'Швидкий — вимір 10 с, пакет 1 с'],[2,'Звичайний — вимір 1 хв, пакет 2 с'],[3,'Економний — вимір 5 хв, пакет 5 с, газ вимк.'],[4,'Макс. автономність — вимір 10 хв, пакет 10 с']];
     kv.push(['Режим роботи',`<select data-extcfg="${esc(t.mac)}" data-k="profile">${(c.profile?[]:[[0,'свої налаштування']]).concat(PR)
       .map(([v,n])=>`<option value="${v}"${v==(c.profile||0)?' selected':''}>${n}</option>`).join('')}</select>`,1]);
-    kv.push(['Вимір',`кожні ${c.meas_period_s} с`],['Пакет',`кожні ${(c.adv_interval_ms/1000).toFixed(c.adv_interval_ms%1000?2:0)} с`],
-    ['Потужність',(TXDBM[c.tx_power]!=null?(TXDBM[c.tx_power]>0?'+':'')+TXDBM[c.tx_power]:'код '+c.tx_power)+' дБм'],
-    ["З'єднання",c.conn_mode==1?'завжди':'лише після ввімкнення / магніту'],
+    kv.push(['Вимір',CSEL(t.mac,'meas_period_s',c.meas_period_s,[10,30,60,120,300,600,1800,3600].map(v=>[v,PER(v)]),PER),1],
+    ['Пакет',CSEL(t.mac,'adv_interval_ms',c.adv_interval_ms,[100,250,500,1000,2000,5000,10000].map(v=>[v,PER(v/1000)]),v=>PER(v/1000)),1],
+    ['Потужність',CSEL(t.mac,'tx_power',c.tx_power,[31,29,27,25,15,10,6,1,0].map(v=>[v,DBT(v)]),DBT),1],
+    ["З'єднання",CSEL(t.mac,'conn_mode',c.conn_mode,[[1,'завжди'],[0,'лише після ввімкнення / магніту']]),1],
     ['Світлодіод',`<select data-extcfg="${esc(t.mac)}" data-k="led_mode">${[[1,'спалах при кожному вимірі'],[2,'лише при ввімкненні й магніті'],[3,'лише попередження (батарея, датчик)',1],[4,'пульс кожні 5 с',1],[0,'вимкнено']]
       .filter(o=>!o[2]||t.fw>='1.6').map(([v,n])=>`<option value="${v}"${v==c.led_mode?' selected':''}>${n}</option>`).join('')}</select>`,1],
-    ['Батарея',`${BATN[c.batt_type]?BATN[c.batt_type]+' · ':''}${(c.batt_min_mv/1000).toFixed(1)}–${(c.batt_max_mv/1000).toFixed(1)} В · розряд ≤ ${c.batt_low_pct??10}%`]);
-    if(['BME680','BME688','BME690'].includes(t.sensor))kv.push(['Газ',c.gas_enable?`увімк., нагрівач ${c.heater_temp_c} °C`:'вимкнено']);
+    ['Батарея',(c.batt_type!=null&&!verGt('2.2',t.fw||'0')?CSEL(t.mac,'batt_type',c.batt_type,[1,2,3,4,5].map(v=>[v,BATN[v]]).concat([[0,'свій діапазон напруги']]))+'<br>':'')+
+      `<span class="muted">${(c.batt_min_mv/1000).toFixed(1)}–${(c.batt_max_mv/1000).toFixed(1)} В · розряд ≤ ${c.batt_low_pct??10}%</span>`,1]);
+    if(['BME680','BME688','BME690'].includes(t.sensor))kv.push(['Газ',`<select data-extgas="${esc(t.mac)}">${[...new Set([0,200,250,300,350,400,c.gas_enable?c.heater_temp_c:0])].sort((a,b)=>a-b)
+      .map(v=>`<option value="${v}"${v===(c.gas_enable?c.heater_temp_c:0)?' selected':''}>${v?`увімкнено, нагрів ${v} °C`:'вимкнено'}</option>`).join('')}</select>`,1]);
     if(c.vlow_mv!=null){const R=a=>Array.from({length:a[2]},(_,i)=>a[0]+i*a[1]);
       kv.push(['Економія нижче',VSEL(t.mac,'vlow_mv',c.vlow_mv,R([2000,100,14])),1],['Критично нижче',VSEL(t.mac,'vcrit_mv',c.vcrit_mv,R([1800,50,17])),1],
         ['Економія — це',LOWB.map(([b,n])=>`<label style="display:block"><input type="checkbox" data-extbit="${esc(t.mac)}" data-b="${b}" data-m="${c.low_mode}"${c.low_mode&b?' checked':''}> ${n}</label>`).join('')+
@@ -659,7 +668,9 @@ async function extLogCsv(mac,btn){
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
     a.download=`tag_${mac.replace(/:/g,'')}_log.csv`;a.click();toast(`Журнал: ${r.rows.length} записів`)}
   catch(e){toast(e.message)}}
-function renderExt(){const L=state?.ext||[];$('#exth').classList.toggle('hide',!L.length);
+let extFoc=0;addEventListener('focusin',()=>extFoc=Date.now());
+function renderExt(){const A=document.activeElement;if(A?.matches?.('#ext select,#ext input:not([type=checkbox])')&&Date.now()-extFoc<30000)return;
+  const L=state?.ext||[];$('#exth').classList.toggle('hide',!L.length);
   const KO={outdoor:0,room:1,carry:2},S=[...L].sort((a,b)=>(KO[a.kind]??1)-(KO[b.kind]??1)||roomOf(a).localeCompare(roomOf(b),'uk')||(a.name||'').localeCompare(b.name||''));
   let g=null;const cards=S.map(t=>{const r=roomOf(t),h=r!==g?`<div class="grp">${esc(r)}</div>`:'';g=r;return h+extCard(t)}).join('');
   $('#exth').textContent=`Мітки (прив'язано: ${L.length})`;
@@ -677,11 +688,14 @@ function renderExt(){const L=state?.ext||[];$('#exth').classList.toggle('hide',!
       if(r.state==='error'){toast('Станція: '+(r.err==='not_found'?'не бачить мітку':r.err));break}}}
     catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='Знайти мітку'}});
   $$('[data-extcfg]').forEach(s=>s.onchange=()=>extWrite(s,s.dataset.extcfg,{[s.dataset.k]:+s.value}));
+  $$('[data-extgas]').forEach(s=>s.onchange=()=>extWrite(s,s.dataset.extgas,+s.value?{gas_enable:1,heater_temp_c:+s.value}:{gas_enable:0}));
   $$('[data-extbit]').forEach(s=>s.onchange=()=>{const m=+s.dataset.m,b=+s.dataset.b;extWrite(s,s.dataset.extbit,{low_mode:s.checked?m|b:m&~b})});
   $$('[data-extlogper]').forEach(s=>s.onchange=()=>extWrite(s,s.dataset.extlogper,{log_period_min:+s.value}));
-  async function extWrite(s,mac,cfg){s.disabled=true;
+  async function extWrite(s,mac,cfg){s.blur();
+    if(cfg.conn_mode===0&&!confirm('Після цього міняти налаштування можна буде лише 2 хв після ввімкнення мітки або з магнітом біля неї. Здалеку не вийде. Записати?')){renderExt();return}
+    s.disabled=true;toast('Записую в мітку…');
     try{await extWriteCfg(mac,cfg);toast('Збережено в мітку')}
-    catch(e){toast(e.message)}finally{s.disabled=false}}
+    catch(e){toast(e.message);renderExt()}finally{s.disabled=false}}
   $$('[data-extread]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Читаю…';
     try{const j=(await cmd('ext_read',{mac:b.dataset.extread})).job;
       for(let i=0;i<75;i++){await new Promise(r=>setTimeout(r,1000));const r=await cmd('ext_job',{job:j});
