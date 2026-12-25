@@ -16,6 +16,7 @@ import 'albums_page.dart';
 import 'all_settings_page.dart';
 import 'app_settings.dart';
 import 'astro_more.dart' show AstroSettingsPage;
+import 'batt_calc_page.dart';
 import 'chart.dart';
 import 'cloud_link_page.dart';
 import 'common.dart';
@@ -490,6 +491,13 @@ class SettingsHome extends StatelessWidget {
           'Брелок, спальня, геолокація · саму карту відкриває меню › Для мене',
           () => _go(context, () => WhereaboutsPage(station: station)),
           words: 'брелок трек карта спальня де я був маршрут геолокація',
+        ),
+        SetItem(
+          Icons.calculate_outlined,
+          'Калькулятор батарейки',
+          'Скільки протримається мітка і як налаштувати її на потрібний термін',
+          () => _go(context, () => BattCalcPage(station: station)),
+          words: 'батарея cr2032 er14250 термін роботи роки струм споживання конфіг',
         ),
         SetItem(
           Icons.help_outline,

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'albums_page.dart';
 
 import '../station.dart';
+import 'batt_calc_page.dart';
 import 'common.dart';
 import '../services/link_diag.dart';
 import '../services/allergy.dart';
@@ -243,6 +244,14 @@ class _HomePageState extends State<HomePage> {
                 builder: (_) => pg == 'notif'
                     ? NotificationsPage(station: widget.station)
                     : MessagesPage(station: widget.station, focus: Uri.base.queryParameters['focus'] ?? 'd1')));
+          }));
+    } else if (pg == 'battcalc') {
+      // ?demo=1&page=battcalc — «Калькулятор батарейки»; &goal=2 — одразу «Підібрати» на 2 роки
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () {
+            if (!mounted) return;
+            Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => BattCalcPage(
+                    station: widget.station, goalYears: double.tryParse(Uri.base.queryParameters['goal'] ?? ''))));
           }));
     } else if (pg == 'pult') {
       // ?demo=1&page=pult — «Пульт станції»

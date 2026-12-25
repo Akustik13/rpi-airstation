@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../services/air_sensor.dart';
 import '../services/tag_store.dart';
 import '../station.dart';
+import 'batt_calc_page.dart';
 import 'common.dart';
 import 'sensor_help_page.dart';
 import 'tags_ui.dart';
@@ -864,6 +865,42 @@ class _SensorDetailState extends State<_SensorDetail> {
     );
   }
 
+  /// Калькулятор батарейки з налаштуваннями цієї мітки; запис — тим самим зв'язком, що й сторінка.
+  void _openCalc(SensorState s, SensorCfg c) => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => BattCalcPage(
+          tag: s,
+          start: c,
+          tagName: c.name.isNotEmpty ? c.name : widget.seen.title,
+          write: (cfg) async {
+            final st = await _link.write(cfg);
+            if (mounted) {
+              setState(() {
+                final rest = _edit; // інші ще не збережені правки на сторінці не губимо
+                _set(st);
+                if (rest != null) {
+                  _edit = rest
+                    ..measPeriodS = st.cfg.measPeriodS
+                    ..advIntervalMs = st.cfg.advIntervalMs
+                    ..txPower = st.cfg.txPower
+                    ..gasEnable = st.cfg.gasEnable
+                    ..heaterTempC = st.cfg.heaterTempC
+                    ..ledMode = st.cfg.ledMode
+                    ..logPeriodMin = st.cfg.logPeriodMin
+                    ..profile = st.cfg.profile
+                    ..battType = st.cfg.battType
+                    ..battMinMv = st.cfg.battMinMv
+                    ..battMaxMv = st.cfg.battMaxMv
+                    ..vlowMv = st.cfg.vlowMv
+                    ..vcritMv = st.cfg.vcritMv;
+                  _name.text = rest.name;
+                }
+              });
+            }
+            return st;
+          },
+        ),
+      ));
+
   /// Мітку вимикали з живлення, а ніхто ще не сказав, яка батарейка тепер (прошивка ≥ 2.3).
   Widget? _powerUpCard(SensorState s, SensorCfg c) {
     final b = s.batt;
@@ -1160,6 +1197,17 @@ class _SensorDetailState extends State<_SensorDetail> {
             ),
             ?_powerUpCard(s, c!),
             ?_battSummary(s, c),
+            if (s.fw >= 202)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.calculate_outlined, color: kAccent),
+                  title: const Text('Калькулятор батарейки', style: TextStyle(fontSize: 14)),
+                  subtitle: const Text('Скільки протримається, або які налаштування треба на 2 роки',
+                      style: TextStyle(color: kMuted, fontSize: 12)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _busy != null ? null : () => _openCalc(s, c),
+                ),
+              ),
             const SizedBox(height: 12),
             Card(
               child: Padding(
