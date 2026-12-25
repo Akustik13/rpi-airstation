@@ -13,6 +13,7 @@
 Координат у підсумку немає: тільки назви кімнат і «Не вдома». Дані особисті, читає їх лише сама людина.
 """
 import calendar
+import re
 import json
 import time
 
@@ -612,7 +613,45 @@ def texts(rep):
         if main['place'] == AWAY:       # надворі чи в гостях витяжка й зволожувач не порада
             tip = {'emoji': '💡', 'text': 'Повітря було гіршим не вдома: у такі дні менше часу біля доріг.'} \
                 if main['key'].startswith('pm') else None
-    return {'ok': True, 'head': head, 'where': where, 'short': short, 'facts': facts, 'tip': tip}
+    return {'ok': True, 'head': head, 'where': where, 'short': short, 'facts': facts, 'tip': tip,
+            'push': _air_push(period, g, diff, facts, tip)}
+
+
+# Сповіщення — жива коротка думка зі значками, а всі числа — на сторінці звіту.
+SPAN_UK = {'day': ('Сьогодні', 'вчора'), 'week': ('Цього тижня', 'минулого тижня'),
+           'month': ('Цього місяця', 'минулого місяця'), 'year': ('Цього року', 'торік')}
+FELT = {'co2': ('бувало душнувато', 'було душно'), 'voc': ('бувало забагато летких речовин', 'було багато летких речовин'),
+        'iaq': ('повітря бувало несвіже', 'повітря було несвіже'), 'pm25': ('бувало запилено', 'було дуже запилено'),
+        'pm10': ('бувало запилено', 'було дуже запилено'), 'dry': ('бувало сухо', 'було дуже сухо'),
+        'damp': ('бувало волого', 'було дуже волого'), 'cold': ('бувало прохолодно', 'було холодно'),
+        'hot': ('бувало спекотно', 'було жарко')}
+
+
+def _air_push(period, g, diff, facts, tip):
+    """{title, lines:[{k, text}]} — вечірнє сповіщення."""
+    now, before = SPAN_UK[period]
+    if g is None:
+        title = f'🏠 {now}: де ви були і як там було'
+    elif g >= 85:
+        title = f'🌿 {now} повітря навколо вас було добрим'
+    elif g >= 60:
+        title = f'🙂 {now} повітря було здебільшого добрим'
+    else:
+        title = f'🪟 {now} вам бракувало свіжого повітря'
+    lines = []
+    if diff is not None and abs(diff) >= 5:
+        lines.append({'k': 'diff', 'text': f'📈 Краще, ніж {before}.' if diff > 0 else f'📉 Гірше, ніж {before}.'})
+    air = next((f for f in facts if f['key'] in FELT), None)
+    if air:
+        t = FELT[air['key']][air['level'] > 1] + f', разом {dur(air["min"])}.'
+        lines.append({'k': 'air', 'text': f'{air["emoji"]} ' + (f'{air["place"]}: {t}' if air['place'] else t[0].upper() + t[1:])})
+    if any(f['key'] == 'storm' for f in facts):
+        lines.append({'k': 'storm', 'text': '🧲 Була магнітна буря.'})
+    if tip and period == 'day':
+        lines.append({'k': 'tip', 'text': f'💡 {tip["text"]}'})
+    if not lines:
+        lines.append({'k': 'ok', 'text': '✨ Нічого поганого не помічено. Так тримати!'})
+    return {'title': title, 'lines': lines}
 
 
 # ── ранок ───────────────────────────────────────────────────────────────────
@@ -683,8 +722,7 @@ def day_tip(outlook, night, advice, day):
     night = night or {'bad': [], 'warn': []}
     k = next(iter(night['bad'] or (() if own else night['warn'])), None)
     if k:
-        emo, _, t = BAD_UK[k]
-        return {'emoji': emo, 'title': 'На цю ніч', 'text': t[0].upper() + t[1:] + '.', 'why': 'night'}
+        return {'emoji': BAD_UK[k][0], 'title': 'На цю ніч', 'text': NIGHT_TIP[k], 'why': 'night'}
     if advice:
         own = own or advice
         a = own[calendar.timegm(time.strptime(day, '%Y-%m-%d')) // 86400 % len(own)]
@@ -692,22 +730,79 @@ def day_tip(outlook, night, advice, day):
     return None
 
 
+NIGHT_TIP = {'co2': 'Перед сном провітріть 10 хвилин або лишіть кватирку прочиненою.',
+             'voc': 'Перед сном провітріть і не лишайте в спальні джерел запаху.',
+             'iaq': 'Перед сном провітріть і не лишайте в спальні джерел запаху.',
+             'pm25': 'Увечері зробіть вологе прибирання, а якщо є очищувач, увімкніть його на ніч.',
+             'dry': 'Поставте на ніч зволожувач або покладіть мокрий рушник на батарею.',
+             'damp': 'Провітріть перед сном і не сушіть білизну в спальні.',
+             'cold': 'Підігрійте спальню до 18–20 °C або візьміть теплішу ковдру.',
+             'hot': 'Провітріть перед сном і прикрутіть батарею: найкраще спиться при 18–20 °C.'}
+NIGHT_FELT = {'co2': ('трохи душно', 'душно'), 'voc': ('трохи забагато летких речовин', 'багато летких речовин'),
+              'iaq': ('не зовсім свіжо', 'несвіже повітря'), 'pm25': ('трохи запилено', 'запилено'),
+              'dry': ('трохи сухо', 'дуже сухо'), 'damp': ('трохи волого', 'дуже волого'),
+              'cold': ('прохолодно', 'холодно'), 'hot': ('теплувато', 'жарко')}
+
+
+def _plain(t):
+    """Без чисел у дужках і без «6,1 год проти 7,3 год»: подробиці — на сторінці."""
+    t = re.sub(r'\s*\([^)]*\)', '', t)
+    t = re.sub(r'коли годин (.+?) напередодні більше', r'коли напередодні більше годин \1', t)
+    t = t.replace('коли кроків напередодні вище', 'коли напередодні більше кроків')
+    return re.sub(r':[^:]*\d[^:]* проти [^:]*$', '', t).rstrip(' .') + '.'
+
+
+def morning_push(night, factors, body, tip, g):
+    """Ранкове сповіщення: {title, lines:[{k, text}]} — висновок, а не таблиця. Рядок про сон є лише тоді,
+    коли сон прийшов; чому його немає, знає телефон і дописує сам."""
+    zone = {i['key']: i['zone'] for i in body['items']}
+    s, norm = factors.get('sleep_h'), factors.get('sleep_norm')
+    night = night or {'place': '', 'bad': [], 'warn': [], 'items': []}
+    lines = []
+    if s is not None:
+        t = f'😴 Ви спали {dur(round(s * 6) * 10)}'
+        d = s - norm if norm else None
+        if d is not None:
+            t += ', як зазвичай' if abs(d) < 1 else f', на {dur(round(abs(d) * 6) * 10)} {"довше" if d > 0 else "менше"}, ніж зазвичай'
+        lines.append({'k': 'sleep', 'text': t + ('.' if zone['sleep'] == 'good' else '. Не перевантажуйтесь і ляжте сьогодні раніше.')})
+    if zone.get('rhr', 'good') != 'good':
+        lines.append({'k': 'rhr', 'text': '❤️ Пульс спокою вищий, ніж зазвичай. Можливо, тіло ще відновлюється.'})
+    off = [NIGHT_FELT[k][1] for k in night['bad']] + [NIGHT_FELT[k][0] for k in night['warn']]
+    if off:
+        k = (night['bad'] or night['warn'])[0]
+        lines.append({'k': 'night', 'text': f'{BAD_UK[k][0]} {night["place"]}: уночі було {" і ".join(off[:2])}.'})
+    elif night['items']:
+        air = any(i['key'] in LIMITS for i in night['items'])
+        lines.append({'k': 'night', 'text': f'🌿 {night["place"]}: уночі було {"свіжо" if air else "комфортно"}.'})
+    if tip:
+        t = _plain(f'{tip["title"]}: {dm._low(tip["text"])}') if tip['why'] == 'today' else tip['text']
+        lines.append({'k': 'tip', 'text': '💡 ' + ('Сьогодні ' + dm._low(t) if tip['why'] == 'today' else t.replace('≥', 'понад'))})
+    if g:
+        lines.append({'k': 'guess', 'text': '🔎 Здається, ' + dm._low(_plain(g['text']))})
+    hi = 'Доброго ранку!'
+    if zone.get('sleep', 'good') != 'good':
+        title = f'🥱 {hi} Ніч була короткою'
+    elif night['bad']:
+        title = f'{BAD_UK[night["bad"][0]][0]} {hi} Уночі було {NIGHT_FELT[night["bad"][0]][1]}'
+    elif tip and tip['why'] == 'today':
+        title = f'{tip["emoji"]} {hi} Сьогодні бережіть себе'
+    elif s is not None and s >= 7:
+        title = f'☀️ {hi} Ви добре виспались'
+    elif s is not None or night['items'] and not night['warn']:
+        title = f'☀️ {hi} Ніч минула спокійно'
+    else:
+        title = f'☀️ {hi}'
+    return {'title': title, 'lines': lines}
+
+
 def morning(day, night, factors, outlook, advice, g, health):
-    """Ранковий звіт одним об'єктом; short — текст сповіщення: лише те, що варто знати."""
+    """Ранковий звіт одним об'єктом; push — сповіщення, short — його ж рядки одним текстом (старі додатки)."""
     body = diary_advice.body_today(factors)
     tip = day_tip(outlook, night, advice, day)
-    parts = []
-    if body['items']:
-        parts.append(body['text'])
-    if night and (night['bad'] or night['warn'] or not body['items']):
-        parts.append(night['text'])
-    if tip:
-        parts.append(f'💡 {tip["title"]}: {tip["text"]}')
-    if g:
-        parts.append(f'🔎 Припущення: {g["text"]}')
+    push = morning_push(night, factors, body, tip, g)
     sleep = any(x.get('sleep_h') is not None for k, x in (health or {}).items() if k >= add_days(day, -3))
     return {'day': day, 'night': night, 'body': body if body['items'] else None, 'tip': tip, 'guess': g,
             'risks': [{k: r[k] for k in ('key', 'emoji', 'what', 'level', 'tip')} for r in (outlook.get('risks') or [])[:4]],
-            'short': ' '.join(parts),
+            'push': push, 'short': '\n'.join(x['text'] for x in push['lines']),
             # годинник дає сон щодня, а сьогоднішнього ще немає — телефон може трохи почекати
             'wait_sleep': sleep and factors.get('sleep_h') is None}

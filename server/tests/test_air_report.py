@@ -210,7 +210,27 @@ class Morning(Base):
         self.assertTrue(m['wait_sleep'])
         m = ar.morning(DAY, None, {'sleep_h': 5.0, 'sleep_norm': 7.0}, {'risks': []}, [], None, health)
         self.assertFalse(m['wait_sleep'])
-        self.assertIn('Сон за ніч 5,0 год', m['short'])
+        self.assertIn('Ви спали 5 год, на 2 год менше, ніж зазвичай', m['short'])
+        self.assertIn('короткою', m['push']['title'])
+
+    def test_push_is_words(self):
+        night = {'place': 'Спальня', 'bad': ['co2'], 'warn': ['dry'], 'items': [{'key': 'co2'}]}
+        g = {'text': 'Сон коротший, коли CO₂ у спальні вночі вище (≥ 1200 ppm): 6,1 год проти 7,3 год.'}
+        m = ar.morning(DAY, night, {'sleep_h': 7.4, 'sleep_norm': 7.2}, {'risks': []}, [], g, {})
+        self.assertEqual(m['push']['title'], '🪟 Доброго ранку! Уночі було душно')
+        self.assertEqual([x['k'] for x in m['push']['lines']], ['sleep', 'night', 'tip', 'guess'])
+        self.assertIn('Ви спали 7 год 20 хв, як зазвичай.', m['short'])
+        self.assertIn('Здається, сон коротший, коли CO₂ у спальні вночі вище.', m['short'])
+        self.assertNotIn('ppm', m['short'])
+        storm = {'risks': [{'key': 'storm', 'emoji': '🧲', 'what': 'магнітна буря (Kp 5,7)', 'level': 2, 'tip': 'раніше лягти'}]}
+        m = ar.morning(DAY, None, {}, storm, [], None, {})
+        self.assertEqual(m['short'], '💡 Сьогодні магнітна буря: раніше лягти.')
+
+    def test_evening_push(self):
+        self.normal_day(co2=1500)
+        p = self.rep()['push']
+        self.assertTrue(p['title'] and p['lines'])
+        self.assertNotIn('%', p['title'] + ''.join(x['text'] for x in p['lines']))
 
 
 if __name__ == '__main__':
