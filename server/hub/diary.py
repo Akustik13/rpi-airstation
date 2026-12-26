@@ -1711,7 +1711,51 @@ def _bad_now(fnd, f):
     return False
 
 
-def nudge(prof, f_now, entries, ins, now=None):
+# Тривалі умови (у квартирі взимку завжди сухо): щодня про це не нагадуємо — раз на тиждень,
+# або коли стало гірше, або коли умова зникала й повернулась. Стан — kv lasting:{dev}:{person}.
+# 'dry' — сухо в кімнаті (і вдень, і вночі в спальні); night_* — спальня вночі (ранковий звіт)
+LASTING = {'dry', 'night_damp', 'night_cold', 'night_hot'}
+LASTING_EVERY = 7
+
+
+def _day_shift(day, n):
+    from datetime import date, timedelta
+    return (date.fromisoformat(day) + timedelta(days=n)).isoformat()
+
+
+def _plain_what(w):
+    """«тиск різко росте (+7,3 гПа за добу)» → «тиск різко росте»: числа — у додатку."""
+    return re.sub(r'\s*\([^)]*\)', '', w)
+
+
+def lasting_fresh(told, key, lvl, day):
+    """Чи варто сьогодні сказати про тривалу умову key рівня lvl."""
+    if key not in LASTING:
+        return True
+    t = (told or {}).get(key)
+    if not t:
+        return True
+    if t.get('day') == day:
+        return True                          # уже казали сьогодні — те саме можна повторити в тому ж звіті
+    if t.get('seen') and t['seen'] < _day_shift(day, -1):
+        return True                          # умова зникала й повернулась
+    if lvl > t.get('lvl', 0):
+        return True                          # стало гірше
+    return t.get('day', '') <= _day_shift(day, -LASTING_EVERY)
+
+
+def lasting_mark(told, key, lvl, day, said):
+    """Оновити стан: бачили сьогодні; якщо сказали — запам'ятати день і рівень."""
+    if key not in LASTING:
+        return told
+    t = dict((told or {}).get(key) or {})
+    t['seen'] = day
+    if said:
+        t['day'], t['lvl'] = day, lvl
+    return {**(told or {}), key: t}
+
+
+def nudge(prof, f_now, entries, ins, now=None, told=None):
     """Чи варто зараз спитати людину і про що.
     1) підозра з її записів (слабка/помірна закономірність) і фактор зараз саме такий → «перевірмо»;
     2) особлива умова (буря, падіння тиску, повня…), про яку записів ще мало → «з'ясуймо, чи ви чутливі».
@@ -1750,15 +1794,18 @@ def nudge(prof, f_now, entries, ins, now=None):
                 'why': fnd['text'], 'keys': keys}
     # 2) сьогодні імовірний ризик саме для цієї людини → спитати лише про нього
     ol = outlook(prof, f_now, ins)
-    top = [r for r in ol['risks'] if r['level'] >= 2 and (r['personal'] or mode == 'active')]
+    top = [r for r in ol['risks'] if r['level'] >= 2 and (r['personal'] or mode == 'active')
+           and lasting_fresh(told, r['key'], r['level'], day)]
     if top:
         r = top[0]
         extra = [x for x in r['symptoms'] if x in SCORE and x not in rate][:2]
         names = ', '.join(SYM_NAME[x].lower() for x in r['symptoms'][:3] if x in SYM_NAME)
         return {'ask': True, 'id': f'risk:{r["key"]}:{day}', 'kind': 'risk',
-                'title': f'Сьогодні {r["what"]}. Як ви?',
-                # без «(з урахуванням вашої анкети)» щоразу — пояснення лишається в 'why' (видно в додатку)
-                'body': f'Може позначитися: {names}. Відмітьте, як ви насправді.',
+                'title': 'Як почуваєтесь?',
+                # без переліку симптомів: «може боліти голова» з ранку налаштовує на погане (користувач 2026-12-26);
+                # що саме може позначитися — у 'why' і в додатку
+                'body': f'Сьогодні {_plain_what(r["what"])}. 💡 {r["tip"][0].upper() + r["tip"][1:]}.',
+                'lasting': r['key'] if r['key'] in LASTING else None, 'level': r['level'],
                 'why': r['text'], 'keys': list(rate) + extra}
     # 3) особливі умови, про які мало даних
     for key, group, cond, now_txt, where in TRIGGERS:
@@ -2121,9 +2168,8 @@ def outlook(prof, f, ins=None):
     watch = sorted(weight, key=lambda x: -weight[x])[:3]
     if risks:
         head = ', '.join(r['what'] for r in risks[:3])
-        summary = f'Сьогодні {head}.'
-        if watch:
-            summary += ' Варто прислухатися: ' + ', '.join(SYM_NAME[x].lower() for x in watch if x in SYM_NAME) + '.'
+        # без «варто прислухатися: головний біль…» — підсумок іде і в ранкові сповіщення; симптоми видно на картці
+        summary = f'Сьогодні {head}. 💡 {risks[0]["tip"][0].upper() + risks[0]["tip"][1:]}.'
     else:
         summary = 'Сьогодні нічого особливого: погода, тиск і повітря спокійні.'
     # довідка для того, що людина відстежує (сон, головний біль, тиск…): що зараз теоретично може це порушити
