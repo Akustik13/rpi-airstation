@@ -20,6 +20,7 @@ import 'services/widget_prefs.dart';
 import 'ui/allergy_page.dart';
 import 'ui/diary_page.dart';
 import 'ui/diary_quick_page.dart';
+import 'ui/diary_risk_page.dart';
 import 'services/diary.dart';
 import 'ui/astro_more.dart';
 import 'services/alerts.dart';
@@ -131,7 +132,15 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
         nav.currentState?.push(MaterialPageRoute(
             builder: (_) => AirReportPage(station: station, initial: p.substring('air_report:'.length))));
       }
-      if (p == 'diary_quick') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryQuickPage()));
+      // diary_quick[:умова] — смужки (і «Дізнатись більше» про умову); diary_risk[:умова] — пояснення й поради
+      if (p.startsWith('diary_quick')) {
+        final k = p.contains(':') ? p.substring(p.indexOf(':') + 1) : null;
+        nav.currentState?.push(MaterialPageRoute(builder: (_) => DiaryQuickPage(risk: k)));
+      }
+      if (p.startsWith('diary_risk')) {
+        final k = p.contains(':') ? p.substring(p.indexOf(':') + 1) : null;
+        nav.currentState?.push(MaterialPageRoute(builder: (_) => DiaryRiskPage(focus: k)));
+      }
     };
     // тап по сповіщенню → його повний текст («Повідомлення»), звідти — кнопка на потрібну сторінку
     Alerts.onMessage = (key, _) =>

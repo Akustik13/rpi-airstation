@@ -6,6 +6,7 @@ import 'account_page.dart';
 import 'air_report_page.dart';
 import 'common.dart';
 import 'diary_page.dart';
+import 'diary_risk_page.dart';
 import 'notifications_page.dart';
 
 /// «Повідомлення»: повний текст сповіщень, які показував додаток.
@@ -69,6 +70,10 @@ class _MessagesPageState extends State<MessagesPage> {
     void go(Widget Function() b) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => b()));
     if (e.target == 'diary' || (e.target.isEmpty && e.channel == 'diary')) {
       return ('Відкрити «Самопочуття»', () => go(() => const DiaryPage()));
+    }
+    if (e.target.startsWith('diary_risk')) {
+      final i = e.target.indexOf(':');
+      return ('Дізнатись більше', () => go(() => DiaryRiskPage(focus: i < 0 ? null : e.target.substring(i + 1))));
     }
     if (e.target.startsWith('air_report:')) {
       return (
