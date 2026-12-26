@@ -670,7 +670,7 @@ def night_of(slots, tz):
             continue
         avg = m['sum'] / m['n']
         lv = level(k, avg) if k in LIMITS else t_level(avg, True)[0] if k == 't' else h_level(avg)[0]
-        items.append({'key': k, 'label': label, 'text': dm._fmt(avg, nd, unit), 'zone': LV[lv],
+        items.append({'key': k, 'label': label, 'text': dm._fmt(avg, nd, unit), 'zone': LV[lv], 'v': round(avg, 1),
                       'side': (t_level(avg, True)[1] if k == 't' else h_level(avg)[1] if k == 'h' else ''),
                       'max': dm._fmt(m['max'], nd, unit)})
     if not items:
@@ -684,6 +684,112 @@ def night_of(slots, tz):
                                   if bad else 'усе в нормі') + '.'
     return {'place': name, 'min': d['home'], 'items': items, 'text': text, 'bad': [i['side'] or i['key'] for i in bad if i['zone'] == 'bad'],
             'warn': [i['side'] or i['key'] for i in bad if i['zone'] == 'warn']}
+
+
+# Звичне для цього дому: медіана ночей за ~2 тижні. «Гірше, ніж зазвичай» — помітно далі від неї
+# в поганий бік (а не просто поза загальною нормою).
+NIGHT_LKEY = {'co2': 'co2', 'voc': 'voc', 'iaq': 'iaq', 'pm25': 'pm25', 'dry': 'h', 'damp': 'h', 'cold': 't', 'hot': 't'}
+DRIFT = {'co2': lambda v, u: v - u >= max(150, 0.2 * u), 'voc': lambda v, u: v - u >= max(40, 0.25 * u),
+         'iaq': lambda v, u: v - u >= max(25, 0.25 * u), 'pm25': lambda v, u: v - u >= max(6, 0.4 * u),
+         'dry': lambda v, u: u - v >= 6, 'damp': lambda v, u: v - u >= 8,
+         'cold': lambda v, u: u - v >= 2, 'hot': lambda v, u: v - u >= 2}
+UNIT = {'co2': ' ppm', 'voc': '', 'iaq': '', 'pm25': ' мкг/м³', 'h': ' %', 't': ' °C'}
+
+
+def night_usual(hist, day, n=14, need=5):
+    """hist: {день: {ключ: значення}} → медіана кожного ключа за n попередніх ночей (якщо їх ≥ need)."""
+    days = sorted(d for d in hist if d < day)[-n:]
+    out = {}
+    for k in {k for d in days for k in hist[d]}:
+        v = sorted(hist[d][k] for d in days if hist[d].get(k) is not None)
+        if len(v) >= need:
+            out[k] = v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
+    return out
+
+
+def night_drift(night, usual):
+    """{ключ ночі (dry, co2…): звичне значення текстом} — що цієї ночі помітно гірше, ніж зазвичай."""
+    vals = {i['key']: i.get('v') for i in (night or {}).get('items') or ()}
+    out = {}
+    for k in (night or {}).get('bad', []) + (night or {}).get('warn', []):
+        ik = NIGHT_LKEY.get(k)
+        v, u = vals.get(ik), usual.get(ik)
+        if v is not None and u is not None and DRIFT[k](v, u):
+            out[k] = f'{u:.0f}{UNIT[ik]}'
+    return out
+
+
+# ── тема ранку: щодня інша, без негативу ───────────────────────────────────
+# Спершу те, що справді важливо сьогодні (дощ, мороз, вітер, буря попереду), у тихі дні — легкі теми
+# по черзі (спокійне магнітне поле, Місяць, астрологія з усмішкою), не ті, що були останні дні.
+MOON_SIGN_TIP = ['почати щось нове', 'неспішних справ і смачної їжі', 'розмов і листування', 'дому й близьких',
+                 'творчості й гарного настрою', 'порядку й дрібних справ', 'домовленостей і гостей',
+                 'глибоких думок і завершення справ', 'прогулянок і планів на майбутнє', 'роботи й рішень',
+                 'друзів і несподіваних ідей', 'відпочинку й мрій']
+PLANET_UK = {'mercury': 'Меркурій', 'venus': 'Венера', 'mars': 'Марс', 'jupiter': 'Юпітер', 'saturn': 'Сатурн',
+             'uranus': 'Уран', 'neptune': 'Нептун', 'pluto': 'Плутон'}
+RETRO_JOKE = {'mercury': 'ретроградний Меркурій: якщо лист не дійшов, тепер є кого звинуватити 😉',
+              'venus': 'ретроградна Венера: астрологи радять не міняти зачіску. Ну а ми просто радимо гарно виглядати 😉',
+              'mars': 'ретроградний Марс: гарний привід не сперечатися зранку 😉'}
+
+
+def topic_candidates(fc, kp_ahead, f_now):
+    """[(вид, термінове, текст)] з реальних даних: fc — прогноз на сьогодні {t_min, t_max, precip, wind},
+    kp_ahead — (найбільший Kp до кінця доби, година) або None, f_now — фактори (Місяць, ретроградні)."""
+    out = []
+    fc = fc or {}
+    p, tmin, tmax, wind = fc.get('precip'), fc.get('t_min'), fc.get('t_max'), fc.get('wind')
+    if p is not None and p >= 1:
+        snow = tmax is not None and tmax <= 1
+        out.append(('rain', True, '🌨️ Сьогодні обіцяють сніг: взуйтеся зручно й тепло.' if snow
+                    else '☂️ Сьогодні обіцяють дощ: не забудьте парасольку.'))
+    if tmin is not None and tmin <= -5:
+        out.append(('frost', True, f'🧣 Сьогодні морозно, до {dm._fmt(tmin, 0, "°C")}. Вдягніться тепліше, '
+                                  f'а ввечері заваріть гарячого чаю.'))
+    if wind is not None and wind >= 50:
+        out.append(('wind', True, '🌬️ Сьогодні сильний вітер: капюшон надійніший за парасольку.'))
+    if kp_ahead and kp_ahead[0] >= 5:
+        out.append(('storm', True, f'🧲 Близько {kp_ahead[1]}:00 очікують магнітну бурю (Kp {kp_ahead[0]:.0f}). '
+                                   f'Добрий привід для спокійного вечора й раннього сну.'))
+    elif kp_ahead and kp_ahead[0] >= 4:
+        out.append(('storm', False, f'🧲 Близько {kp_ahead[1]}:00 магнітне поле трохи збуриться, нічого серйозного.'))
+    elif kp_ahead:
+        out.append(('kp_calm', False, '🧲 Магнітне поле сьогодні спокійне весь день.'))
+    if p is not None and p < 0.2 and tmax is not None and tmax >= 3 and (wind or 0) < 30:
+        out.append(('walk', False, f'🚶 Сьогодні без опадів, до {dm._fmt(tmax, 0, "°C")}: гарний день для прогулянки.'))
+    ph = f_now.get('moon_phase')
+    if ph in ('full', 'new'):
+        out.append(('moon', False, '🌕 Сьогодні повня: гарна ніч, щоб глянути на небо.' if ph == 'full'
+                    else '🌑 Сьогодні молодий Місяць: кажуть, добрий час почати щось нове 😉'))
+    elif ph:
+        out.append(('moon', False, '🌒 Місяць росте: кажуть, усе нове вдається легше 😉' if ph == 'waxing'
+                    else '🌘 Місяць спадає: кажуть, гарний час завершувати справи й прибирати зайве 😉'))
+    si = f_now.get('moon_sign_idx')
+    if si is not None:
+        out.append(('astro', False, f'✨ Місяць у знаку {f_now.get("moon_sign")}: за астрологами, день для '
+                                    f'{MOON_SIGN_TIP[si]}. Це для настрою, а не наука 😉'))
+    for b in f_now.get('retro') or ():
+        if b in RETRO_JOKE:
+            out.append(('retro', False, f'🪐 Нині {RETRO_JOKE[b]}'))
+            break
+    return out
+
+
+def pick_topic(cands, told, day, rest=3):
+    """Одна тема ранку: термінове (дощ, мороз, буря) — завжди першим; інакше легка тема,
+    якої не було останні rest днів (найдавніша). told: {вид: день}. → (вид, текст) або None."""
+    urgent = [c for c in cands if c[1]]
+    if urgent:
+        return urgent[0][0], urgent[0][2]
+    if told.get('_day') == day and told.get('_kind'):
+        same = next((c for c in cands if c[0] == told['_kind']), None)
+        if same:
+            return same[0], same[2]              # той самий ранок — та сама тема (сторінка й сповіщення)
+    free = [c for c in cands if told.get(c[0], '') < add_days(day, -rest)]
+    if not free:
+        return None
+    c = min(free, key=lambda c: told.get(c[0], ''))
+    return c[0], c[2]
 
 
 def guess(ins, links, told, day):
@@ -752,7 +858,7 @@ def _plain(t):
     return re.sub(r':[^:]*\d[^:]* проти [^:]*$', '', t).rstrip(' .') + '.'
 
 
-def morning_push(night, factors, body, tip, g, quiet=()):
+def morning_push(night, factors, body, tip, g, quiet=(), drift=None, topic=None):
     """Ранкове сповіщення: {title, lines:[{k, text}]} — висновок, а не таблиця. Рядок про сон є лише тоді,
     коли сон прийшов; чому його немає, знає телефон і дописує сам. quiet — тривалі умови (сухо щодня),
     про які цього разу мовчимо: казали недавно й нічого не змінилось (сторінка звіту показує все)."""
@@ -778,26 +884,31 @@ def morning_push(night, factors, body, tip, g, quiet=()):
     off = [NIGHT_FELT[k][1] for k in night['bad']] + [NIGHT_FELT[k][0] for k in night['warn']]
     if off:
         k = (night['bad'] or night['warn'])[0]
-        lines.append({'k': 'night', 'text': f'{BAD_UK[k][0]} {night["place"]}: уночі було {" і ".join(off[:2])}.'})
+        dr = [x for x in night['bad'] + night['warn'] if x in (drift or {})]
+        more = f' Це помітно гірше, ніж зазвичай у вас (≈{drift[dr[0]]}).' if dr else ''
+        lines.append({'k': 'night', 'text': f'{BAD_UK[k][0]} {night["place"]}: уночі було {" і ".join(off[:2])}.{more}'})
     elif hushed:
-        # тривале (сухо щодня): кілька м'яких слів без поради — порада раз на тиждень або коли гірше
+        # типове для цього дому (сухо щодня): кілька м'яких слів без поради — порада раз на тиждень,
+        # коли стало помітно гірше, ніж зазвичай, або на критичному рівні
         felt = {'dry': 'сухувато', 'damp': 'вологувато', 'cold': 'прохолодно', 'hot': 'теплувато'}
-        ks = [k for k in hushed_keys if k in felt]
-        lines.append({'k': 'night', 'text': f'{BAD_UK[ks[0]][0] if ks else "🌿"} {night["place"]}: показники типові, '
-                                            f'як завжди {" і ".join(felt[k] for k in ks[:2]) or "звично"}.'})
+        ks = hushed_keys[:2]
+        lines.append({'k': 'night', 'text': f'{BAD_UK[ks[0]][0]} {night["place"]}: показники типові для вас, '
+                                            f'як завжди {" і ".join(felt.get(k, NIGHT_FELT[k][0]) for k in ks)}.'})
     elif night['items']:      # «свіжо» — лише коли все в нормі
         air = any(i['key'] in LIMITS for i in night['items'])
         lines.append({'k': 'night', 'text': f'🌿 {night["place"]}: уночі було {"свіжо" if air else "комфортно"}.'})
     if tip:
         t = _plain(f'{tip["title"]}: {dm._low(tip["text"])}') if tip['why'] == 'today' else tip['text']
         lines.append({'k': 'tip', 'text': '💡 ' + ('Сьогодні ' + dm._low(t) if tip['why'] == 'today' else t.replace('≥', 'понад'))})
+    if topic and not (topic[0] == 'storm' and tip and tip.get('key') == 'storm'):
+        lines.append({'k': 'topic', 'text': topic[1]})
     if g:
         lines.append({'k': 'guess', 'text': '🔎 Здається, ' + dm._low(_plain(g['text']))})
     hi = 'Доброго ранку!'
     if zone.get('sleep', 'good') != 'good':
         title = f'🥱 {hi} Ніч була короткою'
-    elif night['bad'] == ['dry']:
-        title = f'💧 {hi} Зверніть увагу: удома сухо'           # м'якше: це тривале, а не подія
+    elif night['bad'] == ['dry'] or not night['bad'] and night['warn'] == ['dry']:
+        title = f'💧 {hi} Зверніть увагу: удома {"сухо" if night["bad"] else "сухувато"}'   # м'якше: тривале, не подія
     elif night['bad']:
         title = f'{BAD_UK[night["bad"][0]][0]} {hi} Уночі було {NIGHT_FELT[night["bad"][0]][1]}'
     elif tip and tip['why'] == 'today':
@@ -811,14 +922,15 @@ def morning_push(night, factors, body, tip, g, quiet=()):
     return {'title': title, 'lines': lines}
 
 
-def morning(day, night, factors, outlook, advice, g, health, quiet=()):
+def morning(day, night, factors, outlook, advice, g, health, quiet=(), drift=None, topic=None):
     """Ранковий звіт одним об'єктом; push — сповіщення, short — його ж рядки одним текстом (старі додатки)."""
     body = diary_advice.body_today(factors)
     tip = day_tip(outlook, night, advice, day)
-    push = morning_push(night, factors, body, tip, g, quiet)
+    push = morning_push(night, factors, body, tip, g, quiet, drift, topic)
     sleep = any(x.get('sleep_h') is not None for k, x in (health or {}).items() if k >= add_days(day, -3))
     return {'day': day, 'night': night, 'body': body if body['items'] else None, 'tip': tip, 'guess': g,
             'risks': [{k: r[k] for k in ('key', 'emoji', 'what', 'level', 'tip')} for r in (outlook.get('risks') or [])[:4]],
             'push': push, 'short': '\n'.join(x['text'] for x in push['lines']),
+            'topic': {'kind': topic[0], 'text': topic[1]} if topic else None,
             # годинник дає сон щодня, а сьогоднішнього ще немає — телефон може трохи почекати
             'wait_sleep': sleep and factors.get('sleep_h') is None}
