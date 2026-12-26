@@ -27,7 +27,7 @@ def test_morning_push_hushes_dry_without_saying_fresh():
     assert any('сухо' in x['text'] for x in loud['lines'])
     calm = air_report.morning_push(night, {}, body, tip, None, quiet={'dry'})
     txt = ' '.join(x['text'] for x in calm['lines']) + calm['title']
-    assert 'сух' not in txt and 'свіжо' not in txt and 'Зволожувач' not in txt
+    assert 'як завжди сухувато' in txt and 'свіжо' not in txt and 'Зволожувач' not in txt and 'дуже' not in txt
 
 
 def test_risk_nudge_is_calm():

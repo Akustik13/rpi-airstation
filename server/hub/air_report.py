@@ -759,7 +759,8 @@ def morning_push(night, factors, body, tip, g, quiet=()):
     zone = {i['key']: i['zone'] for i in body['items']}
     s, norm = factors.get('sleep_h'), factors.get('sleep_norm')
     night = night or {'place': '', 'bad': [], 'warn': [], 'items': []}
-    hushed = bool(quiet) and any(k in quiet for k in night['bad'] + night['warn'])
+    hushed_keys = [k for k in night['bad'] + night['warn'] if k in (quiet or ())]
+    hushed = bool(hushed_keys)
     if quiet:
         night = {**night, 'bad': [k for k in night['bad'] if k not in quiet],
                  'warn': [k for k in night['warn'] if k not in quiet]}
@@ -778,7 +779,13 @@ def morning_push(night, factors, body, tip, g, quiet=()):
     if off:
         k = (night['bad'] or night['warn'])[0]
         lines.append({'k': 'night', 'text': f'{BAD_UK[k][0]} {night["place"]}: уночі було {" і ".join(off[:2])}.'})
-    elif night['items'] and not hushed:      # «свіжо» не пишемо, якщо змовчали про сухість
+    elif hushed:
+        # тривале (сухо щодня): кілька м'яких слів без поради — порада раз на тиждень або коли гірше
+        felt = {'dry': 'сухувато', 'damp': 'вологувато', 'cold': 'прохолодно', 'hot': 'теплувато'}
+        ks = [k for k in hushed_keys if k in felt]
+        lines.append({'k': 'night', 'text': f'{BAD_UK[ks[0]][0] if ks else "🌿"} {night["place"]}: показники типові, '
+                                            f'як завжди {" і ".join(felt[k] for k in ks[:2]) or "звично"}.'})
+    elif night['items']:      # «свіжо» — лише коли все в нормі
         air = any(i['key'] in LIMITS for i in night['items'])
         lines.append({'k': 'night', 'text': f'🌿 {night["place"]}: уночі було {"свіжо" if air else "комфортно"}.'})
     if tip:
@@ -789,6 +796,8 @@ def morning_push(night, factors, body, tip, g, quiet=()):
     hi = 'Доброго ранку!'
     if zone.get('sleep', 'good') != 'good':
         title = f'🥱 {hi} Ніч була короткою'
+    elif night['bad'] == ['dry']:
+        title = f'💧 {hi} Зверніть увагу: удома сухо'           # м'якше: це тривале, а не подія
     elif night['bad']:
         title = f'{BAD_UK[night["bad"][0]][0]} {hi} Уночі було {NIGHT_FELT[night["bad"][0]][1]}'
     elif tip and tip['why'] == 'today':
