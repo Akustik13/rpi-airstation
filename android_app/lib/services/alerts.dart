@@ -185,7 +185,8 @@ class Alerts {
       // ранковий альбом відкриває свою сторінку — там і так усе видно;
       // звіт про повітря — одразу свою сторінку з графіками;
       // «як ви?» — одразу швидка відмітка (смужки), а не стрічка повідомлень
-      final pl = channel == 'photo_today' || payload == 'diary_quick' || payload == 'diary_day' ||
+      final pl = channel == 'photo_today' || (payload ?? '').startsWith('diary_quick') || payload == 'diary_day' ||
+              (payload ?? '').startsWith('diary_risk') ||
               (payload ?? '').startsWith('air_report:')
           ? payload : NotifLog.payloadFor(e);
       await _plugin.show(

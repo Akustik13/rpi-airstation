@@ -4,11 +4,15 @@ import '../services/diary.dart';
 import 'common.dart';
 import 'diary_cards.dart';
 import 'diary_page.dart';
+import 'diary_risk_page.dart';
 
 /// Швидка відмітка зі сповіщення «Як ви?»: лише смужки, які людина обрала (самопочуття + свої шкали),
 /// і «Записати». Повна форма (симптоми, ліки, заняття, нотатка) — кнопкою «Детальніше».
 class DiaryQuickPage extends StatefulWidget {
-  const DiaryQuickPage({super.key});
+  const DiaryQuickPage({super.key, this.risk});
+
+  /// Умова, через яку спитали (зі сповіщення) — тоді вгорі «Дізнатись більше».
+  final String? risk;
 
   @override
   State<DiaryQuickPage> createState() => _DiaryQuickPageState();
@@ -70,6 +74,15 @@ class _DiaryQuickPageState extends State<DiaryQuickPage> {
             'Потягніть лише ту смужку, що хочете відмітити, — інші не запишуться. Або просто оберіть, що турбує. '
             'Час запишеться сам.',
             style: TextStyle(color: kMuted, fontSize: 13)),
+        if (widget.risk != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+                onPressed: () =>
+                    Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiaryRiskPage(focus: widget.risk))),
+                icon: const Icon(Icons.info_outline, size: 18),
+                label: const Text('Дізнатись більше: що це й що допоможе')),
+          ),
         const SizedBox(height: 14),
         for (final k in rate) ...[
           DiaryRateSlider(

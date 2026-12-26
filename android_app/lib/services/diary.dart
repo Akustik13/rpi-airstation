@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:material_ui/material_ui.dart' show DateUtils;
+import 'package:flutter_local_notifications/flutter_local_notifications.dart' show AndroidNotificationAction;
 import 'package:home_widget/home_widget.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1122,12 +1123,44 @@ class DiaryNudges {
   }
 
   static const warnIdsKey = 'diary_warn_ids';
+  static const lastingKey = 'diary_warn_lasting';
+
+  /// Тривалі умови (як на сервері): про них не щодня.
+  static const lasting = {'dry'};
+
+  static String _ymd(DateTime t) => DateUtils.dateOnly(t).toIso8601String().substring(0, 10);
+
+  static bool lastingFresh(Map<String, dynamic> told, String key, int lvl, DateTime now) {
+    if (!lasting.contains(key) || lvl >= 3) return true; // критичний рівень — завжди
+    final x = told[key];
+    if (x is! Map) return true;
+    final day = _ymd(now);
+    if (x['day'] == day) return true;
+    final seen = '${x['seen'] ?? ''}';
+    if (seen.isNotEmpty && seen.compareTo(_ymd(now.subtract(const Duration(days: 1)))) < 0) return true;
+    if (lvl > ((x['lvl'] as num?) ?? 0)) return true;
+    return '${x['day'] ?? ''}'.compareTo(_ymd(now.subtract(const Duration(days: 7)))) <= 0;
+  }
+
+  static Map<String, dynamic> lastingMark(Map<String, dynamic> told, String key, int lvl, DateTime now,
+      {required bool said}) {
+    if (!lasting.contains(key)) return told;
+    final x = Map<String, dynamic>.from((told[key] as Map?) ?? const {});
+    x['seen'] = _ymd(now);
+    if (said) {
+      x['day'] = _ymd(now);
+      x['lvl'] = lvl;
+    }
+    return {...told, key: x};
+  }
 
   /// Які ризики варті сповіщення: магнітна буря завжди, повітря в кімнаті не в нормі — з рівня «імовірно»,
   /// решта — лише «імовірно» і вище саме для цієї людини.
   static bool warnWorthy(DiaryRisk r) =>
       r.key == 'storm' ||
-      (r.level >= 2 && (r.personal || const {'stuffy', 'dry', 'dust', 'voc'}.contains(r.key)));
+      // задуха, пил, VOC уже мають власні тривоги за порогом (Alerts) — не дублюємо
+      (r.level >= 2 &&
+          (r.personal || r.key == 'dry' || (!Alerts.enabled && const {'stuffy', 'dust', 'voc'}.contains(r.key))));
 
   static Future<void> _warn(SharedPreferences p, DateTime t) async {
     if (t.hour < 8 || t.hour >= dayTo || !await Diary.configured()) return;
@@ -1140,7 +1173,18 @@ class DiaryNudges {
     }
     final day = '${t.year}-${t.month}-${t.day}';
     final seen = p.getStringList(warnIdsKey) ?? const <String>[];
-    final fresh = d.risks.where((r) => warnWorthy(r) && !seen.contains('$day:${r.key}')).toList();
+    // тривале (сухо щодня) — раз на тиждень, або коли гірше, або коли поверталось
+    var told = <String, dynamic>{};
+    try {
+      told = (jsonDecode(p.getString(lastingKey) ?? '{}') as Map).cast<String, dynamic>();
+    } catch (_) {}
+    final fresh = d.risks
+        .where((r) => warnWorthy(r) && !seen.contains('$day:${r.key}') && lastingFresh(told, r.key, r.level, t))
+        .toList();
+    for (final r in d.risks) {
+      told = lastingMark(told, r.key, r.level, t, said: fresh.any((x) => x.key == r.key));
+    }
+    await p.setString(lastingKey, jsonEncode(told));
     if (fresh.isEmpty) return;
     await p.setStringList(warnIdsKey, [
       ...seen.where((s) => s.startsWith(day)),
@@ -1148,8 +1192,14 @@ class DiaryNudges {
     ]);
     final r = fresh.first;
     final more = fresh.length > 1 ? ' Також: ${fresh.skip(1).map((x) => x.what).join(', ')}.' : '';
-    await Alerts.notify(7703, '${r.emoji} Сьогодні ${r.what}', '${r.text}. ${r.tip}.$more',
-        channel: 'diary', payload: 'diary');
+    // порада, а не «імовірно головний біль…» — щоб не налаштовувати на погане (користувач 2026-12-26)
+    final tip = r.tip.isEmpty ? '' : '💡 ${r.tip[0].toUpperCase()}${r.tip.substring(1)}.';
+    await Alerts.notify(7703, '${r.emoji} ${r.key == 'dry' ? 'Зверніть увагу: ' : 'Сьогодні '}${r.what}', '$tip$more',
+        channel: 'diary',
+        payload: 'diary_risk:${r.key}',
+        actions: const [
+          AndroidNotificationAction('dg_more', 'Дізнатись більше', showsUserInterface: true, cancelNotification: true),
+        ]);
   }
 
   static Future<void> _smart(SharedPreferences p, DateTime t) async {
@@ -1167,7 +1217,12 @@ class DiaryNudges {
     if (seen.contains(n.id)) return;
     await p.setStringList(smartIdsKey, [...seen.length > 40 ? seen.sublist(seen.length - 40) : seen, n.id]);
     await p.setInt(smartAtKey, t.millisecondsSinceEpoch);
-    await Alerts.notify(7702, n.title, n.body, channel: 'diary', payload: 'diary_quick', actions: DiaryCheckin.actions());
+    // три кнопки — відповіді; тап по самому сповіщенню → смужки з «Дізнатись більше» про цю умову
+    final parts = n.id.split(':');
+    final k = parts.length > 1 && (parts[0] == 'risk' || parts[0] == 'trg') ? parts[1] : null;
+    final risk = k == 'full' || k == 'new' ? 'moon' : k;
+    await Alerts.notify(7702, n.title, n.body,
+        channel: 'diary', payload: risk == null ? 'diary_quick' : 'diary_quick:$risk', actions: DiaryCheckin.actions());
   }
 
   /// Текст звіту: скільки записів, середнє за період проти попереднього, частий симптом, головна закономірність.
