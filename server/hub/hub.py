@@ -1322,9 +1322,25 @@ async def diary_nudge(request):
     if not prof.get('smart'):
         return web.json_response({'ask': False, 'reason': 'off'})
     now, ents, f_now, ins = await _diary_now(request, dev, person, prof)
-    out = diary_mod.nudge(prof, f_now, ents, ins, now)
+    d, key = request.app['diary'], f'lasting:{dev}:{person}'
+    told = d.kv_get(key) or {}
+    out = diary_mod.nudge(prof, f_now, ents, ins, now, told=told)
+    _lasting_update(d, key, told, f_now, prof, ins, now, said={out['lasting']} if out.get('lasting') else set())
     out['now'] = {k: v for k, v in f_now.items() if isinstance(v, (int, float, str))}
     return web.json_response(out)
+
+
+def _lasting_update(d, key, told, f_now, prof, ins, now, said=(), levels=None, day=None):
+    """Тривалі умови: позначити, що бачили сьогодні (і про які сказали). levels — {ключ: рівень} замість прогнозу."""
+    day = day or time.strftime('%Y-%m-%d', time.gmtime(now))
+    if levels is None:
+        levels = {r['key']: r['level'] for r in diary_mod.outlook(prof, f_now, ins)['risks']}
+    new = told
+    for k, lvl in levels.items():
+        new = diary_mod.lasting_mark(new, k, lvl, day, k in said)
+    if new != told:
+        d.kv_set(key, new)
+    return new
 
 
 @routes.get('/api/{dev}/diary/insights')
@@ -1661,8 +1677,21 @@ async def report_morning(request):
             g = hit[1]
             if told.get(hit[0]) != day:
                 d.kv_set(key, {**told, hit[0]: day})
-    out = air_report.morning(day, night, f_now, diary_mod.outlook(prof, f_now, ins),
-                             diary_advice.advice(None if off else ins, prof, links), g, health)
+    ol = diary_mod.outlook(prof, f_now, ins)
+    # тривалі умови (сухо щодня) — у сповіщенні раз на тиждень або коли змінилось
+    lkey = f'lasting:{dev}:{person}'
+    told = d.kv_get(lkey) or {}
+    lv = {r['key']: r['level'] for r in ol['risks']}
+    nk = lambda k: k if k == 'dry' else 'night_' + k      # сухо вночі = те саме «сухо в кімнаті»
+    for i, part in ((1, 'warn'), (2, 'bad')):
+        for k in (night or {}).get(part) or ():
+            lv[nk(k)] = max(lv.get(nk(k), 0), i)
+    hush = {k for k, l in lv.items() if not diary_mod.lasting_fresh(told, k, l, day)}
+    quiet = hush | {k[6:] for k in hush if k.startswith('night_')}
+    out = air_report.morning(day, night, f_now, ol,
+                             diary_advice.advice(None if off else ins, prof, links), g, health, quiet)
+    said = {k for k in lv if k in diary_mod.LASTING and k not in hush}
+    _lasting_update(d, lkey, told, f_now, prof, ins, now, said=said, levels=lv, day=day)
     out['learn'] = {'days': ins.get('days', 0), 'need_days': ins.get('need_days', diary_mod.MIN_DAYS),
                     'nights': (links or {}).get('n', 0), 'need_nights': diary_advice.LINK_NEED}
     return web.json_response(out)

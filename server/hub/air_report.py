@@ -717,12 +717,12 @@ def day_tip(outlook, night, advice, day):
     r = next((x for x in outlook.get('risks') or () if x['level'] >= 2), None)
     if r:
         return {'emoji': r['emoji'], 'title': r['what'][0].upper() + r['what'][1:],
-                'text': r['tip'][0].upper() + r['tip'][1:] + '.', 'why': 'today'}
+                'text': r['tip'][0].upper() + r['tip'][1:] + '.', 'why': 'today', 'key': r['key']}
     own = [a for a in advice or () if a.get('personal')]
     night = night or {'bad': [], 'warn': []}
     k = next(iter(night['bad'] or (() if own else night['warn'])), None)
     if k:
-        return {'emoji': BAD_UK[k][0], 'title': 'На цю ніч', 'text': NIGHT_TIP[k], 'why': 'night'}
+        return {'emoji': BAD_UK[k][0], 'title': 'На цю ніч', 'text': NIGHT_TIP[k], 'why': 'night', 'key': k}
     if advice:
         own = own or advice
         a = own[calendar.timegm(time.strptime(day, '%Y-%m-%d')) // 86400 % len(own)]
@@ -752,12 +752,19 @@ def _plain(t):
     return re.sub(r':[^:]*\d[^:]* проти [^:]*$', '', t).rstrip(' .') + '.'
 
 
-def morning_push(night, factors, body, tip, g):
+def morning_push(night, factors, body, tip, g, quiet=()):
     """Ранкове сповіщення: {title, lines:[{k, text}]} — висновок, а не таблиця. Рядок про сон є лише тоді,
-    коли сон прийшов; чому його немає, знає телефон і дописує сам."""
+    коли сон прийшов; чому його немає, знає телефон і дописує сам. quiet — тривалі умови (сухо щодня),
+    про які цього разу мовчимо: казали недавно й нічого не змінилось (сторінка звіту показує все)."""
     zone = {i['key']: i['zone'] for i in body['items']}
     s, norm = factors.get('sleep_h'), factors.get('sleep_norm')
     night = night or {'place': '', 'bad': [], 'warn': [], 'items': []}
+    hushed = bool(quiet) and any(k in quiet for k in night['bad'] + night['warn'])
+    if quiet:
+        night = {**night, 'bad': [k for k in night['bad'] if k not in quiet],
+                 'warn': [k for k in night['warn'] if k not in quiet]}
+        if tip and tip.get('key') in quiet and (tip['why'] == 'night' or tip['key'] == 'dry'):
+            tip = None
     lines = []
     if s is not None:
         t = f'😴 Ви спали {dur(round(s * 6) * 10)}'
@@ -771,7 +778,7 @@ def morning_push(night, factors, body, tip, g):
     if off:
         k = (night['bad'] or night['warn'])[0]
         lines.append({'k': 'night', 'text': f'{BAD_UK[k][0]} {night["place"]}: уночі було {" і ".join(off[:2])}.'})
-    elif night['items']:
+    elif night['items'] and not hushed:      # «свіжо» не пишемо, якщо змовчали про сухість
         air = any(i['key'] in LIMITS for i in night['items'])
         lines.append({'k': 'night', 'text': f'🌿 {night["place"]}: уночі було {"свіжо" if air else "комфортно"}.'})
     if tip:
@@ -795,11 +802,11 @@ def morning_push(night, factors, body, tip, g):
     return {'title': title, 'lines': lines}
 
 
-def morning(day, night, factors, outlook, advice, g, health):
+def morning(day, night, factors, outlook, advice, g, health, quiet=()):
     """Ранковий звіт одним об'єктом; push — сповіщення, short — його ж рядки одним текстом (старі додатки)."""
     body = diary_advice.body_today(factors)
     tip = day_tip(outlook, night, advice, day)
-    push = morning_push(night, factors, body, tip, g)
+    push = morning_push(night, factors, body, tip, g, quiet)
     sleep = any(x.get('sleep_h') is not None for k, x in (health or {}).items() if k >= add_days(day, -3))
     return {'day': day, 'night': night, 'body': body if body['items'] else None, 'tip': tip, 'guess': g,
             'risks': [{k: r[k] for k in ('key', 'emoji', 'what', 'level', 'tip')} for r in (outlook.get('risks') or [])[:4]],
