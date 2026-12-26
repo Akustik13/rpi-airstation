@@ -9497,8 +9497,10 @@ def _shot_process():
                     _LP['open'] = None
                     db.set_setting('screen_id', sid)
                     _ui_shown[0] = False
+                    _GUEST['shot'] = True         # v7.31: інший екран, а не тема для гостей
                     _draw_current_screen()
                 finally:
+                    _GUEST['shot'] = False
                     db.set_setting('screen_id', cur)
                     screen = real
                     pygame.display.update, pygame.display.flip = real_upd, real_flip
@@ -15561,6 +15563,201 @@ def _fc_lines(uk, maxw=None):
     # опади — першим рядком; увечері без опадів важливіше «вночі / завтра»
     out = ([rw] + rest) if (wet or datetime.now().hour < 15) else (rest + [rw])
     return out[:2]
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.31 — «Тема для гостей» (guest_mode=1): три екрани по черзі поверх будь-якого режиму станції
+#  (малює guest_theme.py). Не чіпає screen_id, фоторамку й простий режим, тож після вимкнення
+#  станція повертається рівно до того, що було. Нічний годинник під час теми не вмикається.
+# ════════════════════════════════════════════════════════════════════════════
+import guest_theme as GT
+
+i18n._TR.setdefault('nav_guest', ('Для гостей', 'For guests'))
+_GUEST = {'page': 0, 'switched': 0.0, 'shot': False}
+
+
+def _guest_on():
+    # 'shot': знімок іншого екрана для додатка малюється звичайним способом
+    return not _GUEST['shot'] and db.get_setting('guest_mode', '0') == '1' and GT.available()
+
+
+def _guest_air_score():
+    """0…3 за найгіршим показником, у тих самих межах, що й _air_verdict; None — даних немає."""
+    out = []
+    for key in ('co2', 'pm2_5', 'voc_index'):
+        v = cget(key)
+        if v is None:
+            continue
+        a, b = _ZONE_THRESHOLDS[key]
+        lo = 400.0 if key == 'co2' else 0.0
+        x = (v - lo) / (a - lo) if v < a else 1 + (v - a) / (b - a)
+        out.append(max(0.0, min(3.0, x)))
+    h = cget('humidity')
+    if h is not None:                         # сухо / волого — «увага», до червоної зони не доходить
+        off = 30 - h if h < 30 else (h - 65 if h > 65 else None)
+        out.append(0.3 if off is None else min(1.9, 1.2 + off / 30))
+    return max(out) if out else None
+
+
+def _guest_ctx():
+    now = datetime.now()
+    d = net.get()
+    cur = (d.get('cur') or {}) if time.time() - (d.get('ts') or 0) < 3 * 3600 else {}
+    comma = lambda s: s.replace('.', ',')
+    o = _out_tag()
+    outdoor = ''
+    if o and o.get('t') is not None:
+        sky = _wmo_text(cur.get('code'), True).lower()
+        outdoor = comma(_deg(o['t'], sign=_tconv(o['t']) > 0, dig=0)) + (f', {sky}' if sky else '')
+    t, h = cget('temperature'), cget('humidity')
+    indoor = ', '.join(([comma(_deg(t))] if t is not None else []) + ([f'вологість {h:.0f}%'] if h is not None else []))
+    score = _guest_air_score()
+    if score is None:
+        head, advice = 'Немає даних', ''
+    else:
+        lvl, head, line, bold = _air_verdict(True)
+        advice = bold if lvl else 'Усе в нормі.'
+    return {'time': now.strftime('%H:%M'), 'date': _date_line(now, True), 'slot': int(time.time() // 600),
+            'weather': _wmo_kind(cur.get('code')), 'day': _is_daylight(), 'outdoor': outdoor, 'indoor': indoor,
+            'air_score': score, 'air_head': head, 'air_advice': advice}
+
+
+def draw_guest():
+    global MAIN_RECTS
+    MAIN_RECTS = {}
+    GUI.HITS.clear()
+    GT.draw(screen, GT.PAGES[_GUEST['page']], _guest_ctx())
+    _amb_overlay()
+    pygame.display.update()
+
+
+_dcs_v731_prev = _dcs_v46
+
+
+def _dcs_v46():
+    if _guest_on():
+        draw_guest()
+    else:
+        _dcs_v731_prev()
+
+
+_pf_active_v731 = _pf_active
+
+
+def _pf_active():
+    return not _guest_on() and _pf_active_v731()
+
+
+_page_screen_v731 = _page_screen
+
+
+def _page_screen(delta):
+    if not _guest_on():
+        return _page_screen_v731(delta)
+    _GUEST['page'] = (_GUEST['page'] + delta) % len(GT.PAGES)
+    _GUEST['switched'] = _ui_last_touch[0] = time.time()
+
+
+_tick_slideshow_v731 = _tick_slideshow
+
+
+def _tick_slideshow():
+    if not _guest_on():
+        return _tick_slideshow_v731()
+    try:
+        per = max(10, int(float(db.get_setting('simple_rot_s', '30'))))
+    except ValueError:
+        per = 30
+    now = time.time()
+    if now - _ui_last_touch[0] < max(per, 20) or now - _GUEST['switched'] < per:
+        return False
+    _GUEST['page'] = (_GUEST['page'] + 1) % len(GT.PAGES)
+    _GUEST['switched'] = now
+    return True
+
+
+def _guest_toggle():
+    on = not _guest_on()
+    db.set_setting('guest_mode', '1' if on else '0')
+    _GUEST.update(page=0, switched=time.time())
+    _reveal_ui()
+
+
+_photo_tap_v731 = _photo_tap
+
+
+def _photo_tap(act):
+    if act == 'photo:guest':
+        return _guest_toggle()
+    if _guest_on() and act in ('photo:simple', 'photo:home'):
+        _guest_toggle()                       # вибрали звичайний режим — тема вимикається
+        if act == 'photo:simple' and _simple_on():
+            return None                       # простий режим уже був увімкнений — повертаємось у нього
+    return _photo_tap_v731(act)
+
+
+_pf_toggle_frame_v731 = _pf_toggle_frame
+
+
+def _pf_toggle_frame():
+    if _guest_on():
+        _guest_toggle()
+        if _pf_active():
+            return None                       # фоторамка була ввімкнена до теми — повертаємось до неї
+    return _pf_toggle_frame_v731()
+
+
+def _guest_icon(cx, cy, col):
+    """розгорнута книга"""
+    for d in (-1, 1):
+        pygame.draw.lines(screen, col, True, [(cx, cy - 6), (cx + d * 12, cy - 9), (cx + d * 12, cy + 7), (cx, cy + 10)], 2)
+
+
+_sidebar_v731 = _sidebar
+
+
+def _sidebar(active_key):
+    global _simple_on
+    guest, simple_on = _guest_on(), _simple_on
+    if guest:
+        _simple_on = lambda: False            # підсвічений лише «Для гостей»
+    try:
+        left = _sidebar_v731('' if guest and active_key == '__main__' else active_key)
+    finally:
+        _simple_on = simple_on
+    if guest and MAIN_RECTS.get('__main__'):
+        GUI.HITS.append(('photo:home', MAIN_RECTS['__main__']))
+    if not GT.available():
+        return left
+    about = MAIN_RECTS.get('__about__')
+    if about:
+        rect = about.move(0, 68)
+        if guest:
+            fill_rect(screen, C.ACCENT_D, rect, radius=12)
+            stroke_rect(screen, C.ACCENT, rect, 1, radius=12)
+        col = C.BLUE if guest else C.TEXT2
+        _guest_icon(42, rect.centery, col)
+        lab = T('nav_guest')
+        text_at(screen, lab, GUI.fit_font(lab, left - 96, 21, False), C.WHITE if guest else C.TEXT2, 70, rect.centery, 'ml')
+        GUI.HITS.append(('photo:guest', rect))
+    return left
+
+
+_hook_set_screen_v731 = _hook_set_screen
+
+
+def _hook_set_screen(name):
+    if _guest_on():
+        if name in ('next', 'prev'):
+            _page_screen(1 if name == 'next' else -1)
+            _wake_main()
+            return db.get_setting('screen_id', 'air')
+        db.set_setting('guest_mode', '0')     # явний вибір екрана з телефона вимикає тему
+    return _hook_set_screen_v731(name)
+
+
+HOOKS['set_screen'] = _hook_set_screen
 
 
 if __name__ == '__main__':
