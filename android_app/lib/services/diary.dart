@@ -1131,7 +1131,9 @@ class DiaryNudges {
   static String _ymd(DateTime t) => DateUtils.dateOnly(t).toIso8601String().substring(0, 10);
 
   static bool lastingFresh(Map<String, dynamic> told, String key, int lvl, DateTime now) {
-    if (!lasting.contains(key) || lvl >= 3) return true; // критичний рівень — завжди
+    // рівень 3 тут не «критично сухо», а «імовірно саме для вас» (профіль + записи), тож винятку для нього немає:
+    // інакше чутливій людині про сухе повітря нагадувало б щодня
+    if (!lasting.contains(key)) return true;
     final x = told[key];
     if (x is! Map) return true;
     final day = _ymd(now);

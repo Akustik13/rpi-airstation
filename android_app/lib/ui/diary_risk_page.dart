@@ -66,6 +66,7 @@ class _DiaryRiskPageState extends State<DiaryRiskPage> {
         padding: const EdgeInsets.only(top: 12, bottom: 4),
         child: Text(t, style: const TextStyle(fontSize: 12, color: kMuted, fontWeight: FontWeight.w600)));
     return Card(
+      margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

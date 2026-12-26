@@ -14,6 +14,9 @@ void main() {
     expect(DiaryNudges.lastingFresh(t, 'dry', 1, d0.add(const Duration(days: 6))), isTrue); // 2 days unseen
     expect(DiaryNudges.lastingFresh({}, 'storm', 1, d0), isTrue);
     final t3 = DiaryNudges.lastingMark({}, 'dry', 3, d0, said: true);
-    expect(DiaryNudges.lastingFresh(t3, 'dry', 3, d0.add(const Duration(days: 1))), isTrue); // critical: always
+    // level 3 = likely for this person, not critically dry: still once a week
+    expect(DiaryNudges.lastingFresh(t3, 'dry', 3, d0.add(const Duration(days: 1))), isFalse);
+    final t4 = DiaryNudges.lastingMark(t3, 'dry', 3, d0.add(const Duration(days: 6)), said: false);
+    expect(DiaryNudges.lastingFresh(t4, 'dry', 3, d0.add(const Duration(days: 7))), isTrue);
   });
 }

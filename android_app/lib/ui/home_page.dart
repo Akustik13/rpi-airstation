@@ -8,6 +8,7 @@ import 'albums_page.dart';
 
 import '../station.dart';
 import 'batt_calc_page.dart';
+import 'diary_risk_page.dart';
 import 'common.dart';
 import '../services/link_diag.dart';
 import '../services/allergy.dart';
@@ -150,12 +151,14 @@ class _HomePageState extends State<HomePage> {
             Navigator.of(context).push(MaterialPageRoute(
                 builder: (_) => pg == 'now' ? NowPlayingPage(station: widget.station) : DayAlbumPage(station: widget.station)));
           }));
-    } else if (pg == 'diary' || pg == 'diaryset' || pg == 'diaryhelp' || pg == 'diarywiz') {
+    } else if (pg == 'diary' || pg == 'diaryset' || pg == 'diaryhelp' || pg == 'diarywiz' || pg == 'diaryrisk') {
       Diary.fake = demoDiary;
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 1), () {
             if (mounted) {
               Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => pg == 'diary'
+                  builder: (_) => pg == 'diaryrisk'
+                      ? DiaryRiskPage(focus: Uri.base.queryParameters['focus'])
+                      : pg == 'diary'
                       ? const DiaryPage()
                       : pg == 'diaryhelp'
                           ? const DiaryHelpPage()
