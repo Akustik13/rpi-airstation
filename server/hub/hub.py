@@ -1330,6 +1330,27 @@ async def diary_nudge(request):
     return web.json_response(out)
 
 
+async def _morning_topic(request, d, dev, person, f_now, day, tz, loc):
+    """Тема ранку з реальних даних (прогноз погоди, прогноз Kp, Місяць, ретроградні), щодня інша."""
+    try:
+        t0 = time.time()
+        t1 = air_report.day_start(day, tz) + 86400
+        fc = d.wx_ahead(loc, t0, t1)
+        ka = await d.kp_ahead(request.app['http'], t0, t1)
+        if ka:
+            ka = (ka[0], int(time.strftime('%H', time.gmtime(ka[1] + tz * 60))))
+        key = f'topic:{dev}:{person}'
+        told = d.kv_get(key) or {}
+        hit = air_report.pick_topic(air_report.topic_candidates(fc, ka, f_now), told, day)
+        if hit and told.get('_day') != day:
+            d.kv_set(key, {**{k: v for k, v in told.items() if not k.startswith('_')}, hit[0]: day,
+                           '_day': day, '_kind': hit[0]})
+        return hit
+    except Exception as ex:
+        log.warning('morning topic: %s', ex)
+        return None
+
+
 def _lasting_update(d, key, told, f_now, prof, ins, now, said=(), levels=None, day=None):
     """Тривалі умови: позначити, що бачили сьогодні (і про які сказали). levels — {ключ: рівень} замість прогнозу."""
     day = day or time.strftime('%Y-%m-%d', time.gmtime(now))
@@ -1678,6 +1699,7 @@ async def report_morning(request):
             if told.get(hit[0]) != day:
                 d.kv_set(key, {**told, hit[0]: day})
     ol = diary_mod.outlook(prof, f_now, ins)
+    topic = None if off else await _morning_topic(request, d, dev, person, f_now, day, tz, home)
     # тривалі умови (сухо щодня) — у сповіщенні раз на тиждень або коли змінилось
     lkey = f'lasting:{dev}:{person}'
     told = d.kv_get(lkey) or {}
@@ -1686,10 +1708,21 @@ async def report_morning(request):
     for i, part in ((1, 'warn'), (2, 'bad')):
         for k in (night or {}).get(part) or ():
             lv[nk(k)] = max(lv.get(nk(k), 0), i)
-    hush = {k for k, l in lv.items() if not diary_mod.lasting_fresh(told, k, l, day)}
+    # звичне для цього дому: ночі за 2 тижні (kv nights:) → що цієї ночі помітно гірше, ніж зазвичай
+    nkey = f'nights:{dev}:{person}'
+    hist = d.kv_get(nkey) or {}
+    drift = air_report.night_drift(night, air_report.night_usual(hist, day))
+    if night and night.get('items'):
+        hist = {k: v for k, v in hist.items() if k >= air_report.add_days(day, -30)}
+        hist[day] = {i['key']: i['v'] for i in night['items'] if i.get('v') is not None}
+        d.kv_set(nkey, hist)
+    crit = {nk(k) for k in (night or {}).get('bad') or ()}
+    dr = {nk(k) for k in drift}
+    hush = {k for k, l in lv.items() if not diary_mod.lasting_fresh(told, k, l, day, k in crit, k in dr)}
     quiet = hush | {k[6:] for k in hush if k.startswith('night_')}
     out = air_report.morning(day, night, f_now, ol,
-                             diary_advice.advice(None if off else ins, prof, links), g, health, quiet)
+                             diary_advice.advice(None if off else ins, prof, links), g, health, quiet, drift,
+                             topic)
     said = {k for k in lv if k in diary_mod.LASTING and k not in hush}
     _lasting_update(d, lkey, told, f_now, prof, ins, now, said=said, levels=lv, day=day)
     out['learn'] = {'days': ins.get('days', 0), 'need_days': ins.get('need_days', diary_mod.MIN_DAYS),

@@ -28,6 +28,7 @@ log = logging.getLogger('hub.diary')
 
 KP_GFZ = 'https://kp.gfz-potsdam.de/app/json/?start={a}&end={b}&index=Kp'
 KP_NOAA = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json'
+KP_NOAA_FC = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json'
 OM_FORECAST = ('https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}'
                '&hourly=temperature_2m,relative_humidity_2m,pressure_msl,wind_speed_10m,precipitation,cloud_cover'
                '&past_days={past}&forecast_days=1&timezone=UTC&timeformat=unixtime')
@@ -624,6 +625,7 @@ def moon_info(ts):
         phase = 'waxing' if elong < 180 else 'waning'
     retro = [b for b in PLANETS_RETRO if pos[b]['retro']]
     return {'moon_ill': round(ill, 1), 'moon_phase': phase, 'moon_sign': pos['moon']['sign'],
+            'moon_sign_idx': pos['moon']['sign_idx'],
             'retro': retro, 'retro_n': len(retro), 'merc_retro': int('mercury' in retro)}
 
 
@@ -809,6 +811,41 @@ class Diary:
         r = self.c.execute('SELECT ts, temp, hum, pres, wind, cloud FROM wx WHERE cell=? AND ts<=? AND ts>? '
                            'ORDER BY ts DESC LIMIT 1', (cell, int(t), int(t - 3 * 3600))).fetchone()
         return r
+
+    def wx_ahead(self, loc, t0, t1):
+        """Прогноз з кешу Open-Meteo на [t0, t1]: {t_min, t_max, precip, wind} або {}."""
+        if not loc:
+            return {}
+        r = self.c.execute('SELECT MIN(temp), MAX(temp), SUM(precip), MAX(wind), COUNT(*) FROM wx '
+                           'WHERE cell=? AND ts>=? AND ts<=?', (_cell(loc), int(t0), int(t1))).fetchone()
+        if not r or r[4] < 3:
+            return {}
+        return {k: v for k, v in zip(('t_min', 't_max', 'precip', 'wind'), r[:4]) if v is not None}
+
+    async def kp_ahead(self, http, t0, t1):
+        """Прогноз Kp NOAA (3-годинні інтервали) на [t0, t1] → (найбільший Kp, його час UTC) або None.
+        Кеш у kv kp_fc на 3 год."""
+        fc = self.kv_get('kp_fc', {'at': 0, 'rows': []})
+        if http is not None and time.time() - fc.get('at', 0) > 3 * 3600:
+            try:
+                js = await _get_json(http, KP_NOAA_FC)
+                rows = []
+                for row in js if isinstance(js, list) else ():
+                    try:
+                        ts, k = _noaa_row(row)
+                    except Exception:
+                        continue
+                    if ts is not None and k is not None:
+                        rows.append((ts, k))
+                fc = {'at': time.time(), 'rows': rows}
+                self.kv_set('kp_fc', fc)
+            except Exception as ex:
+                log.warning('kp forecast: %s', ex)
+        rows = [(ts, k) for ts, k in fc.get('rows') or () if t0 <= ts + 3 * 3600 and ts <= t1]
+        if not rows:
+            return None
+        ts, k = max(rows, key=lambda r: r[1])
+        return k, ts
 
     def _wx_precip(self, cell, t):
         r = self.c.execute('SELECT SUM(precip), COUNT(*) FROM wx WHERE cell=? AND ts>? AND ts<=?',
@@ -1714,7 +1751,7 @@ def _bad_now(fnd, f):
 # Тривалі умови (у квартирі взимку завжди сухо): щодня про це не нагадуємо — раз на тиждень,
 # або коли стало гірше, або коли умова зникала й повернулась. Стан — kv lasting:{dev}:{person}.
 # 'dry' — сухо в кімнаті (і вдень, і вночі в спальні); night_* — спальня вночі (ранковий звіт)
-LASTING = {'dry', 'night_damp', 'night_cold', 'night_hot'}
+LASTING = {'dry', 'night_damp', 'night_cold', 'night_hot', 'night_co2', 'night_voc', 'night_iaq', 'night_pm25'}
 LASTING_EVERY = 7
 
 
@@ -1728,9 +1765,10 @@ def _plain_what(w):
     return re.sub(r'\s*\([^)]*\)', '', w)
 
 
-def lasting_fresh(told, key, lvl, day):
-    """Чи варто сьогодні сказати про тривалу умову key рівня lvl."""
-    if key not in LASTING:
+def lasting_fresh(told, key, lvl, day, critical=False, drift=False):
+    """Чи варто сьогодні сказати про тривалу умову key рівня lvl. critical — критичний рівень,
+    drift — помітно гірше, ніж зазвичай у цьому домі: про це кажемо завжди."""
+    if key not in LASTING or critical or drift:
         return True
     t = (told or {}).get(key)
     if not t:
