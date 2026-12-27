@@ -15604,21 +15604,17 @@ def _guest_ctx():
     now = datetime.now()
     d = net.get()
     cur = (d.get('cur') or {}) if time.time() - (d.get('ts') or 0) < 3 * 3600 else {}
-    # v7.32: погода надворі й кімнати великими цифрами
+    # v7.32: погода надворі й удома великими цифрами
     deg = lambda v, dig=1: _deg(v, sign=dig == 0 and round(_tconv(v)) > 0, dig=dig).replace('.', ',')
     pct = lambda v: f'{v:.0f}%' if v is not None else ''
     o = _out_tag()
     outdoor = None
     if o and o.get('t') is not None:
         sky = GT.SKY[_wmo_kind(cur['code'])] if cur.get('code') is not None else pct(o.get('h'))
-        outdoor = ('Надворі', deg(o['t'], 0), sky, True)
-    rooms, home = [], None
+        outdoor = ('Надворі', deg(o['t'], 0), sky)
+    home = None
     if cget('temperature') is not None:
-        home = (_station_room() or 'Вдома', deg(cget('temperature')), pct(cget('humidity')), True)
-    for name, t, h, note, _col in _rooms_line(True):
-        live = not note.startswith('немає')     # _rooms_line: «немає зв'язку»
-        if t is not None:
-            rooms.append((name, deg(t), pct(h) if live else 'офлайн', live))
+        home = (_station_room() or 'Вдома', deg(cget('temperature')), pct(cget('humidity')))
     score = _guest_air_score()
     if score is None:
         head, advice = 'Немає даних', ''
@@ -15626,8 +15622,8 @@ def _guest_ctx():
         lvl, head, line, bold = _air_verdict(True)
         advice = bold if lvl else 'Усе в нормі.'
     return {'time': now.strftime('%H:%M'), 'date': _date_line(now, True), 'slot': int(time.time() // 600),
-            'weather': _wmo_kind(cur.get('code')), 'day': _is_daylight(), 'outdoor': outdoor, 'home': home, 'rooms': rooms,
-            'room_page': int(time.time() // 8), 'loop': _GUEST['loop'],
+            'weather': _wmo_kind(cur.get('code')), 'day': _is_daylight(), 'outdoor': outdoor, 'home': home,
+            'loop': _GUEST['loop'],
             'air_score': score, 'air_head': head, 'air_advice': advice}
 
 

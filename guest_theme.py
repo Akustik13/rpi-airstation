@@ -57,7 +57,6 @@ LANDSCAPES = {'clear': ('clear', 'cloud'), 'cloud': ('cloud', 'clear'), 'fog': (
               'snow': ('clear', 'cloud'), 'rain': ('rain',), 'storm': ('rain',), 'night': ('night',)}
 SKY = {'clear': 'ясно', 'partly': 'мінливо', 'cloud': 'хмарно', 'fog': 'туман', 'rain': 'дощ', 'snow': 'сніг',
        'storm': 'гроза'}
-GREY = (128, 108, 84)
 
 _fonts, _images = {}, {}
 
@@ -166,12 +165,12 @@ def _fit(s, sizes, width):
 
 def _cell(surf, cell, x, w):
     """Назва місця, велика температура й дрібніше — вологість або стан неба."""
-    name, value, extra, live = cell
-    _text(surf, name, _fit(name, (30, 27, 24, 21), w), RED if live else GREY, (x, 611), 'midleft')
-    r = _text(surf, value, 66, INK if live else GREY, (x, 659), 'midleft')
+    name, value, extra = cell
+    _text(surf, name, _fit(name, (30, 27, 24, 21), w), RED, (x, 611), 'midleft')
+    r = _text(surf, value, 66, INK, (x, 659), 'midleft')
     if extra:
         room = x + w - r.right - 10
-        _text(surf, extra, _fit(extra, (36, 32, 28, 24), room), INK if live else GREY, (r.right + 10, 667), 'midleft')
+        _text(surf, extra, _fit(extra, (36, 32, 28, 24), room), INK, (r.right + 10, 667), 'midleft')
 
 
 def _divider(surf, x):
@@ -193,33 +192,24 @@ def _air(surf, ctx, x, y, size, stacked=False):
     _text(surf, adv, _fit(adv, (36, 32, 28), room), INK, (r.right + 18, y + 3), 'midleft')
 
 
-def _summary(surf, ctx):
-    """Низ «Різдва» й «Ісуса»: погода, вдома, оцінка повітря — щоб не відволікати від картини."""
+def _summary(surf, ctx, scale=False):
+    """Низ екрана: погода надворі, вдома, оцінка повітря з порадою; scale — ще й шкала під оцінкою."""
     x = 70
     for cell in [c for c in (ctx['outdoor'], ctx['home']) if c]:
         _cell(surf, cell, x, 262)
-        _divider(surf, x + 280)
+        pygame.draw.line(surf, GOLD, (x + 280, 604), (x + 280, 682), 2)
         x += 300
-    _air(surf, ctx, x + 14 if x > 70 else x, 642, 50, stacked=True)
-
-
-def _rooms(surf, ctx):
-    """Низ пейзажу: лише температури кімнат (понад три — сторінками по 8 с) і шкала повітря."""
-    rooms = ([ctx['home']] if ctx['home'] else []) + ctx['rooms']
-    pages = max(1, -(-len(rooms) // 3))
-    page = ctx['room_page'] % pages
-    for i, (name, value, _extra, live) in enumerate(rooms[page * 3:page * 3 + 3]):
-        _cell(surf, (name, value, '', live), 70 + i * 205, 175)
-        _divider(surf, 70 + i * 205 + 188)
-    for k in range(pages if pages > 1 else 0):
-        pygame.draw.circle(surf, INK if k == page else GOLD, (682, 643 + int((k - (pages - 1) / 2) * 20)), 5)
-    _air(surf, ctx, 702, 620, 46)
-    _scale(surf, 704, 658, 506, ctx['air_score'])
+    x += 14 if x > 70 else 0
+    if scale:
+        _air(surf, ctx, x, 620, 46)
+        _scale(surf, x + 2, 658, 1208 - x, ctx['air_score'])
+    else:
+        _air(surf, ctx, x, 642, 50, stacked=True)
 
 
 def draw(surf, page, ctx):
-    """ctx: time, date, slot, loop (номер кола екранів), weather, day, air_score, air_head, air_advice, room_page;
-    outdoor, home і список rooms — клітинки (назва, температура, доповнення, чи є зв'язок) або None."""
+    """ctx: time, date, slot, loop (номер кола екранів), weather, day, air_score, air_head, air_advice;
+    outdoor і home — клітинки (назва, температура, доповнення) або None."""
     kind = verse_kind(ctx['weather'], ctx['day'])
     if page == 'nativity':
         surf.blit(_image('nativity.jpg'), (0, 0))
@@ -239,9 +229,5 @@ def draw(surf, page, ctx):
         surf.blit(_image(f"verse_{views[ctx['loop'] % len(views)]}.jpg"), (0, 0))
         _text(surf, ctx['time'], 124, CREAM, (84, 334), 'bottomleft', shadow=True)
         _text(surf, ctx['date'], 36, CREAM, (86, 74), shadow=True)
-        if ctx['outdoor']:                    # наша погода — на самому пейзажі
-            _name, temp, sky, _live = ctx['outdoor']
-            r = _text(surf, sky, 52, CREAM, (1198, 306), 'bottomright', shadow=True)
-            _text(surf, temp, 130, CREAM, (r.left - 18, 332), 'bottomright', shadow=True)
         _verse(surf, verse_for(page, kind, ctx['slot']), (70, 352, 1140, 226), (70, 64, 58, 54, 50, 46), 126)
-        _rooms(surf, ctx)
+        _summary(surf, ctx, scale=True)
