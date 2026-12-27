@@ -167,69 +167,81 @@ def _fit(s, sizes, width):
 def _cell(surf, cell, x, w):
     """Назва місця, велика температура й дрібніше — вологість або стан неба."""
     name, value, extra, live = cell
-    _text(surf, name, _fit(name, (36, 32, 28, 24), w), RED if live else GREY, (x, 594), 'midleft')
-    r = _text(surf, value, 72, INK if live else GREY, (x, 652), 'midleft')
+    _text(surf, name, _fit(name, (30, 27, 24, 21), w), RED if live else GREY, (x, 611), 'midleft')
+    r = _text(surf, value, 66, INK if live else GREY, (x, 659), 'midleft')
     if extra:
-        room = x + w - r.right - 12
-        _text(surf, extra, _fit(extra, (40, 36, 32, 28), room), INK if live else GREY, (r.right + 12, 660), 'midleft')
+        room = x + w - r.right - 10
+        _text(surf, extra, _fit(extra, (36, 32, 28, 24), room), INK if live else GREY, (r.right + 10, 667), 'midleft')
 
 
-def _band(surf, ctx, outdoor=True):
-    """Низ кожного екрана: повітря з порадою, надворі й кімнати; усі не влізли — сторінками по 8 с."""
-    score = ctx['air_score']
-    _text(surf, 'Повітря', 38, RED, (62, 540), 'midleft')
-    _scale(surf, 206, 532, 240, score)
+def _divider(surf, x):
+    pygame.draw.line(surf, GOLD, (x, 604), (x, 682), 2)
+
+
+def _air(surf, ctx, x, y, size, stacked=False):
+    """Оцінка повітря й порада: в один рядок, а якщо не вміщається — порада нижче (stacked) або коротша."""
+    score, adv = ctx['air_score'], ctx['air_advice']
     col = INK if score is None else tuple(int(c * 0.68) for c in LEVELS[min(2, int(score))])
-    r = _text(surf, ctx['air_head'], 50, col, (472, 536), 'midleft')
-    adv = ctx['air_advice']
-    room = 1218 - r.right - 20
-    if _font(34).size(adv)[0] > room:         # здалеку має читатися: лишаємо головну пораду
+    room = 1214 - x - _font(size).size(ctx['air_head'])[0] - 18
+    if stacked and _font(36).size(adv)[0] > room:
+        _text(surf, ctx['air_head'], size, col, (x, y - 20), 'midleft')
+        _text(surf, adv, _fit(adv, (36, 34, 32, 30), 1214 - x), INK, (x, y + 26), 'midleft')
+        return
+    if _font(32).size(adv)[0] > room:         # здалеку має читатися: лишаємо головну пораду
         adv = adv.split(',')[0] + '.'
-    _text(surf, adv, _fit(adv, (42, 38, 34, 30), room), INK, (r.right + 20, 539), 'midleft')
-    rooms = ctx['rooms']
-    first = [ctx['outdoor']] if outdoor and ctx['outdoor'] else []
-    n = 4 - len(first)
-    pages = max(1, -(-len(rooms) // n))
+    r = _text(surf, ctx['air_head'], size, col, (x, y), 'midleft')
+    _text(surf, adv, _fit(adv, (36, 32, 28), room), INK, (r.right + 18, y + 3), 'midleft')
+
+
+def _summary(surf, ctx):
+    """Низ «Різдва» й «Ісуса»: погода, вдома, оцінка повітря — щоб не відволікати від картини."""
+    x = 70
+    for cell in [c for c in (ctx['outdoor'], ctx['home']) if c]:
+        _cell(surf, cell, x, 262)
+        _divider(surf, x + 280)
+        x += 300
+    _air(surf, ctx, x + 14 if x > 70 else x, 642, 50, stacked=True)
+
+
+def _rooms(surf, ctx):
+    """Низ пейзажу: лише температури кімнат (понад три — сторінками по 8 с) і шкала повітря."""
+    rooms = ([ctx['home']] if ctx['home'] else []) + ctx['rooms']
+    pages = max(1, -(-len(rooms) // 3))
     page = ctx['room_page'] % pages
-    cells = first + rooms[page * n:page * n + n]
-    w = 1156 // 4
-    for i, cell in enumerate(cells):
-        x = 62 + i * w
-        if i:
-            pygame.draw.line(surf, GOLD, (x - 14, 580), (x - 14, 680), 2)
-        _cell(surf, cell, x, w - 28)
+    for i, (name, value, _extra, live) in enumerate(rooms[page * 3:page * 3 + 3]):
+        _cell(surf, (name, value, '', live), 70 + i * 205, 175)
+        _divider(surf, 70 + i * 205 + 188)
     for k in range(pages if pages > 1 else 0):
-        pygame.draw.circle(surf, INK if k == page else GOLD, (1212, 630 + int((k - (pages - 1) / 2) * 20)), 5)
+        pygame.draw.circle(surf, INK if k == page else GOLD, (682, 643 + int((k - (pages - 1) / 2) * 20)), 5)
+    _air(surf, ctx, 702, 620, 46)
+    _scale(surf, 704, 658, 506, ctx['air_score'])
 
 
 def draw(surf, page, ctx):
-    """ctx: time, date, slot, weather, day, air_score, air_head, air_advice, room_page;
-    outdoor і rooms — клітинки (назва, температура, доповнення, чи є зв'язок);
-    loop — номер кола екранів."""
+    """ctx: time, date, slot, loop (номер кола екранів), weather, day, air_score, air_head, air_advice, room_page;
+    outdoor, home і список rooms — клітинки (назва, температура, доповнення, чи є зв'язок) або None."""
     kind = verse_kind(ctx['weather'], ctx['day'])
     if page == 'nativity':
         surf.blit(_image('nativity.jpg'), (0, 0))
-        _text(surf, ctx['time'], 120, INK, (1214, 34), 'topright')
-        _text(surf, ctx['date'], _fit(ctx['date'], (38, 34, 30), 370), INK, (524, 92))
-        cx = 868
-        _text(surf, 'Христос народився!', 54, RED, (cx, 206), 'center', title=True)
-        _verse(surf, NATIVITY, (528, 254, 690, 234), (46, 42), 118)
+        _text(surf, ctx['time'], 112, INK, (1214, 40), 'topright')
+        _text(surf, ctx['date'], 34, INK, (1214, 158), 'topright')
+        _text(surf, 'Христос народився!', 53, RED, (888, 258), 'center', title=True)
+        _verse(surf, NATIVITY, (566, 330, 648, 240), (43,), 118)
+        _summary(surf, ctx)
     elif page == 'jesus':
         surf.blit(_image('jesus.jpg'), (0, 0))
-        _text(surf, ctx['time'], 120, INK, (56, 34))
-        day, _, rest = ctx['date'].partition(', ')
-        for i, line in enumerate((day + ',', rest)):
-            _text(surf, line, _fit(line, (34, 30), 210), INK, (368, 62 + i * 38))
-        _verse(surf, verse_for(page, kind, ctx['slot']), (60, 180, 530, 312), (52, 48, 44, 40, 36, 32), 112)
+        _text(surf, ctx['time'], 112, INK, (62, 40))
+        _text(surf, ctx['date'], 34, INK, (66, 158))
+        _verse(surf, verse_for(page, kind, ctx['slot']), (62, 220, 476, 354), (48, 44, 40, 36, 32), 112)
+        _summary(surf, ctx)
     else:
         views = LANDSCAPES[kind]
         surf.blit(_image(f"verse_{views[ctx['loop'] % len(views)]}.jpg"), (0, 0))
-        _text(surf, ctx['time'], 120, CREAM, (80, 292), 'bottomleft', shadow=True)
-        _text(surf, ctx['date'], 36, CREAM, (82, 66), shadow=True)
-        if ctx['outdoor']:                    # наша погода — на самому пейзажі, тож унизу її не повторюємо
-            name, temp, sky, _live = ctx['outdoor']
-            _text(surf, name, 38, CREAM, (1202, 64), 'topright', shadow=True)
-            r = _text(surf, sky, 52, CREAM, (1202, 266), 'bottomright', shadow=True)
-            _text(surf, temp, 130, CREAM, (r.left - 18, 292), 'bottomright', shadow=True)
-        _verse(surf, verse_for(page, kind, ctx['slot']), (62, 308, 1156, 190), (64, 58, 54, 50, 46, 42, 38), 112)
-    _band(surf, ctx, outdoor=page != 'verse')
+        _text(surf, ctx['time'], 124, CREAM, (84, 334), 'bottomleft', shadow=True)
+        _text(surf, ctx['date'], 36, CREAM, (86, 74), shadow=True)
+        if ctx['outdoor']:                    # наша погода — на самому пейзажі
+            _name, temp, sky, _live = ctx['outdoor']
+            r = _text(surf, sky, 52, CREAM, (1198, 306), 'bottomright', shadow=True)
+            _text(surf, temp, 130, CREAM, (r.left - 18, 332), 'bottomright', shadow=True)
+        _verse(surf, verse_for(page, kind, ctx['slot']), (70, 352, 1140, 226), (70, 64, 58, 54, 50, 46), 126)
+        _rooms(surf, ctx)

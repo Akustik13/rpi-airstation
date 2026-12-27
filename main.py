@@ -15612,9 +15612,9 @@ def _guest_ctx():
     if o and o.get('t') is not None:
         sky = GT.SKY[_wmo_kind(cur['code'])] if cur.get('code') is not None else pct(o.get('h'))
         outdoor = ('Надворі', deg(o['t'], 0), sky, True)
-    rooms = []
+    rooms, home = [], None
     if cget('temperature') is not None:
-        rooms.append((_station_room() or 'Вдома', deg(cget('temperature')), pct(cget('humidity')), True))
+        home = (_station_room() or 'Вдома', deg(cget('temperature')), pct(cget('humidity')), True)
     for name, t, h, note, _col in _rooms_line(True):
         live = not note.startswith('немає')     # _rooms_line: «немає зв'язку»
         if t is not None:
@@ -15626,7 +15626,7 @@ def _guest_ctx():
         lvl, head, line, bold = _air_verdict(True)
         advice = bold if lvl else 'Усе в нормі.'
     return {'time': now.strftime('%H:%M'), 'date': _date_line(now, True), 'slot': int(time.time() // 600),
-            'weather': _wmo_kind(cur.get('code')), 'day': _is_daylight(), 'outdoor': outdoor, 'rooms': rooms,
+            'weather': _wmo_kind(cur.get('code')), 'day': _is_daylight(), 'outdoor': outdoor, 'home': home, 'rooms': rooms,
             'room_page': int(time.time() // 8), 'loop': _GUEST['loop'],
             'air_score': score, 'air_head': head, 'air_advice': advice}
 
