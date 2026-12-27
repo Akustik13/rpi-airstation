@@ -1188,6 +1188,7 @@ def main():
                 _dropdown[0] = None
             if state != State.MAIN:
                 _astro_detail[0] = None
+                _THEMES['open'] = False         # v7.33
             _last_state = state
 
         # Автоприховування бокової панелі / напису після N секунд без дотиків
@@ -14858,18 +14859,6 @@ def _tick_slideshow():
     return True
 
 
-def _simple_toggle():
-    on = not _simple_on()
-    db.set_setting('simple_mode', '1' if on else '0')
-    if on:
-        db.set_setting('photo_frame', '0')
-        db.set_setting('screen_id', 'amb_air')
-    else:
-        db.set_setting('screen_id', 'air')
-    _AMB['last_switch'] = time.time()
-    _reveal_ui()
-
-
 _pf_toggle_frame_v713 = _pf_toggle_frame
 
 
@@ -14884,9 +14873,6 @@ _photo_tap_v713 = _photo_tap
 
 def _photo_tap(act):
     a = act.split(':', 1)[1]
-    if a == 'simple':
-        _simple_toggle()
-        return
     if a == 'home':
         _reveal_ui()
         if _pf_active():
@@ -14901,7 +14887,7 @@ def _photo_tap(act):
     return _photo_tap_v713(act)
 
 
-# ── Бокова панель: 5 пунктів, без Графіків / Даних / QR / «Вийти» ──────────────
+# ── Бокова панель без Графіків / Даних / QR / «Вийти» (пункти — _sidebar_items, v7.33) ──
 def _simple_icon(cx, cy, col):
     pygame.draw.rect(screen, col, (cx - 11, cy - 9, 22, 18), 2, border_radius=4)
     pygame.draw.circle(screen, col, (cx - 3, cy), 4, 2)
@@ -14925,42 +14911,8 @@ def _sidebar(active_key):
         if bt:
             rb = bt.inflate(-8, -10)
             _bt_badge(rb.left, rb.centery)            # перемалювати рамку схеми, яку зачепило тло
-        simple = _simple_on()
-        frame = PF is not None and _pf_active()
-        items = [('__main__', 'home', T('nav_home')), ('__menu__', 'menu', T('nav_settings'))]
-        if PF is not None:
-            items.append(('__photo__', 'photo', T('nav_photo_exit') if frame else T('nav_photo')))
-        items += [('__simple__', 'simple', T('nav_simple')), ('__about__', 'about', T('nav_about'))]
-        yy = 94
-        for key, ico, lab in items:
-            rect = pygame.Rect(14, yy, left - 28, 56)
-            on = (key == active_key and not frame and not (simple and key == '__main__')) or \
-                 (key == '__photo__' and frame) or (key == '__simple__' and simple)
-            fill_rect(screen, C.ACCENT_D if on else C.SIDEBAR, rect, radius=12)
-            if on:
-                stroke_rect(screen, C.ACCENT, rect, 1, radius=12)
-            col = C.BLUE if on else C.TEXT2
-            if ico == 'home':
-                text_at(screen, '⌂', FNT_MED, col, 42, rect.centery, 'mc')
-            elif ico == 'menu':
-                text_at(screen, '⚙', FNT_MED, col, 42, rect.centery, 'mc')
-            elif ico == 'photo':
-                _photo_icon(42, rect.centery, col)
-            elif ico == 'simple':
-                _simple_icon(42, rect.centery, col)
-            else:
-                GUI.info_icon(screen, 42, rect.centery, 10, col)
-            text_at(screen, lab, GUI.fit_font(lab, left - 96, 21, False), C.WHITE if on else C.TEXT2, 70,
-                    rect.centery, 'ml')
-            if key == '__simple__':
-                GUI.HITS.append(('photo:simple', rect))
-            elif key == '__main__':
-                MAIN_RECTS[key] = rect
-                if simple:
-                    GUI.HITS.append(('photo:home', rect))
-            else:
-                MAIN_RECTS[key] = rect
-            yy += 68
+        MAIN_RECTS.pop('__photo__', None)
+        _sidebar_items(left, y_end)
     except Exception as e:
         print('sidebar v713:', e)
     return left
@@ -15573,7 +15525,6 @@ def _fc_lines(uk, maxw=None):
 # ════════════════════════════════════════════════════════════════════════════
 import guest_theme as GT
 
-i18n._TR.setdefault('nav_guest', ('Для гостей', 'For guests'))
 _GUEST = {'page': 0, 'switched': 0.0, 'shot': False, 'loop': 0}
 
 
@@ -15687,71 +15638,19 @@ def _tick_slideshow():
     return True
 
 
-def _guest_toggle():
-    on = not _guest_on()
-    db.set_setting('guest_mode', '1' if on else '0')
-    _GUEST.update(page=0, switched=time.time())
-    _reveal_ui()
-
-
 _photo_tap_v731 = _photo_tap
 
 
 def _photo_tap(act):
-    if act == 'photo:guest':
-        return _guest_toggle()
-    if _guest_on() and act in ('photo:simple', 'photo:home'):
-        _guest_toggle()                       # вибрали звичайний режим — тема вимикається
-        if act == 'photo:simple' and _simple_on():
-            return None                       # простий режим уже був увімкнений — повертаємось у нього
+    if act == 'photo:home' and _guest_on():
+        db.set_setting('guest_mode', '0')     # «Головна» повертає звичайний вигляд
     return _photo_tap_v731(act)
-
-
-_pf_toggle_frame_v731 = _pf_toggle_frame
-
-
-def _pf_toggle_frame():
-    if _guest_on():
-        _guest_toggle()
-        if _pf_active():
-            return None                       # фоторамка була ввімкнена до теми — повертаємось до неї
-    return _pf_toggle_frame_v731()
 
 
 def _guest_icon(cx, cy, col):
     """розгорнута книга"""
     for d in (-1, 1):
         pygame.draw.lines(screen, col, True, [(cx, cy - 6), (cx + d * 12, cy - 9), (cx + d * 12, cy + 7), (cx, cy + 10)], 2)
-
-
-_sidebar_v731 = _sidebar
-
-
-def _sidebar(active_key):
-    global _simple_on
-    guest, simple_on = _guest_on(), _simple_on
-    if guest:
-        _simple_on = lambda: False            # підсвічений лише «Для гостей»
-    try:
-        left = _sidebar_v731('' if guest and active_key == '__main__' else active_key)
-    finally:
-        _simple_on = simple_on
-    if guest and MAIN_RECTS.get('__main__'):
-        GUI.HITS.append(('photo:home', MAIN_RECTS['__main__']))
-    if not GT.available():
-        return left
-    about = MAIN_RECTS.get('__about__')
-    if about:
-        rect = about.move(0, 68)
-        if guest:
-            fill_rect(screen, C.ACCENT_D, rect, radius=12)
-            stroke_rect(screen, C.ACCENT, rect, 1, radius=12)
-        col = C.BLUE if guest else C.TEXT2
-        _guest_icon(42, rect.centery, col)
-        lab = T('nav_guest')
-        text_at(screen, lab, GUI.fit_font(lab, left - 96, 21, False), C.WHITE if guest else C.TEXT2, 70, rect.centery, 'ml')
-        GUI.HITS.append(('photo:guest', rect))
-    return left
 
 
 _hook_set_screen_v731 = _hook_set_screen
@@ -15765,6 +15664,245 @@ def _hook_set_screen(name):
             return db.get_setting('screen_id', 'air')
         db.set_setting('guest_mode', '0')     # явний вибір екрана з телефона вимикає тему
     return _hook_set_screen_v731(name)
+
+
+HOOKS['set_screen'] = _hook_set_screen
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.33 — «Теми»: проста, детальна, фоторамка й релігійна на одній сторінці. Увімкнена завжди одна.
+#  Зірочка (themes_fav) — тема є ще й у боковій панелі для швидкого перемикання.
+#  Сторінка живе поверх головного екрана (State.MAIN) і сама закривається за хвилину без дотиків.
+# ════════════════════════════════════════════════════════════════════════════
+_THEMES = {'open': False, 'thumbs': {}}
+THEMES_IDLE = 60
+# ключ: (назва, опис) українською й англійською
+THEMES = {
+    'simple': (('Проста', 'Великі цифри, по черзі'), ('Simple', 'Big numbers, in turn')),
+    'detail': (('Детальна', 'Усі датчики й графіки'), ('Detailed', 'All sensors and charts')),
+    'photo': (('Фоторамка', 'Ваші фото з годинником'), ('Photo frame', 'Your photos with a clock')),
+    'faith': (('Релігійна', 'Картини й біблійні вірші'), ('Faith', 'Paintings and Bible verses')),
+}
+
+
+def _theme_keys():
+    return [k for k in THEMES if not (k == 'photo' and PF is None) and not (k == 'faith' and not GT.available())]
+
+
+def _theme_now():
+    if _guest_on():
+        return 'faith'
+    if _pf_active():
+        return 'photo'
+    return 'simple' if _simple_on() else 'detail'
+
+
+def _theme_favs():
+    fav = db.get_setting('themes_fav', 'photo,simple').split(',')
+    return [k for k in _theme_keys() if k in fav]
+
+
+def _theme_star(key):
+    fav = _theme_favs()
+    fav = [k for k in fav if k != key] if key in fav else fav + [key]
+    db.set_setting('themes_fav', ','.join(fav))
+
+
+def _theme_set(key):
+    if key == 'faith':
+        if not _guest_on():
+            _GUEST.update(page=0, switched=time.time())
+        db.set_setting('guest_mode', '1')
+        return
+    db.set_setting('guest_mode', '0')
+    if key == 'photo':
+        if not _pf_active():
+            _pf_toggle_frame()
+        return
+    db.set_setting('photo_frame', '0')
+    db.set_setting('simple_mode', '1' if key == 'simple' else '0')
+    amb = db.get_setting('screen_id', 'air') in AMB_SCREENS
+    if key == 'simple' and not amb:
+        db.set_setting('screen_id', 'amb_air')
+    elif key == 'detail' and (amb or _pf_active()):
+        db.set_setting('screen_id', 'air')
+    _AMB['last_switch'] = time.time()
+
+
+def _theme_icon(key, cx, cy, col):
+    if key == 'photo':
+        _photo_icon(cx, cy, col)
+    elif key == 'simple':
+        _simple_icon(cx, cy, col)
+    elif key == 'faith':
+        _guest_icon(cx, cy, col)
+    elif key == 'detail':                     # графік
+        for i, h in enumerate((8, 14, 11, 18)):
+            pygame.draw.rect(screen, col, (cx - 11 + i * 6, cy + 9 - h, 4, h))
+    else:                                     # «Теми» — чотири плитки
+        for dx in (-6, 6):
+            for dy in (-6, 6):
+                pygame.draw.rect(screen, col, (cx + dx - 4, cy + dy - 4, 9, 9), 2, border_radius=2)
+
+
+def _sidebar_items(left, y_end):
+    """Пункти бокової панелі: головна й улюблені теми, під рискою — «Теми» та налаштування."""
+    uk = _uk()
+    favs, page = _theme_favs(), _THEMES['open']
+    cur = _theme_now()
+    items = [('home', T('nav_home'))] + [(k, THEMES[k][0 if uk else 1][0]) for k in favs]
+    items += [None, ('themes', 'Теми' if uk else 'Themes'), ('__menu__', T('nav_settings')), ('__about__', T('nav_about'))]
+    # тема без зірочки, з якої «Головна» виводить, підсвічує «Теми»
+    active = 'themes' if page else cur if cur in favs else 'themes' if cur in ('photo', 'faith') else 'home'
+    step = min(66, (y_end - 94 - 14) // (len(items) - 1))
+    yy = 94
+    for item in items:
+        if item is None:
+            pygame.draw.line(screen, C.BORDER, (24, yy + 2), (left - 24, yy + 2), 1)
+            yy += 14
+            continue
+        key, lab = item
+        rect = pygame.Rect(14, yy, left - 28, step - 10)
+        on = key == active
+        if on:
+            fill_rect(screen, C.ACCENT_D, rect, radius=12)
+            stroke_rect(screen, C.ACCENT, rect, 1, radius=12)
+        col = C.BLUE if on else C.TEXT2
+        if key in ('home', '__menu__'):
+            text_at(screen, '⌂' if key == 'home' else '⚙', FNT_MED, col, 42, rect.centery, 'mc')
+        elif key == '__about__':
+            GUI.info_icon(screen, 42, rect.centery, 10, col)
+        else:
+            _theme_icon(key, 42, rect.centery, col)
+        text_at(screen, lab, GUI.fit_font(lab, left - 100, 21, False), C.WHITE if on else C.TEXT2, 70, rect.centery, 'ml')
+        if key.startswith('__'):
+            MAIN_RECTS[key] = rect
+        else:
+            if key == 'home':
+                MAIN_RECTS['__main__'] = rect
+            GUI.HITS.append((f'photo:{key}' if key in ('home', 'themes') else f'photo:theme:{key}', rect))
+        yy += step
+
+
+def _theme_thumb(key, w, h):
+    k = (key, w, h)
+    if k not in _THEMES['thumbs']:
+        try:
+            img = pygame.image.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'themes', key + '.jpg')).convert()
+            _THEMES['thumbs'][k] = pygame.transform.smoothscale(img, (w, h))
+        except Exception as e:
+            print('theme thumb:', e)
+            _THEMES['thumbs'][k] = None
+    return _THEMES['thumbs'][k]
+
+
+def _star(cx, cy, r, on):
+    pts = [(cx + (r if i % 2 == 0 else r * 0.42) * math.sin(i * math.pi / 5),
+            cy - (r if i % 2 == 0 else r * 0.42) * math.cos(i * math.pi / 5)) for i in range(10)]
+    pygame.draw.polygon(screen, _A_YEL if on else C.TEXT2, pts, 0 if on else 2)
+
+
+def draw_themes():
+    global MAIN_RECTS
+    MAIN_RECTS = {}
+    GUI.HITS.clear()
+    uk = _uk()
+    screen.fill(C.BG)
+    left = _sidebar('__themes__')
+    x0, gap = left + 36, 24
+    text_at(screen, 'Теми екрана' if uk else 'Screen themes', _wf(34, True), C.WHITE, x0, 40, 'ml')
+    sub = ('Торкніться, щоб увімкнути. Зірочка — показувати в боковому меню.' if uk
+           else 'Tap to turn on. Star: show in the side menu.')
+    text_at(screen, sub, _wf(19), C.TEXT2, x0, 80, 'ml')
+    cur, favs = _theme_now(), _theme_favs()
+    cw, ch = (C.W - x0 - 36 - gap) // 2, (C.H - 106 - 14 - 12) // 2
+    th = ch - 86
+    tw = th * 16 // 9
+    for i, key in enumerate(_theme_keys()):
+        r = pygame.Rect(x0 + (i % 2) * (cw + gap), 106 + (i // 2) * (ch + 12), cw, ch)
+        on = key == cur
+        fill_rect(screen, C.ACCENT_D if on else C.PANEL, r, radius=16)
+        stroke_rect(screen, C.ACCENT if on else C.BORDER, r, 3 if on else 1, radius=16)
+        img = _theme_thumb(key, tw, th)
+        if img:
+            screen.blit(img, (r.centerx - tw // 2, r.top + 12))
+        name, desc = THEMES[key][0 if uk else 1]
+        text_at(screen, name, _wf(25, True), C.WHITE, r.left + 18, r.bottom - 50, 'ml')
+        text_at(screen, desc, _wf(17), C.TEXT2, r.left + 18, r.bottom - 21, 'ml')
+        if on:
+            text_at(screen, 'увімкнено' if uk else 'on', _wf(17, True), C.BLUE, r.right - 74, r.bottom - 48, 'mr')
+        star = pygame.Rect(r.right - 70, r.bottom - 72, 70, 72)      # велика зона для пальця
+        _star(star.centerx, star.centery, 17, key in favs)
+        GUI.HITS.append((f'photo:star:{key}', star))                 # зірочка — раніше за картку
+        GUI.HITS.append((f'photo:theme:{key}', r))
+    pygame.display.update()
+
+
+def _themes_open():
+    return _THEMES['open'] and not _GUEST['shot']
+
+
+_dcs_v733_prev = _dcs_v46
+
+
+def _dcs_v46():
+    if _themes_open():
+        draw_themes()
+    else:
+        _dcs_v733_prev()
+
+
+_page_screen_v733 = _page_screen
+
+
+def _page_screen(delta):
+    if _themes_open():
+        _THEMES['open'] = False               # свайп закриває сторінку
+        return None
+    return _page_screen_v733(delta)
+
+
+_tick_slideshow_v733 = _tick_slideshow
+
+
+def _tick_slideshow():
+    if not _themes_open():
+        return _tick_slideshow_v733()
+    if time.time() - _ui_last_touch[0] < THEMES_IDLE:
+        return False
+    _THEMES['open'] = False
+    return True
+
+
+_photo_tap_v733 = _photo_tap
+
+
+def _photo_tap(act):
+    what, _, key = act.split(':', 1)[1].partition(':')
+    if what == 'themes':
+        _THEMES['open'] = True
+        _reveal_ui()
+    elif what == 'star':
+        _theme_star(key)
+        _reveal_ui()
+    elif what == 'theme':
+        _THEMES['open'] = False
+        _theme_set(key)
+        _ui_last_touch[0] = time.time()
+        _ui_shown[0] = not _auto_hide_enabled()      # одразу показуємо тему на весь екран
+    else:
+        if what == 'home':
+            _THEMES['open'] = False
+        return _photo_tap_v733(act)
+    return None
+
+
+_hook_set_screen_v733 = _hook_set_screen
+
+
+def _hook_set_screen(name):
+    _THEMES['open'] = False
+    return _hook_set_screen_v733(name)
 
 
 HOOKS['set_screen'] = _hook_set_screen
