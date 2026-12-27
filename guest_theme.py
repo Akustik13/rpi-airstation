@@ -52,7 +52,16 @@ VERSES = {
     'fog': (_LAMP,),
     'night': (_LAMP, ('Хваліть Його, сонце і місяць, прославляйте Його, усі ясні зорі.', 'Псалом 148:3')),
 }
-_PICTURE = {'clear': 'clear', 'rain': 'rain', 'storm': 'rain', 'night': 'night'}
+# краєвиди екрана «verse»: файл, місце на картині, координати для погоди там
+LANDSCAPES = (
+    ('verse_night.jpg', 'Маттергорн, Швейцарія', 45.9763, 7.6586),
+    ('verse_cloud.jpg', 'Анди, Еквадор', -1.4693, -78.8175),
+    ('verse_clear.jpg', 'Скелясті гори, Вайомінг', 43.1842, -109.6544),
+    ('verse_rain.jpg', 'Массачусетс, США', 42.3014, -72.5879),
+)
+SKY = {'clear': 'ясно', 'partly': 'мінливо', 'cloud': 'хмарно', 'fog': 'туман', 'rain': 'дощ', 'snow': 'сніг',
+       'storm': 'гроза'}
+GREY = (128, 108, 84)
 
 _fonts, _images = {}, {}
 
@@ -154,42 +163,76 @@ def _scale(surf, x, y, w, score):
         pygame.draw.circle(surf, LEVELS[min(2, int(score))], (cx, y + h // 2), 7)
 
 
-def _footer(surf, ctx):
+def _fit(s, sizes, width):
+    """Найбільший розмір, за якого рядок уміщається, або найменший."""
+    return next((n for n in sizes if _font(n).size(s)[0] <= width), sizes[-1])
+
+
+def _cell(surf, cell, x, w):
+    """Назва місця, велика температура й дрібніше — вологість або стан неба."""
+    name, value, extra, live = cell
+    _text(surf, name, _fit(name, (36, 32, 28, 24), w), RED if live else GREY, (x, 594), 'midleft')
+    r = _text(surf, value, 72, INK if live else GREY, (x, 652), 'midleft')
+    if extra:
+        room = x + w - r.right - 12
+        _text(surf, extra, _fit(extra, (40, 36, 32, 28), room), INK if live else GREY, (r.right + 12, 660), 'midleft')
+
+
+def _band(surf, ctx):
+    """Низ кожного екрана: повітря з порадою, надворі й кімнати (понад три — сторінками по 8 с)."""
     score = ctx['air_score']
-    _text(surf, 'Повітря', 30, RED, (70, 616), 'midleft')
-    _scale(surf, 190, 608, 330, score)
+    _text(surf, 'Повітря', 38, RED, (62, 540), 'midleft')
+    _scale(surf, 206, 532, 240, score)
     col = INK if score is None else tuple(int(c * 0.68) for c in LEVELS[min(2, int(score))])
-    r = _text(surf, ctx['air_head'], 38, col, (550, 614), 'midleft')
-    size = next((n for n in (32, 29, 26) if _font(n).size(ctx['air_advice'])[0] <= 1210 - r.right - 18), 23)
-    _text(surf, ctx['air_advice'], size, INK, (r.right + 18, 616), 'midleft')
-    x = 70
-    for name, val in (('Надворі', ctx['outdoor']), ('Удома', ctx['indoor'])):
-        if val:
-            r = _text(surf, name, 30, RED, (x, 662), 'midleft')
-            x = _text(surf, val, 30, INK, (r.right + 10, 662), 'midleft').right + 60
+    r = _text(surf, ctx['air_head'], 50, col, (472, 536), 'midleft')
+    adv = ctx['air_advice']
+    room = 1218 - r.right - 20
+    if _font(34).size(adv)[0] > room:         # здалеку має читатися: лишаємо головну пораду
+        adv = adv.split(',')[0] + '.'
+    _text(surf, adv, _fit(adv, (42, 38, 34, 30), room), INK, (r.right + 20, 539), 'midleft')
+    rooms = ctx['rooms']
+    pages = max(1, (len(rooms) + 2) // 3)
+    page = ctx['room_page'] % pages
+    cells = ([ctx['outdoor']] if ctx['outdoor'] else []) + rooms[page * 3:page * 3 + 3]
+    w = 1156 // 4
+    for i, cell in enumerate(cells):
+        x = 62 + i * w
+        if i:
+            pygame.draw.line(surf, GOLD, (x - 14, 580), (x - 14, 680), 2)
+        _cell(surf, cell, x, w - 28)
+    for k in range(pages if pages > 1 else 0):
+        pygame.draw.circle(surf, INK if k == page else GOLD, (1212, 630 + int((k - (pages - 1) / 2) * 20)), 5)
 
 
 def draw(surf, page, ctx):
-    """ctx: time, date, slot, weather, day, outdoor, indoor, air_score, air_head, air_advice."""
+    """ctx: time, date, slot, weather, day, air_score, air_head, air_advice, room_page;
+    outdoor і rooms — клітинки (назва, температура, доповнення, чи є зв'язок);
+    landscape — номер краєвиду, place — (температура, стан неба) у тому місці або None."""
     kind = verse_kind(ctx['weather'], ctx['day'])
-    name = page if page != 'verse' else 'verse_' + _PICTURE.get(kind, 'cloud')
-    surf.blit(_image(name + '.jpg'), (0, 0))
     if page == 'nativity':
-        _text(surf, ctx['time'], 112, INK, (1214, 40), 'topright')
-        _text(surf, ctx['date'], 34, INK, (1214, 158), 'topright')
-        cx = 888
-        _text(surf, 'Христос народився!', 53, RED, (cx, 258), 'center', title=True)
-        for x0, x1 in ((cx - 170, cx - 28), (cx + 28, cx + 170)):
-            pygame.draw.line(surf, GOLD, (x0, 312), (x1, 312), 2)
-        pygame.draw.polygon(surf, GOLD, [(cx, 300), (cx + 5, 308), (cx + 14, 312), (cx + 5, 316), (cx, 324),
-                                         (cx - 5, 316), (cx - 14, 312), (cx - 5, 308)])
-        _verse(surf, NATIVITY, (566, 350, 648, 222), (50, 46, 42, 38), 118)
+        surf.blit(_image('nativity.jpg'), (0, 0))
+        _text(surf, ctx['time'], 120, INK, (1214, 34), 'topright')
+        _text(surf, ctx['date'], _fit(ctx['date'], (38, 34, 30), 370), INK, (524, 92))
+        cx = 868
+        _text(surf, 'Христос народився!', 54, RED, (cx, 206), 'center', title=True)
+        _verse(surf, NATIVITY, (528, 254, 690, 234), (46, 42), 118)
     elif page == 'jesus':
-        _text(surf, ctx['time'], 112, INK, (62, 40))
-        _text(surf, ctx['date'], 34, INK, (66, 158))
-        _verse(surf, verse_for(page, kind, ctx['slot']), (62, 220, 476, 354), (48, 44, 40, 36, 32), 112)
+        surf.blit(_image('jesus.jpg'), (0, 0))
+        _text(surf, ctx['time'], 120, INK, (56, 34))
+        day, _, rest = ctx['date'].partition(', ')
+        for i, line in enumerate((day + ',', rest)):
+            _text(surf, line, _fit(line, (34, 30), 210), INK, (368, 62 + i * 38))
+        _verse(surf, verse_for(page, kind, ctx['slot']), (60, 180, 530, 312), (52, 48, 44, 40, 36, 32), 112)
     else:
-        _text(surf, ctx['time'], 112, CREAM, (84, 326), 'bottomleft', shadow=True)
-        _text(surf, ctx['date'], 36, CREAM, (1196, 316), 'bottomright', shadow=True)
-        _verse(surf, verse_for(page, kind, ctx['slot']), (70, 354, 1140, 224), (70, 64, 58, 52, 46), 126)
-    _footer(surf, ctx)
+        name, place, _lat, _lon = LANDSCAPES[ctx['landscape'] % len(LANDSCAPES)]
+        surf.blit(_image(name), (0, 0))
+        _text(surf, ctx['time'], 120, CREAM, (80, 292), 'bottomleft', shadow=True)
+        _text(surf, ctx['date'], 36, CREAM, (82, 66), shadow=True)
+        _text(surf, place, 38, CREAM, (1202, 64), 'topright', shadow=True)
+        if ctx['place']:
+            temp, sky = ctx['place']
+            _text(surf, 'там зараз', 34, CREAM, (1202, 110), 'topright', shadow=True)
+            r = _text(surf, sky, 44, CREAM, (1202, 266), 'bottomright', shadow=True)
+            _text(surf, temp, 104, CREAM, (r.left - 18, 284), 'bottomright', shadow=True)
+        _verse(surf, verse_for(page, kind, ctx['slot']), (62, 308, 1156, 190), (64, 58, 54, 50, 46, 42, 38), 112)
+    _band(surf, ctx)

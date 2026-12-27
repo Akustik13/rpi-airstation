@@ -15574,7 +15574,7 @@ def _fc_lines(uk, maxw=None):
 import guest_theme as GT
 
 i18n._TR.setdefault('nav_guest', ('Для гостей', 'For guests'))
-_GUEST = {'page': 0, 'switched': 0.0, 'shot': False}
+_GUEST = {'page': 0, 'switched': 0.0, 'shot': False, 'landscape': 0}
 
 
 def _guest_on():
@@ -15604,14 +15604,25 @@ def _guest_ctx():
     now = datetime.now()
     d = net.get()
     cur = (d.get('cur') or {}) if time.time() - (d.get('ts') or 0) < 3 * 3600 else {}
-    comma = lambda s: s.replace('.', ',')
+    # v7.32: кімнати великими цифрами й погода в місці, яке на картині
+    deg = lambda v, dig=1: _deg(v, sign=dig == 0 and round(_tconv(v)) > 0, dig=dig).replace('.', ',')
+    pct = lambda v: f'{v:.0f}%' if v is not None else ''
     o = _out_tag()
-    outdoor = ''
+    outdoor = None
     if o and o.get('t') is not None:
-        sky = _wmo_text(cur.get('code'), True).lower()
-        outdoor = comma(_deg(o['t'], sign=_tconv(o['t']) > 0, dig=0)) + (f', {sky}' if sky else '')
-    t, h = cget('temperature'), cget('humidity')
-    indoor = ', '.join(([comma(_deg(t))] if t is not None else []) + ([f'вологість {h:.0f}%'] if h is not None else []))
+        sky = GT.SKY[_wmo_kind(cur['code'])] if cur.get('code') is not None else pct(o.get('h'))
+        outdoor = ('Надворі', deg(o['t'], 0), sky, True)
+    rooms = []
+    if cget('temperature') is not None:
+        rooms.append((_station_room() or 'Вдома', deg(cget('temperature')), pct(cget('humidity')), True))
+    for name, t, h, note, _col in _rooms_line(True):
+        live = not note.startswith('немає')     # _rooms_line: «немає зв'язку»
+        if t is not None:
+            rooms.append((name, deg(t), pct(h) if live else 'офлайн', live))
+    _n, _p, lat, lon = GT.LANDSCAPES[_GUEST['landscape'] % len(GT.LANDSCAPES)]
+    place = net.place_weather(lat, lon)
+    if place:
+        place = (deg(place['temp'], 0), GT.SKY[_wmo_kind(place['code'])] if place['code'] is not None else '')
     score = _guest_air_score()
     if score is None:
         head, advice = 'Немає даних', ''
@@ -15619,7 +15630,8 @@ def _guest_ctx():
         lvl, head, line, bold = _air_verdict(True)
         advice = bold if lvl else 'Усе в нормі.'
     return {'time': now.strftime('%H:%M'), 'date': _date_line(now, True), 'slot': int(time.time() // 600),
-            'weather': _wmo_kind(cur.get('code')), 'day': _is_daylight(), 'outdoor': outdoor, 'indoor': indoor,
+            'weather': _wmo_kind(cur.get('code')), 'day': _is_daylight(), 'outdoor': outdoor, 'rooms': rooms,
+            'room_page': int(time.time() // 8), 'landscape': _GUEST['landscape'], 'place': place,
             'air_score': score, 'air_head': head, 'air_advice': advice}
 
 
@@ -15642,6 +15654,13 @@ def _dcs_v46():
         _dcs_v731_prev()
 
 
+def _guest_step(delta):
+    """Наступний екран; з кожним колом — інший краєвид."""
+    loop, _GUEST['page'] = divmod(_GUEST['page'] + delta, len(GT.PAGES))
+    _GUEST['landscape'] = (_GUEST['landscape'] + loop) % len(GT.LANDSCAPES)
+    _GUEST['switched'] = time.time()
+
+
 _pf_active_v731 = _pf_active
 
 
@@ -15655,8 +15674,8 @@ _page_screen_v731 = _page_screen
 def _page_screen(delta):
     if not _guest_on():
         return _page_screen_v731(delta)
-    _GUEST['page'] = (_GUEST['page'] + delta) % len(GT.PAGES)
-    _GUEST['switched'] = _ui_last_touch[0] = time.time()
+    _guest_step(delta)
+    _ui_last_touch[0] = time.time()
 
 
 _tick_slideshow_v731 = _tick_slideshow
@@ -15672,8 +15691,7 @@ def _tick_slideshow():
     now = time.time()
     if now - _ui_last_touch[0] < max(per, 20) or now - _GUEST['switched'] < per:
         return False
-    _GUEST['page'] = (_GUEST['page'] + 1) % len(GT.PAGES)
-    _GUEST['switched'] = now
+    _guest_step(1)
     return True
 
 
