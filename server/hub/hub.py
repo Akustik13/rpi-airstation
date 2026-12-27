@@ -547,24 +547,28 @@ async def _gh_json(session, url):
         return await r.json()
 
 
+def _build_info(run):
+    """Збірка GitHub Actions → {sha, date, msg, build}; build: success | in_progress | failure…"""
+    c = run.get('head_commit') or {}
+    lines = [x for x in (c.get('message') or '').split('\n') if x.strip()] or ['']
+    # «Merge pull request #97 from …» нічого не каже — назва PR іде наступним рядком
+    msg = lines[1] if lines[0].startswith('Merge pull request') and len(lines) > 1 else lines[0]
+    return {'sha': run['head_sha'], 'date': c.get('timestamp') or run.get('created_at') or '',
+            'msg': msg[:120], 'build': run.get('conclusion') or run.get('status')}
+
+
 async def _latest(force=False):
-    """Останній коміт у server/ на main і стан збірки його образу (кеш 5 хв)."""
+    """Остання збірка образів сервера на main (кеш 5 хв). Порівнюємо саме зі збіркою, а не з останнім
+    комітом у server/: у образ вшито github.sha, а після злиття PR це коміт злиття — інший sha."""
     if not force and _latest_cache['v'] and time.time() - _latest_cache['t'] < 300:
         return _latest_cache['v']
     timeout = aiohttp.ClientTimeout(total=10)
     async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as s:
-        c = (await _gh_json(s, f'https://api.github.com/repos/{GH_REPO}/commits'
-                               f'?path=server&sha=main&per_page=1'))[0]
-        v = {'sha': c['sha'], 'date': c['commit']['committer']['date'],
-             'msg': (c['commit']['message'] or '').split('\n')[0][:120], 'build': None}
-        try:
-            runs = (await _gh_json(s, f'https://api.github.com/repos/{GH_REPO}/actions/runs'
-                                      f'?head_sha={c["sha"]}&per_page=10'))['workflow_runs']
-            run = next((x for x in runs if x.get('name') == 'server images'), None)
-            if run:
-                v['build'] = run['conclusion'] or run['status']   # success | in_progress | failure…
-        except Exception:
-            pass
+        runs = (await _gh_json(s, f'https://api.github.com/repos/{GH_REPO}/actions/workflows/'
+                                  f'server_images.yml/runs?branch=main&per_page=1'))['workflow_runs']
+    if not runs:
+        raise RuntimeError('збірок сервера ще немає')
+    v = _build_info(runs[0])
     _latest_cache.update(t=time.time(), v=v)
     return v
 
