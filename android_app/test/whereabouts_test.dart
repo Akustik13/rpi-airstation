@@ -1,7 +1,12 @@
 import 'package:airstation_app/services/whereabouts.dart';
 import 'package:airstation_app/ui/common.dart';
+import 'package:airstation_app/ui/where_health.dart';
 import 'package:airstation_app/ui/where_map_page.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 const fob = 'AA:BB:CC:DD:00:01', bed = 'AA:BB:CC:DD:00:02', room = 'AA:BB:CC:DD:00:03';
 
@@ -177,6 +182,83 @@ void main() {
       expect(mapColor(r, none).$2, 'немає даних');
       expect(mapColor(r, mapParams.first).$2, 'З брелоком');
     });
+  });
+
+  group('чого бракує на карті', () {
+    final t0 = DateTime.utc(2026, 12, 27, 9).millisecondsSinceEpoch ~/ 1000;
+    Map<String, dynamic> r(int dt, {bool place = true}) => {'ts': t0 + dt, if (place) ...{'lat': 50.45, 'lon': 30.52}};
+
+    test('перевірки без місця і перерви довші за годину, найдовші першими', () {
+      final rows = [r(0), r(900), r(1800, place: false), r(1800 + 7200), r(1800 + 7200 + 900, place: false), r(1800 + 7200 + 900 + 5400)];
+      final now = DateTime.fromMillisecondsSinceEpoch((t0 + 1800 + 7200 + 900 + 5400 + 600) * 1000);
+      final g = TrackGaps.of(rows, now: now);
+      expect(g.total, 6);
+      expect(g.noPlace, 2);
+      expect(g.gaps.length, 2);
+      expect(g.gaps.first.$2.difference(g.gaps.first.$1), const Duration(hours: 2));
+      expect(g.gaps.last.$2.difference(g.gaps.last.$1), const Duration(minutes: 90));
+      expect(gapsLine(g), 'Без місця: 2 з 6 · перерв без перевірок: 2');
+    });
+
+    test('після останньої перевірки — теж перерва; усе є — рядка немає', () {
+      final now = DateTime.fromMillisecondsSinceEpoch((t0 + 900 + 3 * 3600) * 1000);
+      final g = TrackGaps.of([r(0), r(900)], now: now);
+      expect(g.gaps.single.$1, DateTime.fromMillisecondsSinceEpoch((t0 + 900) * 1000));
+      final ok = TrackGaps.of([r(0), r(900)], now: DateTime.fromMillisecondsSinceEpoch((t0 + 1200) * 1000));
+      expect(ok.any, isFalse);
+      expect(gapsLine(ok), isNull);
+    });
+
+    test('у режимі «Точно» (раз на 2 хв) перерва — теж понад годину', () {
+      final g = TrackGaps.of([r(0), r(3000)], every: 2, now: DateTime.fromMillisecondsSinceEpoch((t0 + 3100) * 1000));
+      expect(g.gaps, isEmpty);
+    });
+
+    test('що заважає: дозвіл «Завжди» для фону, економія батареї, вимкнене місце', () {
+      final bg = WhereCfg(on: true)..applyPreset('balanced');
+      List<String> codes(WhereHealth h, WhereCfg c) => [for (final i in h.issues(c)) i.$1];
+      expect(codes(const WhereHealth(perm: LocationPermission.whileInUse, battery: false), bg), ['bg_perm', 'battery']);
+      expect(codes(const WhereHealth(perm: LocationPermission.always, battery: true), bg), isEmpty);
+      expect(codes(const WhereHealth(perm: LocationPermission.deniedForever), bg), ['perm']);
+      expect(codes(const WhereHealth(locOff: true, perm: LocationPermission.always), bg), ['loc_off']);
+      expect(codes(const WhereHealth(perm: LocationPermission.always), bg.copy()..geo = 'off'), ['geo_off']);
+      // «лише з відкритим додатком» — фону немає, тож ні «Завжди», ні батареї не треба
+      final open = WhereCfg(on: true)..applyPreset('eco');
+      expect(codes(const WhereHealth(perm: LocationPermission.whileInUse, battery: false), open.copy()..geo = 'coarse'), isEmpty);
+      // «Точно» тримає службу з типом location — «Завжди» не потрібне, батарея — так
+      final fg = WhereCfg(on: true)..applyPreset('precise');
+      expect(codes(const WhereHealth(perm: LocationPermission.whileInUse, battery: false), fg), ['battery']);
+      expect(codes(const WhereHealth(perm: LocationPermission.whileInUse, battery: false), WhereCfg()), isEmpty);
+    });
+
+    test('кнопка до кожної проблеми', () {
+      expect(whereFix('bg_perm')?.$1, 'Дозволити завжди');
+      expect(whereFix('battery')?.$1, 'Не обмежувати');
+      expect(whereFix('geo_off'), isNull, reason: 'без сторінки «Де я» під рукою вести нікуди');
+      expect(whereFix('geo_off', onSetup: () {})?.$1, 'Налаштувати');
+    });
+
+    test('коли і скільки — коротко', () {
+      final now = DateTime(2026, 12, 27, 18);
+      expect(whereWhen(DateTime(2026, 12, 27, 9, 5), now: now), '09:05');
+      expect(whereWhen(DateTime(2026, 12, 26, 22, 10), now: now), 'вчора 22:10');
+      expect(whereWhen(DateTime(2026, 12, 24, 7, 0), now: now), '24.12 07:00');
+      expect(whereRange(DateTime(2026, 12, 26, 13, 40), DateTime(2026, 12, 26, 17), now: now), 'вчора 13:40–17:00');
+      expect(whereRange(DateTime(2026, 12, 26, 22, 10), DateTime(2026, 12, 27, 7, 30), now: now), 'вчора 22:10 – 07:30');
+      expect(whereSpan(const Duration(hours: 2, minutes: 40)), '2 год 40 хв');
+      expect(whereSpan(const Duration(minutes: 55)), '55 хв');
+      expect(whereSpan(const Duration(hours: 3)), '3 год');
+    });
+  });
+
+  test('черга на сервер: точки, які записав фон, не губляться', () async {
+    SharedPreferences.setMockInitialValues({});
+    final p = await SharedPreferences.getInstance();
+    // фон (інший рушій) не зміг дослати свою точку — вона лежить у prefs повз кеш цього рушія
+    await SharedPreferencesStorePlatform.instance.setValue('StringList', 'flutter.where_queue', ['{"ts":1,"heard":{}}']);
+    await Whereabouts.enqueue(WhereRow(2));
+    expect(p.getStringList('where_queue')?.length, 2);
+    expect(await Whereabouts.queued(), 2);
   });
 
   test('вигляди карти — відкриті джерела без ключів', () {
