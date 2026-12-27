@@ -52,13 +52,9 @@ VERSES = {
     'fog': (_LAMP,),
     'night': (_LAMP, ('Хваліть Його, сонце і місяць, прославляйте Його, усі ясні зорі.', 'Псалом 148:3')),
 }
-# краєвиди екрана «verse»: файл, місце на картині, координати для погоди там
-LANDSCAPES = (
-    ('verse_night.jpg', 'Маттергорн, Швейцарія', 45.9763, 7.6586),
-    ('verse_cloud.jpg', 'Анди, Еквадор', -1.4693, -78.8175),
-    ('verse_clear.jpg', 'Скелясті гори, Вайомінг', 43.1842, -109.6544),
-    ('verse_rain.jpg', 'Массачусетс, США', 42.3014, -72.5879),
-)
+# краєвиди екрана «verse» під погоду за вікном; де їх кілька — змінюються з кожним колом екранів
+LANDSCAPES = {'clear': ('clear', 'cloud'), 'cloud': ('cloud', 'clear'), 'fog': ('cloud', 'clear'),
+              'snow': ('clear', 'cloud'), 'rain': ('rain',), 'storm': ('rain',), 'night': ('night',)}
 SKY = {'clear': 'ясно', 'partly': 'мінливо', 'cloud': 'хмарно', 'fog': 'туман', 'rain': 'дощ', 'snow': 'сніг',
        'storm': 'гроза'}
 GREY = (128, 108, 84)
@@ -178,8 +174,8 @@ def _cell(surf, cell, x, w):
         _text(surf, extra, _fit(extra, (40, 36, 32, 28), room), INK if live else GREY, (r.right + 12, 660), 'midleft')
 
 
-def _band(surf, ctx):
-    """Низ кожного екрана: повітря з порадою, надворі й кімнати (понад три — сторінками по 8 с)."""
+def _band(surf, ctx, outdoor=True):
+    """Низ кожного екрана: повітря з порадою, надворі й кімнати; усі не влізли — сторінками по 8 с."""
     score = ctx['air_score']
     _text(surf, 'Повітря', 38, RED, (62, 540), 'midleft')
     _scale(surf, 206, 532, 240, score)
@@ -191,9 +187,11 @@ def _band(surf, ctx):
         adv = adv.split(',')[0] + '.'
     _text(surf, adv, _fit(adv, (42, 38, 34, 30), room), INK, (r.right + 20, 539), 'midleft')
     rooms = ctx['rooms']
-    pages = max(1, (len(rooms) + 2) // 3)
+    first = [ctx['outdoor']] if outdoor and ctx['outdoor'] else []
+    n = 4 - len(first)
+    pages = max(1, -(-len(rooms) // n))
     page = ctx['room_page'] % pages
-    cells = ([ctx['outdoor']] if ctx['outdoor'] else []) + rooms[page * 3:page * 3 + 3]
+    cells = first + rooms[page * n:page * n + n]
     w = 1156 // 4
     for i, cell in enumerate(cells):
         x = 62 + i * w
@@ -207,7 +205,7 @@ def _band(surf, ctx):
 def draw(surf, page, ctx):
     """ctx: time, date, slot, weather, day, air_score, air_head, air_advice, room_page;
     outdoor і rooms — клітинки (назва, температура, доповнення, чи є зв'язок);
-    landscape — номер краєвиду, place — (температура, стан неба) у тому місці або None."""
+    loop — номер кола екранів."""
     kind = verse_kind(ctx['weather'], ctx['day'])
     if page == 'nativity':
         surf.blit(_image('nativity.jpg'), (0, 0))
@@ -224,15 +222,14 @@ def draw(surf, page, ctx):
             _text(surf, line, _fit(line, (34, 30), 210), INK, (368, 62 + i * 38))
         _verse(surf, verse_for(page, kind, ctx['slot']), (60, 180, 530, 312), (52, 48, 44, 40, 36, 32), 112)
     else:
-        name, place, _lat, _lon = LANDSCAPES[ctx['landscape'] % len(LANDSCAPES)]
-        surf.blit(_image(name), (0, 0))
+        views = LANDSCAPES[kind]
+        surf.blit(_image(f"verse_{views[ctx['loop'] % len(views)]}.jpg"), (0, 0))
         _text(surf, ctx['time'], 120, CREAM, (80, 292), 'bottomleft', shadow=True)
         _text(surf, ctx['date'], 36, CREAM, (82, 66), shadow=True)
-        _text(surf, place, 38, CREAM, (1202, 64), 'topright', shadow=True)
-        if ctx['place']:
-            temp, sky = ctx['place']
-            _text(surf, 'там зараз', 34, CREAM, (1202, 110), 'topright', shadow=True)
-            r = _text(surf, sky, 44, CREAM, (1202, 266), 'bottomright', shadow=True)
-            _text(surf, temp, 104, CREAM, (r.left - 18, 284), 'bottomright', shadow=True)
+        if ctx['outdoor']:                    # наша погода — на самому пейзажі, тож унизу її не повторюємо
+            name, temp, sky, _live = ctx['outdoor']
+            _text(surf, name, 38, CREAM, (1202, 64), 'topright', shadow=True)
+            r = _text(surf, sky, 52, CREAM, (1202, 266), 'bottomright', shadow=True)
+            _text(surf, temp, 130, CREAM, (r.left - 18, 292), 'bottomright', shadow=True)
         _verse(surf, verse_for(page, kind, ctx['slot']), (62, 308, 1156, 190), (64, 58, 54, 50, 46, 42, 38), 112)
-    _band(surf, ctx)
+    _band(surf, ctx, outdoor=page != 'verse')

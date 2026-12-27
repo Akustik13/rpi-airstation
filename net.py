@@ -209,29 +209,6 @@ def compare_all(lat, lon):
     threading.Thread(target=job, name='wx_compare', daemon=True).start()
 
 
-
-_PLACES = {}      # (lat, lon) → {'ts': коли отримано, 'try': коли востаннє пробували, 'cur': …}
-
-
-def place_weather(lat, lon):
-    """Погода зараз в іншому місці: {'temp', 'code'} або None. Не блокує: тягне у фоні раз на 15 хв,
-    після помилки пробує знову за хвилину."""
-    p = _PLACES.setdefault((lat, lon), {'ts': 0.0, 'try': 0.0, 'cur': None})
-    now = time.time()
-    if now - p['ts'] > 900 and now - p['try'] > 60:
-        p['try'] = now
-
-        def job():
-            try:
-                w = fetch_provider('om_best', lat, lon)
-                if w.get('temp') is not None:
-                    p.update(cur={'temp': w['temp'], 'code': w.get('code')}, ts=time.time())
-            except Exception as e:
-                print('place weather:', e)
-        threading.Thread(target=job, name='wx_place', daemon=True).start()
-    return p['cur'] if now - p['ts'] < 3 * 3600 else None
-
-
 def _row_kp(row):
     """Витягує (time_str, kp) з рядка NOAA — байдуже, це dict чи list."""
     try:
