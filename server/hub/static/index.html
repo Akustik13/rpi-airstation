@@ -619,7 +619,7 @@ function extCard(t){const v=t.vals||{},c=t.cfg,live=t.link?(t.link==='ok'||t.lin
     (L.ts?` · станція забрала ${fmtDt(Date.now()/1000-L.ts)} тому${L.new?` (+${L.new})`:''}`:'')]);
   if(!c)kv.push(['Налаштування','ще не прочитані (станція читає їх раз на 6 год)']);
   if(t.fw)kv.push(['Прошивка',esc(t.fw)+(t.fw_avail&&verGt(t.fw_avail,t.fw)?(verGt('1.9',t.fw)?` · є ${esc(t.fw_avail)}, але оновлення по Bluetooth — з прошивки 1.9 (один раз кабелем)`:` · є нова ${esc(t.fw_avail)}`):' · остання'),1]);
-  return `<div class="card${live?'':' stale'}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>${esc(t.name||t.mac)}${t.outdoor?' <span class="muted">· картка «Надворі»</span>':''}</b>
+  return `<div class="card${live?'':' stale'}"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>${esc(t.label||t.name||t.mac)}${t.outdoor?' <span class="muted">· картка «Надворі»</span>':''}</b>
     ${t.link?linkPill(t):''}</div>
     ${v.battery_low===1?'<div style="color:var(--bad);margin:4px 0">⚠ Батарея розряджена</div>':''}
     <div style="margin:6px 0 10px">${live&&vals?vals:'<span class="muted">немає свіжих даних</span>'}</div>
@@ -642,7 +642,7 @@ async function extOta(b){const mac=b.dataset.extota;
 // кілька міток: що станція показує в картці «Надворі» (tag_show, tag_rotate_s)
 let tagShow=null;
 function tagShowCard(L){const cur=tagShow?.tag_show||'outdoor',per=tagShow?.tag_rotate_s||'8';
-  const o=[['outdoor','мітку «Надворі»'],['rotate','усі мітки по черзі']].concat(L.filter(t=>!t.outdoor).map(t=>[t.mac,'лише '+(t.name||t.mac)]));
+  const o=[['outdoor','мітку «Надворі»'],['rotate','усі мітки по черзі']].concat(L.filter(t=>!t.outdoor).map(t=>[t.mac,'лише '+(t.label||t.name||t.mac)]));
   return `<div class="card"><div class="kv"><div>На станції в картці «Надворі» показувати</div><div><select id="tagshow">${o.map(([v,n])=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(n)}</option>`).join('')}</select></div>
     <div>По черзі — кожні</div><div><select id="tagrot"${cur==='rotate'?'':' disabled'}>${[3,5,8,10,15,30,60].map(s=>`<option value="${s}"${s==per?' selected':''}>${s} с</option>`).join('')}</select></div></div>
     <div class="muted" style="margin-top:6px">Дані «Надворі» для сервера, графіків і додатка завжди з мітки «Надворі».</div></div>`}
@@ -1128,7 +1128,7 @@ const PG_TPL=[['Лише фото',()=>[]],['Годинник',()=>[{k:'clock',x
   ['Усе',()=>JSON.parse(PG.DEF)]];
 const pgTags=()=>(state?.ext||[]).filter(e=>e&&e.mac);
 const pgTagKey=mac=>'tag_'+String(mac).toUpperCase().replace(/:/g,'');
-const pgTagName=e=>(e.room||'').trim()||(e.kind==='outdoor'?'Надворі':(e.name||'').trim()||'Мітка '+String(e.mac).replace(/:/g,'').slice(-4));
+const pgTagName=e=>(e.room||'').trim()||(e.kind==='outdoor'?'Надворі':(e.label||e.name||'').trim()||'Мітка '+String(e.mac).replace(/:/g,'').slice(-4));
 function pgClamp(i){i.w=Math.max(1,Math.min(PG.C,i.w|0));i.h=Math.max(1,Math.min(PG.R,i.h|0));i.x=Math.max(0,Math.min(PG.C-i.w,i.x|0));i.y=Math.max(0,Math.min(PG.R-i.h,i.y|0));return i}
 function pgName(i){if(i.k!=='val')return{clock:'Годинник',date:'Дата',wx:i.s==='icon'?'Погода (значок)':'Погода',alerts:'Попередження'}[i.k];
   const v=i.v||'temperature';let n=PG_VALS[v]||(pgTags().find(e=>pgTagKey(e.mac)===v)?pgTagName(pgTags().find(e=>pgTagKey(e.mac)===v)):'Мітка');

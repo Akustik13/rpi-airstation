@@ -12453,7 +12453,7 @@ def _tag_view():
     d['ts'] = t['ts']
     d['_mac'] = t['mac']
     uk = _uk()
-    nm = t['name'] or (('Мітка ' if uk else 'Tag ') + t['mac'].replace(':', '')[-4:])
+    nm = t['title'] or ('' if t['outdoor'] else t.get('room')) or (('Мітка ' if uk else 'Tag ') + t['mac'].replace(':', '')[-4:])
     title = (('Надворі · ' if uk else 'Outdoor · ') + nm) if t['outdoor'] else nm
     return d, title, i, len(tags)
 
@@ -12544,7 +12544,7 @@ def _tag_show_label(m, lst, uk):
     if mode == 'rotate':
         return 'Показ: по черзі' if uk else 'Show: rotate'
     d = next((x for x in lst if x['mac'] == mode), None)
-    nm = (d or {}).get('name') or mode.replace(':', '')[-4:]
+    nm = (d or {}).get('label') or (d or {}).get('name') or mode.replace(':', '')[-4:]
     return (f'Показ: {nm}' if uk else f'Show: {nm}')[:22]
 
 
@@ -12613,7 +12613,7 @@ def _draw_menu_ext():
         opened = d['mac'] == sel
         rect = pygame.Rect(x + 16, yy, full - 32, rh)
         v = d.get('vals') or {}
-        t1 = ' · '.join(t for t in (_room_label(d, uk), d.get('name') or ('датчик' if uk else 'sensor'),
+        t1 = ' · '.join(t for t in (_room_label(d, uk), d.get('label') or d.get('name') or ('датчик' if uk else 'sensor'),
                                      d.get('sensor') or '', d['mac'][-5:]) if t)
         age = d.get('age')
         live = d.get('link') in ('ok', 'gaps') and age is not None and age < 600
@@ -13007,7 +13007,7 @@ def _pf_tags():
     uk = _uk()
     out = []
     try:
-        names = {t['mac']: t.get('name') for t in m.live_tags(max_age=7 * 86400)}
+        names = {t['mac']: t.get('title') for t in m.live_tags(max_age=7 * 86400)}
         main_mac = m._ext_mac()
         for mac in m.bound():
             if mac == main_mac:
@@ -13072,7 +13072,7 @@ def _pf_tag_items(key, uk):
         if _tag_key(t['mac']) != key:
             continue
         v = t.get('vals') or {}
-        name = _pf_tag_name(t, t.get('name') or '', t['mac'], uk)
+        name = _pf_tag_name(t, t.get('title') or '', t['mac'], uk)
         return _pf_vals_items(key, name, v.get('temperature'), v.get('humidity'), v.get('pressure'),
                               t.get('kind') == 'outdoor', uk)
     return []                               # мітку давно не чути — нічого не показуємо
@@ -13760,7 +13760,7 @@ def _pg_val(w):
                 return None
             vals = tg.get('vals') or {}
             t, h, p = vals.get('temperature'), vals.get('humidity'), vals.get('pressure')
-            name = _pf_tag_name(tg, tg.get('name') or '', tg['mac'], uk)
+            name = _pf_tag_name(tg, tg.get('title') or '', tg['mac'], uk)
             outdoor = tg.get('kind') == 'outdoor'
             fe = feels_like(t, h, _wind_kmh()) if outdoor else None
         tu = db.get_setting('temp_unit', 'c')
@@ -14255,7 +14255,7 @@ def _rooms_line(uk):
             if t.get('outdoor') or t.get('kind') == 'outdoor':
                 continue
             v = t.get('vals') or {}
-            nm = t.get('room') or (('мітка ' if uk else 'tag ') + t['mac'].replace(':', '')[-4:])   # v7.29: без «AirSens-…»
+            nm = t.get('room') or t.get('title') or (('мітка ' if uk else 'tag ') + t['mac'].replace(':', '')[-4:])   # v7.29: без «AirSens-…»
             tv = v.get('temperature')
             note, col = '', None
             hv = v.get('humidity')
@@ -14284,7 +14284,10 @@ def _out_tag():
             m = _ext_mod()
             for tg in (m.live_tags() if m else []):
                 if tg.get('outdoor'):
-                    name = tg.get('name') or ''
+                    # v7.34: назва з додатка («Тераса»), інакше місце («Балкон»); заводську «AirSens-…» не показуємо
+                    name = tg.get('title') or tg.get('room') or ''
+                    if name.casefold() in ('надворі', 'outdoor'):      # «Надворі» вже є в заголовку картки
+                        name = ''
                     break
         except Exception:
             pass
@@ -14363,7 +14366,7 @@ def draw_amb_air():
     o = _out_tag()
     if o and o.get('t') is not None:
         card = _glass((56, hr_.bottom + 18, 450, 138), 26, 20)
-        lab = ('Надворі · ' + (f'мітка «{o["name"]}»' if o['name'] else ('мітка' if o['src'] == 'tag' else 'інтернет'))) if uk \
+        lab = ('Надворі · ' + (o['name'] or ('мітка' if o['src'] == 'tag' else 'інтернет'))) if uk \
             else ('Outdoor · ' + (o['name'] or ('tag' if o['src'] == 'tag' else 'internet')))
         if o['src'] == 'tag':
             _tag_icon(card.x + 26, card.y + 28, dim)
@@ -14657,7 +14660,7 @@ def draw_amb_wx():
     r = _atext(hdr, 24, (255, 255, 255), 56, 44, 'tl', bold=True)
     tail = ''
     if o and o['src'] == 'tag':
-        tail = (f' · мітка «{o["name"]}»' if o['name'] else ' · мітка') if uk else f' · tag {o["name"]}'
+        tail = ' · ' + (o['name'] or ('мітка' if uk else 'tag'))
     _atext(tail + ' · ' + _date_line(now, uk), 24, dim, r.right, 44, 'tl')
     _clock_big()
     # ліва колонка
