@@ -15610,11 +15610,11 @@ def _guest_ctx():
     o = _out_tag()
     outdoor = None
     if o and o.get('t') is not None:
-        sky = GT.SKY[_wmo_kind(cur['code'])] if cur.get('code') is not None else pct(o.get('h'))
-        outdoor = ('Надворі', deg(o['t'], 0), sky)
+        sky = GT.SKY[_wmo_kind(cur['code'])] if cur.get('code') is not None else ''
+        outdoor = ('Надворі', deg(o['t'], 0), sky or pct(o.get('h')), pct(o.get('h')) if sky else '')
     home = None
     if cget('temperature') is not None:
-        home = (_station_room() or 'Вдома', deg(cget('temperature')), pct(cget('humidity')))
+        home = (_station_room() or 'Вдома', deg(cget('temperature')), pct(cget('humidity')), '')
     score = _guest_air_score()
     if score is None:
         head, advice = 'Немає даних', ''

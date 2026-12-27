@@ -165,12 +165,14 @@ def _fit(s, sizes, width):
 
 def _cell(surf, cell, x, w):
     """Назва місця, велика температура й дрібніше — вологість або стан неба."""
-    name, value, extra = cell
+    name, value, extra, small = cell
     _text(surf, name, _fit(name, (30, 27, 24, 21), w), RED, (x, 611), 'midleft')
     r = _text(surf, value, 66, INK, (x, 659), 'midleft')
     if extra:
         room = x + w - r.right - 10
         _text(surf, extra, _fit(extra, (36, 32, 28, 24), room), INK, (r.right + 10, 667), 'midleft')
+    if small:                                 # вологість надворі — дрібно над станом неба
+        _text(surf, small, 30, INK, (r.right + 12, 636), 'midleft')
 
 
 def _divider(surf, x):
@@ -209,7 +211,7 @@ def _summary(surf, ctx, scale=False):
 
 def draw(surf, page, ctx):
     """ctx: time, date, slot, loop (номер кола екранів), weather, day, air_score, air_head, air_advice;
-    outdoor і home — клітинки (назва, температура, доповнення) або None."""
+    outdoor і home — клітинки (назва, температура, доповнення, дрібний рядок над ним) або None."""
     kind = verse_kind(ctx['weather'], ctx['day'])
     if page == 'nativity':
         surf.blit(_image('nativity.jpg'), (0, 0))
