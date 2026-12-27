@@ -6,6 +6,7 @@ import 'with_me.dart';
 
 /// Демо «Де я» (?demo=1&page=where|wheremap): мітки демо-станції — спальня 7C22, брелок B40C;
 /// доба: ніч у спальні, ранок біля станції, дорога на роботу з брелоком, обід «не вдома», вечір удома.
+/// `&gaps=1` — як у людини без дозволу «Завжди» й з економією батареї: удень точки без місця і перерва.
 const _fob = 'D4:8A:FC:12:B4:0C', _bed = 'D4:8A:FC:12:7C:22';
 const _home = (50.4501, 30.5234), _work = (50.4100, 30.6300);
 
@@ -93,6 +94,10 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
         : hr < 22.5
         ? ('station', 0.0)
         : ('bed', 0.0);
+    // &gaps=1: Android приспав додаток 14:00–16:40, а фонові перевірки 9:30–18:00 ішли без місця
+    final gaps = Uri.base.queryParameters['gaps'] == '1';
+    if (gaps && hr >= 14 && hr < 16.7) continue;
+    final noPlace = gaps && hr >= 9.5 && hr < 18 && m % 60 != 0;
     final lat = _home.$1 + (_work.$1 - _home.$1) * k + j(0.0012), lon = _home.$2 + (_work.$2 - _home.$2) * k + j(0.0016);
     final outT = -3.0 + 5 * sin((hr - 9) / 24 * 2 * pi) + j(0.6);
     final air = switch (src) {
@@ -104,8 +109,7 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
     rows.add({
       'ts': t.millisecondsSinceEpoch ~/ 1000,
       'tz': tz,
-      'lat': lat,
-      'lon': lon,
+      if (!noPlace) ...{'lat': lat, 'lon': lon},
       'src': src,
       if (src == 'bed') ...{'mac': _bed, 'name': 'Спальня', 'extra': _fob},
       if (src == 'keyfob') ...{'mac': _fob, 'name': 'Брелок'},

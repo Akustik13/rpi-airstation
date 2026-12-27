@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:airstation_app/services/rooms.dart';
 import 'package:airstation_app/services/tag_store.dart';
 import 'package:airstation_app/services/whereabouts.dart';
@@ -6,6 +8,8 @@ import 'package:airstation_app/services/with_me_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 const fob = 'AA:BB:CC:DD:00:01', bed = 'AA:BB:CC:DD:00:02', room = 'AA:BB:CC:DD:00:03', out = 'AA:BB:CC:DD:00:04';
 const t0 = 1798106400; // 2026-12-24 10:00 UTC
@@ -31,6 +35,10 @@ Position pos(double lat, double lon, double acc) => Position(
   speed: 0,
   speedAccuracy: 0,
 );
+
+/// Записати в prefs так, як це робить фонова задача (інший рушій): повз кеш цього рушія.
+Future<void> behind(String key, Object value) => SharedPreferencesStorePlatform.instance
+    .setValue(value is List ? 'StringList' : 'String', 'flutter.$key', value);
 
 void main() {
   group('«не вдома» — з затримкою', () {
@@ -70,6 +78,21 @@ void main() {
       expect(s.away, isFalse);
       s = WithMe.next(s, seen(fobAt: t0 + 1800), t0 + 1800);
       expect(s.away, isTrue);
+    });
+
+    test('додаток відкритий і з хвилину слухає: лише брелок — не вдома одразу', () {
+      var s = WithMe.next(const WithMeState(), seen(tags: ['Кухня']), t0);
+      s = WithMe.next(s, seen(fobAt: t0 + 90), t0 + 90, steady: true);
+      expect(s.away, isTrue, reason: 'людина дивиться на телефон зараз — 4 хв не чекаємо');
+      expect(s.fob?.ts, t0 + 90);
+    });
+
+    test('ознак дому давно не було (фон запускався рідко) — з першої ж перевірки', () {
+      var s = WithMe.next(const WithMeState(), seen(st: true), t0);
+      s = WithMe.next(s, seen(fobAt: t0 + WithMe.homeQuietS), t0 + WithMe.homeQuietS);
+      expect(s.away, isTrue);
+      // стан без жодної ознаки дому (щойно ввімкнули) — як раніше, через дві перевірки
+      expect(WithMe.next(const WithMeState(), seen(fobAt: t0), t0).away, isFalse);
     });
 
     test('геолокація далеко від дому — одразу', () {
@@ -142,10 +165,56 @@ void main() {
 
     test('геолокація з запасом на похибку', () {
       const home = (50.4501, 30.5234);
-      expect(Whereabouts.geoOf(pos(50.4501, 30.5234, 30), home, 300), 'home');
-      expect(Whereabouts.geoOf(pos(50.5000, 30.5234, 100), home, 300), 'away'); // ~5,5 км
-      expect(Whereabouts.geoOf(pos(50.4530, 30.5234, 500), home, 300), '', reason: '320 м, але похибка 500 м');
-      expect(Whereabouts.geoOf(null, home, 300), '');
+      final now = DateTime.utc(2026, 12, 24, 10, 5);
+      expect(Whereabouts.geoOf(pos(50.4501, 30.5234, 30), home, 300, now: now), 'home');
+      expect(Whereabouts.geoOf(pos(50.5000, 30.5234, 100), home, 300, now: now), 'away'); // ~5,5 км
+      expect(Whereabouts.geoOf(pos(50.4530, 30.5234, 500), home, 300, now: now), '', reason: '320 м, але похибка 500 м');
+      expect(Whereabouts.geoOf(null, home, 300, now: now), '');
+    });
+
+    test('старе місце нічого не каже: «вдома» годину тому — не «вдома» зараз', () {
+      const home = (50.4501, 30.5234);
+      expect(Whereabouts.geoOf(pos(50.4501, 30.5234, 30), home, 300, now: DateTime.utc(2026, 12, 24, 11)), '');
+    });
+
+    test('останнє відоме місце — лише свіже (приблизно 10 хв, точно 2 хв)', () {
+      final p = pos(50.45, 30.52, 50); // 10:00
+      expect(Whereabouts.freshOf(p, 'coarse', now: DateTime.utc(2026, 12, 24, 10, 9)), p);
+      expect(Whereabouts.freshOf(p, 'coarse', now: DateTime.utc(2026, 12, 24, 10, 40)), isNull);
+      expect(Whereabouts.freshOf(p, 'fine', now: DateTime.utc(2026, 12, 24, 10, 1)), p);
+      expect(Whereabouts.freshOf(p, 'fine', now: DateTime.utc(2026, 12, 24, 10, 5)), isNull);
+      expect(Whereabouts.freshOf(null, 'coarse'), isNull);
+    });
+  });
+
+  group('фон і відкритий додаток пишуть той самий стан', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await WithMe.load();
+      WithMe.state.value = const WithMeState();
+      WithMe.wifiProbe = () async => null;
+    });
+    tearDown(() => WithMe.wifiProbe = null);
+
+    test('додаток бачить «не вдома», яке вирішив фон, і не затирає його своїм старим станом', () async {
+      final p = await SharedPreferences.getInstance(); // кеш цього рушія вже є
+      final bg = WithMeState(away: true, since: t0, homeAt: t0 - 3600, checked: t0, why: 'x', fob: f(t0));
+      await behind('with_me', jsonEncode(bg.toJson()));
+      expect(p.getString('with_me'), isNull, reason: 'кеш про запис фону не знає');
+      final s = await WithMe.note(seen(fobAt: t0 + 60), now: t0 + 60);
+      expect(s.away, isTrue);
+      expect(s.since, t0, reason: 'не вдома відтоді, як вирішив фон');
+      expect(WithMe.state.value.away, isTrue);
+      expect(p.getString('with_me'), contains('"away":true'));
+    });
+
+    test('повернулись у додаток: стан з фону — одразу, ще до нової перевірки', () async {
+      await SharedPreferences.getInstance();
+      await behind('with_me', jsonEncode(WithMeState(away: true, since: t0, fob: f(t0)).toJson()));
+      expect(WithMe.state.value.away, isFalse);
+      await WithMe.load(fresh: true);
+      expect(WithMe.state.value.away, isTrue);
+      expect(WithMe.state.value.showAt(t0 + 60), isTrue);
     });
   });
 

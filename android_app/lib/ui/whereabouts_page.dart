@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +8,7 @@ import '../services/whereabouts.dart';
 import '../services/with_me.dart';
 import '../station.dart';
 import 'common.dart';
+import 'where_health.dart';
 import 'where_map_page.dart';
 
 /// «Де я — мікроклімат»: брелок, мітки кімнат, спальня, станція і геолокація → щоденник бере повітря там,
@@ -35,6 +35,9 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
   String? wifiNow;
   LocationPermission? perm;
 
+  /// Що заважає записувати місця у фоні (дозвіл «Завжди», економія батареї).
+  WhereHealth health = const WhereHealth();
+
   @override
   void initState() {
     super.initState();
@@ -45,7 +48,13 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
     _wifi();
   }
 
+  Future<void> _health() async {
+    final h = await Whereabouts.health();
+    if (mounted) setState(() => health = h);
+  }
+
   Future<void> _wifi() async {
+    unawaited(_health());
     final l = await WithMe.homeWifi(), n = await WithMe.wifiName();
     LocationPermission? pm;
     try {
@@ -80,6 +89,7 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
     setState(() => c = n);
     if (askLoc && n.on && n.geo != 'off') await _askLocation(n);
     await Whereabouts.apply(n);
+    await _health();
     if (mounted) setState(() {});
   }
 
@@ -141,6 +151,8 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
             ),
           ),
           ValueListenableBuilder(valueListenable: Whereabouts.problem, builder: (_, p, _) => _problem(p)),
+          // дозвіл «Завжди», економія батареї: без них у фоні місця не пишуться чи перевірки пропускаються
+          WhereIssues(issues: health.issues(c), onFixed: _health),
           const SizedBox(height: 12),
           _withMe(metas),
           const SizedBox(height: 8),
@@ -176,11 +188,6 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
   Widget _problem(String p) {
     final (String text, String? btn, VoidCallback? go) = switch (p) {
       'bt_off' => ('Bluetooth вимкнено — телефон не чує міток', null, null),
-      'no_perm' => (
-        'Немає дозволу на місце${c.listen == 'bg' ? ' у фоні' : ''} — перевірки йдуть без координат',
-        'Дозволити',
-        () => _askLocation(c),
-      ),
       'no_server' => ('Сервер не підключено: щоденник не знатиме, де ви. Налаштування › Додаток › Підключення', null, null),
       'old_server' => ('Сервер ще не вміє «Де я» — оновіть його: Налаштування › Додаток › Оновлення', null, null),
       _ => ('', null, null),
@@ -224,17 +231,6 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
           ),
           const SizedBox(height: 8),
           Text(WhereCfg.presetHints[cur]!, style: const TextStyle(color: kMuted, fontSize: 12)),
-          if (c.listen == 'fg') ...[
-            const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                icon: const Icon(Icons.battery_saver_outlined, size: 18),
-                label: const Text('Щоб Android не приспав: економія батареї'),
-                onPressed: () => FlutterForegroundTask.openIgnoreBatteryOptimizationSettings(),
-              ),
-            ),
-          ],
         ]),
       ),
     );

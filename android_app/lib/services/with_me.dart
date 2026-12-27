@@ -235,6 +235,10 @@ class WithMe {
   /// Стільки, с, ознаки «не вдома» мають триматися, щоб перемкнути: біля дверей мітки дому то чути, то ні.
   static const awayAfterS = 4 * 60;
 
+  /// Останню ознаку дому бачили так давно, с, — брелок без ознак дому перемикає з першої ж перевірки. Android
+  /// часом не запускає фонову перевірку годину-дві, і чекати ще одну — це ще година «вдома», коли людини там нема.
+  static const homeQuietS = 30 * 60;
+
   /// Дані брелока свіжі стільки, с: у фоні телефон читає його раз на ~15 хв, а Android буває пропускає раз-другий.
   static const fobFreshS = 45 * 60;
 
@@ -259,8 +263,16 @@ class WithMe {
     if (!_loaded) await load();
   }
 
-  static Future<void> load() async {
+  /// Прочитати стан і перемикач. [fresh] — спершу перечитати prefs: фонова перевірка (окремий рушій Flutter)
+  /// пише свій стан у той самий файл, а кеш prefs цього рушія про це не знає, поки його не перечитати. Без цього
+  /// відкритий додаток рахував «не вдома» від свого старого стану і затирав те, що вже вирішив фон.
+  static Future<void> load({bool fresh = false}) async {
     final p = await SharedPreferences.getInstance();
+    if (fresh) {
+      try {
+        await p.reload();
+      } catch (_) {}
+    }
     on.value = p.getBool(_onKey) ?? true;
     try {
       final raw = p.getString(_key);
@@ -283,7 +295,11 @@ class WithMe {
   /// Наступний стан за тим, що видно зараз ([now], с). Ознака дому перемикає одразу; «не вдома» — коли
   /// ознаки дому зникли й не повертались [awayAfterS] (геолокація далеко від дому — одразу). Нічого не видно —
   /// лишається як було.
-  static WithMeState next(WithMeState s, WithMeSeen seen, int now) {
+  ///
+  /// Теж одразу: [steady] — телефон уже з хвилину безперервно слухає ефір (додаток відкритий) і за весь цей час
+  /// не почув жодної мітки дому, лише брелок; або ознак дому не було вже [homeQuietS] (фон, який Android
+  /// запускає рідко). Чекати ще 4 хв тоді нема чого: людина дивиться на телефон зараз.
+  static WithMeState next(WithMeState s, WithMeSeen seen, int now, {bool steady = false}) {
     final fob = seen.fob ?? s.fob;
     final since = s.since == 0 ? now : s.since;
     if (seen.home) {
@@ -292,7 +308,8 @@ class WithMe {
     if (seen.away) {
       if (s.away) return WithMeState(away: true, since: since, homeAt: s.homeAt, checked: now, why: seen.why, fob: fob);
       final first = s.awayAt > 0 ? s.awayAt : now;
-      if (seen.geo == 'away' || now - first >= awayAfterS) {
+      final quiet = s.homeAt > 0 && now - s.homeAt >= homeQuietS;
+      if (seen.geo == 'away' || steady || quiet || now - first >= awayAfterS) {
         return WithMeState(away: true, since: now, homeAt: s.homeAt, checked: now, why: seen.why, fob: fob);
       }
       return WithMeState(since: since, homeAt: s.homeAt, awayAt: first, checked: now, why: seen.why, fob: fob);
@@ -310,8 +327,9 @@ class WithMe {
 
   /// Записати, що видно зараз (перевірка «Де я», фон чи відкритий додаток). Домашній Wi-Fi упізнаємо за
   /// назвою; коли телефон точно вдома (чує мітки дому чи станцію), назву мережі запам'ятовуємо.
-  static Future<WithMeState> note(WithMeSeen seen, {int? now}) async {
-    if (!_loaded) await load();
+  /// [steady] — див. [next]. Стан щоразу перечитується з prefs: фон міг уже вирішити «не вдома».
+  static Future<WithMeState> note(WithMeSeen seen, {int? now, bool steady = false}) async {
+    await load(fresh: true);
     final t = now ?? _nowSec;
     var s = seen;
     final ssid = await wifiName();
@@ -323,7 +341,7 @@ class WithMe {
       }
     }
     final old = state.value;
-    var n = next(old, s, t);
+    var n = next(old, s, t, steady: steady);
     final f = seen.fob;
     if (f != null) n = n.withFob(await _air(f, old.fob, t));
     state.value = n;

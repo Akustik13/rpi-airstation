@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart' show XFile;
+import 'package:geolocator/geolocator.dart' show LocationPermission;
 import 'package:material_ui/material_ui.dart';
 
 import 'albums_page.dart';
@@ -186,8 +187,12 @@ class _HomePageState extends State<HomePage> {
       // ?demo=1&page=where — «Де я — мікроклімат» (Мітки → Де я): брелок і спальня поруч, трек доби;
       // &page=wheremap&mp=wx.pm25_out — карта треку (кольором за параметром)
       // &off=1 — «Де я» вимкнено, трек порожній (що бачить людина, яка ще не вмикала)
+      // &gaps=1 — без дозволу «Завжди» й з економією батареї: точки без місця, перерва, підказка «Чому»
       final off = Uri.base.queryParameters['off'] == '1';
       Whereabouts.fake = off ? (_, _, _) async => {'rows': <Object>[]} : whereDemo;
+      if (Uri.base.queryParameters['gaps'] == '1') {
+        Whereabouts.healthProbe = () async => const WhereHealth(perm: LocationPermission.whileInUse, battery: false);
+      }
       if (!off) Whereabouts.now.value = whereDemoNow();
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () async {
             await (WhereCfg(on: !off)..applyPreset(Uri.base.queryParameters['preset'] ?? 'balanced')).save();

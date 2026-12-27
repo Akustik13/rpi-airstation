@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_map/flutter_map.dart';
@@ -10,6 +11,7 @@ import '../services/whereabouts.dart';
 import '../station.dart';
 import 'common.dart';
 import 'settings_home.dart' show openConnections;
+import 'where_health.dart';
 import 'whereabouts_page.dart' show whereIcon, WhereaboutsPage;
 
 /// Що можна показати кольором на карті: ключ у точці треку (air.* — повітря людини, wx.* — інтернет).
@@ -148,6 +150,10 @@ class _WhereMapPageState extends State<WhereMapPage> {
   Map<String, dynamic>? sel;
   String? err, errCode;
   WhereCfg? cfg;
+
+  /// Чого бракує за цей час (перевірки без місця, перерви) і що на телефоні цьому причиною.
+  TrackGaps? gaps;
+  WhereHealth health = const WhereHealth();
   final ctl = MapController();
 
   @override
@@ -171,15 +177,21 @@ class _WhereMapPageState extends State<WhereMapPage> {
       sel = null;
       err = null;
       errCode = null;
+      gaps = null;
     });
+    WhereCfg? c;
     try {
-      final c = await WhereCfg.load(); // щоб порожня карта одразу сказала, чого бракує
+      c = await WhereCfg.load(); // щоб порожня карта одразу сказала, чого бракує
       if (mounted) setState(() => cfg = c);
     } catch (_) {}
+    unawaited(_health());
     try {
       final r = await Whereabouts.track(hours: hours, wx: true);
       if (!mounted) return;
-      setState(() => rows = [for (final x in r) if (x['lat'] is num && x['lon'] is num) x]);
+      setState(() {
+        rows = [for (final x in r) if (x['lat'] is num && x['lon'] is num) x];
+        gaps = TrackGaps.of(r, every: c != null && c.listen == 'fg' ? c.every : 15);
+      });
       _fit();
     } catch (e) {
       if (mounted) {
@@ -194,6 +206,48 @@ class _WhereMapPageState extends State<WhereMapPage> {
         });
       }
     }
+  }
+
+  /// Дозвіл на місце, економія батареї: перечитати (і після повернення з налаштувань Android).
+  Future<void> _health() async {
+    final h = await Whereabouts.health();
+    if (mounted) setState(() => health = h);
+  }
+
+  /// Угорі карти: чого бракує одним рядком, тап — чому і кнопка, що це виправляє.
+  Widget? _gapsBanner() {
+    final g = gaps, c = cfg;
+    final line = g == null ? null : gapsLine(g);
+    if (g == null || c == null || line == null) return null;
+    final bad = health.issues(c).isNotEmpty;
+    // карта під ним світла: фон непрозорий, як у легенди, увага — рамкою й значком
+    return Material(
+      color: kCard.withValues(alpha: 0.95),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: bad ? BorderSide(color: kWarn.withValues(alpha: 0.8)) : BorderSide.none,
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => showTrackGaps(
+          context,
+          gaps: g,
+          cfg: c,
+          health: health,
+          onSetup: widget.station == null ? null : _setup,
+          onFixed: _health,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Row(children: [
+            Icon(Icons.info_outline, size: 18, color: bad ? kWarn : kMuted),
+            const SizedBox(width: 8),
+            Expanded(child: Text(line, style: const TextStyle(fontSize: 12))),
+            const Text('Чому ›', style: TextStyle(fontSize: 12, color: kAccent)),
+          ]),
+        ),
+      ),
+    );
   }
 
   List<LatLng> get _pts => [for (final r in rows ?? const <Map<String, dynamic>>[]) LatLng((r['lat'] as num).toDouble(), (r['lon'] as num).toDouble())];
@@ -316,7 +370,17 @@ class _WhereMapPageState extends State<WhereMapPage> {
                       ),
                     ],
                   ),
-                  Positioned(left: 8, right: 8, bottom: 8, child: sel == null ? _legend(r, cur) : _point(sel!)),
+                  Positioned(
+                    left: 8,
+                    right: 8,
+                    bottom: 8,
+                    child: sel == null
+                        ? Column(mainAxisSize: MainAxisSize.min, children: [
+                            if (_gapsBanner() case final b?) Padding(padding: const EdgeInsets.only(bottom: 4), child: b),
+                            _legend(r, cur),
+                          ])
+                        : _point(sel!),
+                  ),
                 ]),
         ),
       ]),
@@ -335,6 +399,12 @@ class _WhereMapPageState extends State<WhereMapPage> {
     final (String text, String? btn, VoidCallback? go) = switch (errCode) {
       'no_server' when st != null => (err!, 'Підключити сервер', () => openConnections(context, st)),
       _ when err != null => (err!, null, null),
+      // перевірки були, але без координат: чому — нижче, з кнопкою
+      _ when c != null && c.on && (gaps?.total ?? 0) > 0 => (
+          'За цей час перевірок: ${gaps!.total}, але жодної з місцем, тому карта порожня.',
+          st != null ? 'Налаштування «Де я»' : null,
+          st != null ? _setup : null,
+        ),
       _ when st == null || c == null =>
         ('Немає точок з координатами за цей час.\nУвімкніть геолокацію в «Де я» (Детально → Геолокація).', null, null),
       _ when !c.on => (
@@ -369,6 +439,8 @@ class _WhereMapPageState extends State<WhereMapPage> {
           const Icon(Icons.map_outlined, size: 48, color: kMuted),
           const SizedBox(height: 12),
           Text(text, textAlign: TextAlign.center, style: const TextStyle(color: kMuted)),
+          if (c != null && err == null && (gaps?.total ?? 0) > 0)
+            WhereIssues(issues: health.issues(c), onSetup: st == null ? null : _setup, onFixed: _health),
           if (btn != null && go != null) ...[
             const SizedBox(height: 16),
             FilledButton.icon(onPressed: go, icon: const Icon(Icons.my_location), label: Text(btn)),

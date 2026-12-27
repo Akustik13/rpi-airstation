@@ -26,6 +26,8 @@
     <!-- «Де я» постійно у фоні з треком: служба з типом location -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- «Де я» і «Зі мною»: одне вікно «Не обмежувати батарею», інакше Android годинами пропускає фонові перевірки -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Щоденник: браслет (Garmin, Samsung…) через Health Connect — лише читання сну, кроків, пульсу спокою -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />

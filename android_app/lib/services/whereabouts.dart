@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, visibleForTesting;
 import 'package:flutter/widgets.dart' show AppLifecycleState, ValueNotifier, WidgetsBinding, WidgetsBindingObserver;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -371,6 +372,77 @@ WhereDecision decide(WhereRow? row, {List<String> wear = const [], String bed = 
   return out('home', null, 'поруч немає міток — дані станції');
 }
 
+/// Чого бракує на карті за вибраний час: перевірки без місця і перерви, коли телефон не перевіряв зовсім.
+class TrackGaps {
+  const TrackGaps({this.total = 0, this.noPlace = 0, this.gaps = const []});
+
+  /// Перевірок за цей час (з місцем і без).
+  final int total;
+
+  /// З них без координат.
+  final int noPlace;
+
+  /// Перерви між перевірками, довші за очікувані, найдовші першими: (від, до).
+  final List<(DateTime, DateTime)> gaps;
+
+  bool get any => noPlace > 0 || gaps.isNotEmpty;
+
+  /// [rows] — трек сервера (ts, lat, lon); [every] — хвилин між перевірками за налаштуваннями (у фоні ~15).
+  /// Перерва — довша за годину (і за три очікувані проміжки): Android і так переносить фон на 20–40 хв.
+  static TrackGaps of(List<Map<String, dynamic>> rows, {int every = 15, DateTime? now}) {
+    final ts = [for (final r in rows) if (r['ts'] is num) (r['ts'] as num).toInt()]..sort();
+    final noPlace = rows.where((r) => r['lat'] is! num || r['lon'] is! num).length;
+    final limit = max(60, every * 3) * 60;
+    DateTime at(int s) => DateTime.fromMillisecondsSinceEpoch(s * 1000);
+    final gaps = <(DateTime, DateTime)>[
+      for (var i = 1; i < ts.length; i++)
+        if (ts[i] - ts[i - 1] > limit) (at(ts[i - 1]), at(ts[i])),
+      if (ts.isNotEmpty && (now ?? DateTime.now()).difference(at(ts.last)).inSeconds > limit) (at(ts.last), now ?? DateTime.now()),
+    ]..sort((a, b) => b.$2.difference(b.$1).compareTo(a.$2.difference(a.$1)));
+    return TrackGaps(total: rows.length, noPlace: noPlace, gaps: gaps);
+  }
+}
+
+/// Що на телефоні заважає «Де я» записувати місця, коли додаток закритий, — те, що людина може виправити.
+class WhereHealth {
+  const WhereHealth({this.locOff = false, this.perm, this.battery});
+
+  /// Місце (геолокація) на телефоні вимкнене зовсім.
+  final bool locOff;
+
+  /// Дозвіл на місце; null — невідомо.
+  final LocationPermission? perm;
+
+  /// Android не обмежує додаток у фоні (економію батареї для нього вимкнено); null — невідомо.
+  final bool? battery;
+
+  /// Що заважає за цих налаштувань, найважливіше першим: (код, текст). Коди: geo_off, loc_off, perm, bg_perm,
+  /// battery.
+  List<(String, String)> issues(WhereCfg c) {
+    if (!c.on) return const [];
+    final p = perm;
+    return [
+      if (c.geo == 'off')
+        ('geo_off', 'Геолокацію в «Де я» вимкнено: перевірки йдуть без місця, на карту нічого не потрапляє.')
+      else if (locOff)
+        ('loc_off', 'Місце на телефоні вимкнене: перевірки йдуть без координат.')
+      else if (p == LocationPermission.denied || p == LocationPermission.deniedForever)
+        ('perm', 'Немає дозволу на місце: перевірки йдуть без координат.')
+      else if (c.listen == 'bg' && p != null && p != LocationPermission.always)
+        (
+          'bg_perm',
+          'Коли додаток закритий, Android дає місце лише з дозволом «Дозволити завжди». Без нього на карті лише '
+              'ті місця, де ви відкривали додаток.',
+        ),
+      if (c.listen != 'open' && battery == false)
+        (
+          'battery',
+          'Android економить батарею на цьому додатку і пропускає фонові перевірки: звідси години без жодної точки.',
+        ),
+    ];
+  }
+}
+
 /// Відрізок дня: з … до … людина була там-то (з треку сервера).
 class WhereSeg {
   WhereSeg(this.from, this.to, this.d, {this.t, this.h});
@@ -420,7 +492,14 @@ class Whereabouts {
     await apply(await WhereCfg.load());
     // «Зі мною», поки додаток відкритий: щохвилини з того, що телефон і так чує (без окремого пошуку)
     _liveT ??= Timer.periodic(const Duration(minutes: 1), (_) => unawaited(live()));
+    _liveSoon();
+  }
+
+  /// Щойно відкрили: за 20 с телефон почує мітки поруч, а за ~55 с слухає вже досить довго ([steadyS]), щоб
+  /// «лише брелок» перемкнуло «Зі мною» одразу, а не за 4 хв.
+  static void _liveSoon() {
     Timer(const Duration(seconds: 20), () => unawaited(live()));
+    Timer(const Duration(seconds: 55), () => unawaited(live()));
   }
 
   /// Нові налаштування: зберегти, переналаштувати таймер, службу й трек.
@@ -451,24 +530,43 @@ class Whereabouts {
         debugPrint('[where] трек: $e');
       }
     }
-    // перша перевірка — одразу, якщо давно не перевіряли
-    final last = (await SharedPreferences.getInstance()).getInt(_lastKey) ?? 0;
+    // перша перевірка — одразу, якщо давно не перевіряли (і фон теж)
+    final last = (await _prefs()).getInt(_lastKey) ?? 0;
     if (_nowSec - last > c.every * 60) unawaited(check(why: 'start'));
   }
 
   static void _lifecycle(AppLifecycleState s) {
     if (s == AppLifecycleState.inactive) return; // шторка, діалог — додаток усе ще видно
     _visible = s == AppLifecycleState.resumed;
-    if (_visible && _cfg.on) {
-      SharedPreferences.getInstance().then((p) {
-        if (_nowSec - (p.getInt(_lastKey) ?? 0) > _cfg.every * 60) unawaited(check(why: 'resume'));
-      });
-    }
-    // повернулись у додаток: за кілька секунд телефон почує мітки поруч — тоді й «Зі мною»
-    if (_visible) Timer(const Duration(seconds: 20), () => unawaited(live()));
+    if (_visible) unawaited(_resumed());
+  }
+
+  /// Повернулись у додаток. Поки він висів у пам'яті, фонова перевірка могла записати своє («не вдома»,
+  /// останню перевірку, чергу): спершу перечитати prefs, щоб картка й «Зі мною» одразу були такі, як вирішив фон.
+  static Future<void> _resumed() async {
+    final p = await _prefs();
+    await WithMe.load();
+    await _restoreNow();
+    if (_cfg.on && _nowSec - (p.getInt(_lastKey) ?? 0) > _cfg.every * 60) unawaited(check(why: 'resume'));
+    // за кілька секунд телефон почує мітки поруч — тоді й «Зі мною»
+    _liveSoon();
+  }
+
+  /// Prefs, перечитані з диска: фонова задача — окремий рушій Flutter, і кеш prefs цього рушія про її записи
+  /// не знає. Без цього черга точок, записана фоном (сервер був недоступний), затиралася старим списком.
+  static Future<SharedPreferences> _prefs() async {
+    final p = await SharedPreferences.getInstance();
+    try {
+      await p.reload();
+    } catch (_) {}
+    return p;
   }
 
   static int get _nowSec => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  /// Скільки секунд телефон має безперервно слухати ефір (додаток відкритий), щоб «лише брелок, жодної мітки
+  /// дому» вважати певним і перемкнути «Зі мною» одразу: мітки дому шлють пакет раз на 1–10 с.
+  static const steadyS = 45;
 
   /// Фон (Workmanager, раз на ~15 хв): у режимі bg — перевірити; в усіх — дослати чергу. «Зі мною» з брелоком
   /// перевіряє тут же, навіть коли «Де я» вимкнено чи слухає лише з відкритим додатком.
@@ -500,7 +598,7 @@ class Whereabouts {
   /// «Зі мною», поки додаток відкритий: з того, що телефон уже чує ([TagStore]), без окремого пошуку.
   /// Щойно була перевірка «Де я» — її досить.
   static Future<void> live() async {
-    if (kIsWeb || _busy || !_visible || !WithMe.on.value || _nowSec - _liveAt < 50) return;
+    if (kIsWeb || _busy || !_visible || !WithMe.on.value || _nowSec - _liveAt < 30) return;
     final metas = await _metas();
     final wear = wearOf(_cfg, metas);
     if (wear.isEmpty) return;
@@ -514,13 +612,16 @@ class Whereabouts {
     final st = _st;
     final stationLink = st != null && st.connected && !st.offline && st.label.startsWith('BLE');
     _liveAt = _nowSec;
-    await WithMe.note(seenOf(
-      heard,
-      wear: wear,
-      bed: bedOf(_cfg, metas),
-      station: stationNear(stationLink, heard, await _stationHears(), wear),
-      at: at,
-    ));
+    await WithMe.note(
+      seenOf(
+        heard,
+        wear: wear,
+        bed: bedOf(_cfg, metas),
+        station: stationNear(stationLink, heard, await _stationHears(), wear),
+        at: at,
+      ),
+      steady: (TagStore.listenAge ?? 0) >= steadyS,
+    );
   }
 
   /// Ознаки дому і брелок для «Зі мною» з того, що почув телефон: мітки кімнат, спальні й «Надворі» — дім;
@@ -550,8 +651,10 @@ class Whereabouts {
   }
 
   /// Геолокація для «Зі мною»: home — у радіусі дому, away — точно далі (з запасом на похибку), '' — невідомо.
-  static String geoOf(Position? loc, (double, double)? home, int homeR) {
+  /// Місце старше [geoFresh] нічого не каже: Android віддає останнє відоме, хоч воно й з дому годину тому.
+  static String geoOf(Position? loc, (double, double)? home, int homeR, {DateTime? now}) {
     if (loc == null || home == null) return '';
+    if ((now ?? DateTime.now()).difference(loc.timestamp) > geoFresh) return '';
     final d = distM(home, (loc.latitude, loc.longitude));
     if (d - loc.accuracy > homeR) return 'away';
     if (d <= homeR && loc.accuracy <= 2 * homeR) return 'home';
@@ -577,7 +680,10 @@ class Whereabouts {
       final home = await _home();
       if (WithMe.on.value && wear.isNotEmpty) {
         _liveAt = _nowSec;
-        await WithMe.note(seenOf(heard.$1, wear: wear, bed: bed, station: station, geo: geoOf(loc, home, c.homeR)));
+        await WithMe.note(
+          seenOf(heard.$1, wear: wear, bed: bed, station: station, geo: geoOf(loc, home, c.homeR)),
+          steady: !background && (TagStore.listenAge ?? 0) >= steadyS,
+        );
       }
       if (!where) return null;
       final row = WhereRow(
@@ -812,7 +918,16 @@ class Whereabouts {
     }
   }
 
+  /// Місце, старше за це, — не «де телефон зараз» (для «Зі мною»).
+  static const geoFresh = Duration(minutes: 15);
+
+  /// Останнє відоме місце годиться як «зараз», якщо йому не більше [fine] — 2 хв, інакше 10 хв.
+  @visibleForTesting
+  static Position? freshOf(Position? p, String geo, {DateTime? now}) =>
+      p != null && (now ?? DateTime.now()).difference(p.timestamp) <= Duration(minutes: geo == 'fine' ? 2 : 10) ? p : null;
+
   static Future<Position?> _position(String geo, {required bool background}) async {
+    Position? last;
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return null;
       // у фоні без дозволу «Завжди» Android місця не дасть; служба fg має свій тип location
@@ -822,21 +937,24 @@ class Whereabouts {
         return null;
       }
       if (problem.value == 'no_perm') problem.value = '';
-      final last = await Geolocator.getLastKnownPosition();
-      if (last != null && DateTime.now().difference(last.timestamp).inMinutes < (geo == 'fine' ? 2 : 10)) return last;
+      last = await Geolocator.getLastKnownPosition();
+      final ok = freshOf(last, geo);
+      if (ok != null) return ok;
+      // «приблизно» — квартал за Wi-Fi і вежами (BALANCED, ~100 м), а не «місто» (LOW_POWER, до 10 км)
       return await Geolocator.getCurrentPosition(
         locationSettings: LocationSettings(
-          accuracy: geo == 'fine' ? LocationAccuracy.high : LocationAccuracy.low,
-          timeLimit: const Duration(seconds: 20),
+          accuracy: geo == 'fine' ? LocationAccuracy.high : LocationAccuracy.medium,
+          timeLimit: const Duration(seconds: 30),
         ),
       );
     } catch (e) {
       debugPrint('[where] місце: $e');
+      // свіжого місця не дали (у фоні Android це робить неохоче). Старе останнє відоме — лише якщо воно свіже:
+      // інакше точка стала б на карті там, де телефон був годину тому (часто вдома), а «Зі мною» вирішив би «вдома»
       try {
-        return await Geolocator.getLastKnownPosition();
-      } catch (_) {
-        return null;
-      }
+        last = await Geolocator.getLastKnownPosition();
+      } catch (_) {}
+      return freshOf(last, geo);
     }
   }
 
@@ -873,13 +991,55 @@ class Whereabouts {
     var perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
     if (always && perm == LocationPermission.whileInUse) perm = await Geolocator.requestPermission();
+    // «назавжди відмовлено» — Android більше не питає, лишаються налаштування додатка
+    if (perm == LocationPermission.deniedForever) {
+      try {
+        await Geolocator.openAppSettings();
+      } catch (_) {}
+    }
     return perm;
+  }
+
+  /// Демо/тести: підмінити те, що каже телефон про дозволи й батарею.
+  static Future<WhereHealth> Function()? healthProbe;
+
+  /// Що заважає записувати місця у фоні: місце вимкнене, дозвіл, економія батареї.
+  static Future<WhereHealth> health() async {
+    if (healthProbe != null) return healthProbe!();
+    if (kIsWeb) return const WhereHealth();
+    var locOff = false;
+    LocationPermission? perm;
+    bool? battery;
+    try {
+      locOff = !await Geolocator.isLocationServiceEnabled();
+    } catch (_) {}
+    try {
+      perm = await Geolocator.checkPermission();
+    } catch (_) {}
+    try {
+      battery = await FlutterForegroundTask.isIgnoringBatteryOptimizations;
+    } catch (_) {}
+    return WhereHealth(locOff: locOff, perm: perm, battery: battery);
+  }
+
+  /// Попросити Android не обмежувати додаток у фоні (одне вікно «Дозволити»); не вийшло — список у налаштуваннях.
+  static Future<void> askBattery() async {
+    try {
+      if (await FlutterForegroundTask.requestIgnoreBatteryOptimization()) return;
+    } catch (_) {}
+    try {
+      await FlutterForegroundTask.openIgnoreBatteryOptimizationSettings();
+    } catch (_) {}
   }
 
   // ── сервер ─────────────────────────────────────────────────────────────────
 
+  /// Поставити перевірку в чергу на сервер (поверх того, що міг додати фон).
+  @visibleForTesting
+  static Future<void> enqueue(WhereRow r) => _enqueue(r);
+
   static Future<void> _enqueue(WhereRow r) async {
-    final p = await SharedPreferences.getInstance();
+    final p = await _prefs();
     final q = p.getStringList(_queueKey) ?? [];
     q.add(jsonEncode(r.toJson()));
     // без мережі тиждень у режимі «Точно» — до ~5000 записів; лишаємо найсвіжіші
@@ -905,7 +1065,7 @@ class Whereabouts {
 
   /// Дослати чергу на сервер (по 500). → скільки прийнято.
   static Future<int> flush() async {
-    final p = await SharedPreferences.getInstance();
+    final p = await _prefs();
     var q = p.getStringList(_queueKey) ?? [];
     var sent = 0;
     try {
@@ -931,7 +1091,7 @@ class Whereabouts {
   }
 
   /// Скільки перевірок чекає на сервер.
-  static Future<int> queued() async => ((await SharedPreferences.getInstance()).getStringList(_queueKey) ?? []).length;
+  static Future<int> queued() async => ((await _prefs()).getStringList(_queueKey) ?? []).length;
 
   /// Що вирішив сервер зараз (з даними мітки чи станції): {src, title, why, vals, bed_guess, …}.
   static Future<Map<String, dynamic>?> serverNow() async {
