@@ -219,7 +219,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
     final g = gaps, c = cfg;
     final line = g == null ? null : gapsLine(g);
     if (g == null || c == null || line == null) return null;
-    final bad = health.issues(c).isNotEmpty;
+    final bad = health.bad(c);
     // карта під ним світла: фон непрозорий, як у легенди, увага — рамкою й значком
     return Material(
       color: kCard.withValues(alpha: 0.95),
