@@ -225,9 +225,10 @@ void main() {
       // «лише з відкритим додатком» — фону немає, тож ні «Завжди», ні батареї не треба
       final open = WhereCfg(on: true)..applyPreset('eco');
       expect(codes(const WhereHealth(perm: LocationPermission.whileInUse, battery: false), open.copy()..geo = 'coarse'), isEmpty);
-      // «Точно» тримає службу з типом location — «Завжди» не потрібне, батарея — так
+      // «Точно» тримає службу з типом location — «Завжди» не обов'язкове (лише порада), батарея — так
       final fg = WhereCfg(on: true)..applyPreset('precise');
-      expect(codes(const WhereHealth(perm: LocationPermission.whileInUse, battery: false), fg), ['battery']);
+      expect(codes(const WhereHealth(perm: LocationPermission.whileInUse, battery: false), fg), ['battery', 'always_fg']);
+      expect(codes(const WhereHealth(perm: LocationPermission.always, battery: true, service: true, serviceLoc: true), fg), isEmpty);
       expect(codes(const WhereHealth(perm: LocationPermission.whileInUse, battery: false), WhereCfg()), isEmpty);
     });
 

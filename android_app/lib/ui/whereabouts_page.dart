@@ -35,8 +35,11 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
   String? wifiNow;
   LocationPermission? perm;
 
-  /// Що заважає записувати місця у фоні (дозвіл «Завжди», економія батареї).
+  /// Що заважає записувати місця у фоні (дозвіл «Завжди», економія батареї, зупинена служба запису).
   WhereHealth health = const WhereHealth();
+
+  /// Скільки записано сьогодні (лічать додаток, служба запису і фонова перевірка).
+  WhereStat stat = const WhereStat();
 
   @override
   void initState() {
@@ -49,8 +52,13 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
   }
 
   Future<void> _health() async {
-    final h = await Whereabouts.health();
-    if (mounted) setState(() => health = h);
+    final h = await Whereabouts.health(), s = await WhereStat.load();
+    if (mounted) {
+      setState(() {
+        health = h;
+        stat = s;
+      });
+    }
   }
 
   Future<void> _wifi() async {
@@ -89,6 +97,7 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
     setState(() => c = n);
     if (askLoc && n.on && n.geo != 'off') await _askLocation(n);
     await Whereabouts.apply(n);
+    await Whereabouts.serviceSettled(); // службі запису треба секунда-дві, щоб запуститись
     await _health();
     if (mounted) setState(() {});
   }
@@ -120,6 +129,7 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
     setState(() => checking = true);
     await Whereabouts.check(why: 'manual', manual: true);
     await _reload();
+    await _health();
     if (mounted) setState(() => checking = false);
   }
 
@@ -171,6 +181,8 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
           if (c.on) ...[
             const SectionTitle('Як часто слухати'),
             _presets(),
+            const SizedBox(height: 8),
+            _recording(),
             const SectionTitle('Мої мітки'),
             _myTags(metas),
             const SizedBox(height: 8),
@@ -232,6 +244,41 @@ class _WhereaboutsPageState extends State<WhereaboutsPage> {
           const SizedBox(height: 8),
           Text(WhereCfg.presetHints[cur]!, style: const TextStyle(color: kMuted, fontSize: 12)),
         ]),
+      ),
+    );
+  }
+
+  /// Що записано сьогодні й чи працює служба запису; тап — журнал запису.
+  Widget _recording() {
+    final fg = c.listen == 'fg';
+    String hm(int ts) {
+      final t = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+      return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    }
+
+    final today = stat.day == WhereStat.dayOf(DateTime.now()) ? stat : const WhereStat();
+    final last = c.geo == 'off' ? today.last : today.lastPlace;
+    final live = fg && health.service == true;
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          live ? Icons.fiber_manual_record : Icons.receipt_long_outlined,
+          color: live ? kGood : (fg && health.service == false ? kWarn : kAccent),
+        ),
+        title: Text(whereStatLine(stat, c)),
+        subtitle: Text(
+          [
+            if (fg) health.service == false ? 'Служба запису не працює' : 'Служба запису працює і без відкритого додатка',
+            if (last > 0) 'остання ${c.geo == 'off' ? 'перевірка' : 'точка'} о ${hm(last)}',
+            'журнал запису',
+          ].join(' · '),
+          style: const TextStyle(color: kMuted, fontSize: 12),
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () async {
+          await showWhereLog(context);
+          await _health();
+        },
       ),
     );
   }
