@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/where_places.dart';
+import '../services/where_track.dart';
 import '../services/whereabouts.dart';
 import '../station.dart';
 import 'common.dart';
@@ -125,29 +127,64 @@ const mapStyles = [
       'EOxCloudless 2024 by EOX · Copernicus Sentinel data 2024', 'https://cloudless.eox.at', maxNative: 14),
 ];
 
-/// Карта треку «Де я»: точки, де був телефон, кольором за вибраним параметром (повітря біля людини, погода
-/// й пил з інтернету, де я був). Тап по точці — час, місце й усі значення. Карта — OpenStreetMap.
+String _two(int v) => v.toString().padLeft(2, '0');
+String _hm(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
+String _num(num n, int nd) => n.toStringAsFixed(nd).replaceAll('.', ',').replaceAll('-', '−');
+
+/// Карта треку «Де я»: де був телефон за вибраний день (чи кілька). Зупинки — значками з тривалістю, дороги —
+/// лінією; колір — за вибраним параметром (де я був, повітря біля людини, погода й пил з інтернету). Знизу —
+/// шкала часу: потягнув — карта показує, де був у цю хвилину. Підкладка — OpenStreetMap.
 class WhereMapPage extends StatefulWidget {
-  const WhereMapPage({super.key, this.param = 'src', this.station});
+  const WhereMapPage({super.key, this.param = 'src', this.station, this.days = 1, this.day, this.select, this.point});
 
   /// Що показати кольором спершу (ключ з [mapParams]).
   final String param;
 
-  /// Є — у шапці шестерня «Налаштування «Де я»», а порожня карта пояснює, що ввімкнути, і веде туди.
+  /// Є — у меню «Налаштування «Де я»», а порожня карта пояснює, що ввімкнути, і веде туди.
   /// Немає (відкрили з самих «Де я») — без цього, щоб не ходити по колу.
   final Station? station;
+
+  /// Скільки діб показати спершу (1, 3, 7 або 30) і який день останній (типово — сьогодні).
+  final int days;
+  final DateTime? day;
+
+  /// Одразу показати частину треку з таким номером (зупинку чи дорогу) або точку з таким номером.
+  final int? select, point;
 
   @override
   State<WhereMapPage> createState() => _WhereMapPageState();
 }
 
+/// Місце на карті: одна чи кілька зупинок у тому самому місці (дім зранку й увечері — один значок).
+class _Place {
+  _Place(this.lat, this.lon, this.name);
+  final double lat, lon;
+
+  /// Власна назва місця («Зал»); null — не назване.
+  final String? name;
+
+  /// Номери зупинок у [TrackView.parts], за часом.
+  final parts = <int>[];
+  Duration total = Duration.zero;
+
+  /// На цьому масштабі поруч є довша зупинка: значок маленький, без підпису.
+  bool small = false;
+}
+
 class _WhereMapPageState extends State<WhereMapPage> {
   static const _styleKey = 'where_map_style';
-  int hours = 24;
+  late TrackSpan span = TrackSpan(
+    widget.day ?? DateTime.now(),
+    days: TrackSpan.periodNames.containsKey(widget.days) ? widget.days : 1,
+  );
   MapStyle style = mapStyles.first;
   late String param = widget.param;
-  List<Map<String, dynamic>>? rows;
-  Map<String, dynamic>? sel;
+
+  /// Трек за вибраний проміжок (null — ще вантажиться).
+  TrackView? view;
+
+  /// Вибрана точка ([TrackView.pts]) і частина треку ([TrackView.parts]), яку показує картка й шкала часу.
+  int? sel, focus;
   String? err, errCode;
   WhereCfg? cfg;
 
@@ -155,6 +192,26 @@ class _WhereMapPageState extends State<WhereMapPage> {
   TrackGaps? gaps;
   WhereHealth health = const WhereHealth();
   final ctl = MapController();
+
+  /// Карта вже на екрані: поки вантажиться інший день, вона лишається (без миготіння), зникає лише трек.
+  bool _mapUp = false, _first = true;
+
+  /// З чого починає щойно збудована карта: рамка треку, а якщо її немає — центр і масштаб.
+  CameraFit? _startFit;
+  LatLng _center = const LatLng(50.45, 30.52);
+  double _startZoom = 13;
+
+  /// Те, що малюється з треку й вибраного параметра: кольори точок, лінії, точки доріг, місця зупинок.
+  List<Color> _colors = const [];
+  List<Polyline> _lines = const [];
+  List<int> _road = const [], _dots = const [];
+  List<_Place> _places = const [];
+  Map<int, _Place> _placeOf = const {};
+  double _zoom = 13;
+
+  /// Трек із сервера (з запасом: сусідні дні гортаються без нового запиту) і власні назви місць.
+  final _loader = TrackLoader();
+  List<WherePlace> _named = const [];
 
   @override
   void initState() {
@@ -171,10 +228,20 @@ class _WhereMapPageState extends State<WhereMapPage> {
     await (await SharedPreferences.getInstance()).setString(_styleKey, m.key);
   }
 
-  Future<void> _load() async {
+  MapParam get _cur {
+    final v = view;
+    return mapParams.firstWhere(
+      (p) => p.key == param && (p.key == 'src' || (v?.pts ?? const []).any((x) => mapValue(x, p.key) != null)),
+      orElse: () => mapParams.first,
+    );
+  }
+
+  Future<void> _load({bool force = false}) async {
+    final want = span;
     setState(() {
-      rows = null;
+      view = null;
       sel = null;
+      focus = null;
       err = null;
       errCode = null;
       gaps = null;
@@ -186,17 +253,43 @@ class _WhereMapPageState extends State<WhereMapPage> {
     } catch (_) {}
     unawaited(_health());
     try {
-      final r = await Whereabouts.track(hours: hours, wx: true);
-      if (!mounted) return;
+      final named = await WherePlaces.load();
+      final rows = await _loader.rows(want, force: force);
+      if (!mounted || want != span) return;
+      final now = DateTime.now();
+      final v = TrackView.of(rows);
       setState(() {
-        rows = [for (final x in r) if (x['lat'] is num && x['lon'] is num) x];
-        gaps = TrackGaps.of(r, every: c != null && c.listen == 'fg' ? c.every : 15);
+        view = v;
+        _named = named;
+        gaps = TrackGaps.of(
+          rows,
+          every: c != null && c.listen == 'fg' ? c.every : 15,
+          now: want.to.isAfter(now) ? now : want.to,
+        );
+        // що просили показати одразу — лише для першого треку, далі людина гортає сама
+        final s = _first ? widget.select : null, p = _first ? widget.point : null;
+        _first = false;
+        if (p != null && p >= 0 && p < v.pts.length) {
+          sel = p;
+          focus = v.partOf(p);
+        } else if (s != null && s >= 0 && s < v.parts.length) {
+          focus = s;
+        }
+        _paint();
+        // карти ще немає на екрані — одразу будуємо її наведеною на трек (без стрибка з типового місця)
+        final aim = _mapUp ? null : _aim(part: focus);
+        if (aim != null) {
+          _startFit = aim.fit;
+          // з рамкою масштаб визначить вона; до того карта не тягне плитки найдрібнішого рівня дарма
+          _startZoom = aim.fit == null ? _nearZoom : 12;
+          _center = aim.fit == null ? _above(aim.at, _nearZoom) : aim.at;
+        }
       });
-      _fit();
+      if (_mapUp) _fit(part: focus);
     } catch (e) {
-      if (mounted) {
+      if (mounted && want == span) {
         setState(() {
-          rows = [];
+          view = TrackView.of(const []);
           errCode = e is WhereException ? e.code : null;
           err = e is WhereException && e.code == 'old_server'
               ? 'Сервер ще не вміє «Де я» — оновіть його: Налаштування › Додаток › Оновлення'
@@ -214,65 +307,345 @@ class _WhereMapPageState extends State<WhereMapPage> {
     if (mounted) setState(() => health = h);
   }
 
-  /// Угорі карти: чого бракує одним рядком, тап — чому і кнопка, що це виправляє.
-  Widget? _gapsBanner() {
-    final g = gaps, c = cfg;
-    final line = g == null ? null : gapsLine(g);
-    if (g == null || c == null || line == null) return null;
-    final bad = health.bad(c);
-    // карта під ним світла: фон непрозорий, як у легенди, увага — рамкою й значком
-    return Material(
-      color: kCard.withValues(alpha: 0.95),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: bad ? BorderSide(color: kWarn.withValues(alpha: 0.8)) : BorderSide.none,
+  void _go(TrackSpan s) {
+    if (s.day == span.day && s.days == span.days) return;
+    span = s;
+    _load();
+  }
+
+  /// Вибрати день: календар останніх тижнів (майбутнє й давніше, ніж віддає сервер, — недоступні).
+  Future<void> _pickDay() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final first = DateTime(today.year, today.month, today.day - TrackLoader.backDays);
+    final start = DateTime(first.year, first.month, first.day - (first.weekday - 1)); // понеділок
+    final weeks = (today.difference(start).inHours / 24).round() ~/ 7 + 1;
+    final d = await showModalBottomSheet<DateTime>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 0, 4, 2),
+              child: Text('Який день показати', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 0, 4, 10),
+              child: Text('Трек зберігається на сервері, карта показує останні 30 діб.', style: TextStyle(fontSize: 12, color: kMuted)),
+            ),
+            Row(children: [
+              for (final w in TrackSpan.wd)
+                Expanded(child: Center(child: Text(w, style: const TextStyle(fontSize: 12, color: kMuted)))),
+            ]),
+            const SizedBox(height: 4),
+            for (var w = 0; w < weeks; w++)
+              Row(children: [
+                for (var k = 0; k < 7; k++)
+                  Expanded(child: _dayCell(ctx, DateTime(start.year, start.month, start.day + w * 7 + k), first, today)),
+              ]),
+          ]),
+        ),
       ),
+    );
+    if (d != null) _go(TrackSpan(d, days: span.days));
+  }
+
+  Widget _dayCell(BuildContext ctx, DateTime d, DateTime first, DateTime today) {
+    final ok = !d.isBefore(first) && !d.isAfter(today);
+    final inSpan = !d.isBefore(span.from) && d.isBefore(span.to);
+    final isToday = TrackSpan.sameDay(d, today);
+    // назва місяця — під першим числом і на початку календаря
+    final mon = d.day == 1 || TrackSpan.sameDay(d, first) ? TrackSpan.monShort[d.month - 1] : (isToday ? 'сьогодні' : '');
+    return Padding(
+      padding: const EdgeInsets.all(2),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () => showTrackGaps(
-          context,
-          gaps: g,
-          cfg: c,
-          health: health,
-          onSetup: widget.station == null ? null : _setup,
-          onFixed: _health,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-          child: Row(children: [
-            Icon(Icons.info_outline, size: 18, color: bad ? kWarn : kMuted),
-            const SizedBox(width: 8),
-            Expanded(child: Text(line, style: const TextStyle(fontSize: 12))),
-            const Text('Чому ›', style: TextStyle(fontSize: 12, color: kAccent)),
+        onTap: ok ? () => Navigator.pop(ctx, d) : null,
+        child: Container(
+          height: 46,
+          decoration: BoxDecoration(
+            color: inSpan && ok ? kAccent.withValues(alpha: TrackSpan.sameDay(d, span.day) ? 0.9 : 0.3) : null,
+            borderRadius: BorderRadius.circular(12),
+            border: isToday ? Border.all(color: kAccent) : null,
+          ),
+          alignment: Alignment.center,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(
+              '${d.day}',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: inSpan && ok ? FontWeight.w700 : FontWeight.w400,
+                color: !ok ? kMuted.withValues(alpha: 0.35) : (TrackSpan.sameDay(d, span.day) ? Colors.black : null),
+              ),
+            ),
+            if (mon.isNotEmpty && ok)
+              Text(
+                mon,
+                style: TextStyle(fontSize: 9, height: 1, color: TrackSpan.sameDay(d, span.day) ? Colors.black87 : kMuted),
+              ),
           ]),
         ),
       ),
     );
   }
 
-  List<LatLng> get _pts => [for (final r in rows ?? const <Map<String, dynamic>>[]) LatLng((r['lat'] as num).toDouble(), (r['lon'] as num).toDouble())];
+  // ── що малювати ────────────────────────────────────────────────────────────
 
-  void _fit() {
-    final p = _pts;
-    if (p.isEmpty) return;
+  static LatLng _ll(Map<String, dynamic> r) => LatLng((r['lat'] as num).toDouble(), (r['lon'] as num).toDouble());
+
+  /// Плавна шкала (температура надворі, тиск) дає в кожній точці свій відтінок: округлюємо, щоб сусідні
+  /// відрізки дороги зливались в одну лінію, а не малювались тисячами окремих.
+  static Color _snap(Color c) =>
+      Color.from(alpha: 1, red: (c.r * 12).round() / 12, green: (c.g * 12).round() / 12, blue: (c.b * 12).round() / 12);
+
+  /// Перерахувати кольори, місця й лінії (після завантаження і коли змінили параметр чи назву місця).
+  void _paint() {
+    final v = view;
+    if (v == null) return;
+    final cur = _cur;
+    final smooth = cur.zone == null && cur.key != 'src';
+    _colors = [
+      for (final r in v.pts) smooth ? _snap(mapColor(r, cur).$1) : mapColor(r, cur).$1,
+    ];
+
+    // місця: зупинки поруч одна з одною — один значок
+    final places = <_Place>[];
+    final placeOf = <int, _Place>{};
+    for (final (k, part) in v.parts.indexed) {
+      if (!part.stop) continue;
+      var pl = places.where((x) => distM((x.lat, x.lon), (part.lat, part.lon)) < TrackView.stopR).firstOrNull;
+      if (pl == null) places.add(pl = _Place(part.lat, part.lon, WherePlaces.at(_named, part.lat, part.lon)?.name));
+      pl.parts.add(k);
+      pl.total += part.span;
+      placeOf[k] = pl;
+    }
+    _places = places;
+    _placeOf = placeOf;
+    _draw();
+  }
+
+  /// Лінії доріг і їхні точки. Дорога кольором точок, перерва без перевірок — пунктиром, кінці — у значках
+  /// зупинок. Коли вибрано одну дорогу, решта блякнуть і лишаються без точок: видно, про яку мова.
+  void _draw() {
+    final v = view;
+    if (v == null) return;
+    LatLng at(int i) {
+      final pl = _placeOf[v.stopOf[i]];
+      return pl == null ? _ll(v.pts[i]) : LatLng(pl.lat, pl.lon);
+    }
+
+    final f = focus;
+    final one = f != null && !v.parts[f].stop ? f : -1;
+    final casing = <Polyline>[], solid = <Polyline>[], dashed = <Polyline>[];
+    final road = <int>[];
+    for (final (n, m) in v.parts.indexed) {
+      if (m.stop) continue;
+      final dim = one >= 0 && n != one;
+      var run = <LatLng>[], whole = <LatLng>[];
+      Color? runColor;
+      void close() {
+        if (run.length > 1) {
+          solid.add(Polyline(points: run, strokeWidth: dim ? 3 : 4.5, color: runColor!.withValues(alpha: dim ? 0.45 : 1)));
+        }
+        run = [];
+        runColor = null;
+      }
+
+      void closeWhole() {
+        if (whole.length > 1 && !dim) {
+          casing.add(Polyline(points: whole, strokeWidth: 8, color: Colors.black.withValues(alpha: 0.55)));
+        }
+        whole = [];
+      }
+
+      for (var k = m.from; k < m.to; k++) {
+        final a = at(k), b = at(k + 1);
+        if (v.gap[k]) {
+          close();
+          closeWhole();
+          dashed.add(Polyline(
+            points: [a, b],
+            strokeWidth: 2.5,
+            color: Colors.white.withValues(alpha: dim ? 0.4 : 0.85),
+            borderStrokeWidth: 1.5,
+            borderColor: Colors.black.withValues(alpha: dim ? 0.2 : 0.55),
+            pattern: StrokePattern.dashed(segments: const [8, 8]),
+          ));
+          continue;
+        }
+        // відрізок — кольором точки, з якої він виходить; перший, від зупинки, — кольором першої точки дороги
+        final c = _colors[v.stopOf[k] >= 0 && k + 1 < m.to ? k + 1 : k];
+        if (runColor != null && runColor != c) close();
+        if (run.isEmpty) run.add(a);
+        runColor = c;
+        run.add(b);
+        if (whole.isEmpty) whole.add(a);
+        whole.add(b);
+      }
+      close();
+      closeWhole();
+      if (dim) continue;
+      for (var k = m.from; k <= m.to; k++) {
+        if (v.stopOf[k] < 0) road.add(k);
+      }
+    }
+    _lines = [...casing, ...solid, ...dashed];
+    // одна-єдина точка за день — ні зупинка, ні дорога, але на карті вона має бути
+    _road = v.parts.isEmpty ? [for (var k = 0; k < v.pts.length; k++) k] : road;
+    _declutter();
+  }
+
+  /// Що видно на цьому масштабі. Точки дороги: сусідні ближче ніж за ~22 пікселі зливаються в одну, інакше
+  /// здалеку дорога — суцільна низка кружечків, під якою не видно лінії. Зупинки: де значки з підписами
+  /// налізли б один на одного, повний лишається в довшої зупинки, решта — маленькі без підпису.
+  void _declutter() {
+    final v = view;
+    if (v == null) return;
+    double mpp(double lat) => 156543.03392 * cos(lat * pi / 180) / pow(2, _zoom); // метрів у пікселі
+    final out = <int>[];
+    (double, double)? last;
+    for (final i in _road) {
+      final p = TrackView.at(v.pts[i]);
+      if (last == null || distM(last, p) >= 22 * mpp(p.$1)) {
+        out.add(i);
+        last = p;
+      }
+    }
+    final step = (out.length / 1200).ceil().clamp(1, 1 << 20);
+    _dots = [for (var i = 0; i < out.length; i += step) out[i]];
+
+    final full = <_Place>[];
+    for (final pl in [..._places]..sort((a, b) => b.total.compareTo(a.total))) {
+      final m = mpp(pl.lat);
+      pl.small = full.any((x) =>
+          distM((pl.lat, pl.lon), (pl.lat, x.lon)) < 96 * m && distM((pl.lat, pl.lon), (x.lat, pl.lon)) < 54 * m);
+      if (!pl.small) full.add(pl);
+    }
+  }
+
+  void _zoomed(double z) {
+    final b = (z * 2).round() / 2;
+    if (b == _zoom) return;
+    // подія може прийти посеред побудови кадру (карта щойно стала на місце)
+    Future.microtask(() {
+      if (!mounted || b == _zoom) return;
+      setState(() {
+        _zoom = b;
+        _declutter();
+      });
+    });
+  }
+
+  /// Скільки пікселів знизу карти закриває панель: точку, яку треба показати, ставимо вище середини.
+  static const _panelPx = 150.0;
+
+  /// Центр карти, за якого точка [at] на масштабі [z] стоїть трохи вище середини (унизу панель).
+  static LatLng _above(LatLng at, double z) {
+    final mpp = 156543.03392 * cos(at.latitude * pi / 180) / pow(2, z);
+    return LatLng(at.latitude - _panelPx / 2 * mpp / 111320, at.longitude);
+  }
+
+  /// Показати на карті точку. [minZoom] — якщо карта дрібніша, наблизити до такого масштабу.
+  void _show(LatLng at, {double minZoom = 0}) {
+    try {
+      final z = max(ctl.camera.zoom, minZoom);
+      ctl.move(_above(at, z), z);
+    } catch (_) {}
+  }
+
+  static const _nearZoom = 16.5;
+
+  /// Як навести карту на весь трек чи одну його частину: рамка, а якщо все в одному місці (день удома, одна
+  /// зупинка) — саме це місце зблизька; null — точок немає.
+  ({CameraFit? fit, LatLng at})? _aim({int? part}) {
+    final v = view;
+    if (v == null || v.pts.isEmpty) return null;
+    final p = part == null
+        ? [for (final r in v.pts) _ll(r)]
+        : [for (var i = v.parts[part].from; i <= v.parts[part].to; i++) _ll(v.pts[i])];
+    final box = LatLngBounds.fromPoints(p);
+    if (box.north - box.south < 0.0004 && box.east - box.west < 0.0006) return (fit: null, at: box.center);
+    return (
+      fit: CameraFit.bounds(
+        bounds: box,
+        // знизу — панель зі шкалою часу, угорі — кнопка параметра, з боків — підписи значків
+        padding: const EdgeInsets.fromLTRB(64, 64, 64, 216),
+        maxZoom: _nearZoom,
+      ),
+      at: box.center,
+    );
+  }
+
+  /// Показати на карті весь трек або одну його частину.
+  void _fit({int? part}) {
+    final aim = _aim(part: part);
+    if (aim == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       try {
-        ctl.fitCamera(CameraFit.bounds(bounds: LatLngBounds.fromPoints(p), padding: const EdgeInsets.all(48), maxZoom: 16));
+        final f = aim.fit;
+        f == null ? ctl.move(_above(aim.at, _nearZoom), _nearZoom) : ctl.fitCamera(f);
       } catch (_) {}
+    });
+  }
+
+  /// Вибрати точку. [scope] — тапнули її на карті: шкала часу переходить на її дорогу чи зупинку.
+  /// [move] — вибрали шкалою чи стрілками: якщо точки не видно, карта підсувається.
+  void _select(int i, {bool move = true, bool scope = false}) {
+    final v = view;
+    if (v == null || i < 0 || i >= v.pts.length) return;
+    setState(() {
+      sel = i;
+      final f = focus;
+      if (scope || (f != null && (i < v.parts[f].from || i > v.parts[f].to))) {
+        final k = v.partOf(i);
+        focus = k < 0 ? null : k;
+        if (focus != f) _draw();
+      }
+    });
+    if (!move) return;
+    try {
+      final at = _ll(v.pts[i]);
+      final box = ctl.camera.visibleBounds;
+      final h = box.north - box.south;
+      // нижню частину карти закриває панель, верхню смужку — кнопки
+      if (!box.contains(at) || at.latitude < box.south + h * 0.36 || at.latitude > box.north - h * 0.08) _show(at);
+    } catch (_) {}
+  }
+
+  /// Показати одну зупинку чи дорогу: картка й шкала часу — про неї; [fit] — ще й підсунути карту.
+  void _focusOn(int part, {bool fit = true}) {
+    final v = view;
+    if (v == null || part < 0 || part >= v.parts.length) return;
+    setState(() {
+      focus = part;
+      sel = null;
+      _draw();
+    });
+    if (fit) _fit(part: part);
+  }
+
+  void _clear() {
+    if (sel == null && focus == null) return;
+    setState(() {
+      sel = null;
+      focus = null;
+      _draw();
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final r = rows;
-    final avail = [
-      for (final p in mapParams)
-        if (p.key == 'src' || (r ?? const []).any((x) => mapValue(x, p.key) != null)) p,
-    ];
-    final cur = avail.firstWhere((p) => p.key == param, orElse: () => mapParams.first);
+    final v = view;
+    final now = DateTime.now();
+    final map = v == null ? _mapUp : v.pts.isNotEmpty;
+    _mapUp = map;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Карта: де я був'),
+        title: const Text('Карта'),
         actions: [
           PopupMenuButton<MapStyle>(
             tooltip: 'Вигляд карти',
@@ -283,57 +656,43 @@ class _WhereMapPageState extends State<WhereMapPage> {
                 CheckedPopupMenuItem(value: m, checked: m.key == style.key, child: Text(m.name)),
             ],
           ),
-          IconButton(onPressed: _load, icon: const Icon(Icons.refresh), tooltip: 'Оновити'),
-          if (widget.station != null)
-            IconButton(onPressed: _setup, icon: const Icon(Icons.tune), tooltip: 'Налаштування «Де я»'),
+          PopupMenuButton<String>(
+            tooltip: 'Ще',
+            onSelected: (k) => switch (k) {
+              'refresh' => _load(force: true),
+              'setup' => _setup(),
+              _ => showWhereLog(context),
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'refresh', child: ListTile(leading: Icon(Icons.refresh), title: Text('Оновити'))),
+              if (widget.station != null)
+                const PopupMenuItem(
+                  value: 'setup',
+                  child: ListTile(leading: Icon(Icons.tune), title: Text('Налаштування «Де я»')),
+                ),
+              const PopupMenuItem(
+                value: 'log',
+                child: ListTile(leading: Icon(Icons.receipt_long_outlined), title: Text('Журнал запису')),
+              ),
+            ],
+          ),
         ],
       ),
       body: Column(children: [
-        SizedBox(
-          height: 48,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), children: [
-            for (final (h, l) in const [(24, 'Доба'), (72, '3 дні'), (168, 'Тиждень'), (720, 'Місяць')])
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(l),
-                  selected: hours == h,
-                  onSelected: (_) {
-                    hours = h;
-                    _load();
-                  },
-                ),
-              ),
-          ]),
-        ),
-        SizedBox(
-          height: 44,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
-            for (final p in avail)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text(p.title, style: const TextStyle(fontSize: 12)),
-                  selected: p.key == cur.key,
-                  onSelected: (_) => setState(() => param = p.key),
-                ),
-              ),
-          ]),
-        ),
+        _dayBar(now),
         Expanded(
-          child: r == null
-              ? const Center(child: CircularProgressIndicator())
-              : r.isEmpty
-              ? _empty()
+          child: !map
+              ? (v == null ? const Center(child: CircularProgressIndicator()) : _empty())
               : Stack(children: [
-                  Container(color: const Color(0xFF1B2638)), // поки не підвантажилась карта
+                  Container(color: const Color(0xFF1B2638)), // поки не підвантажилась підкладка
                   FlutterMap(
                     mapController: ctl,
                     options: MapOptions(
-                      initialCenter: _pts.last,
-                      initialZoom: 13,
-                      onTap: (_, _) => setState(() => sel = null),
+                      initialCenter: _center,
+                      initialZoom: _startZoom,
+                      initialCameraFit: _startFit,
+                      onTap: (_, _) => _clear(),
+                      onPositionChanged: (cam, _) => _zoomed(cam.zoom),
                     ),
                     children: [
                       TileLayer(
@@ -344,25 +703,8 @@ class _WhereMapPageState extends State<WhereMapPage> {
                         tileBuilder: style.dark ? darkModeTileBuilder : null,
                         userAgentPackageName: 'com.akustik13.airstation_app',
                       ),
-                      PolylineLayer(polylines: [Polyline(points: _pts, strokeWidth: 2.5, color: Colors.white.withValues(alpha: 0.55))]),
-                      MarkerLayer(markers: [
-                        for (final (i, x) in r.indexed)
-                          Marker(
-                            point: _pts[i],
-                            width: x == sel ? 26 : (i == r.length - 1 ? 22 : 16),
-                            height: x == sel ? 26 : (i == r.length - 1 ? 22 : 16),
-                            child: GestureDetector(
-                              onTap: () => setState(() => sel = x),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: mapColor(x, cur).$1,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: x == sel || i == r.length - 1 ? Colors.white : Colors.black54, width: 2),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ]),
+                      if (v != null) PolylineLayer(polylines: _lines),
+                      if (v != null) MarkerLayer(markers: _markers(v, now)),
                       SimpleAttributionLayer.singleLink(
                         text: style.attr,
                         alignment: Alignment.topRight,
@@ -370,32 +712,792 @@ class _WhereMapPageState extends State<WhereMapPage> {
                       ),
                     ],
                   ),
-                  Positioned(
-                    left: 8,
-                    right: 8,
-                    bottom: 8,
-                    child: sel == null
-                        ? Column(mainAxisSize: MainAxisSize.min, children: [
-                            if (_gapsBanner() case final b?) Padding(padding: const EdgeInsets.only(bottom: 4), child: b),
-                            _legend(r, cur),
-                          ])
-                        : _point(sel!),
-                  ),
+                  if (v == null)
+                    const Positioned(left: 0, right: 0, top: 0, child: LinearProgressIndicator(minHeight: 3))
+                  else ...[
+                    Positioned(left: 8, top: 8, child: _paramPill(v)),
+                    Positioned(
+                      right: 8,
+                      top: 36,
+                      child: Column(children: [
+                        _mapButton(Icons.zoom_out_map, 'Увесь трек', () {
+                          _clear();
+                          _fit();
+                        }),
+                        const SizedBox(height: 8),
+                        _mapButton(Icons.my_location, 'Остання точка', () {
+                          final last = v.pts.length - 1;
+                          _select(last, move: false, scope: true);
+                          _show(_ll(v.pts[last]), minZoom: 15);
+                        }),
+                      ]),
+                    ),
+                    Positioned(left: 8, right: 8, bottom: 8, child: _panel(v)),
+                  ],
                 ]),
         ),
       ]),
     );
   }
 
+  // ── день ───────────────────────────────────────────────────────────────────
+
+  /// Який день на карті: стрілки гортають, тап по даті — календар, праворуч — скільки діб показати.
+  Widget _dayBar(DateTime now) {
+    final sub = span.subtitle(now);
+    final oldest = DateTime(now.year, now.month, now.day - TrackLoader.backDays);
+    return Material(
+      color: kCard,
+      child: SizedBox(
+        height: 52,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 4, right: 8),
+          child: Row(children: [
+            IconButton(
+              tooltip: span.days == 1 ? 'Попередній день' : 'Раніше',
+              icon: const Icon(Icons.chevron_left),
+              onPressed: span.from.isAfter(oldest) ? () => _go(span.shift(-1, now)) : null,
+            ),
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: _pickDay,
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(
+                      child: Text(
+                        span.title(now),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(Icons.calendar_today_outlined, size: 14, color: kMuted),
+                  ]),
+                  if (sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 12, color: kMuted)),
+                ]),
+              ),
+            ),
+            IconButton(
+              tooltip: span.days == 1 ? 'Наступний день' : 'Пізніше',
+              icon: const Icon(Icons.chevron_right),
+              onPressed: span.endsToday(now) ? null : () => _go(span.shift(1, now)),
+            ),
+            PopupMenuButton<int>(
+              tooltip: 'Скільки діб показати',
+              onSelected: (d) => _go(TrackSpan(span.day, days: d)),
+              itemBuilder: (_) => [
+                for (final e in TrackSpan.periodNames.entries)
+                  CheckedPopupMenuItem(value: e.key, checked: e.key == span.days, child: Text(e.value)),
+              ],
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
+                decoration: BoxDecoration(
+                  border: Border.all(color: kMuted.withValues(alpha: 0.5)),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(TrackSpan.periodNames[span.days] ?? '', style: const TextStyle(fontSize: 13)),
+                  const Icon(Icons.arrow_drop_down, size: 18),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  // ── значки на карті ────────────────────────────────────────────────────────
+
+  List<Marker> _markers(TrackView v, DateTime now) {
+    final s = sel, f = focus;
+    final lastI = v.pts.length - 1;
+    // «ви тут»: остання точка свіжа (до пів години) і проміжок кінчається сьогодні
+    final live = span.endsToday(now) && now.difference(TrackView.timeOf(v.pts[lastI])).inMinutes < 30;
+    final hot = s != null ? v.stopOf[s] : (f != null && v.parts[f].stop ? f : -1);
+    return [
+      // точки дороги: маленькі, але тапати зручно (поле 28 × 28)
+      for (final i in _dots)
+        Marker(
+          point: _ll(v.pts[i]),
+          width: 28,
+          height: 28,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _select(i, move: false, scope: true),
+            child: Center(
+              child: Container(
+                width: 11,
+                height: 11,
+                decoration: BoxDecoration(
+                  color: _colors[i],
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                  boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 2)],
+                ),
+              ),
+            ),
+          ),
+        ),
+      // зупинки: значок місця і скільки там пробули; повні — поверх маленьких, вибрана — поверх усіх
+      for (final pass in const [0, 1, 2])
+        for (final pl in _places)
+          if ((pl.parts.contains(hot) ? 2 : (pl.small ? 0 : 1)) == pass)
+            _placeMarker(v, pl, selected: pl.parts.contains(hot), live: live && pl.parts.contains(v.stopOf[lastI])),
+      // остання точка в дорозі — «ви тут»
+      if (live && v.stopOf[lastI] < 0)
+        Marker(
+          point: _ll(v.pts[lastI]),
+          width: 30,
+          height: 30,
+          child: IgnorePointer(
+            child: Container(
+              decoration: BoxDecoration(shape: BoxShape.circle, color: kAccent.withValues(alpha: 0.25)),
+              alignment: Alignment.center,
+              child: Container(
+                width: 15,
+                height: 15,
+                decoration: BoxDecoration(
+                  color: kAccent,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2.5),
+                ),
+              ),
+            ),
+          ),
+        ),
+      // вибрана точка дороги
+      if (s != null && v.stopOf[s] < 0)
+        Marker(
+          point: _ll(v.pts[s]),
+          width: 30,
+          height: 30,
+          child: IgnorePointer(
+            child: Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _colors[s],
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 6)],
+              ),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  static const _stopW = 132.0, _stopH = 60.0, _namedH = 74.0, _stopD = 36.0, _smallD = 24.0;
+
+  /// Підпис значка: «41 хв», «7 год 49 хв», а довге — «105 год».
+  static String _spanShort(Duration d) => d.inHours >= 10 ? '${(d.inMinutes / 60).round()} год' : whereSpan(d);
+
+  Marker _placeMarker(TrackView v, _Place pl, {required bool selected, required bool live}) {
+    final lastPart = v.parts[pl.parts.last];
+    // колір — найчастіший серед точок останньої зупинки в цьому місці
+    final votes = <Color, int>{};
+    for (var i = lastPart.from; i <= lastPart.to; i++) {
+      votes[_colors[i]] = (votes[_colors[i]] ?? 0) + 1;
+    }
+    final color = votes.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+    final dark = color.computeLuminance() > 0.5;
+    final small = pl.small && !selected;
+    final d = small ? _smallD : _stopD;
+    void tap() {
+      // кілька зупинок в одному місці: тап гортає їх від останньої до першої
+      final at = focus == null ? -1 : pl.parts.indexOf(focus!);
+      _focusOn(pl.parts[at <= 0 ? pl.parts.length - 1 : at - 1], fit: false);
+    }
+
+    final circle = Container(
+      width: d,
+      height: d,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: Border.all(color: selected ? Colors.white : Colors.white70, width: selected ? 3.5 : (small ? 1.5 : 2)),
+        boxShadow: [
+          if (selected) const BoxShadow(color: kAccent, spreadRadius: 3),
+          if (live && !selected) BoxShadow(color: kAccent.withValues(alpha: 0.9), blurRadius: 12, spreadRadius: 2),
+          const BoxShadow(color: Colors.black54, blurRadius: 5),
+        ],
+      ),
+      child: Icon(whereIcon(lastPart.src), size: small ? 13 : 19, color: dark ? Colors.black87 : Colors.white),
+    );
+    if (small) {
+      return Marker(
+        point: LatLng(pl.lat, pl.lon),
+        width: 32,
+        height: 32,
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: tap, child: Center(child: circle)),
+      );
+    }
+    final name = pl.name;
+    final h = name == null ? _stopH : _namedH;
+    return Marker(
+      point: LatLng(pl.lat, pl.lon),
+      width: _stopW,
+      height: h,
+      // у точці — центр кола, підпис — під ним
+      alignment: Alignment(0, (h - _stopD) / h),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: tap,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            circle,
+            const SizedBox(height: 3),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+              decoration: BoxDecoration(color: kBg.withValues(alpha: 0.88), borderRadius: BorderRadius.circular(8)),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (name != null)
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5, height: 1.2, fontWeight: FontWeight.w700, color: Colors.white),
+                  ),
+                Text(
+                  '${_spanShort(pl.total)}${pl.parts.length > 1 ? ' · ${pl.parts.length}×' : ''}',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: name == null ? 11 : 10.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w600,
+                    color: name == null ? Colors.white : Colors.white70,
+                  ),
+                ),
+              ]),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _mapButton(IconData icon, String tip, VoidCallback go) => Material(
+    color: kCard.withValues(alpha: 0.95),
+    shape: const CircleBorder(),
+    elevation: 2,
+    child: IconButton(tooltip: tip, icon: Icon(icon, size: 20), onPressed: go),
+  );
+
+  // ── що показати кольором ───────────────────────────────────────────────────
+
+  List<MapParam> _avail(TrackView v) => [
+    for (final p in mapParams)
+      if (p.key == 'src' || v.pts.any((x) => mapValue(x, p.key) != null)) p,
+  ];
+
+  Widget _paramPill(TrackView v) {
+    final cur = _cur;
+    return Material(
+      color: kCard.withValues(alpha: 0.95),
+      shape: const StadiumBorder(),
+      elevation: 2,
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: () => _pickParam(v),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.palette_outlined, size: 17, color: kAccent),
+            const SizedBox(width: 7),
+            Text(cur.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const Icon(Icons.arrow_drop_down, size: 20),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// Що показати кольором: лише те, що за цей час справді є, одразу з межами значень.
+  Future<void> _pickParam(TrackView v) async {
+    final cur = _cur;
+    final k = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.75),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 12), children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('Що показати кольором', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            ),
+            for (final p in _avail(v))
+              ListTile(
+                dense: true,
+                leading: Icon(
+                  p.key == cur.key ? Icons.radio_button_checked : Icons.radio_button_off,
+                  color: p.key == cur.key ? kAccent : kMuted,
+                ),
+                title: Text(p.title, style: const TextStyle(fontSize: 15)),
+                subtitle: p.key == 'src'
+                    ? const Text('спальня, станція, брелок, не вдома', style: TextStyle(color: kMuted, fontSize: 12))
+                    : Text(_range(v.pts, p) ?? '', style: const TextStyle(color: kMuted, fontSize: 12)),
+                onTap: () => Navigator.pop(ctx, p.key),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (k == null || !mounted) return;
+    setState(() {
+      param = k;
+      _paint();
+    });
+  }
+
+  /// «від 19,2 до 23,4°» для параметра серед [rows]; null — даних немає.
+  static String? _range(Iterable<Map<String, dynamic>> rows, MapParam p) {
+    num? lo, hi;
+    for (final x in rows) {
+      final n = mapValue(x, p.key);
+      if (n == null) continue;
+      lo = lo == null ? n : min(lo, n);
+      hi = hi == null ? n : max(hi, n);
+    }
+    if (lo == null) return null;
+    final a = _num(lo, p.nd), b = _num(hi!, p.nd);
+    return a == b ? '$a${p.unit}' : 'від $a до $b${p.unit}';
+  }
+
+  // ── панель унизу ───────────────────────────────────────────────────────────
+
+  Widget _panel(TrackView v) => Card(
+    margin: EdgeInsets.zero,
+    color: kCard.withValues(alpha: 0.97),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (sel != null) _pointCard(v, sel!) else if (focus != null) _partCard(v, focus!) else _summary(v),
+        _timeline(v),
+      ]),
+    ),
+  );
+
+  /// Коротко про весь проміжок: дорога, зупинки, легенда кольорів, чого бракує.
+  Widget _summary(TrackView v) {
+    final cur = _cur;
+    final seen = <String, Color>{};
+    for (final (i, x) in v.pts.indexed) {
+      final w = mapColor(x, cur).$2;
+      if (w.isNotEmpty) seen[w] = _colors[i];
+    }
+    final g = gaps, c = cfg;
+    final line = g == null ? null : gapsLine(g);
+    final range = _range(v.pts, cur);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Row(children: [
+        Expanded(
+          child: Text(
+            [
+              if (v.meters >= 50) 'Шлях ${_dist(v.meters, v.rough)}',
+              'зупинок: ${v.stops.length}',
+              'точок: ${v.pts.length}',
+            ].join(' · '),
+            style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+        ),
+        TextButton.icon(
+          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+          onPressed: () => _list(v),
+          icon: const Icon(Icons.format_list_bulleted, size: 18),
+          label: const Text('Список'),
+        ),
+      ]),
+      if (seen.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: Wrap(spacing: 10, runSpacing: 2, children: [
+            for (final e in seen.entries)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Container(width: 10, height: 10, decoration: BoxDecoration(color: e.value, shape: BoxShape.circle)),
+                const SizedBox(width: 4),
+                Text(e.key, style: const TextStyle(fontSize: 11.5, color: kMuted)),
+              ]),
+          ]),
+        )
+      else if (range != null)
+        Text(
+          '${cur.title}: $range${cur.key == 'wx.t_out' ? ' · синє — холодніше, червоне — тепліше' : ''}',
+          style: const TextStyle(fontSize: 11.5, color: kMuted),
+        ),
+      if (line != null && c != null)
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => showTrackGaps(
+            context,
+            gaps: g!,
+            cfg: c,
+            health: health,
+            onSetup: widget.station == null ? null : _setup,
+            onFixed: _health,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(0, 6, 6, 2),
+            child: Row(children: [
+              Icon(Icons.info_outline, size: 15, color: health.bad(c) ? kWarn : kMuted),
+              const SizedBox(width: 6),
+              Expanded(child: Text(line, style: const TextStyle(fontSize: 11.5, color: kMuted))),
+              const Text('Чому ›', style: TextStyle(fontSize: 12, color: kAccent)),
+            ]),
+          ),
+        ),
+    ]);
+  }
+
+  String _when(DateTime a) => span.days > 1 ? '${_two(a.day)}.${_two(a.month)} ${_hm(a)}' : _hm(a);
+
+  /// «17:40–18:00» (у кількох добах — з датою; якщо кінець іншого дня — теж з датою).
+  String _fromTo(TrackPart p) =>
+      '${_when(p.start)}–${TrackSpan.sameDay(p.start, p.end) ? _hm(p.end) : _when(p.end)}';
+
+  /// «≈ 21 км/год» для дороги без перерв; null — не порахувати. Рахуємо між першою й останньою точками самої
+  /// дороги: коли саме людина вийшла із зупинки, невідомо (остання перевірка там могла бути за кілька хвилин до того).
+  static String? _speed(TrackView v, TrackPart p) {
+    if (p.stop || p.rough || p.to - p.from < 4) return null;
+    final a = p.from + 1, b = p.to - 1;
+    final s = TrackView.tsOf(v.pts[b]) - TrackView.tsOf(v.pts[a]);
+    var m = 0.0;
+    for (var k = a; k < b; k++) {
+      m += distM(TrackView.at(v.pts[k]), TrackView.at(v.pts[k + 1]));
+    }
+    if (s < 60 || m < 100) return null;
+    final kmh = m / s * 3.6;
+    return '≈ ${kmh < 10 ? _num(kmh, 1) : kmh.round()} км/год';
+  }
+
+  /// «1,9 км», а якщо частину шляху не записано — «≈ 8,8 км».
+  static String _dist(double m, bool rough) => '${rough ? '≈ ' : ''}${trackDist(m)}';
+
+  /// Власна назва місця зупинки («Зал»); null — не назване.
+  String? _nameOf(TrackPart p) => p.stop ? WherePlaces.at(_named, p.lat, p.lon)?.name : null;
+
+  /// Як зупинка зветься в списку й картках: власна назва, а без неї — що вирішив «Де я» («З брелоком»).
+  String _titleOf(TrackPart p) => _nameOf(p) ?? p.title;
+
+  /// Назвати місце зупинки («Зал», «Робота»): зупинки поруч з ним відтепер підписуються так.
+  Future<void> _rename(TrackPart part) async {
+    final old = _nameOf(part);
+    final name = await showDialog<String>(context: context, builder: (_) => _PlaceNameDialog(old: old));
+    if (name == null || !mounted) return;
+    final all = WherePlaces.named(_named, name, part.lat, part.lon);
+    await WherePlaces.save(all);
+    if (!mounted) return;
+    setState(() {
+      _named = all;
+      _paint();
+    });
+  }
+
+  Widget _cardHead({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String sub,
+    String? note,
+    Widget? more,
+    required VoidCallback? prev,
+    required VoidCallback? next,
+    required String prevTip,
+    required String nextTip,
+  }) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Padding(padding: const EdgeInsets.only(top: 2, right: 10), child: Icon(icon, color: color, size: 26)),
+    Expanded(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+        Text(sub, style: const TextStyle(color: kMuted, fontSize: 12)),
+        if (note != null && note.isNotEmpty)
+          Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 11.5)),
+        ?more,
+      ]),
+    ),
+    IconButton(visualDensity: VisualDensity.compact, tooltip: prevTip, icon: const Icon(Icons.chevron_left), onPressed: prev),
+    IconButton(visualDensity: VisualDensity.compact, tooltip: nextTip, icon: const Icon(Icons.chevron_right), onPressed: next),
+    IconButton(
+      visualDensity: VisualDensity.compact,
+      tooltip: 'Закрити',
+      icon: const Icon(Icons.close, size: 18),
+      onPressed: _clear,
+    ),
+  ]);
+
+  /// Значення параметрів плитками; [approx] — це середні за зупинку чи дорогу.
+  Widget _chips(List<(MapParam, num)> vals, {Map<String, dynamic>? row, bool approx = false}) => Padding(
+    padding: const EdgeInsets.only(top: 5, right: 6),
+    child: Wrap(spacing: 6, runSpacing: 4, children: [
+      for (final (p, n) in vals)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: p.key == _cur.key && row != null
+                ? mapColor(row, p).$1.withValues(alpha: 0.24)
+                : Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text.rich(TextSpan(children: [
+            TextSpan(text: '${_short[p.key] ?? p.title} ', style: const TextStyle(color: kMuted, fontSize: 11.5)),
+            TextSpan(
+              text: '${approx ? '≈ ' : ''}${_num(n, p.nd)}${p.unit}',
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+          ])),
+        ),
+    ]),
+  );
+
+  /// Подробиці вибраної точки: коли, де, що було довкола; стрілки — сусідні точки.
+  Widget _pointCard(TrackView v, int i) {
+    final x = v.pts[i];
+    final d = WhereDecision.fromJson(x);
+    final k = v.partOf(i);
+    final part = k < 0 ? null : v.parts[k];
+    final vals = [
+      for (final p in mapParams.skip(1))
+        if (mapValue(x, p.key) != null) (p, mapValue(x, p.key)!),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      _cardHead(
+        icon: whereIcon(d.src),
+        color: srcColors[d.src] ?? kAccent,
+        title: '${_when(TrackView.timeOf(x))} · ${d.title}',
+        sub: part == null
+            ? ''
+            : part.stop
+            ? '${_nameOf(part) ?? 'Зупинка'} ${_fromTo(part)} · ${whereSpan(part.span)}'
+            : 'Дорога ${_fromTo(part)} · ${_dist(part.meters, part.rough)}',
+        note: d.why,
+        prev: i > 0 ? () => _select(i - 1) : null,
+        next: i < v.pts.length - 1 ? () => _select(i + 1) : null,
+        prevTip: 'Попередня точка',
+        nextTip: 'Наступна точка',
+      ),
+      if (vals.isNotEmpty) _chips(vals, row: x),
+    ]);
+  }
+
+  /// Зупинка чи дорога цілком: коли, скільки, середнє повітря й погода; стрілки — сусідні частини дня.
+  Widget _partCard(TrackView v, int k) {
+    final part = v.parts[k];
+    // у дороги крайні точки — це ще зупинки (повітря там кімнатне): середнє рахуємо без них
+    final a = part.stop || part.to - part.from < 2 ? part.from : part.from + 1;
+    final b = part.stop || part.to - part.from < 2 ? part.to : part.to - 1;
+    final vals = <(MapParam, num)>[];
+    for (final p in mapParams.skip(1)) {
+      var sum = 0.0, n = 0;
+      for (var i = a; i <= b; i++) {
+        final x = mapValue(v.pts[i], p.key);
+        if (x != null) {
+          sum += x;
+          n++;
+        }
+      }
+      if (n > 0) vals.add((p, sum / n));
+    }
+    final speed = _speed(v, part);
+    final name = _nameOf(part);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      _cardHead(
+        icon: part.stop ? whereIcon(part.src) : Icons.route_outlined,
+        color: part.stop ? (srcColors[part.src] ?? kAccent) : Colors.white,
+        title: part.stop ? (name ?? part.title) : 'Дорога · ${_dist(part.meters, part.rough)}',
+        sub: '${_fromTo(part)} · ${whereSpan(part.span)}${speed == null ? '' : ' · $speed'}',
+        note: part.rough
+            ? 'Пунктир — перерва без перевірок: шлях там невідомий, відстань навпростець'
+            : (name != null ? part.title : null),
+        // зупинці можна дати свою назву: «Зал», «Робота»
+        more: !part.stop
+            ? null
+            : InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => _rename(part),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.edit_outlined, size: 14, color: kAccent),
+                    const SizedBox(width: 5),
+                    Text(
+                      name == null ? 'Назвати це місце' : 'Змінити назву',
+                      style: const TextStyle(fontSize: 12, color: kAccent),
+                    ),
+                  ]),
+                ),
+              ),
+        prev: k > 0 ? () => _focusOn(k - 1) : null,
+        next: k < v.parts.length - 1 ? () => _focusOn(k + 1) : null,
+        prevTip: 'Що було перед цим',
+        nextTip: 'Що було далі',
+      ),
+      if (vals.isNotEmpty) _chips(vals, approx: true),
+    ]);
+  }
+
+  /// Короткі підписи значень у картках.
+  static const _short = {
+    'air.t_in': 'Біля мене',
+    'air.h_in': 'Вологість',
+    'air.co2': 'CO₂',
+    'air.pm25_in': 'Пил',
+    'air.voc': 'VOC',
+    'wx.t_out': 'Надворі',
+    'wx.h_out': 'Вологість надворі',
+    'wx.pm25_out': 'Пил надворі',
+    'wx.pollen': 'Пилок',
+    'wx.p': 'Тиск',
+    'wx.wind': 'Вітер',
+  };
+
+  /// Шкала часу: смужка кольором точок (що було коли) і повзунок — потягнув, карта показує точку цієї хвилини.
+  /// Коли вибрано одну дорогу чи зупинку, шкала — лише її: 15 хв дороги на шкалі цілої доби пальцем не впіймати.
+  Widget _timeline(TrackView v) {
+    final part = focus == null ? null : v.parts[focus!];
+    final a = part?.from ?? 0, b = part?.to ?? v.pts.length - 1;
+    final t0 = TrackView.tsOf(v.pts[a]), t1 = TrackView.tsOf(v.pts[b]);
+    if (t1 <= t0) return const SizedBox(height: 2);
+    final s = sel;
+    final cur = s == null ? null : TrackView.tsOf(v.pts[s]).clamp(t0, t1);
+    DateTime at(int ts) => DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+    // у кількох добах краї шкали — дати, а не години
+    String edge(int ts) => span.days > 1 && part == null ? '${_two(at(ts).day)}.${_two(at(ts).month)}' : _hm(at(ts));
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      SizedBox(
+        height: 30,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 8, right: 14),
+          child: Stack(alignment: Alignment.center, children: [
+            SizedBox(height: 8, width: double.infinity, child: CustomPaint(painter: _StripPainter(v, _colors, a, b))),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 8,
+                activeTrackColor: Colors.transparent,
+                inactiveTrackColor: Colors.transparent,
+                overlayShape: SliderComponentShape.noOverlay,
+                thumbColor: cur == null ? Colors.white54 : Colors.white,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8, elevation: 3),
+                trackShape: const _FullTrack(), // на всю ширину — рівно як смужка під нею
+              ),
+              child: Slider(
+                min: t0.toDouble(),
+                max: t1.toDouble(),
+                value: (cur ?? t1).toDouble(),
+                onChanged: (x) {
+                  final i = v.nearest(x.round()).clamp(a, b);
+                  if (i != sel) _select(i);
+                },
+              ),
+            ),
+          ]),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(left: 8, right: 14),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(edge(t0), style: const TextStyle(fontSize: 10.5, color: kMuted)),
+          Text(
+            cur == null ? 'потягніть, щоб побачити, де були' : _when(at(cur)),
+            style: TextStyle(fontSize: 10.5, color: cur == null ? kMuted : Colors.white),
+          ),
+          Text(edge(t1), style: const TextStyle(fontSize: 10.5, color: kMuted)),
+        ]),
+      ),
+    ]);
+  }
+
+  /// Список зупинок і доріг за проміжок: тап — показати на карті.
+  Future<void> _list(TrackView v) async {
+    final many = span.days > 1;
+    final k = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        minChildSize: 0.4,
+        maxChildSize: 0.95,
+        builder: (_, sc) => ListView.builder(
+          controller: sc,
+          padding: const EdgeInsets.only(bottom: 24),
+          itemCount: v.parts.length + 1,
+          itemBuilder: (_, n) {
+            if (n == 0) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(span.title(DateTime.now()), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                  Text(
+                    [
+                      if (v.meters >= 50) 'шлях ${_dist(v.meters, v.rough)}',
+                      'зупинок: ${v.stops.length}',
+                      'тап — показати на карті',
+                    ].join(' · '),
+                    style: const TextStyle(fontSize: 12, color: kMuted),
+                  ),
+                ]),
+              );
+            }
+            final i = n - 1, part = v.parts[i];
+            final newDay = many && (i == 0 || !TrackSpan.sameDay(v.parts[i - 1].start, part.start));
+            final color = part.stop ? (srcColors[part.src] ?? kAccent) : kMuted;
+            final speed = _speed(v, part);
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (newDay)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 2),
+                  child: Text(
+                    TrackSpan.dayName(part.start),
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kMuted),
+                  ),
+                ),
+              ListTile(
+                dense: true,
+                leading: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(color: color.withValues(alpha: part.stop ? 0.22 : 0.12), shape: BoxShape.circle),
+                  child: Icon(part.stop ? whereIcon(part.src) : Icons.route_outlined, size: 19, color: color),
+                ),
+                title: Text(
+                  part.stop ? _titleOf(part) : 'Дорога · ${_dist(part.meters, part.rough)}${part.rough ? ' · з перервою' : ''}',
+                  style: const TextStyle(fontSize: 14.5),
+                ),
+                subtitle: Text(
+                  [
+                    '${_hm(part.start)}–${_hm(part.end)}',
+                    whereSpan(part.span),
+                    ?speed,
+                    if (_nameOf(part) != null) part.title,
+                  ].join(' · '),
+                  style: const TextStyle(color: kMuted, fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right, size: 18, color: kMuted),
+                onTap: () => Navigator.pop(ctx, i),
+              ),
+            ]);
+          },
+        ),
+      ),
+    );
+    if (k != null && mounted) _focusOn(k);
+  }
+
   /// Відкрити «Де я» (там вмикається запис місць і геолокація), а повернувшись — перечитати трек.
   Future<void> _setup() async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => WhereaboutsPage(station: widget.station!)));
-    if (mounted) _load();
+    if (mounted) _load(force: true);
   }
 
   /// Порожня карта: чому порожньо простими словами і кнопка, що це виправляє.
   Widget _empty() {
     final st = widget.station, c = cfg;
+    final now = DateTime.now();
+    final today = span.days == 1 && span.endsToday(now);
     final (String text, String? btn, VoidCallback? go) = switch (errCode) {
       'no_server' when st != null => (err!, 'Підключити сервер', () => openConnections(context, st)),
       _ when err != null => (err!, null, null),
@@ -426,10 +1528,11 @@ class _WhereMapPageState extends State<WhereMapPage> {
           _setup,
         ),
       _ => (
-          'За цей час точок немає. Спробуйте «Тиждень» або «Місяць».\n'
-              'Нова точка додається під час кожної перевірки «Де я».',
-          'Налаштування «Де я»',
-          _setup,
+          today
+              ? 'Сьогодні точок ще немає.\nНова точка додається під час кожної перевірки «Де я».'
+              : 'За ${span.days == 1 ? 'цей день' : 'цей час'} точок немає.',
+          today ? 'Показати вчора' : (span.days < 7 ? 'Показати тиждень' : null),
+          today ? () => _go(span.shift(-1, now)) : (span.days < 7 ? () => _go(TrackSpan(span.day, days: 7)) : null),
         ),
     };
     return Center(
@@ -443,85 +1546,100 @@ class _WhereMapPageState extends State<WhereMapPage> {
             WhereIssues(issues: health.issues(c), onSetup: st == null ? null : _setup, onFixed: _health),
           if (btn != null && go != null) ...[
             const SizedBox(height: 16),
-            FilledButton.icon(onPressed: go, icon: const Icon(Icons.my_location), label: Text(btn)),
+            FilledButton(onPressed: go, child: Text(btn)),
           ],
         ]),
       ),
     );
   }
+}
 
-  /// Легенда: які кольори є на карті для вибраного параметра (і скільки точок).
-  Widget _legend(List<Map<String, dynamic>> r, MapParam p) {
-    final seen = <String, (Color, int)>{};
-    num? lo, hi;
-    for (final x in r) {
-      final (c, w) = mapColor(x, p);
-      final v = mapValue(x, p.key);
-      if (v != null) {
-        lo = lo == null ? v : min(lo, v);
-        hi = hi == null ? v : max(hi, v);
-      }
-      if (w.isEmpty) continue;
-      final o = seen[w];
-      seen[w] = (c, (o?.$2 ?? 0) + 1);
+/// «Як назвати це місце?» → назва ('' — прибрати), null — скасовано.
+class _PlaceNameDialog extends StatefulWidget {
+  const _PlaceNameDialog({this.old});
+  final String? old;
+
+  @override
+  State<_PlaceNameDialog> createState() => _PlaceNameDialogState();
+}
+
+class _PlaceNameDialogState extends State<_PlaceNameDialog> {
+  late final ctl = TextEditingController(text: widget.old ?? '');
+
+  @override
+  void dispose() {
+    ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Як назвати це місце?'),
+    content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      TextField(
+        controller: ctl,
+        autofocus: true,
+        maxLength: WherePlaces.maxName,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(hintText: 'Зал, Робота, Батьки…'),
+        onSubmitted: (s) => Navigator.pop(context, s.trim()),
+      ),
+      const Text(
+        'Так карта підписуватиме всі зупинки тут. Назва лишається на цьому телефоні.',
+        style: TextStyle(fontSize: 12, color: kMuted),
+      ),
+    ]),
+    actions: [
+      if (widget.old != null) TextButton(onPressed: () => Navigator.pop(context, ''), child: const Text('Прибрати назву')),
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Скасувати')),
+      FilledButton(onPressed: () => Navigator.pop(context, ctl.text.trim()), child: const Text('Зберегти')),
+    ],
+  );
+}
+
+/// Доріжка повзунка на всю ширину (без типових відступів під великий «ореол» — його тут немає).
+class _FullTrack extends RoundedRectSliderTrackShape {
+  const _FullTrack();
+
+  @override
+  Rect getPreferredRect({
+    required RenderBox parentBox,
+    Offset offset = Offset.zero,
+    required SliderThemeData sliderTheme,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) {
+    final h = sliderTheme.trackHeight ?? 8;
+    return Rect.fromLTWH(offset.dx, offset.dy + (parentBox.size.height - h) / 2, parentBox.size.width, h);
+  }
+}
+
+/// Смужка часу: кожен проміжок між точками — кольором точки; перерва без перевірок у дорозі лишається порожньою.
+class _StripPainter extends CustomPainter {
+  _StripPainter(this.v, this.colors, this.a, this.b);
+  final TrackView v;
+  final List<Color> colors;
+  final int a, b;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t0 = TrackView.tsOf(v.pts[a]), t1 = TrackView.tsOf(v.pts[b]);
+    final r = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(4));
+    canvas.drawRRect(r, Paint()..color = Colors.white.withValues(alpha: 0.10));
+    if (t1 <= t0) return;
+    canvas.save();
+    canvas.clipRRect(r);
+    double x(int ts) => (ts - t0) / (t1 - t0) * size.width;
+    final paint = Paint();
+    for (var i = a; i < b; i++) {
+      // перерва в дорозі — порожньо (де був, невідомо); між двома перевірками тієї самої зупинки — був там
+      if (v.gap[i] && (v.stopOf[i] < 0 || v.stopOf[i] != v.stopOf[i + 1])) continue;
+      final x0 = x(TrackView.tsOf(v.pts[i])), x1 = x(TrackView.tsOf(v.pts[i + 1]));
+      canvas.drawRect(Rect.fromLTRB(x0, 0, max(x1, x0 + 1), size.height), paint..color = colors[i]);
     }
-    String f(num v) => v.toStringAsFixed(p.nd);
-    return Card(
-      color: kCard.withValues(alpha: 0.92),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text(
-            '${p.title}${lo != null ? ' · ${f(lo)}…${f(hi!)}${p.unit}' : ''} · точок: ${r.length}',
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-          ),
-          if (seen.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(spacing: 10, runSpacing: 4, children: [
-              for (final e in seen.entries)
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  Container(width: 10, height: 10, decoration: BoxDecoration(color: e.value.$1, shape: BoxShape.circle)),
-                  const SizedBox(width: 4),
-                  Text('${e.key} (${e.value.$2})', style: const TextStyle(fontSize: 11, color: kMuted)),
-                ]),
-            ]),
-          ] else if (p.key == 'wx.t_out' || p.key == 'wx.p')
-            const Text('синє — холодніше / нижче, червоне — тепліше / вище', style: TextStyle(fontSize: 11, color: kMuted)),
-          const SizedBox(height: 2),
-          const Text('Тап по точці — подробиці', style: TextStyle(fontSize: 11, color: kMuted)),
-        ]),
-      ),
-    );
+    canvas.restore();
   }
 
-  /// Подробиці точки: коли, де, що було.
-  Widget _point(Map<String, dynamic> x) {
-    final t = DateTime.fromMillisecondsSinceEpoch((x['ts'] as num).toInt() * 1000);
-    final d = WhereDecision.fromJson(x);
-    String hm(DateTime t) =>
-        '${t.day.toString().padLeft(2, '0')}.${t.month.toString().padLeft(2, '0')} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    final vals = [
-      for (final p in mapParams.skip(1))
-        if (mapValue(x, p.key) != null) '${p.title}: ${mapValue(x, p.key)!.toStringAsFixed(p.nd)}${p.unit}',
-    ];
-    return Card(
-      color: kCard.withValues(alpha: 0.95),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(whereIcon(d.src), color: srcColors[d.src] ?? kAccent),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${hm(t)} · ${d.title}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              if (d.why.isNotEmpty) Text(d.why, style: const TextStyle(color: kMuted, fontSize: 12)),
-              const SizedBox(height: 4),
-              Text(vals.isEmpty ? 'Значень немає' : vals.join('\n'), style: const TextStyle(fontSize: 12, height: 1.35)),
-            ]),
-          ),
-          IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => sel = null)),
-        ]),
-      ),
-    );
-  }
+  @override
+  bool shouldRepaint(_StripPainter old) => old.v != v || old.colors != colors || old.a != a || old.b != b;
 }

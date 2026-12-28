@@ -1504,7 +1504,8 @@ class Whereabouts {
   }
 
   static Future<Object?> _req(String method, String path, {Map<String, dynamic>? body, Map<String, String>? q}) async {
-    if (fake != null) return fake!(method, path, body);
+    // підміні параметри запиту йдуть у шляху: «…/whereabouts?hours=24&wx=1»
+    if (fake != null) return fake!(method, q == null || q.isEmpty ? path : '$path?${Uri(queryParameters: q).query}', body);
     final x = await Diary.ctx();
     if (x == null) throw const WhereException('no_server');
     final name = await Diary.myName();
@@ -1589,8 +1590,18 @@ class Whereabouts {
 
   /// Трек із сервера: кожна точка — що чув телефон, рішення (src…), air — повітря людини;
   /// [wx] — ще й погода, пил і пилок з інтернету там, де був телефон (для карти).
-  static Future<List<Map<String, dynamic>>> track({int hours = 24, bool wx = false}) async {
-    final j = (await _req('GET', '/api/{dev}/whereabouts', q: {'hours': '$hours', if (wx) 'wx': '1'})) as Map?;
+  ///
+  /// Сервер рахує назад від «зараз» ([hours], до 31 доби) і лишає не більше [max] точок (типово 1500, щонайбільше
+  /// 5000), рівномірно. [from]/[to] — потрібне вікно: сервер, який їх уже розуміє, поверне лише його; старіший
+  /// їх не помітить, тож зайве відкидає той, хто питав.
+  static Future<List<Map<String, dynamic>>> track({int hours = 24, bool wx = false, int? max, DateTime? from, DateTime? to}) async {
+    final j = (await _req('GET', '/api/{dev}/whereabouts', q: {
+      'hours': '$hours',
+      if (max != null) 'max': '$max',
+      if (from != null) 'from': '${from.millisecondsSinceEpoch ~/ 1000}',
+      if (to != null) 'to': '${to.millisecondsSinceEpoch ~/ 1000}',
+      if (wx) 'wx': '1',
+    })) as Map?;
     return [for (final r in (j?['rows'] as List?) ?? const []) (r as Map).cast<String, dynamic>()];
   }
 

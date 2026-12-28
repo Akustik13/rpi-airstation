@@ -39,6 +39,7 @@ import 'tags_ui.dart';
 import 'whereabouts_page.dart';
 import 'where_map_page.dart';
 import '../services/where_demo.dart';
+import '../services/where_places.dart';
 import '../services/whereabouts.dart';
 import 'gauge.dart';
 import 'home_layouts.dart';
@@ -185,7 +186,9 @@ class _HomePageState extends State<HomePage> {
           }));
     } else if (pg == 'where' || pg == 'wheremap') {
       // ?demo=1&page=where — «Де я — мікроклімат» (Мітки → Де я): брелок і спальня поруч, трек доби;
-      // &page=wheremap&mp=wx.pm25_out — карта треку (кольором за параметром)
+      // &page=wheremap&mp=wx.pm25_out — карта треку (кольором за параметром); &md=7 — діб на карті,
+      // &mday=1 — день, що був стільки діб тому, &msel=5 — одразу зупинка чи дорога з таким номером, &mpt=120 — точка,
+      // &names=1 — місця з власними назвами («Зал», «Робота», «Дім»); &log=1 — журнал запису з вечором у режимі «Точно»
       // &off=1 — «Де я» вимкнено, трек порожній (що бачить людина, яка ще не вмикала)
       // &gaps=1 — без дозволу «Завжди» й з економією батареї: точки без місця, перерва, підказка «Чому»
       final off = Uri.base.queryParameters['off'] == '1';
@@ -196,10 +199,19 @@ class _HomePageState extends State<HomePage> {
       if (!off) Whereabouts.now.value = whereDemoNow();
       WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(seconds: 2), () async {
             await (WhereCfg(on: !off)..applyPreset(Uri.base.queryParameters['preset'] ?? 'balanced')).save();
+            if (Uri.base.queryParameters['names'] == '1') await WherePlaces.save(whereDemoPlaces());
+            if (Uri.base.queryParameters['log'] == '1') await whereDemoLog();
             if (mounted) {
               Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) => pg == 'wheremap'
-                      ? WhereMapPage(param: Uri.base.queryParameters['mp'] ?? 'src', station: widget.station)
+                      ? WhereMapPage(
+                          param: Uri.base.queryParameters['mp'] ?? 'src',
+                          station: widget.station,
+                          days: int.tryParse(Uri.base.queryParameters['md'] ?? '') ?? 1,
+                          day: DateTime.now().subtract(Duration(days: int.tryParse(Uri.base.queryParameters['mday'] ?? '') ?? 0)),
+                          select: int.tryParse(Uri.base.queryParameters['msel'] ?? ''),
+                          point: int.tryParse(Uri.base.queryParameters['mpt'] ?? ''),
+                        )
                       : WhereaboutsPage(station: widget.station)));
             }
           }));
