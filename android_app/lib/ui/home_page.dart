@@ -191,6 +191,7 @@ class _HomePageState extends State<HomePage> {
       // &names=1 — місця з власними назвами («Зал», «Робота», «Дім»); &log=1 — журнал запису з вечором у режимі «Точно»
       // &off=1 — «Де я» вимкнено, трек порожній (що бачить людина, яка ще не вмикала)
       // &gaps=1 — без дозволу «Завжди» й з економією батареї: точки без місця, перерва, підказка «Чому»
+      // &one=1 — одна-єдина точка з місцем
       final off = Uri.base.queryParameters['off'] == '1';
       Whereabouts.fake = off ? (_, _, _) async => {'rows': <Object>[]} : whereDemo;
       if (Uri.base.queryParameters['gaps'] == '1') {
