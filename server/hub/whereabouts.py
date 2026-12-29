@@ -45,8 +45,9 @@ SRC_NAME = {
 }
 
 # що беремо з мітки як «повітря людини»: ключ фактора щоденника → ключ мітки
+# (iaq — оцінка з газового датчика BME68x: удома її рахує станція, не вдома — телефон)
 TAG_KEYS = (('t_in', 'temperature', 1), ('h_in', 'humidity', 0), ('co2', 'co2', 0),
-            ('voc', 'voc_index', 0), ('pm1_in', 'pm1_0', 1), ('pm25_in', 'pm2_5', 1), ('pm10_in', 'pm10', 1))
+            ('voc', 'voc_index', 0), ('iaq', 'iaq', 0), ('pm1_in', 'pm1_0', 1), ('pm25_in', 'pm2_5', 1), ('pm10_in', 'pm10', 1))
 INDOOR = tuple(k for k, _, _ in TAG_KEYS)
 
 
