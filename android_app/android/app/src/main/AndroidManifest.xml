@@ -57,6 +57,9 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- адреси airstation://… з віджетів і сповіщень розбирає сам додаток; без цього Flutter ще й
+                 відкриває на кожен такий тап другу Головну -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

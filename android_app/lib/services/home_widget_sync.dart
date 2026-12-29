@@ -343,6 +343,7 @@ class HomeWidgetSync {
       'Станція не на зв\'язку${at == null ? '' : ' ${LinkDiag.sinceText(at)}'}. '
       'Сервер працює — перевірте живлення і Wi-Fi станції.',
       channel: 'station',
+      payload: 'airstation://link',
     );
   }
 

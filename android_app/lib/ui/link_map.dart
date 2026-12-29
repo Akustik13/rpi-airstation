@@ -273,9 +273,10 @@ List<(bool, String)> _tagLines(LinkMapModel m) {
 }
 
 /// Лист «Хто з ким з'єднаний» (тап по схемі в шапці).
-Future<void> showLinkMapSheet(BuildContext context, Station st, {List<String> extra = const []}) {
+Future<void> showLinkMapSheet(BuildContext context, Station st, {List<String> extra = const [], RouteSettings? routeSettings}) {
   return showModalBottomSheet(
     context: context,
+    routeSettings: routeSettings,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (ctx) => ListenableBuilder(

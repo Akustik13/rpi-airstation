@@ -27,7 +27,24 @@ class _ChartsViewState extends State<ChartsView> {
   @override
   void initState() {
     super.initState();
+    _live = widget.station.connected;
+    widget.station.addListener(_onLink);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.station.removeListener(_onLink);
+    super.dispose();
+  }
+
+  /// Відкрили зі сповіщення, а зв'язку ще не було: щойно станція з'явилась — взяти дані самі.
+  bool _live = false;
+  void _onLink() {
+    final on = widget.station.connected;
+    if (on == _live) return;
+    _live = on;
+    if (on && (_err != null || (_data[_key] ?? const []).isEmpty)) _load();
   }
 
   List<Metric> get _available {
