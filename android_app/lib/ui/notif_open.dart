@@ -11,6 +11,7 @@ import 'diary_quick_page.dart';
 import 'diary_risk_page.dart';
 import 'link_map.dart';
 import 'photos_page.dart';
+import 'tags_pages.dart' show TagPage;
 import 'where_map_page.dart';
 import 'whereabouts_page.dart';
 
@@ -49,6 +50,8 @@ NotifDest? notifDest(Station st, String target, {String channel = '', String bod
       return to('Відкрити звіт', () => AirReportPage(station: st, initial: arg));
     case 'air':
       return to('Відкрити графік', () => ChartsPage(station: st, initial: arg ?? 'co2'));
+    case 'tag' when arg != null:
+      return to('Відкрити мітку', () => TagPage(station: st, mac: arg));
     case 'photos':
       return to('Відкрити фоторамку', () => PhotosPage(station: st));
   }

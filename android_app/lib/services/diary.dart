@@ -116,7 +116,7 @@ const diaryTrack = [
   ('weather', 'Погода надворі', '🌦️', 'температура, її зміна за добу, вологість, вітер, опади, хмарність'),
   ('storm', 'Магнітні бурі', '🧲', 'індекс Kp за добу і за попередню добу (GFZ, NOAA)'),
   ('moon', 'Фаза Місяця', '🌕', 'освітленість, молодик, повня'),
-  ('air', 'Повітря в кімнаті', '🪟', 'CO₂ і леткі речовини VOC за 3 год, температура й вологість у кімнаті'),
+  ('air', 'Повітря в кімнаті', '🪟', 'CO₂ і леткі речовини VOC за 3 год, якість повітря з мітки (оцінка), температура й вологість у кімнаті'),
   ('planets', 'Ретроградні планети', '🪐', 'скільки планет ретроградні, ретроградний Меркурій'),
   ('time', 'День тижня й пора доби', '🗓️', 'вихідні чи будні, ранок, день, вечір'),
   ('allergy', 'Пилок і пил (алергія)', '🌼',
@@ -1162,7 +1162,7 @@ class DiaryNudges {
       r.key == 'storm' ||
       // задуха, пил, VOC уже мають власні тривоги за порогом (Alerts) — не дублюємо
       (r.level >= 2 &&
-          (r.personal || r.key == 'dry' || (!Alerts.enabled && const {'stuffy', 'dust', 'voc'}.contains(r.key))));
+          (r.personal || r.key == 'dry' || (!Alerts.enabled && const {'stuffy', 'dust', 'voc', 'iaq'}.contains(r.key))));
 
   static Future<void> _warn(SharedPreferences p, DateTime t) async {
     if (t.hour < 8 || t.hour >= dayTo || !await Diary.configured()) return;

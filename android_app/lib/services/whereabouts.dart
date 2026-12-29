@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
 import 'air_sensor.dart';
+import 'alerts.dart';
 import 'diary.dart' show Diary;
 import 'keep_alive.dart' show KeepService;
 import 'rooms.dart';
@@ -817,6 +818,7 @@ class Whereabouts {
       ),
       steady: (TagStore.listenAge ?? 0) >= steadyS,
     );
+    await _fobAlert();
   }
 
   /// Ознаки дому і брелок для «Зі мною» з того, що почув телефон: мітки кімнат, спальні й «Надворі» — дім;
@@ -994,6 +996,7 @@ class Whereabouts {
             ),
             steady: !background && (TagStore.listenAge ?? 0) >= steadyS,
           ).timeout(const Duration(seconds: 20));
+          await _fobAlert();
         } catch (e) {
           debugPrint('[where] «Зі мною»: $e');
         }
@@ -1010,7 +1013,7 @@ class Whereabouts {
         lat: loc == null ? null : (loc.latitude * 1e5).round() / 1e5,
         lon: loc == null ? null : (loc.longitude * 1e5).round() / 1e5,
         acc: loc?.accuracy.roundToDouble(),
-        heard: heard.$1,
+        heard: station ? heard.$1 : withFobAir(heard.$1, reuse ? _heardAt : _nowSec),
       );
       final d = decide(row, wear: wear, bed: bed, home: home, homeR: c.homeR);
       final was = now.value?.$2;
@@ -1121,6 +1124,32 @@ class Whereabouts {
           if (e.value is num && !_notVals.contains(e.key)) e.key: e.value as num,
       },
     );
+  }
+
+  /// Почуте для сервера: до брелока додається якість повітря, яку оцінив телефон ([WithMe.airOf]) — сам брелок шле
+  /// лише опір газу, а звіти й щоденник беруть оцінку. [ts] — коли його чули, с.
+  static Map<String, WhereHeard> withFobAir(Map<String, WhereHeard> heard, int ts) => {
+    for (final MapEntry(key: mac, value: h) in heard.entries)
+      mac: switch (WithMe.airOf(mac, ts)) {
+        final a when a.isEmpty => h,
+        final a => WhereHeard(
+          h.mac,
+          rssi: h.rssi,
+          kind: h.kind,
+          name: h.name,
+          room: h.room,
+          sensor: h.sensor,
+          vals: {...h.vals, ...a},
+        ),
+      },
+  };
+
+  /// Не вдома брелок чує погане повітря — сказати й у фоні (удома про мітки дбає [Rooms]).
+  static Future<void> _fobAlert() async {
+    final s = WithMe.state.value, f = s.fob;
+    final q = f?.iaq;
+    if (!s.away || f == null || q == null || f.cal != null || _nowSec - f.ts > 5 * 60 || TagStore.inDemo) return;
+    await Alerts.checkTagAir(f.mac, 'Біля вас', q);
   }
 
   /// Брелоки: вибрані людиною або всі мітки з типом «Брелок».

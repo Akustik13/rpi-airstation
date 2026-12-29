@@ -10,6 +10,7 @@ import 'package:airstation_app/ui/diary_quick_page.dart';
 import 'package:airstation_app/ui/diary_risk_page.dart';
 import 'package:airstation_app/ui/notif_open.dart';
 import 'package:airstation_app/ui/photos_page.dart';
+import 'package:airstation_app/ui/tags_pages.dart';
 import 'package:airstation_app/ui/where_map_page.dart';
 import 'package:airstation_app/ui/whereabouts_page.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,7 @@ void main() {
     expect((page('diary_quick') as DiaryQuickPage).risk, isNull);
     expect((page('diary_quick:moon') as DiaryQuickPage).risk, 'moon');
     expect((page('diary_risk:dry') as DiaryRiskPage).focus, 'dry');
+    expect((page('tag:AA:BB:CC:DD:EE:FF') as TagPage).mac, 'AA:BB:CC:DD:EE:FF');
     expect(page('photos'), isA<PhotosPage>());
     expect(page('airstation://people'), isA<AccountPage>());
     expect((page('airstation://wheremap') as WhereMapPage).station, st);

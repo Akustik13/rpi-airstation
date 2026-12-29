@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../station.dart';
 import '../ui/common.dart';
+import 'alerts.dart';
 import 'tag_last.dart';
 import 'tag_store.dart';
 
@@ -138,7 +141,28 @@ class Rooms {
     _follow(st);
   }
 
+  static DateTime _airAt = DateTime(0);
+
+  /// Мітки, у яких оцінка повітря вже відкалібрована й свіжа: (MAC, де, якість). Надворі не рахуємо; де VOC міряє
+  /// станція — вона точніша, про неї каже [Alerts.check].
+  static List<(String, String, num)> tagAir(List<Room> rooms) => [
+    for (final r in rooms)
+      if (!r.outdoor && !r.best.containsKey('voc_index'))
+        for (final s in r.sources)
+          if (!s.isStation && s.fresh && s.values['iaq'] != null && (s.values['iaq_cal'] ?? 100) >= 100)
+            (s.id, r.carry ? 'Біля вас' : (r.name.isNotEmpty ? r.name : s.title), s.values['iaq']!),
+  ];
+
+  static void _tagAlerts(Station st) {
+    if (kIsWeb || st.isDemo || st.state == null || DateTime.now().difference(_airAt).inSeconds < 60) return;
+    _airAt = DateTime.now();
+    for (final (mac, where, iaq) in tagAir(build([st]))) {
+      unawaited(Alerts.checkTagAir(mac, where, iaq));
+    }
+  }
+
   static void _follow(Station st) {
+    _tagAlerts(st);
     final r = st.state?['room'];
     if (r is! String || r == stationRoom.value) return;
     stationRoom.value = r;

@@ -182,8 +182,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   child: Column(children: [
                     _row(
                       Icons.air,
-                      'Погане повітря вдома',
-                      'CO₂, пил чи VOC вище порогу · не частіше, ніж раз на 30 хв',
+                      'Погане повітря',
+                      'CO₂, пил, VOC чи оцінка з міток і брелока вище порогу · не частіше, ніж раз на 30 хв, з мітки — на 3 год',
                       Alerts.enabled,
                       (v) async {
                         if (v) await Alerts.requestPermission();

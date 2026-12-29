@@ -15,6 +15,7 @@ import 'diary.dart' show Diary;
 import 'feels.dart';
 import 'photo_send.dart' show hubBase;
 import 'tag_last.dart';
+import 'with_me.dart';
 
 /// Як мітка показується в додатку (зберігається на телефоні): назва, кімната/група, порядок,
 /// які значення на картці, чи схована з Головної.
@@ -169,6 +170,9 @@ const _metaKeys = {'params', 'parts', 'period', 'fw', 'sensor', 'packet', 'rssi'
 
 /// Що рахує станція з даних мітки (мітка цього не шле): беремо від станції, навіть коли телефон чує мітку свіжіше.
 const _stationDerived = ['iaq', 'eco2', 'iaq_acc', 'iaq_cal'];
+
+/// Стільки, с, оцінка станції ще про теперішнє повітря. Далі (брелок понесли з дому) — лише оцінка телефона.
+const _derivedFreshS = 10 * 60;
 
 /// Є хоч одне вимірювання (не службові поля).
 bool _hasData(Map<String, dynamic> vals) =>
@@ -1148,7 +1152,14 @@ class TagStore {
             final sv = (e?['vals'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
             final vals = useStation
                 ? _trim(Map<String, dynamic>.from(sv), h, t0)
-                : {...hv, for (final k in _stationDerived) if (sv[k] != null && hv['gas_resistance'] != null) k: sv[k]};
+                : {
+                    ...hv,
+                    if (hv['gas_resistance'] != null)
+                      if (ea != null && ea <= _derivedFreshS && sv['gas_resistance'] != null)
+                        for (final k in _stationDerived) k: ?sv[k]
+                      else
+                        ...WithMe.airOf(t.mac, h!.seen.millisecondsSinceEpoch ~/ 1000),
+                  };
             // зараз значень немає (станція після перезапуску їх не пам'ятає, телефон не чує) — останні відомі
             // (TagLast), через той самий фільтр самоопису, щоб після заміни датчика старі значення не верталися
             final known = _hasData(vals) ? null : TagLast.of(t.mac);
@@ -1584,6 +1595,8 @@ class TagStore {
       };
       if (vals.isEmpty) continue;
       final ts = h.seen.millisecondsSinceEpoch ~/ 1000;
+      // якість повітря рахує не мітка: удома — станція, тут — телефон (без неї історія й звіти брелока її не мали)
+      if (vals.containsKey('gas_resistance')) vals.addAll(WithMe.airOf(v.mac, ts));
       out.add((v.mac, v.outdoor ? 'out_' : 'x${v.shortMac.toLowerCase()}_', [-ts, ts, vals]));
     }
     return out;
