@@ -378,6 +378,14 @@ class WhereService {
     return (title, 'О ${hm(today.last)} без місця: ${Whereabouts.placeWhyText(today.why)}. $count');
   }
 
+  /// Що відкриє тап по сповіщенню: запис іде — карта з треком; місця немає (чи його вимкнено) — «Де я», де
+  /// видно, чому.
+  @visibleForTesting
+  static String tapTarget(WhereCfg c, WhereStat s, {DateTime? now}) {
+    final today = s.day == WhereStat.dayOf(now ?? DateTime.now());
+    return c.geo != 'off' && today && s.why.isEmpty && s.lastPlace > 0 ? 'airstation://wheremap' : 'airstation://where';
+  }
+
   /// [ble] — додаток на Bluetooth зі станцією (null — як минулого разу: між тактами додаток не питаємо).
   static Future<void> _notify(WhereCfg c, {bool? ble}) async {
     try {
@@ -387,9 +395,14 @@ class WhereService {
       final (n, ts) = Whereabouts.pendingMoves;
       if (n > 0) stat = stat.plus(place: true, times: n, now: DateTime.fromMillisecondsSinceEpoch(ts * 1000));
       final (title, text) = notice(c, stat, ble: _ble);
-      if ('$title|$text' == _shown) return;
-      _shown = '$title|$text';
-      await FlutterForegroundTask.updateService(notificationTitle: title, notificationText: text);
+      final to = tapTarget(c, stat);
+      if ('$title|$text|$to' == _shown) return;
+      _shown = '$title|$text|$to';
+      await FlutterForegroundTask.updateService(
+        notificationTitle: title,
+        notificationText: text,
+        notificationInitialRoute: to,
+      );
     } catch (e) {
       debugPrint('[where] сповіщення служби: $e');
     }

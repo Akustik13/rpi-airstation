@@ -424,6 +424,6 @@ class SendQueue {
 
   static Future<void> _result(String title, String body) async {
     await Alerts.cancel(_nId);
-    await Alerts.notify(_nId + 1, title, body, channel: 'photo_send');
+    await Alerts.notify(_nId + 1, title, body, channel: 'photo_send', payload: 'photos');
   }
 }

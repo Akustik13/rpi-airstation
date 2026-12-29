@@ -19,13 +19,10 @@ import 'ui/tags_pages.dart';
 import 'services/widget_prefs.dart';
 import 'ui/allergy_page.dart';
 import 'ui/diary_page.dart';
-import 'ui/diary_quick_page.dart';
-import 'ui/diary_risk_page.dart';
 import 'services/diary.dart';
 import 'ui/astro_more.dart';
 import 'services/alerts.dart';
 import 'services/notif_log.dart';
-import 'ui/air_report_page.dart';
 import 'services/connector.dart';
 import 'services/home_cards.dart';
 import 'services/keep_alive.dart';
@@ -44,6 +41,7 @@ import 'ui/day_album_page.dart';
 import 'ui/connect_page.dart';
 import 'ui/home_page.dart';
 import 'ui/messages_page.dart';
+import 'ui/notif_open.dart';
 import 'ui/room_cards.dart' show RoomPage;
 
 Future<void> main() async {
@@ -108,6 +106,8 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
                 'room' => _openRoomFromWidget(l.index),
                 'tags' => nav.currentState?.push(MaterialPageRoute(builder: (_) => TagsAllPage(station: station))),
                 'withme' => _openWithMe(),
+                // сповіщення фонової служби (keep_alive.dart, MainActivity.kt)
+                'where' || 'wheremap' || 'link' => _openTarget('airstation://${l.page}'),
                 _ => _openDay(index: l.index),
               },
           onError: (_) {});
@@ -124,27 +124,12 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
     ShareIn.init(nav, station);
     // «Що за день»: свято / особлива дата / у цей день — раз на день після підключення
     PhotoToday.onOpen = _openDay;
-    // сповіщення щоденника (нагадування, звіт) → сторінка «Самопочуття»
-    Alerts.onPayload = (p) {
-      if (p == 'diary' || p == 'diary_day') nav.currentState?.push(MaterialPageRoute(builder: (_) => const DiaryPage()));
-      // «Як ви?» — лише смужки й «Записати», без усієї форми
-      if (p.startsWith('air_report:')) {
-        nav.currentState?.push(MaterialPageRoute(
-            builder: (_) => AirReportPage(station: station, initial: p.substring('air_report:'.length))));
-      }
-      // diary_quick[:умова] — смужки (і «Дізнатись більше» про умову); diary_risk[:умова] — пояснення й поради
-      if (p.startsWith('diary_quick')) {
-        final k = p.contains(':') ? p.substring(p.indexOf(':') + 1) : null;
-        nav.currentState?.push(MaterialPageRoute(builder: (_) => DiaryQuickPage(risk: k)));
-      }
-      if (p.startsWith('diary_risk')) {
-        final k = p.contains(':') ? p.substring(p.indexOf(':') + 1) : null;
-        nav.currentState?.push(MaterialPageRoute(builder: (_) => DiaryRiskPage(focus: k)));
-      }
+    // тап по сповіщенню → сторінка, про яку воно (яка саме — ui/notif_open.dart); немає такої → повний текст
+    Alerts.onPayload = _openTarget;
+    Alerts.onMessage = (key, target) async {
+      if (await openNotif(() => nav.currentState, station, key, target)) return;
+      nav.currentState?.push(MaterialPageRoute(builder: (_) => MessagesPage(station: station, focus: key)));
     };
-    // тап по сповіщенню → його повний текст («Повідомлення»), звідти — кнопка на потрібну сторінку
-    Alerts.onMessage = (key, _) =>
-        nav.currentState?.push(MaterialPageRoute(builder: (_) => MessagesPage(station: station, focus: key)));
     station.addListener(_photoToday);
     WidgetsBinding.instance.addObserver(this);
     Updater.check(force: true).catchError((_) => null); // холодний старт — завжди
@@ -153,6 +138,11 @@ class _AirStationAppState extends State<AirStationApp> with WidgetsBindingObserv
 
   Timer? _updTimer;
   StreamSubscription<WidgetLaunch>? _widgetSub;
+
+  void _openTarget(String target) {
+    final n = nav.currentState, d = notifDest(station, target);
+    if (n != null && d != null) openNotifDest(n, station, d);
+  }
 
   void _openDay({int index = 0}) => nav.currentState
       ?.push(MaterialPageRoute(builder: (_) => DayAlbumPage(station: station, initialIndex: index)));

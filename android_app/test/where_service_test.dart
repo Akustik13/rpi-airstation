@@ -70,7 +70,7 @@ class _FakeFgs {
   bool running = false, allowStart = true;
   final calls = <String>[];
   List<int> types = [];
-  String title = '', text = '', sigAtStart = '';
+  String title = '', text = '', route = '', sigAtStart = '';
 
   int count(String m) => calls.where((c) => c == m).length;
 
@@ -87,10 +87,12 @@ class _FakeFgs {
         types = [...(a['serviceTypes'] as List).cast<int>()];
         title = '${a['notificationContentTitle']}';
         text = '${a['notificationContentText']}';
+        route = '${a['initialRoute']}';
         return null;
       case 'updateService':
         title = '${a['notificationContentTitle'] ?? title}';
         text = '${a['notificationContentText'] ?? text}';
+        route = '${a['initialRoute'] ?? route}';
         return null;
       case 'stopService':
         running = false;
@@ -276,6 +278,14 @@ void main() {
     // учорашній лічильник — це не «сьогодні»
     expect(WhereService.notice(cfg, ok, now: now.add(const Duration(days: 1))).$2, contains('Перша точка'));
     expect(WhereService.notice(cfg.copy()..geo = 'off', ok, now: now).$2, 'Остання перевірка о 18:28, сьогодні їх 40 (раз на 2 хв).');
+    // куди веде тап: точки пишуться — карта; місця немає, вимкнено чи ще жодної точки — «Де я»
+    String tap(WhereCfg c, WhereStat s) => WhereService.tapTarget(c, s, now: now);
+    expect(tap(cfg, ok), 'airstation://wheremap');
+    for (final s in [no, bg, const WhereStat()]) {
+      expect(tap(cfg, s), 'airstation://where');
+    }
+    expect(tap(cfg.copy()..geo = 'off', ok), 'airstation://where');
+    expect(WhereService.tapTarget(cfg, ok, now: now.add(const Duration(days: 1))), 'airstation://where');
   });
 
   test('що заважає в режимі «Точно»: служба не працює або без місця; «Завжди» — лише порада', () {
@@ -466,6 +476,7 @@ void main() {
       await _until(() => fgs.running, why: 'службу запущено');
       expect(fgs.types, contains(loc));
       await _until(() => fgs.sigAtStart == 'false|true|true');
+      expect(fgs.route, 'airstation://where');
       // дозвіл на місце забрали: тип служби на ходу не змінити — перезапуск
       Whereabouts.serviceLocation = false;
       Whereabouts.serviceRev.value++;
@@ -538,6 +549,7 @@ void main() {
       expect((posted.single['heard'] as Map).keys, unorderedEquals([fob, room]));
       expect(fgs.title, 'AirStation на зв\'язку · «Де я» записує');
       expect(fgs.text, matches(RegExp(r'^Остання точка о \d\d:\d\d\. Сьогодні точок: 1\.$')));
+      expect(fgs.route, 'airstation://wheremap', reason: 'тап — на карту');
       final checkedAt = (await SharedPreferences.getInstance()).getInt(Whereabouts.lastKey);
 
       // місце «стрибнуло» на 700 м і вернулось — це не рух
