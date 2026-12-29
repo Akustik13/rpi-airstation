@@ -104,7 +104,7 @@ class _FakeFgs {
   }
 }
 
-Position _pos(double lat, double lon, {double acc = 10, DateTime? at}) => Position(
+Position _pos(double lat, double lon, {double acc = 10, DateTime? at, double speed = 0}) => Position(
   latitude: lat,
   longitude: lon,
   timestamp: at ?? DateTime.now(),
@@ -113,7 +113,7 @@ Position _pos(double lat, double lon, {double acc = 10, DateTime? at}) => Positi
   altitudeAccuracy: 0,
   heading: 0,
   headingAccuracy: 0,
-  speed: 0,
+  speed: speed,
   speedAccuracy: 0,
 );
 
@@ -228,6 +228,32 @@ void main() {
     expect(movedEnough(from, _pos(50.4501, 30.5234 + 0.0100, acc: 900), 250), isFalse, reason: 'груба точка рух не доводить');
     expect(movedEnough(null, _pos(50.46, 30.53), 250), isFalse);
     expect(movedEnough(from, _pos(50.46, 30.53), 0), isFalse, reason: 'трек за рухом вимкнено');
+    // дрібний крок: точне місце — точка що 50 (чи 25) м; грубе — лише коли пройдено помітно більше за похибку
+    (double, double) east(double m) => (50.4501, 30.5234 + m / 70890);
+    Position at(double m, {double acc = 10}) => _pos(east(m).$1, east(m).$2, acc: acc);
+    expect(movedEnough(from, at(60), 50), isTrue);
+    expect(movedEnough(from, at(40), 50), isFalse);
+    expect(movedEnough(from, at(30), 25), isTrue);
+    expect(movedEnough(from, at(60, acc: 60), 50), isFalse, reason: '60 м з похибкою 60 м — ще не рух');
+    expect(movedEnough(from, at(95, acc: 60), 50), isTrue, reason: 'у півтора раза більше за похибку');
+    expect(movedEnough(from, at(400, acc: 120), 50), isFalse, reason: 'для дрібного кроку похибка — до 100 м');
+    expect(movedEnough(from, at(110, acc: 80), 100), isFalse);
+    expect(movedEnough(from, at(125, acc: 80), 100), isTrue);
+  });
+
+  test('у дорозі мітки слухаємо щохвилини; на місці — за розкладом', () {
+    final c = WhereCfg(on: true)..applyPreset('precise');
+    expect([c.every, c.trackM], [2, 50]);
+    expect(WhereService.dueS(c, sinceMove: 5), 60);
+    expect(WhereService.dueS(c, sinceMove: 90), 60);
+    expect(WhereService.dueS(c, sinceMove: 91), 120, reason: 'точок за рухом півтори хвилини не було — приїхали');
+    // рідший розклад у дорозі теж стискається до хвилини, частіший — лишається своїм
+    expect(WhereService.dueS(c..every = 15, sinceMove: 5), 60);
+    expect(WhereService.dueS(c..every = 1, sinceMove: 5), 60);
+    expect(WhereService.dueS(c..every = 1, sinceMove: 500), 60);
+    // без треку між перевірками чи без геолокації «дороги» немає
+    expect(WhereService.dueS(c..every = 5..trackM = 0, sinceMove: 5), 300);
+    expect(WhereService.dueS(c..trackM = 50..geo = 'off', sinceMove: 5), 300);
   });
 
   test('сповіщення служби: коли остання точка і скільки сьогодні', () {
@@ -236,7 +262,7 @@ void main() {
     int ts(int h, int m) => DateTime(2026, 12, 28, h, m).millisecondsSinceEpoch ~/ 1000;
     expect(WhereService.notice(cfg, const WhereStat(), now: now), (
       'AirStation: «Де я» записує',
-      'Перевірка раз на 2 хв і кожні 100 м. Перша точка ось-ось.',
+      'Перевірка раз на 2 хв і кожні 50 м. Перша точка ось-ось.',
     ));
     final ok = WhereStat(day: '2026-12-28', n: 40, place: 34, last: ts(18, 28), lastPlace: ts(18, 28));
     expect(WhereService.notice(cfg, ok, ble: true, now: now), (
@@ -348,6 +374,29 @@ void main() {
       expect(await Whereabouts.flush(), 2);
       expect(got, [1, 2]);
       expect(await Whereabouts.queued(), 0);
+    });
+
+    test('точки «за рухом» лягають у чергу пачкою: не переписувати файл налаштувань що 5 с', () async {
+      final got = <int>[];
+      Whereabouts.fake = (m, path, body) async {
+        got.addAll([for (final r in (body!['rows'] as List).cast<Map>()) (r['ts'] as num).toInt()]);
+        return {'ok': 1};
+      };
+      Future<int> saved() async =>
+          (((await SharedPreferencesStorePlatform.instance.getAll())['flutter.where_queue'] as List?) ?? const []).length;
+      await Whereabouts.enqueue(WhereRow(1)); // перевірка за розкладом — одразу
+      expect(await saved(), 1);
+      await Whereabouts.enqueue(WhereRow(2), hold: true);
+      await Whereabouts.enqueue(WhereRow(3), hold: true);
+      expect([await saved(), await Whereabouts.queued()], [1, 3], reason: 'дві точки за рухом чекають у пам\'яті');
+      await Whereabouts.settle(); // такт служби раз на 30 с, перевірка за розкладом, зупинка служби
+      expect([await saved(), await Whereabouts.queued()], [3, 3]);
+      // а надсилання забирає й те, що ще не дописано
+      await Whereabouts.enqueue(WhereRow(4), hold: true);
+      expect(await saved(), 3);
+      expect(await Whereabouts.flush(), 4);
+      expect(got, [1, 2, 3, 4]);
+      expect([await saved(), await Whereabouts.queued()], [0, 0]);
     });
 
     test('сервер недоступний: точки чекають, у журналі — один рядок, потім «знову на зв\'язку»', () async {
@@ -478,6 +527,7 @@ void main() {
         return _pos(50.4501, 30.5234);
       };
 
+      WhereService.noteS = 0; // у тесті все відбувається за секунду: сповіщення — після кожної точки
       await WhereService.start();
       // перша перевірка — одразу: потік місць уже запущено, але ще мовчить, тож місце питаємо окремо
       expect(geo.streams, 1);
@@ -495,33 +545,49 @@ void main() {
       geo.stream.add(_pos(50.4501, 30.5334));
       geo.stream.add(_pos(50.4501, 30.5235));
       await _wait(200);
-      // телефон поїхав: два місця поспіль далі за 100 м — точка; міток вдруге не слухаємо
+      // телефон поїхав: два місця поспіль далі за крок (50 м) — точка; міток вдруге не слухаємо
+      Future<int> saved() async =>
+          (((await SharedPreferencesStorePlatform.instance.getAll())['flutter.where_queue'] as List?) ?? const []).length;
       geo.stream.add(_pos(50.4501, 30.5254));
       geo.stream.add(_pos(50.4501, 30.5275));
       await _wait(300);
-      geo.stream.add(_pos(50.4501, 30.5296));
-      geo.stream.add(_pos(50.4501, 30.5317));
+      // далі він уже їде (GPS показує швидкість): кожне наступне місце далі за крок — одразу точка, другого
+      // підтвердження не чекаємо
+      geo.stream.add(_pos(50.4501, 30.5296, speed: 12));
+      await _wait(300);
+      geo.stream.add(_pos(50.4501, 30.5317, speed: 12));
+      await _wait(300);
+      // а місце без швидкості (за Wi-Fi) — це може бути й «стрибок»: одне таке точки не дає
+      geo.stream.add(_pos(50.4501, 30.5338));
       await _wait(300);
       expect(ble.starts, scans);
       expect(asked, 1, reason: 'місце — з потоку, окремо не питали');
       expect(posted.length, 1, reason: 'точки за рухом ідуть на сервер пачкою, не кожна окремо');
-      expect(await Whereabouts.queued(), 2);
+      expect(await Whereabouts.queued(), 3);
+      expect(await saved(), 1, reason: 'і в чергу на телефоні — пачкою: наступні дві чекають у пам\'яті');
       expect((await SharedPreferences.getInstance()).getInt(Whereabouts.lastKey), checkedAt, reason: 'розклад рахує від перевірок');
-      await _until(() => fgs.text.contains('Сьогодні точок: 3.'));
+      await _until(() => fgs.text.contains('Сьогодні точок: 4.'));
 
-      // такт без діла: час наступної перевірки ще не настав; лічильник дня й журнал доганяють точки за рухом
-      expect((await WhereStat.load()).n, 2, reason: 'друга точка за рухом ще лише в сповіщенні');
+      // такт без діла: час наступної перевірки ще не настав; черга, лічильник дня й журнал доганяють точки за рухом
+      expect((await WhereStat.load()).n, 2, reason: 'друга й третя точки за рухом ще лише в сповіщенні');
       await WhereService.tick();
       final st = await WhereStat.load();
-      expect([st.n, st.place], [3, 3]);
-      expect(await Whereabouts.queued(), 2);
-      expect(await Whereabouts.flush(who: 'svc'), 2);
+      expect([st.n, st.place], [4, 4]);
+      expect([await Whereabouts.queued(), await saved()], [3, 3]);
+      expect(await Whereabouts.flush(who: 'svc'), 3);
       // мітка кухні й станція лишились удома: за 290 м від місця, де їх чули, з людиною їде лише брелок
-      expect([for (final r in posted.skip(1)) r['lon']], [30.5275, 30.5317]);
+      expect([for (final r in posted.skip(1)) r['lon']], [30.5275, 30.5296, 30.5317]);
       for (final r in posted.skip(1)) {
         expect((r['heard'] as Map).keys, [fob]);
         expect(r['st'] ?? 0, 0);
       }
+
+      // він у дорозі (точки за рухом щойно були): від перевірки минула хвилина, а не дві — такт слухає мітки знову
+      final sp = await SharedPreferences.getInstance();
+      await sp.setInt(Whereabouts.lastKey, checkedAt! - 55);
+      await WhereService.tick();
+      expect(sp.getInt(Whereabouts.lastKey), greaterThanOrEqualTo(checkedAt), reason: 'у дорозі перевірка щохвилини');
+      expect(asked, 1, reason: 'місце для неї — теж із потоку');
 
       // служба місця Google відмовила (у фоні не може показати своє вікно) — далі потік напряму від Android
       geo.stream.addError(const LocationServiceDisabledException());
@@ -535,10 +601,11 @@ void main() {
       final j = await _journal();
       expect(j.first, 'svc: службу запущено');
       expect(j, contains('svc: запис (таймер): місце точне, міток 2, станція поруч'));
-      expect(j, contains('svc: запис (рух): місце точне, міток 1 ×2'));
+      expect(j, contains('svc: запис (рух): місце точне, міток 1 ×3'));
       expect(j.where((l) => l.startsWith('svc: потік місць зупинився')), hasLength(1));
       expect(j.last, 'svc: потік місць знову йде');
       await WhereService.stop();
+      WhereService.noteS = 10;
       MainLink.close();
     });
 
@@ -600,12 +667,19 @@ void main() {
     expect(m, contains('android.permission.FOREGROUND_SERVICE_LOCATION'));
   });
 
-  test('«Точно»: хто вже вибрав цей набір, отримує щільніший трек (100 м замість 250)', () async {
+  test('«Точно»: хто вже вибрав цей набір, отримує щільніший трек (50 м замість 100 чи 250)', () async {
+    for (final old in [250, 100]) {
+      SharedPreferences.setMockInitialValues({
+        'where_cfg': '{"on":true,"preset":"precise","listen":"fg","every":2,"scan_s":12,"geo":"fine","track_m":$old}',
+      });
+      final c = await WhereCfg.load();
+      expect([c.trackM, c.matchingPreset], [50, 'precise']);
+    }
+    // свій вибір 100 м з іншим темпом перевірок (набір «Свій») не чіпаємо
     SharedPreferences.setMockInitialValues({
-      'where_cfg': '{"on":true,"preset":"precise","listen":"fg","every":2,"scan_s":12,"geo":"fine","track_m":250}',
+      'where_cfg': '{"on":true,"preset":"custom","listen":"fg","every":1,"scan_s":12,"geo":"fine","track_m":100}',
     });
-    final c = await WhereCfg.load();
-    expect([c.trackM, c.matchingPreset], [100, 'precise']);
+    expect((await WhereCfg.load()).trackM, 100);
     // свій вибір 250 м (набір «Свій») не чіпаємо
     SharedPreferences.setMockInitialValues({
       'where_cfg': '{"on":true,"preset":"custom","listen":"fg","every":5,"scan_s":12,"geo":"fine","track_m":250}',

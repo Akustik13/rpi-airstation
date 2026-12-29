@@ -86,8 +86,9 @@ class WhereCfg {
   static const presetHints = {
     'eco': 'Лише коли додаток відкритий. Без геолокації. Батарея — майже нічого.',
     'balanced': 'Ще й у фоні раз на ~15 хв, приблизне місце. Батарея — приблизно 1–2 % на добу.',
-    'precise': 'Окрема служба зі сповіщенням пише трек і тоді, коли додаток закритий: точка раз на 2 хв і кожні 100 м, '
-        'точне місце. У дорозі GPS працює постійно, тож батарея сідає помітно швидше.',
+    'precise': 'Окрема служба зі сповіщенням пише трек і тоді, коли додаток закритий: точка раз на 2 хв, а в дорозі — '
+        'кожні 50 м (на швидкості що 5 с), і мітки слухає щохвилини. Місце точне. У дорозі GPS працює постійно, '
+        'тож батарея сідає помітно швидше.',
     'custom': 'Свої налаштування — нижче, у «Детально».',
   };
   static const listenNames = {
@@ -118,7 +119,7 @@ class WhereCfg {
         every = 2;
         scanS = 12;
         geo = 'fine';
-        trackM = 100;
+        trackM = 50;
     }
   }
 
@@ -176,9 +177,12 @@ class WhereCfg {
     }
   }
 
-  /// «Точно» раніше писав точку кожні 250 м — тепер кожні 100: хто вибрав цей набір, отримує щільніший трек сам.
+  /// «Точно» раніше писав точку кожні 250 м, потім кожні 100 — тепер кожні 50: хто вибрав цей набір, отримує
+  /// щільніший трек сам. Свій вибір кроку (набір «Свій») не чіпаємо.
   void _upgrade() {
-    if (preset == 'precise' && listen == 'fg' && every == 2 && scanS == 12 && geo == 'fine' && trackM == 250) trackM = 100;
+    if (preset == 'precise' && listen == 'fg' && every == 2 && scanS == 12 && geo == 'fine' && (trackM == 250 || trackM == 100)) {
+      trackM = 50;
+    }
   }
 
   Future<void> save() async => (await SharedPreferences.getInstance()).setString(_key, jsonEncode(toJson()));
@@ -890,8 +894,9 @@ class Whereabouts {
   /// Відкладені точки «за рухом» — для сповіщення служби, поки їх ще немає в лічильнику дня: (скільки, коли остання).
   static (int, int) get pendingMoves => (_lazy, _lazyTs);
 
-  /// Дописати відкладене в лічильник дня й журнал.
+  /// Дописати відкладене: точки «за рухом» — у чергу на сервер, їхню кількість — у лічильник дня й журнал.
   static Future<void> settle() async {
+    await _unhold();
     final n = _lazy;
     if (n == 0) return;
     _lazy = 0;
@@ -1024,8 +1029,8 @@ class Whereabouts {
                 'busy' => 'додаток з\'єднаний з міткою',
                 _ => listenWhy,
               }})'}';
-      // спершу в чергу на сервер: точка не має загубитись, хоч би що сталося далі
-      if (c.send) await _enqueue(row);
+      // спершу в чергу на сервер: точка не має загубитись, хоч би що сталося далі (точки «за рухом» — пачкою)
+      if (c.send) await _enqueue(row, hold: why == 'move');
       if (reuse) {
         if (_lazy > 0 && (text != _lazyText || who != _lazyWho)) await settle();
         if (_lazy++ == 0) _lazyFirst = row.ts;
@@ -1386,6 +1391,9 @@ class Whereabouts {
     return late;
   }
 
+  /// Де дім (місце станції), якщо додаток це знає.
+  static Future<(double, double)?> home() => _home();
+
   /// Дім = місце станції (її налаштування lat/lon), щоб відрізнити «не вдома»; або вибране тут.
   static Future<(double, double)?> _home() async {
     final p = await SharedPreferences.getInstance();
@@ -1493,13 +1501,30 @@ class Whereabouts {
 
   /// Поставити перевірку в чергу на сервер (поверх того, що міг додати фон).
   @visibleForTesting
-  static Future<void> enqueue(WhereRow r) => _enqueue(r);
+  static Future<void> enqueue(WhereRow r, {bool hold = false}) => _enqueue(r, hold: hold);
 
-  static Future<void> _enqueue(WhereRow r) async {
+  /// Точки, що ще не лягли в чергу. У русі їх кілька на хвилину (на швидкості — що 5 с), а кожен запис у
+  /// prefs — це перечитати й переписати весь файл налаштувань. Тому точки «за рухом» ([hold]) ідуть у чергу
+  /// пачкою: перша одразу, наступні — не частіше ніж раз на [_holdS] с, а решту дописує [settle] (такт служби
+  /// раз на 30 с, кожна перевірка за розкладом, зупинка служби) і [flush] перед надсиланням.
+  static final _held = <WhereRow>[];
+  static int _heldAt = 0;
+  static const _holdS = 20;
+
+  static Future<void> _enqueue(WhereRow r, {bool hold = false}) async {
+    _held.add(r);
+    if (hold && _nowSec - _heldAt < _holdS) return;
+    await _unhold();
+  }
+
+  static Future<void> _unhold() async {
+    if (_held.isEmpty) return;
+    final rows = [for (final r in _held) jsonEncode(r.toJson())];
+    _held.clear();
+    _heldAt = _nowSec;
     final p = await _prefs();
-    final q = p.getStringList(_queueKey) ?? [];
-    q.add(jsonEncode(r.toJson()));
-    // без мережі тиждень у режимі «Точно» — до ~5000 записів; лишаємо найсвіжіші
+    final q = [...p.getStringList(_queueKey) ?? const <String>[], ...rows];
+    // без мережі тиждень у режимі «Точно» — тисячі записів; лишаємо найсвіжіші
     await p.setStringList(_queueKey, q.length > 3000 ? q.sublist(q.length - 3000) : q);
   }
 
@@ -1530,6 +1555,7 @@ class Whereabouts {
     _flushing = true;
     var sent = 0;
     try {
+      await _unhold();
       final metas = await _metas();
       while (true) {
         final q = (await _prefs()).getStringList(_queueKey) ?? [];
@@ -1576,7 +1602,7 @@ class Whereabouts {
   }
 
   /// Скільки перевірок чекає на сервер.
-  static Future<int> queued() async => ((await _prefs()).getStringList(_queueKey) ?? []).length;
+  static Future<int> queued() async => ((await _prefs()).getStringList(_queueKey) ?? []).length + _held.length;
 
   /// Що вирішив сервер зараз (з даними мітки чи станції): {src, title, why, vals, bed_guess, …}.
   static Future<Map<String, dynamic>?> serverNow() async {
@@ -1603,6 +1629,21 @@ class Whereabouts {
       if (wx) 'wx': '1',
     })) as Map?;
     return [for (final r in (j?['rows'] as List?) ?? const []) (r as Map).cast<String, dynamic>()];
+  }
+
+  /// Історія показника станції із сервера за проміжок: [(час, с; середнє за відрізок часу)], не більше
+  /// [points] відрізків. Для висоти за тиском: `pressure` — тиск там, де стоїть станція.
+  static Future<List<(int, double)>> history(String key, DateTime from, DateTime to, {int points = 300}) async {
+    final j = (await _req('GET', '/api/{dev}/history', q: {
+      'key': key,
+      'from': '${from.millisecondsSinceEpoch ~/ 1000}',
+      'to': '${to.millisecondsSinceEpoch ~/ 1000}',
+      'points': '$points',
+    })) as Map?;
+    return [
+      for (final e in (j?['pts'] as List?) ?? const [])
+        if (e is List && e.length > 1 && e[0] is num && e[1] is num) ((e[0] as num).round(), (e[1] as num).toDouble()),
+    ];
   }
 
   /// День відрізками: де людина була і яке там було повітря (з треку на сервері).

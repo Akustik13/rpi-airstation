@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, visibleForTesting;
@@ -75,10 +75,14 @@ class MainLink {
 }
 
 /// Коли записувати наступну точку «за рухом»: телефон відійшов від попередньої записаної на [step] м.
-/// Груба точка (похибка більша за крок) рух не доводить: у приміщенні місце «стрибає» на сотні метрів.
+/// Груба точка рух не доводить: у приміщенні місце «стрибає» на десятки й сотні метрів. Тому похибка має бути
+/// не більша за крок (для дрібного кроку — за 100 м), а пройдене — помітно більше за саму похибку: з кроком
+/// 50 м і похибкою 60 м точка з'явиться за 90 м, а не за 50.
 @visibleForTesting
-bool movedEnough((double, double)? from, Position p, int step) =>
-    from != null && step > 0 && p.accuracy <= step && distM(from, (p.latitude, p.longitude)) >= step;
+bool movedEnough((double, double)? from, Position p, int step) {
+  if (from == null || step <= 0 || p.accuracy > max(step, 100)) return false;
+  return distM(from, (p.latitude, p.longitude)) >= max(step.toDouble(), p.accuracy * 1.5);
+}
 
 /// Запис «Де я» в режимі «постійно у фоні» («Точно»). Працює всередині фонової служби зі сповіщенням — в
 /// окремому рушії Flutter, який живе, поки живе служба, а не вікно додатка. Раніше перевірки запускав таймер
@@ -95,7 +99,29 @@ class WhereService {
   static String _moveSig = '';
   static bool _plain = false, _busy = false, _again = false, _ble = false, _tuning = false;
   static (double, double)? _from;
-  static int _alone = 0, _reloadAt = 0, _moveAt = 0, _swapAt = 0, _far = 0;
+  static int _alone = 0, _reloadAt = 0, _moveAt = 0, _swapAt = 0, _far = 0, _wroteAt = 0, _notedAt = 0;
+
+  /// Попередня точка «за рухом» була не давніше ніж [rollS] с тому, і GPS показує швидкість від [rollSpeed]
+  /// м/с — телефон їде чи йде: наступну точку пишемо одразу, без другого підтвердження.
+  static const rollS = 20;
+  static const rollSpeed = 1.0;
+
+  /// У дорозі (точка «за рухом» була не давніше ніж [rideS] с тому) мітки слухаємо частіше — раз на
+  /// [rideEveryS] с: тиск брелока дає висоту дороги, а його повітря — її колір на карті. GPS у дорозі й так
+  /// працює без упину, тож батареї це майже не коштує; на місці лишається розклад із налаштувань.
+  static const rideS = 90;
+  static const rideEveryS = 60;
+
+  /// За скільки секунд після попередньої перевірки настає наступна; [sinceMove] — скільки секунд тому була
+  /// остання точка «за рухом».
+  @visibleForTesting
+  static int dueS(WhereCfg c, {required int sinceMove}) =>
+      c.trackM > 0 && c.geo != 'off' && sinceMove <= rideS ? min(c.every * 60, rideEveryS) : c.every * 60;
+
+  /// У русі точки йдуть що кілька секунд; сповіщення служби оновлюємо не частіше ніж раз на стільки секунд
+  /// (решту дожене такт раз на 30 с).
+  @visibleForTesting
+  static int noteS = 10;
 
   /// Телефон стоїть на місці: де саме, відколи (с), і чи потік уже питає місце рідше.
   static (double, double)? _rest;
@@ -165,10 +191,10 @@ class WhereService {
       _alone = 0;
       final loc = c.geo != 'off' && await KeepService.hasLocation(fresh: false);
       await _ensureMove(c, loc);
-      if (_nowSec - (p.getInt(Whereabouts.lastKey) ?? 0) >= c.every * 60 - 10) {
+      if (_nowSec - (p.getInt(Whereabouts.lastKey) ?? 0) >= dueS(c, sinceMove: _nowSec - _wroteAt) - 10) {
         await _check('timer', main: main, loc: loc);
-      } else if (Whereabouts.pendingMoves.$1 > 0 && !Whereabouts.checking) {
-        await Whereabouts.settle(); // рух скінчився — дописати відкладене в лічильник і журнал
+      } else if (!Whereabouts.checking) {
+        await Whereabouts.settle(); // рух скінчився — дописати відкладене в чергу, лічильник і журнал
       }
       await _notify(c, ble: main?['ble'] == true);
     } catch (e) {
@@ -258,8 +284,11 @@ class WhereService {
     final m = _move;
     _move = null;
     _moveSig = '';
-    _far = 0;
+    // той самий потік з іншим темпом (зрушили — питаємо частіше): перше «далеко» вже пораховано, і наступне
+    // місце його підтвердить — інакше початок дороги губить ще кілька секунд
     if (!keepLast) {
+      _far = 0;
+      _wroteAt = 0;
       last = null;
       _rest = null;
       _slow = false;
@@ -297,12 +326,20 @@ class WhereService {
       return;
     }
     // один «стрибок» ще не рух (у приміщенні місце часом відскакує на сотні метрів і вертається): точку пишемо,
-    // коли й наступне місце так само далеко. Саме йде перевірка (слухає мітки ~12 с) — спрацює наступне після неї
-    if (++_far < 2 || Whereabouts.checking) return;
+    // коли й наступне місце так само далеко. А коли телефон уже їде (попередня точка «за рухом» щойно, і GPS
+    // сам каже, що швидкість є), другого підтвердження не чекаємо — інакше на швидкості в трек потрапляло б
+    // лише кожне друге місце. Місце за Wi-Fi й вежами швидкості не має, тож «стрибки» в приміщенні так не пройдуть.
+    // Саме йде перевірка (слухає мітки ~12 с) — спрацює наступне після неї
+    final rolling = _nowSec - _wroteAt <= rollS && p.speed >= rollSpeed;
+    if (++_far < (rolling ? 1 : 2) || Whereabouts.checking) return;
     _far = 0;
     _from = here;
+    _wroteAt = _nowSec;
     await _check('move', pos: p, loc: true);
-    await _notify(Whereabouts.cfg);
+    if (_nowSec - _notedAt >= noteS) {
+      _notedAt = _nowSec;
+      await _notify(Whereabouts.cfg);
+    }
   }
 
   static Future<void> _streamFailed(Object e) async {
