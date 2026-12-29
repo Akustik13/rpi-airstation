@@ -95,6 +95,7 @@ class KeepService {
       serviceTypes: types,
       notificationTitle: title,
       notificationText: text,
+      notificationInitialRoute: where ? 'airstation://where' : 'airstation://link', // куди веде тап
       callback: keepAliveCallback,
     );
     // до запуску: служба з першої ж секунди дивиться сюди, чи має вона право на місце
@@ -233,7 +234,11 @@ class BleKeeper with WidgetsBindingObserver {
         if (where) {
           FlutterForegroundTask.sendDataToTask('cfg');
         } else {
-          await FlutterForegroundTask.updateService(notificationTitle: title, notificationText: text);
+          await FlutterForegroundTask.updateService(
+            notificationTitle: title,
+            notificationText: text,
+            notificationInitialRoute: 'airstation://link',
+          );
         }
         _sig = sig;
         await KeepService.saveSig(sig);

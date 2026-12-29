@@ -79,9 +79,26 @@ class NotifLog {
           return;
         }
         seen = s;
+        _read = {...?p.getStringList(readKey)};
       }
-      unread.value = (await all()).where((e) => e.at.millisecondsSinceEpoch > seen).length;
+      unread.value = (await all()).where((e) => e.at.millisecondsSinceEpoch > seen && !_read.contains(e.key)).length;
     } catch (_) {}
+  }
+
+  /// Відкрили з шторки саме це сповіщення: воно вже не нове, решта — ще так.
+  static const readKey = 'notif_read';
+  static Set<String> _read = {};
+  static Future<void> markRead(String key) async {
+    try {
+      if (fake != null) {
+        _read = {..._read, key};
+      } else {
+        final p = await SharedPreferences.getInstance();
+        final l = p.getStringList(readKey) ?? const <String>[];
+        await p.setStringList(readKey, [key, ...l.where((k) => k != key).take(keep - 1)]);
+      }
+    } catch (_) {}
+    await refreshUnread();
   }
 
   /// Людина подивилась — крапка зникає.

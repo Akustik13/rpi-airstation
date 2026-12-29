@@ -2,17 +2,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/notif_log.dart';
 import '../station.dart';
-import 'account_page.dart';
-import 'air_report_page.dart';
 import 'common.dart';
-import 'diary_page.dart';
-import 'diary_risk_page.dart';
+import 'notif_open.dart';
 import 'notifications_page.dart';
 
 /// «Повідомлення»: повний текст сповіщень, які показував додаток.
 ///
-/// Тап по сповіщенню відкриває цю сторінку з ним угорі (повністю, текст можна виділити й скопіювати)
-/// і кнопкою «Відкрити…», якщо воно стосується якоїсь сторінки. Нижче — попередні, тап розгортає.
+/// Тап по сповіщенню відкриває його власну сторінку (notif_open.dart), а цю — лише коли такої немає: тоді воно
+/// вгорі повністю, текст можна виділити й скопіювати. Кнопка «Відкрити…» веде на ту саму сторінку, що й тап. Нижче — попередні, тап розгортає.
 class MessagesPage extends StatefulWidget {
   const MessagesPage({super.key, required this.station, this.focus, this.settings = true});
   final Station station;
@@ -67,24 +64,8 @@ class _MessagesPageState extends State<MessagesPage> {
 
   /// Куди веде кнопка під повідомленням: (підпис, дія) або null.
   (String, VoidCallback)? _action(NotifEntry e) {
-    void go(Widget Function() b) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => b()));
-    if (e.target == 'diary' || (e.target.isEmpty && e.channel == 'diary')) {
-      return ('Відкрити «Самопочуття»', () => go(() => const DiaryPage()));
-    }
-    if (e.target.startsWith('diary_risk')) {
-      final i = e.target.indexOf(':');
-      return ('Дізнатись більше', () => go(() => DiaryRiskPage(focus: i < 0 ? null : e.target.substring(i + 1))));
-    }
-    if (e.target.startsWith('air_report:')) {
-      return (
-        'Відкрити звіт',
-        () => go(() => AirReportPage(station: widget.station, initial: e.target.substring('air_report:'.length))),
-      );
-    }
-    if (e.target == 'airstation://people' || e.channel == 'people') {
-      return ('Відкрити «Люди і акаунт»', () => go(() => AccountPage(station: widget.station)));
-    }
-    return null;
+    final d = notifDest(widget.station, e.target, channel: e.channel, body: e.body);
+    return d == null ? null : (d.label, () => openNotifDest(Navigator.of(context), widget.station, d));
   }
 
   Future<void> _clear() async {

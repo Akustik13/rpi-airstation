@@ -122,7 +122,8 @@ class WidgetPrefs {
 
 /// Тап по віджету: що відкрити в додатку. airstation://morning?i=3 → альбом дня з 4-го фото,
 /// airstation://astro → сторінка «Астро», airstation://room?i=2 → 3-тя кімната віджета «Кімнати»,
-/// airstation://withme → брелок «Зі мною».
+/// airstation://withme → брелок «Зі мною». Так само приходить тап по сповіщенню фонової служби (MainActivity.kt):
+/// airstation://wheremap → карта, airstation://where → «Де я», airstation://link → хто з ким з'єднаний.
 typedef WidgetLaunch = ({String page, int index});
 
 WidgetLaunch? decodeWidgetLaunch(Uri u) {
@@ -135,6 +136,7 @@ WidgetLaunch? decodeWidgetLaunch(Uri u) {
     'room' => (page: 'room', index: int.tryParse(u.queryParameters['i'] ?? '') ?? 0),
     'tags' => (page: 'tags', index: 0),
     'withme' => (page: 'withme', index: 0),
+    'where' || 'wheremap' || 'link' => (page: u.host, index: 0),
     _ => null,
   };
 }

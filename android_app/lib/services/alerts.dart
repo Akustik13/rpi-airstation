@@ -120,7 +120,7 @@ class Alerts {
         ? 'CO₂ ${v.round()}$unit (поріг ${lim.round()}). Провітріть приміщення.'
         : '${alertNames[k]} ${v.toStringAsFixed(0)}$unit — вище порогу ${lim.toStringAsFixed(0)}.';
     const title = 'AirStation: якість повітря погіршилась';
-    final e = await NotifLog.add(title, body, channel: 'air_alerts');
+    final e = await NotifLog.add(title, body, channel: 'air_alerts', target: 'air:$k');
     await _plugin.show(
       id: k.hashCode & 0x7fffffff,
       title: title,
@@ -169,7 +169,8 @@ class Alerts {
       BigTextStyleInformation(body, contentTitle: title);
 
   /// Звичайне сповіщення (результат відправки фото, ранковий альбом…).
-  /// Текст зберігається в журналі «Повідомлення»: тап відкриває його повністю (див. [onMessage]).
+  /// Текст зберігається в журналі «Повідомлення»; [payload] — яку сторінку відкриє тап (ui/notif_open.dart),
+  /// без нього — повний текст (див. [onMessage]).
   static Future<void> notify(
     int id,
     String title,
@@ -218,6 +219,7 @@ class Alerts {
         id: id,
         title: title,
         body: body,
+        payload: 'photos',
         notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             'photo_send_progress',
