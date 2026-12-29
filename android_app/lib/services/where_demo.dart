@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'here_weather.dart';
+import 'where_alt.dart';
 import 'where_log.dart';
 import 'where_places.dart';
 import 'whereabouts.dart';
@@ -8,7 +9,10 @@ import 'with_me.dart';
 
 /// Демо «Де я» (?demo=1&page=where|wheremap): мітки демо-станції — спальня 7C22, брелок B40C.
 /// Будень, як його пише режим «Точно»: ніч у спальні, ранок біля станції, дорога на роботу з брелоком (точка
-/// кожні 100 м), обід пішки без брелока, після роботи зал і 2 км додому; у вихідні — прогулянка в парк.
+/// кожні 50 м і перевірка раз на 2 хв), обід пішки без брелока, після роботи зал і 2 км додому; у вихідні —
+/// прогулянка в парк.
+/// Брелок міряє й тиск, сервер має тиск станції — карта рахує висоту: робота внизу біля річки, парк на пагорбі,
+/// дім на п'ятому поверсі. `&alt=off` — тиску станції на сервері немає, `&alt=rel` — висота дому невідома.
 /// `&gaps=1` — як у людини без дозволу «Завжди» й з економією батареї: удень точки без місця і перерва.
 /// `&one=1` — записано одну-єдину точку з місцем (так виглядає карта одразу після півночі).
 const _fob = 'D4:8A:FC:12:B4:0C', _bed = 'D4:8A:FC:12:7C:22';
@@ -101,9 +105,29 @@ double _wayLen(List<(double, double)> w) {
   return w.last;
 }
 
-Map<String, dynamic> _h(String mac, int r, String k, String n, double t, int h) => {
-  mac: {'r': r, 'k': k, 'n': n, 'v': {'temperature': t, 'humidity': h}},
+Map<String, dynamic> _h(String mac, int r, String k, String n, double t, int h, {double? p}) => {
+  mac: {'r': r, 'k': k, 'n': n, 'v': {'temperature': t, 'humidity': h, 'pressure': ?p}},
 };
+
+/// Рельєф демо: на скільки метрів земля тут вища за землю біля дому. До роботи — униз, до річки; парк — на пагорбі.
+double _ground((double, double) p) {
+  const pts = [(_home, 0.0), (_park, 38.0), (_gym, -22.0), ((50.4290, 30.5760), -66.0), (_work, -58.0), (_cafe, -60.0)];
+  var sw = 0.0, sum = 0.0;
+  for (final (q, h) in pts) {
+    final d = distM(p, q);
+    if (d < 5) return h;
+    sw += 1 / (d * d);
+    sum += h / (d * d);
+  }
+  return sum / sw;
+}
+
+/// Поверх зупинки, м над землею: дім (станція) — п'ятий поверх, робота — третій, зал — другий.
+double _floor((double, double) at) => at == _home ? 14 : (at == _work ? 9 : (at == _gym ? 4 : 0));
+
+/// Висота станції демо над рівнем моря, м, і її тиск, гПа: погода міняє його на кілька гПа за добу.
+const _homeAlt = 168.0;
+double _stationP(num ts) => 992.4 + 2.6 * sin(ts / 86400 * 2 * pi / 3.3) + 0.5 * sin(ts / 3600 * 2 * pi / 5.1);
 
 /// Остання перевірка телефона: чує брелок і спальню (вдень) — повітря спальні, брелок доповнює.
 /// Заодно «Зі мною»: `&withme=away` — не вдома з брелоком, `leaving` — виходите, інакше — удома.
@@ -161,6 +185,21 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
   }
   if (method == 'DELETE') return {'deleted': 0};
   if (method == 'POST') return {'ok': (body?['rows'] as List?)?.length ?? 0};
+  final altMode = Uri.base.queryParameters['alt'];
+  TrackAlt.fakeHome = altMode == 'rel' ? null : _homeAlt;
+  if (uri.path.endsWith('/history')) {
+    // тиск станції за проміжок — як його віддає сервер: середнє за відрізок часу
+    final a = int.parse(uri.queryParameters['from']!), b = int.parse(uri.queryParameters['to']!);
+    final step = max(60, (b - a) ~/ (int.tryParse(uri.queryParameters['points'] ?? '') ?? 300));
+    final end = min(b, now.millisecondsSinceEpoch ~/ 1000);
+    return {
+      'key': 'pressure',
+      'pts': [
+        if (altMode != 'off')
+          for (var t = a + step ~/ 2; t <= end; t += step) [t, double.parse(_stationP(t).toStringAsFixed(2))],
+      ],
+    };
+  }
   final hours = (int.tryParse(uri.queryParameters['hours'] ?? '') ?? 24).clamp(1, 744);
   final since = now.subtract(Duration(hours: hours));
   final gaps = Uri.base.queryParameters['gaps'] == '1';
@@ -173,12 +212,23 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
     final legs = day.weekday >= 6 ? _weekend : _weekday;
     final shift = back == 0 ? 0 : rnd.nextInt(17) - 8; // будні не хвилина в хвилину однакові
 
-    void add(double minute, (double, double)? at, String src, {required bool moving, bool gym = false, double acc = 12}) {
+    // [rise] — на скільки метрів це місце вище за станцію (брелок міряє там тиск); [heard] — точка «за рухом»:
+    // мітки не слухала, несе те, що чула остання перевірка. → що почуто в цьому записі
+    Map<String, dynamic>? add(
+      double minute,
+      (double, double)? at,
+      String src, {
+      required bool moving,
+      bool gym = false,
+      double acc = 12,
+      double? rise,
+      Map<String, dynamic>? heard,
+    }) {
       final t = day.add(Duration(seconds: (minute * 60).round()));
-      if (t.isAfter(now) || t.isBefore(since)) return;
+      if (t.isAfter(now) || t.isBefore(since)) return null;
       final hr = minute / 60;
       // &gaps=1: Android приспав додаток 14:00–16:40, а фонові перевірки 9:30–18:00 ішли без місця
-      if (gaps && hr >= 14 && hr < 16.7) return;
+      if (gaps && hr >= 14 && hr < 16.7) return null;
       final noPlace = at == null || (gaps && hr >= 9.5 && hr < 18 && (minute % 60).round() != 0);
       // що далі від дому (до роботи ~9 км), то вітряніше й більше пилу
       final far = at == null ? 1.0 : (distM(_home, at) / 8800).clamp(0.0, 1.0);
@@ -191,8 +241,16 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
             : (gym ? {'t_in': 20.4 + j(0.8), 'h_in': 58 + j(5)} : {'t_in': 23.1 + j(0.8), 'h_in': 35 + j(5)}),
         _ => <String, double>{},
       };
+      final ts = t.millisecondsSinceEpoch ~/ 1000;
+      // датчик брелока показує на 0,9 гПа більше за станційний — карта звіряє рівень удома сама
+      final p = rise == null
+          ? null
+          : double.parse((_stationP(ts) * exp(-rise / (29.2717 * (outT + 273.15))) + 0.9 + j(0.05)).toStringAsFixed(2));
+      heard ??= src == 'away'
+          ? <String, dynamic>{}
+          : _h(_fob, -55, 'carry', 'Брелок', (air['t_in'] ?? 20).toDouble(), (air['h_in'] ?? 45).round(), p: p);
       rows.add({
-        'ts': t.millisecondsSinceEpoch ~/ 1000,
+        'ts': ts,
         'tz': tz,
         if (!noPlace) ...{'lat': at.$1, 'lon': at.$2, 'acc': acc.round()},
         'src': src,
@@ -206,7 +264,7 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
           'keyfob' => 'телефон чує брелок, інших міток поруч немає',
           _ => 'міток не чути, телефон далеко від дому',
         },
-        'heard': src == 'away' ? {} : _h(_fob, -55, 'carry', 'Брелок', (air['t_in'] ?? 20).toDouble(), (air['h_in'] ?? 45).round()),
+        'heard': heard,
         'air': air,
         if (!noPlace)
           'wx': {
@@ -217,6 +275,7 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
             'pm25_out': 9 + far * 26 + (hr > 7 && hr < 10 ? 12 : 0) + j(5),
           },
       });
+      return heard;
     }
 
     var from = 0;
@@ -237,15 +296,26 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
             moving: way != null,
             gym: leg.at == _gym,
             acc: wild ? 95 + j(40) : 14 + j(12),
+            rise: _ground(p) - _floor(_home) + (way == null ? _floor(leg.at!) : 0) + j(0.4),
           );
         }
       } else {
-        // у дорозі служба ставить точку кожні 100 м
+        // у дорозі служба ставить точку кожні 50 м, а раз на 2 хв перевіряє, що чути: точки між перевірками
+        // несуть показники брелока з останньої перевірки
         final w = leg.back ? way.reversed.toList() : way;
-        final n = max(2, (_wayLen(w) / 100).round());
+        final n = max(2, (_wayLen(w) / 50).round());
+        Map<String, dynamic>? heard;
+        var checked = a.toDouble() - 2;
         for (var k = 1; k < n; k++) {
+          final m = a + (b - a) * k / n;
           final p = _along(w, k / n);
-          add(a + (b - a) * k / n, (p.$1 + j(0.00009), p.$2 + j(0.00013)), leg.src, moving: true, acc: 8 + j(6));
+          final at = (p.$1 + j(0.00009), p.$2 + j(0.00013));
+          if (m - checked >= 2) {
+            checked = m;
+            heard = add(m, at, leg.src, moving: true, acc: 8 + j(6), rise: _ground(p) - _floor(_home) + j(0.4));
+          } else {
+            add(m, at, leg.src, moving: true, acc: 8 + j(6), heard: heard);
+          }
         }
       }
     }

@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'where_alt.dart';
 import 'whereabouts.dart' show WhereDecision, Whereabouts, distM;
 
 /// Частина треку: зупинка (телефон був на місці) або дорога між зупинками.
@@ -329,4 +330,34 @@ class TrackLoader {
   }
 
   static int _s(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
+
+  ({TrackSpan span, DateTime at, List<(int, double)> pts})? _press;
+
+  /// Висота за тиском для записів [rows] проміжку [span]: дописується в самі записи ([TrackAlt.attach]).
+  /// Потрібен тиск станції за той самий час — його питаємо в сервера, і лише коли брелок у треку тиск міряв.
+  Future<AltInfo> altitude(List<Map<String, dynamic>> rows, TrackSpan span, {bool force = false, DateTime? now}) async {
+    if (TrackAlt.fob(rows) == null) return const AltInfo();
+    final t = now ?? DateTime.now();
+    var k = _press;
+    if (force || k == null || k.span != span || (span.to.isAfter(t) && t.difference(k.at).inMinutes >= freshMin)) {
+      final from = span.from.subtract(const Duration(minutes: 20));
+      final to = (span.to.isAfter(t) ? t : span.to).add(const Duration(minutes: 10));
+      // відрізок близько 3 хв (за місяць — до 22 хв): тиск міняється повільно, між відрізками рахуємо лінійно
+      final points = (to.difference(from).inMinutes ~/ 3).clamp(60, 2000);
+      k = (span: span, at: t, pts: await Whereabouts.history('pressure', from, to, points: points));
+      _press = k;
+    }
+    final saved = await AltLevel.load();
+    final info = TrackAlt.attach(
+      rows,
+      station: k.pts,
+      home: await TrackAlt.homeAlt(),
+      saved: saved,
+      place: await Whereabouts.home(),
+    );
+    // рівень дому запам'ятовуємо найсвіжіший: старий день на карті новішого не затирає
+    final lv = info.level;
+    if (lv != null && (saved == null || saved.mac != lv.mac || lv.ts >= saved.ts)) await lv.save();
+    return info;
+  }
 }
