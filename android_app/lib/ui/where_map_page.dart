@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' as ui show Path;
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/where_alt.dart';
 import '../services/where_places.dart';
 import '../services/where_track.dart';
 import '../services/whereabouts.dart';
@@ -28,6 +30,10 @@ class MapParam {
 
 const mapParams = [
   MapParam('src', 'Де я був', ''),
+  // висота за тиском брелока відносно станції (рахує додаток, див. TrackAlt): над рівнем моря, а коли висота
+  // дому невідома — від рівня дому
+  MapParam('me.alt', 'Висота', ' м'),
+  MapParam('me.up', 'Висота від дому', ' м'),
   MapParam('air.t_in', 'Температура біля мене', '°', zone: 'temperature', nd: 1),
   MapParam('air.h_in', 'Вологість біля мене', ' %', zone: 'humidity'),
   MapParam('air.co2', 'CO₂', ' ppm', zone: 'co2'),
@@ -80,9 +86,22 @@ const _tempStops = [(-10.0, Color(0xFF3B82F6)), (5.0, Color(0xFF22D3EE)), (15.0,
 const _pressStops = [(985.0, Color(0xFF60A5FA)), (1013.0, Color(0xFFA78BFA)), (1035.0, Color(0xFFF472B6))];
 const _windStops = [(0.0, kGood), (20.0, kWarn), (40.0, kBad)];
 const _pollenStops = [(0.0, kGood), (10.0, kWarn), (50.0, Color(0xFFFB923C)), (200.0, kBad)];
+// висота — не «добре» чи «погано»: низ бірюзовий, верх помаранчевий
+const _altStops = [(0.0, Color(0xFF22D3EE)), (0.5, Color(0xFFFDE047)), (1.0, Color(0xFFF97316))];
 
-/// Колір точки і слово для легенди/підказки.
-(Color, String) mapColor(Map<String, dynamic> r, MapParam p) {
+/// Чи це висота (над рівнем моря або від рівня дому).
+bool isAlt(String key) => key == 'me.alt' || key == 'me.up';
+
+/// Де висота [v] на шкалі кольорів 0..1 серед [range] (найнижче, найвище за проміжок). Шкала не вужча за
+/// 20 м: на рівному місці різниця в метр-два — шум датчика, а не гори.
+double altShade(num v, (double, double)? range) {
+  if (range == null) return 0.5;
+  final span = max(range.$2 - range.$1, 20.0), mid = (range.$1 + range.$2) / 2;
+  return ((v - mid) / span + 0.5).clamp(0.0, 1.0);
+}
+
+/// Колір точки і слово для легенди/підказки. [range] — межі висоти за проміжок (для шкали висоти).
+(Color, String) mapColor(Map<String, dynamic> r, MapParam p, {(double, double)? range}) {
   if (p.key == 'src') {
     final s = '${r['src'] ?? 'home'}';
     return (srcColors[s] ?? kMuted, WhereDecision.titles[s] ?? '');
@@ -98,6 +117,7 @@ const _pollenStops = [(0.0, kGood), (10.0, kWarn), (50.0, Color(0xFFFB923C)), (2
     'wx.p' => (_ramp(v, _pressStops), ''),
     'wx.wind' => (_ramp(v, _windStops), v < 20 ? 'тихо' : v < 40 ? 'вітряно' : 'сильний вітер'),
     'wx.pollen' => (_ramp(v, _pollenStops), v < 10 ? 'мало' : v < 50 ? 'помірно' : 'багато'),
+    'me.alt' || 'me.up' => (_ramp(altShade(v, range), _altStops), ''),
     _ => (kAccent, ''),
   };
 }
@@ -191,6 +211,10 @@ class _WhereMapPageState extends State<WhereMapPage> {
   /// Чого бракує за цей час (перевірки без місця, перерви) і що на телефоні цьому причиною.
   TrackGaps? gaps;
   WhereHealth health = const WhereHealth();
+
+  /// Висота за тиском: що вийшло порахувати, і найнижче й найвище за проміжок (для шкали кольорів).
+  AltInfo alt = const AltInfo();
+  (double, double)? _altRange;
   final ctl = MapController();
 
   /// Карта вже на екрані: поки вантажиться інший день, вона лишається (без миготіння), зникає лише трек.
@@ -245,6 +269,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
       err = null;
       errCode = null;
       gaps = null;
+      alt = const AltInfo();
     });
     WhereCfg? c;
     try {
@@ -286,6 +311,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
         }
       });
       if (_mapUp) _fit(part: focus);
+      unawaited(_altitude(want, rows, force));
     } catch (e) {
       if (mounted && want == span) {
         setState(() {
@@ -298,6 +324,21 @@ class _WhereMapPageState extends State<WhereMapPage> {
               : 'Не вдалось завантажити трек: $e';
         });
       }
+    }
+  }
+
+  /// Висота за тиском брелока. Рахується, коли трек уже на екрані: потрібен ще тиск станції із сервера, і
+  /// карта на нього не чекає.
+  Future<void> _altitude(TrackSpan want, List<Map<String, dynamic>> rows, bool force) async {
+    try {
+      final info = await _loader.altitude(rows, want, force: force);
+      if (!mounted || want != span) return;
+      setState(() {
+        alt = info;
+        _paint();
+      });
+    } catch (e) {
+      debugPrint('[where] висота: $e');
     }
   }
 
@@ -405,10 +446,19 @@ class _WhereMapPageState extends State<WhereMapPage> {
   void _paint() {
     final v = view;
     if (v == null) return;
+    double? lo, hi;
+    for (final r in v.pts) {
+      final h = TrackAlt.of(r);
+      if (h == null) continue;
+      lo = lo == null ? h : min(lo, h);
+      hi = hi == null ? h : max(hi, h);
+    }
+    _altRange = lo == null ? null : (lo, hi!);
     final cur = _cur;
     final smooth = cur.zone == null && cur.key != 'src';
     _colors = [
-      for (final r in v.pts) smooth ? _snap(mapColor(r, cur).$1) : mapColor(r, cur).$1,
+      for (final r in v.pts)
+        smooth ? _snap(mapColor(r, cur, range: _altRange).$1) : mapColor(r, cur, range: _altRange).$1,
     ];
 
     // місця: зупинки поруч одна з одною — один значок
@@ -1039,8 +1089,23 @@ class _WhereMapPageState extends State<WhereMapPage> {
                 title: Text(p.title, style: const TextStyle(fontSize: 15)),
                 subtitle: p.key == 'src'
                     ? const Text('спальня, станція, брелок, не вдома', style: TextStyle(color: kMuted, fontSize: 12))
-                    : Text(_range(v.pts, p) ?? '', style: const TextStyle(color: kMuted, fontSize: 12)),
+                    : Text(
+                        '${_range(v.pts, p) ?? ''}${isAlt(p.key) ? ' · за тиском брелока' : ''}',
+                        style: const TextStyle(color: kMuted, fontSize: 12),
+                      ),
                 onTap: () => Navigator.pop(ctx, p.key),
+              ),
+            // брелок тиск міряв, а порівняти нема з чим: скажемо, чому висоти в списку немає
+            if (alt.noRef)
+              const ListTile(
+                dense: true,
+                enabled: false,
+                leading: Icon(Icons.terrain_outlined, color: kMuted),
+                title: Text('Висота', style: TextStyle(fontSize: 15)),
+                subtitle: Text(
+                  'Рахується за тиском брелока відносно станції, а тиску станції за цей час на сервері немає',
+                  style: TextStyle(color: kMuted, fontSize: 12),
+                ),
               ),
           ]),
         ),
@@ -1092,6 +1157,10 @@ class _WhereMapPageState extends State<WhereMapPage> {
     final g = gaps, c = cfg;
     final line = g == null ? null : gapsLine(g);
     final range = _range(v.pts, cur);
+    // плавна шкала (висота, температура надворі) слів не має — лише «немає даних» там, де значення немає:
+    // тоді показуємо межі значень, а сіре пояснюємо поруч
+    const none = 'немає даних';
+    final plain = range != null && seen.keys.every((w) => w == none);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Row(children: [
         Expanded(
@@ -1111,7 +1180,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
           label: const Text('Список'),
         ),
       ]),
-      if (seen.isNotEmpty)
+      if (seen.isNotEmpty && !plain)
         Padding(
           padding: const EdgeInsets.only(right: 6),
           child: Wrap(spacing: 10, runSpacing: 2, children: [
@@ -1125,7 +1194,8 @@ class _WhereMapPageState extends State<WhereMapPage> {
         )
       else if (range != null)
         Text(
-          '${cur.title}: $range${cur.key == 'wx.t_out' ? ' · синє — холодніше, червоне — тепліше' : ''}',
+          '${cur.title}: $range${cur.key == 'wx.t_out' ? ' · синє — холодніше, червоне — тепліше' : ''}'
+          '${isAlt(cur.key) ? ' · ${_altNote(v)}' : ''}${seen.containsKey(none) ? ' · сіре — немає даних' : ''}',
           style: const TextStyle(fontSize: 11.5, color: kMuted),
         ),
       if (line != null && c != null)
@@ -1150,6 +1220,34 @@ class _WhereMapPageState extends State<WhereMapPage> {
           ),
         ),
     ]);
+  }
+
+  /// Набір і спуск дороги за висотою її точок, м; null — висоти немає.
+  static (double, double)? _climb(TrackView v, TrackPart p) {
+    if (p.stop) return null;
+    final hs = TrackAlt.span(v.pts, p.from, p.to);
+    return hs.length < 2 ? null : TrackAlt.climb(hs);
+  }
+
+  /// «набір 48 м · спуск 12 м»; рівна дорога — «без підйомів».
+  static String _climbText((double, double) c) {
+    final up = c.$1.round(), down = c.$2.round();
+    return up == 0 && down == 0 ? 'без підйомів' : [if (up > 0) 'набір $up м', if (down > 0) 'спуск $down м'].join(' · ');
+  }
+
+  /// Пояснення до висоти в підсумку: скільки набрано в дорогах за проміжок і звідки числа.
+  String _altNote(TrackView v) {
+    var up = 0.0, down = 0.0;
+    for (final p in v.moves) {
+      final c = _climb(v, p);
+      if (c == null) continue;
+      up += c.$1;
+      down += c.$2;
+    }
+    return [
+      if (up >= 1 || down >= 1) 'у дорозі ${_climbText((up, down))}',
+      alt.levelled ? 'за тиском брелока' : 'за тиском брелока, рівень ще не звірено з домом',
+    ].join(' · ');
   }
 
   String _when(DateTime a) => span.days > 1 ? '${_two(a.day)}.${_two(a.month)} ${_hm(a)}' : _hm(a);
@@ -1237,7 +1335,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           decoration: BoxDecoration(
             color: p.key == _cur.key && row != null
-                ? mapColor(row, p).$1.withValues(alpha: 0.24)
+                ? mapColor(row, p, range: _altRange).$1.withValues(alpha: 0.24)
                 : Colors.white.withValues(alpha: 0.06),
             borderRadius: BorderRadius.circular(8),
           ),
@@ -1290,6 +1388,8 @@ class _WhereMapPageState extends State<WhereMapPage> {
     final b = part.stop || part.to - part.from < 2 ? part.to : part.to - 1;
     final vals = <(MapParam, num)>[];
     for (final p in mapParams.skip(1)) {
+      // середня висота дороги нічого не каже — у неї свій рядок: звідки, куди, скільки набрано
+      if (!part.stop && isAlt(p.key)) continue;
       var sum = 0.0, n = 0;
       for (var i = a; i <= b; i++) {
         final x = mapValue(v.pts[i], p.key);
@@ -1302,6 +1402,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
     }
     final speed = _speed(v, part);
     final name = _nameOf(part);
+    final hs = part.stop ? const <double>[] : TrackAlt.span(v.pts, part.from, part.to);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       _cardHead(
         icon: part.stop ? whereIcon(part.src) : Icons.route_outlined,
@@ -1334,12 +1435,29 @@ class _WhereMapPageState extends State<WhereMapPage> {
         prevTip: 'Що було перед цим',
         nextTip: 'Що було далі',
       ),
+      // у дороги — висота: звідки, куди, скільки набрано й скинуто
+      if (hs.length > 1)
+        Padding(
+          padding: const EdgeInsets.only(top: 3, right: 6),
+          child: Row(children: [
+            const Icon(Icons.terrain_outlined, size: 15, color: kMuted),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Висота ${_num(hs.first, 0)} → ${_num(hs.last, 0)} м · ${_climbText(TrackAlt.climb(hs))}',
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ]),
+        ),
       if (vals.isNotEmpty) _chips(vals, approx: true),
     ]);
   }
 
   /// Короткі підписи значень у картках.
   static const _short = {
+    'me.alt': 'Висота',
+    'me.up': 'Від дому',
     'air.t_in': 'Біля мене',
     'air.h_in': 'Вологість',
     'air.co2': 'CO₂',
@@ -1365,7 +1483,18 @@ class _WhereMapPageState extends State<WhereMapPage> {
     DateTime at(int ts) => DateTime.fromMillisecondsSinceEpoch(ts * 1000);
     // у кількох добах краї шкали — дати, а не години
     String edge(int ts) => span.days > 1 && part == null ? '${_two(at(ts).day)}.${_two(at(ts).month)}' : _hm(at(ts));
+    // вибрано висоту — над шкалою часу її профіль: та сама вісь часу, повзунок показує й точку на ньому
+    final profile = isAlt(_cur.key) && TrackAlt.span(v.pts, a, b).length > 1;
     return Column(mainAxisSize: MainAxisSize.min, children: [
+      if (profile)
+        Padding(
+          padding: const EdgeInsets.only(left: 8, right: 14, top: 6),
+          child: SizedBox(
+            height: 46,
+            width: double.infinity,
+            child: CustomPaint(painter: _AltPainter(v, _colors, a, b, s != null && s >= a && s <= b ? s : null)),
+          ),
+        ),
       SizedBox(
         height: 30,
         child: Padding(
@@ -1446,6 +1575,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
             final newDay = many && (i == 0 || !TrackSpan.sameDay(v.parts[i - 1].start, part.start));
             final color = part.stop ? (srcColors[part.src] ?? kAccent) : kMuted;
             final speed = _speed(v, part);
+            final climb = _climb(v, part);
             return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (newDay)
                 Padding(
@@ -1472,6 +1602,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
                     '${_hm(part.start)}–${_hm(part.end)}',
                     whereSpan(part.span),
                     ?speed,
+                    if (climb != null && (climb.$1 >= 1 || climb.$2 >= 1)) _climbText(climb),
                     if (_nameOf(part) != null) part.title,
                   ].join(' · '),
                   style: const TextStyle(color: kMuted, fontSize: 12),
@@ -1612,6 +1743,97 @@ class _FullTrack extends RoundedRectSliderTrackShape {
     final h = sliderTheme.trackHeight ?? 8;
     return Rect.fromLTWH(offset.dx, offset.dy + (parentBox.size.height - h) / 2, parentBox.size.width, h);
   }
+}
+
+/// Профіль висоти над шкалою часу: лінія кольором точок, під нею заливка; ліворуч — найвище й найнижче.
+/// Де висоти немає (брелока не чули) або в дорозі була перерва без перевірок — лінія рветься.
+class _AltPainter extends CustomPainter {
+  _AltPainter(this.v, this.colors, this.a, this.b, this.sel);
+  final TrackView v;
+  final List<Color> colors;
+  final int a, b;
+  final int? sel;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t0 = TrackView.tsOf(v.pts[a]), t1 = TrackView.tsOf(v.pts[b]);
+    final hs = TrackAlt.span(v.pts, a, b);
+    if (t1 <= t0 || hs.length < 2) return;
+    final lo = hs.reduce(min), hi = hs.reduce(max);
+    // вісь не вужча за 20 м (як і шкала кольорів): на рівному метр-два шуму не мають виглядати горами
+    final mid = (lo + hi) / 2, half = max(hi - lo, 20.0) / 2;
+    const top = 3.0, bottom = 2.0;
+    double x(int i) => (TrackView.tsOf(v.pts[i]) - t0) / (t1 - t0) * size.width;
+    double y(double h) => top + (1 - (h - (mid - half)) / (2 * half)) * (size.height - top - bottom);
+
+    final r = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(4));
+    canvas.drawRRect(r, Paint()..color = Colors.white.withValues(alpha: 0.05));
+    canvas.save();
+    canvas.clipRRect(r);
+    final fill = Paint()..color = Colors.white.withValues(alpha: 0.10);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    int? prev;
+    for (var i = a; i <= b; i++) {
+      final h = TrackAlt.of(v.pts[i]);
+      if (h == null) continue;
+      final p = prev;
+      prev = i;
+      if (p == null) continue;
+      // між цими точками шлях невідомий (перерва в дорозі) — профіль там не домальовуємо
+      var broken = false;
+      for (var k = p; k < i; k++) {
+        if (v.gap[k] && (v.stopOf[k] < 0 || v.stopOf[k] != v.stopOf[k + 1])) broken = true;
+      }
+      if (broken) continue;
+      final x0 = x(p), x1 = x(i), y0 = y(TrackAlt.of(v.pts[p])!), y1 = y(h);
+      canvas.drawPath(
+        ui.Path() // Path без префікса тут — шлях на карті з latlong2
+          ..moveTo(x0, size.height)
+          ..lineTo(x0, y0)
+          ..lineTo(x1, y1)
+          ..lineTo(x1, size.height)
+          ..close(),
+        fill,
+      );
+      canvas.drawLine(Offset(x0, y0), Offset(x1, y1), line..color = colors[i]);
+    }
+    final s = sel;
+    if (s != null) {
+      final sx = x(s), sh = TrackAlt.of(v.pts[s]);
+      canvas.drawLine(Offset(sx, 0), Offset(sx, size.height), Paint()..color = Colors.white.withValues(alpha: 0.55));
+      if (sh != null) {
+        canvas.drawCircle(Offset(sx, y(sh)), 4.5, Paint()..color = Colors.black.withValues(alpha: 0.6));
+        canvas.drawCircle(Offset(sx, y(sh)), 3.2, Paint()..color = Colors.white);
+      }
+    }
+    canvas.restore();
+    void label(String text, double dy) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: const TextStyle(fontSize: 9.5, color: Colors.white70, shadows: [Shadow(blurRadius: 3)]),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final at = Offset(5, dy < 0 ? size.height - tp.height - 2 : dy);
+      // підкладка: напис лягає й на саму лінію (удома вона йде верхом)
+      canvas.drawRRect(
+        RRect.fromRectAndRadius((at & tp.size).inflate(2), const Radius.circular(4)),
+        Paint()..color = const Color(0xFF111827).withValues(alpha: 0.72),
+      );
+      tp.paint(canvas, at);
+    }
+
+    label('${_num(hi, 0)} м', 2);
+    if (hi.round() != lo.round()) label('${_num(lo, 0)} м', -1);
+  }
+
+  @override
+  bool shouldRepaint(_AltPainter old) =>
+      old.v != v || old.colors != colors || old.a != a || old.b != b || old.sel != sel;
 }
 
 /// Смужка часу: кожен проміжок між точками — кольором точки; перерва без перевірок у дорозі лишається порожньою.
