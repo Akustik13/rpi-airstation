@@ -96,9 +96,11 @@ class FobAir {
       humScore = 25 * max(0, 100 - hum) / 60;
     }
     final iaq = ((100 - gasScore - humScore) * 5).clamp(0.0, 500.0);
-    final eco2 = 400 + 3.2 * iaq + 0.012 * iaq * iaq;
-    return (iaq.round(), (eco2 / 10).round() * 10);
+    return (iaq.round(), eco2Of(iaq));
   }
+
+  /// eCO₂ (оцінка), ppm, з якості повітря — формула станції.
+  static int eco2Of(num iaq) => ((400 + 3.2 * iaq + 0.012 * iaq * iaq) / 10).round() * 10;
 
   /// Додати опір [gas] о [now] (с) до запису брелока [e] — {s: датчик, t0: початок, h: [[година, найбільший
   /// опір]]} — і повернути новий запис. Інший [sensor] — запис з нуля.
@@ -232,6 +234,15 @@ class WithMeState {
 }
 
 class WithMe {
+  /// Якість повітря, яку телефон сам оцінив для брелока [mac], у тих самих полях, що дає станція: iaq, eco2,
+  /// iaq_cal. [ts] — час вимірів, с: оцінка, далі ніж на 20 хв від нього, не про них. Порожньо — оцінки немає.
+  static Map<String, num> airOf(String mac, int ts) {
+    final f = state.value.fob;
+    if (!on.value || f == null || f.mac != mac || (ts - f.ts).abs() > 20 * 60) return const {};
+    final q = f.iaq;
+    return {if (q != null) ...{'iaq': q, 'eco2': FobAir.eco2Of(q)}, 'iaq_cal': ?f.cal};
+  }
+
   /// Стільки, с, ознаки «не вдома» мають триматися, щоб перемкнути: біля дверей мітки дому то чути, то ні.
   static const awayAfterS = 4 * 60;
 

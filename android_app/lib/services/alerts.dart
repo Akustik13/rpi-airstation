@@ -1,15 +1,18 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'air_sensor.dart' show iaqWord;
 import 'diary_checkin.dart';
 import 'notif_log.dart';
 import 'photo_today.dart';
 
 /// Пороги сповіщень (за замовчуванням), ключ -> значення.
-const alertDefaults = <String, double>{'co2': 1200, 'pm2_5': 35, 'pm10': 75, 'voc_index': 250};
-const alertNames = <String, String>{'co2': 'CO₂', 'pm2_5': 'PM2.5', 'pm10': 'PM10', 'voc_index': 'VOC'};
-const alertUnits = <String, String>{'co2': 'ppm', 'pm2_5': 'мкг/м³', 'pm10': 'мкг/м³', 'voc_index': ''};
+const alertDefaults = <String, double>{'co2': 1200, 'pm2_5': 35, 'pm10': 75, 'voc_index': 250, 'iaq': 150};
+const alertNames = <String, String>{'co2': 'CO₂', 'pm2_5': 'PM2.5', 'pm10': 'PM10', 'voc_index': 'VOC', 'iaq': 'Якість (мітки)'};
+const alertUnits = <String, String>{'co2': 'ppm', 'pm2_5': 'мкг/м³', 'pm10': 'мкг/м³', 'voc_index': '', 'iaq': ''};
 
 /// Локальні сповіщення: коли показник перетинає поріг угору (з паузою, щоб не спамити).
 /// Працюють, поки додаток запущений (також у фоні, якщо Android його не закрив).
@@ -96,6 +99,7 @@ class Alerts {
   static void check(Map<String, dynamic>? sensors) {
     if (!enabled || sensors == null) return;
     for (final k in thresholds.keys) {
+      if (k == 'iaq') continue; // оцінка з міток — [checkTagAir]
       final v = (sensors[k] as num?)?.toDouble();
       if (v == null) continue;
       final lim = thresholds[k]!;
@@ -111,6 +115,54 @@ class Alerts {
         }
       }
     }
+  }
+
+  static const tagCooldown = Duration(hours: 3);
+  static const _tagKey = 'alert_tag_air';
+  static final Map<String, DateTime> _tagSeen = {};
+
+  /// Чи сказати про якість повітря [iaq] з мітки за порогу [lim]: лише коли вона щойно стала гіршою за поріг (а не
+  /// щоразу, поки погано) і минуло [tagCooldown]. [s] — {a: гірше порогу, t: коли казали, с}. → (сказати, новий стан).
+  static (bool, Map<String, dynamic>) tagAirStep(Map? s, num iaq, double lim, int now) {
+    final was = s?['a'] == true;
+    final told = (s?['t'] as num?)?.toInt() ?? 0;
+    // оцінка плаває сильніше за CO₂ — «знову добре» лише з запасом 15%
+    final above = was ? iaq > lim * 0.85 : iaq > lim;
+    final say = above && !was && now - told >= tagCooldown.inSeconds;
+    return (say, {'a': above, 't': say ? now : told});
+  }
+
+  /// Якість повітря з газового датчика мітки [mac] ([where] — «Спальня», «Біля вас»). Стан — у prefs, спільний
+  /// для відкритого додатка й фону, щоб про те саме не сказали обоє.
+  static Future<void> checkTagAir(String mac, String where, num iaq, {DateTime? now}) async {
+    final t = now ?? DateTime.now();
+    final seen = _tagSeen[mac];
+    if (kIsWeb || seen != null && t.difference(seen).inSeconds < 60) return;
+    _tagSeen[mac] = t;
+    final p = await SharedPreferences.getInstance();
+    try {
+      await p.reload();
+    } catch (_) {}
+    if (!(p.getBool('alerts_on') ?? true)) return;
+    final lim = p.getDouble('alert_iaq') ?? alertDefaults['iaq']!;
+    Map<String, dynamic> all = {};
+    try {
+      all = (jsonDecode(p.getString(_tagKey) ?? '{}') as Map).cast<String, dynamic>();
+    } catch (_) {}
+    final old = all[mac];
+    final (say, next) = tagAirStep(old is Map ? old : null, iaq, lim, t.millisecondsSinceEpoch ~/ 1000);
+    if (old is! Map || old['a'] != next['a'] || old['t'] != next['t']) {
+      all[mac] = next;
+      await p.setString(_tagKey, jsonEncode(all));
+    }
+    if (!say) return;
+    await notify(
+      'tag_air:$mac'.hashCode & 0x7fffffff,
+      '$where: повітря погіршилось',
+      'Якість ${iaq.round()}, ${iaqWord(iaq)} (оцінка з мітки, поріг ${lim.round()}). Провітріть.',
+      channel: 'air_alerts',
+      payload: 'tag:$mac',
+    );
   }
 
   static Future<void> _show(String k, double v, double lim) async {
@@ -130,7 +182,7 @@ class Alerts {
         android: AndroidNotificationDetails(
           'air_alerts',
           'Якість повітря',
-          channelDescription: 'Сповіщення, коли CO₂, пил чи VOC перевищують поріг',
+          channelDescription: 'Сповіщення, коли CO₂, пил, VOC чи оцінка з мітки перевищують поріг',
           importance: Importance.high,
           priority: Priority.high,
           styleInformation: _big(title, body),
@@ -160,6 +212,7 @@ class Alerts {
     'photo_today': ('Спогади й особливі дні', 'Ранковий альбом дня і особливі дати'),
     'station': ('Стан станції', 'Коли станція довго не на зв\'язку'),
     'people': ('Люди', 'Хтось просить доступ до вашої станції'),
+    'air_alerts': ('Якість повітря', 'Сповіщення, коли CO₂, пил, VOC чи оцінка з мітки перевищують поріг'),
     'air_report': ('Звіти про повітря', 'Зранку — ніч і порада дня, увечері — підсумок дня, тижня, місяця чи року'),
     'diary': ('Самопочуття', 'Нагадування відмітитись і звіти щоденника (вмикаються в його налаштуваннях)'),
   };
@@ -200,7 +253,7 @@ class Alerts {
             channel,
             name,
             channelDescription: desc,
-            importance: Importance.defaultImportance,
+            importance: channel == 'air_alerts' ? Importance.high : Importance.defaultImportance,
             styleInformation: _big(title, body),
             actions: actions,
           ),
