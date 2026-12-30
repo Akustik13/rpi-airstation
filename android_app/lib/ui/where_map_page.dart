@@ -151,6 +151,69 @@ String _two(int v) => v.toString().padLeft(2, '0');
 String _hm(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
 String _num(num n, int nd) => n.toStringAsFixed(nd).replaceAll('.', ',').replaceAll('-', '−');
 
+// ── що на карті видно ────────────────────────────────────────────────────────
+
+/// Частина карти розміром [map], яку нічого не закриває: угорі — кнопка показника, унизу — панель
+/// заввишки [panel] з її відступом від краю. Вільною лишається щонайменше третина висоти: на зовсім
+/// низькому екрані (чи з дуже високою панеллю) щось таки опиниться під панеллю.
+@visibleForTesting
+Rect mapFree(Size map, double panel) {
+  final top = min(52.0, map.height * 0.2);
+  final least = max(96.0, map.height * 0.3);
+  final bottom = max(map.height - panel - 16, min(map.height, top + least));
+  return Rect.fromLTRB(0, top, map.width, bottom);
+}
+
+/// Кнопки «увесь трек» і «остання точка» праворуч угорі карти (дві по 48, за 8 від краю, з 36 згори) з
+/// невеликим запасом: смуга завширшки [_btnW] від правого краю й заввишки [_btnH] згори.
+const _btnW = 60.0, _btnH = 144.0;
+
+/// З боків трек не підходить до краю ближче: там ще підписи зупинок.
+double _sidePad(Size map) => min(64.0, map.width * 0.18);
+
+/// Чи ляже під кнопки праворуч угорі намальоване в точці екрана [p] — значок зупинки: коло й підпис під
+/// ним, на [half] у кожен бік.
+@visibleForTesting
+bool underButtons(Offset p, Size map, {double half = 18}) =>
+    p.dx + half > map.width - _btnW && p.dx - half < map.width && p.dy > -10 && p.dy - 22 < _btnH;
+
+/// Поля для наведення карти на трек: усе, що малюється, — лінія, точки, значки зупинок з підписами під
+/// ними — має лягти у вільну частину ([mapFree]).
+@visibleForTesting
+EdgeInsets fitPad(Size map, double panel) {
+  final free = mapFree(map, panel);
+  // запас на значок (угору — пів кола) і підпис під ним — скільки дозволяє висота
+  final spare = max(0.0, free.height - 80);
+  final up = min(24.0, spare * 0.3), down = min(64.0, spare * 0.7);
+  final side = _sidePad(map);
+  return EdgeInsets.fromLTRB(side, free.top + up, side, map.height - free.bottom + down);
+}
+
+/// На скільки пікселів треба зсунути вміст карти, щоб точку екрана [p] було видно: не під панеллю, не за
+/// краєм і не під кнопками. Нуль — її й так видно. Навколо точки намальовано більше, ніж вона сама: [below]
+/// — скільки місця треба під нею (підпис зупинки), [half] — з боків. [center] — якщо вже зсувати, то так,
+/// щоб вона стала посеред вільної частини: повзунок веде мітку далі, і видно, куди.
+@visibleForTesting
+Offset revealShift(Offset p, Size map, double panel, {double below = 0, double half = 4, bool center = false}) {
+  const edge = 22.0;
+  final free = mapFree(map, panel);
+  final top = free.top + edge, bottom = max(top, free.bottom - max(edge, below));
+  final side = min(_sidePad(map), max(edge, half + 4));
+  var x = p.dx.clamp(side, map.width - side).toDouble(), y = p.dy.clamp(top, bottom).toDouble();
+  // правий верхній кут — під кнопками: вийти з-під них нижче або лівіше, куди ближче
+  final left = map.width - _btnW - half, under = _btnH + edge;
+  if (x > left && y < under) {
+    if (under <= bottom && under - y < x - left) {
+      y = under;
+    } else {
+      x = left;
+    }
+  }
+  final d = Offset(x - p.dx, y - p.dy);
+  if (!center || d.distance < 2) return d;
+  return Offset(map.width / 2, (top + bottom) / 2) - p;
+}
+
 /// Карта треку «Де я»: де був телефон за вибраний день (чи кілька). Зупинки — значками з тривалістю, дороги —
 /// лінією; колір — за вибраним параметром (де я був, повітря біля людини, погода й пил з інтернету). Знизу —
 /// шкала часу: потягнув — карта показує, де був у цю хвилину. Підкладка — OpenStreetMap.
@@ -191,7 +254,7 @@ class _Place {
   bool small = false;
 }
 
-class _WhereMapPageState extends State<WhereMapPage> {
+class _WhereMapPageState extends State<WhereMapPage> with SingleTickerProviderStateMixin {
   static const _styleKey = 'where_map_style';
   late TrackSpan span = TrackSpan(
     widget.day ?? DateTime.now(),
@@ -240,11 +303,22 @@ class _WhereMapPageState extends State<WhereMapPage> {
   @override
   void initState() {
     super.initState();
+    _glide = AnimationController(vsync: this, duration: const Duration(milliseconds: 260))
+      ..addListener(_glideTick)
+      ..addStatusListener((st) {
+        if (st == AnimationStatus.completed) _goal = null;
+      });
     SharedPreferences.getInstance().then((p) {
       final k = p.getString(_styleKey);
       if (mounted && k != null) setState(() => style = mapStyles.firstWhere((m) => m.key == k, orElse: () => mapStyles.first));
     });
     _load();
+  }
+
+  @override
+  void dispose() {
+    _glide.dispose();
+    super.dispose();
   }
 
   Future<void> _setStyle(MapStyle m) async {
@@ -301,14 +375,8 @@ class _WhereMapPageState extends State<WhereMapPage> {
           focus = s;
         }
         _paint();
-        // карти ще немає на екрані — одразу будуємо її наведеною на трек (без стрибка з типового місця)
-        final aim = _mapUp ? null : _aim(part: focus);
-        if (aim != null) {
-          _startFit = aim.fit;
-          // з рамкою масштаб визначить вона; до того карта не тягне плитки найдрібнішого рівня дарма
-          _startZoom = aim.fit == null ? _nearZoom : 12;
-          _center = aim.fit == null ? _above(aim.at, _nearZoom) : aim.at;
-        }
+        // карти ще немає на екрані — вона збудується одразу наведеною на трек, щойно виміряємо панель
+        if (!_mapUp && v.pts.isNotEmpty) _startDue = true;
       });
       if (_mapUp) _fit(part: focus);
       unawaited(_altitude(want, rows, force));
@@ -589,61 +657,249 @@ class _WhereMapPageState extends State<WhereMapPage> {
     });
   }
 
-  /// Скільки пікселів знизу карти закриває панель: точку, яку треба показати, ставимо вище середини.
-  static const _panelPx = 150.0;
-
-  /// Центр карти, за якого точка [at] на масштабі [z] стоїть трохи вище середини (унизу панель).
-  static LatLng _above(LatLng at, double z) {
-    final mpp = 156543.03392 * cos(at.latitude * pi / 180) / pow(2, z);
-    return LatLng(at.latitude - _panelPx / 2 * mpp / 111320, at.longitude);
-  }
-
-  /// Показати на карті точку. [minZoom] — якщо карта дрібніша, наблизити до такого масштабу.
-  void _show(LatLng at, {double minZoom = 0}) {
-    try {
-      final z = max(ctl.camera.zoom, minZoom);
-      ctl.move(_above(at, z), z);
-    } catch (_) {}
-  }
+  // ── камера ─────────────────────────────────────────────────────────────────
 
   static const _nearZoom = 16.5;
 
-  /// Як навести карту на весь трек чи одну його частину: рамка, а якщо все в одному місці (день удома, одна
-  /// зупинка) — саме це місце зблизька; null — точок немає.
-  ({CameraFit? fit, LatLng at})? _aim({int? part}) {
-    final v = view;
-    if (v == null || v.pts.isEmpty) return null;
-    final p = part == null
-        ? [for (final r in v.pts) _ll(r)]
-        : [for (var i = v.parts[part].from; i <= v.parts[part].to; i++) _ll(v.pts[i])];
-    final box = LatLngBounds.fromPoints(p);
-    if (box.north - box.south < 0.0004 && box.east - box.west < 0.0006) return (fit: null, at: box.center);
-    return (
-      fit: CameraFit.bounds(
-        bounds: box,
-        // знизу — панель зі шкалою часу, угорі — кнопка параметра, з боків — підписи значків
-        padding: const EdgeInsets.fromLTRB(64, 64, 64, 216),
-        maxZoom: _nearZoom,
-      ),
-      at: box.center,
-    );
+  /// Нижня панель і розмір карти: від них залежить, яка частина карти вільна. Висоту панелі міряємо після
+  /// кожного кадру — картка точки чи дороги вдвічі вища за підсумок дня.
+  final _panelKey = GlobalKey();
+  double _panelH = 170;
+  Size? _mapSize;
+
+  /// Карта стоїть там, куди її навели ми — на весь трек чи на частину [_fitPart], — і людина її відтоді не
+  /// рухала. Поки так, усе вибране й так на видноті; а виросте панель (відкрилась картка, дорахувалась
+  /// висота) — наводимо ще раз, уже на вищу панель ([_fitPanel] — на яку наводили востаннє).
+  bool _auto = false;
+  int? _fitPart;
+  double _fitPanel = 0;
+
+  /// Трек уже є, а карти на екрані ще немає: спершу кадр із самою панеллю — її справжня висота скаже, де
+  /// вільна частина, — і вже тоді карта будується одразу наведеною на трек, без стрибка на очах.
+  bool _startDue = false;
+
+  /// Плавний рух камери: звідки й куди, і якою вона стане наприкінці (поки їде — рахуємо від кінцевої).
+  late final AnimationController _glide;
+  LatLng? _glideFrom, _glideTo;
+  double _glideZ0 = 0, _glideZ1 = 0;
+  MapCamera? _goal;
+
+  MapCamera get _cam => _goal ?? ctl.camera;
+
+  Size get _size => _mapSize ?? const Size(400, 640);
+
+  void _after(VoidCallback go) => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) go();
+  });
+
+  /// Перечитати висоту панелі; true — змінилась.
+  bool _readPanel() {
+    final h = _panelKey.currentContext?.size?.height;
+    if (h == null || (h - _panelH).abs() < 1) return false;
+    _panelH = h;
+    return true;
   }
 
-  /// Показати на карті весь трек або одну його частину.
+  /// Перевести камеру в [c] на масштабі [z]: плавно, а дрібний зсув (і коли анімації вимкнено) — одразу.
+  /// Поки карта ще їде, нова ціль її не смикає: рух триває далі, вже туди.
+  void _moveTo(LatLng c, double z) {
+    try {
+      final cam = ctl.camera;
+      final going = _glide.isAnimating;
+      _glide.stop();
+      _goal = null;
+      final px = (cam.latLngToScreenOffset(c) - cam.nonRotatedSize.center(Offset.zero)).distance;
+      final near = px <= 48 && (z - cam.zoom).abs() < 0.01;
+      if ((near && !going) || (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+        ctl.move(c, z);
+        return;
+      }
+      _glideFrom = cam.center;
+      _glideZ0 = cam.zoom;
+      _glideTo = c;
+      _glideZ1 = z;
+      _goal = cam.withPosition(center: c, zoom: z);
+      _glide.forward(from: 0);
+    } catch (_) {}
+  }
+
+  void _glideTick() {
+    final a = _glideFrom, b = _glideTo;
+    if (a == null || b == null) return;
+    final t = Curves.easeOutCubic.transform(_glide.value);
+    try {
+      ctl.move(
+        LatLng(a.latitude + (b.latitude - a.latitude) * t, a.longitude + (b.longitude - a.longitude) * t),
+        _glideZ0 + (_glideZ1 - _glideZ0) * t,
+      );
+    } catch (_) {}
+  }
+
+  /// Людина повела карту сама: наш рух спиняється, і далі без потреби карту не чіпаємо.
+  void _touched() {
+    _glide.stop();
+    _goal = null;
+    _auto = false;
+  }
+
+  /// Як навести карту на весь трек чи одну його частину так, щоб усе лягло у вільну від панелі й кнопок
+  /// частину; null — точок немає. Усе в одному місці (день удома, одна зупинка) — це місце зблизька.
+  CameraFit? _fitOf(TrackView? v, int? part) {
+    if (v == null || v.pts.isEmpty) return null;
+    final one = part != null && part >= 0 && part < v.parts.length ? v.parts[part] : null;
+    final pl = one == null ? null : _placeOf[part];
+    final box = LatLngBounds.fromPoints([
+      if (one == null)
+        for (final r in v.pts) _ll(r)
+      else
+        for (var i = one.from; i <= one.to; i++) _ll(v.pts[i]),
+      // значок зупинки стоїть там, де була перша зупинка в цьому місці, — до 80 м від цієї
+      if (pl != null) LatLng(pl.lat, pl.lon),
+    ]);
+    final size = _size, pad = fitPad(size, _panelH);
+    CameraFit by(EdgeInsets pad) => CameraFit.bounds(bounds: box, padding: pad, maxZoom: _nearZoom);
+    final plain = by(pad);
+    try {
+      // значок зупинки з підписом у правому верхньому куті ліг би під кнопки: відступаємо від них лівіше
+      // або нижче — як трек вийде більшим
+      final cam = MapCamera(crs: const Epsg3857(), center: box.center, zoom: 12, rotation: 0, nonRotatedSize: size);
+      bool hidden(CameraFit f) {
+        final to = f.fit(cam);
+        return _places.any(
+          (p) => underButtons(to.latLngToScreenOffset(LatLng(p.lat, p.lon)), size, half: _labelHalf(p)),
+        );
+      }
+
+      if (!hidden(plain)) return plain;
+      final wide = _places.fold(18.0, (w, p) => max(w, _labelHalf(p)));
+      CameraFit? best;
+      for (final f in [
+        by(pad.copyWith(right: _btnW + wide + 2)),
+        if (mapFree(size, _panelH).bottom - _btnH > 200) by(pad.copyWith(top: _btnH + 24)),
+      ]) {
+        if (!hidden(f) && (best == null || f.fit(cam).zoom > best.fit(cam).zoom)) best = f;
+      }
+      return best ?? plain;
+    } catch (_) {
+      return plain;
+    }
+  }
+
+  /// Пів ширини значка зупинки з підписом — оцінка за довжиною тексту (шрифт підпису — 11 точок).
+  static double _labelHalf(_Place pl) {
+    final sub = _spanShort(pl.total).length + (pl.parts.length > 1 ? 5 : 0);
+    return min(_stopW / 2, max((pl.name?.length ?? 0) * 6.9, sub * 6.0) / 2 + 8);
+  }
+
+  /// Показати на карті весь трек або одну його частину. Наводимо після кадру: панель до того часу вже
+  /// має нову висоту (картка дороги вища за підсумок дня).
   void _fit({int? part}) {
-    final aim = _aim(part: part);
-    if (aim == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+    _auto = true;
+    _fitPart = part;
+    _after(_fitNow);
+  }
+
+  void _fitNow() {
+    try {
+      _readPanel();
+      final fit = _fitOf(view, _fitPart);
+      if (fit == null) return;
+      _fitPanel = _panelH;
+      final to = fit.fit(_cam);
+      _moveTo(to.center, to.zoom);
+    } catch (_) {}
+  }
+
+  /// Показати точку посеред вільної частини карти. [minZoom] — якщо карта дрібніша, наблизити до такого масштабу.
+  void _show(LatLng at, {double minZoom = 0}) {
+    _auto = false;
+    _after(() {
       try {
-        final f = aim.fit;
-        f == null ? ctl.move(_above(aim.at, _nearZoom), _nearZoom) : ctl.fitCamera(f);
+        _readPanel();
+        final z = max(_cam.zoom, minZoom);
+        final to = CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints([at]),
+          padding: fitPad(_size, _panelH),
+          maxZoom: z,
+          minZoom: z,
+        ).fit(_cam);
+        _moveTo(to.center, to.zoom);
       } catch (_) {}
     });
   }
 
+  /// Де на карті те, що вибрано, і скільки місця треба під ним і з боків: точка дороги — вона сама; точка
+  /// зупинки чи вибрана зупинка — значок місця з підписом. null — вибрано дорогу цілком або нічого.
+  ({LatLng at, double below, double half})? _selAt() {
+    final v = view;
+    if (v == null) return null;
+    final s = sel, f = focus;
+    final stop = s != null ? v.stopOf[s] : (f != null && v.parts[f].stop ? f : -1);
+    final pl = stop < 0 ? null : _placeOf[stop];
+    if (pl != null) {
+      final below = (pl.name == null ? _stopH : _namedH) - _stopD / 2 + 4;
+      return (at: LatLng(pl.lat, pl.lon), below: below, half: _labelHalf(pl));
+    }
+    return s == null ? null : (at: _ll(v.pts[s]), below: 0.0, half: 4.0);
+  }
+
+  /// Де на карті вибране (для перевірки в тестах).
+  @visibleForTesting
+  LatLng? get selectedAt => _selAt()?.at;
+
+  /// Вибране опинилось під панеллю, під кнопками чи за краєм — підсунути карту, щоб його було видно:
+  /// рівно настільки, а з [center] — так, щоб воно стало посеред вільної частини. [seen] — лише якщо воно
+  /// зараз на екрані (панель виросла й накрила його), а не там, звідки людина сама відвела карту.
+  void _reveal({bool seen = false, bool center = false}) {
+    try {
+      final s = _selAt();
+      if (s == null) return;
+      final cam = _cam, size = cam.nonRotatedSize;
+      final p = cam.latLngToScreenOffset(s.at);
+      if (seen && !(Offset.zero & size).contains(p)) return;
+      final d = revealShift(p, size, _panelH, below: s.below, half: s.half, center: center);
+      if (d.distance < 2) return;
+      _auto = false;
+      _moveTo(cam.screenOffsetToLatLng(size.center(Offset.zero) - d), cam.zoom);
+    } catch (_) {}
+  }
+
+  /// Після кадру, в якому змінилась панель чи вибране. Карта, яку вели ми, наводиться ще раз — на вищу
+  /// панель; інакше вибране, якщо його не видно, виїжджає на видноту ([center] — на середину).
+  void _settle({bool seen = false, bool center = false}) {
+    _readPanel();
+    if (_auto && _panelH > _fitPanel + 2) {
+      _fitNow();
+    } else {
+      _reveal(seen: seen, center: center);
+    }
+  }
+
+  /// Після кожного кадру. Панель уже виміряна — можна будувати карту ([_startDue]); змінила висоту — трек
+  /// чи вибране могло опинитись під нею.
+  void _afterFrame() {
+    if (_panelKey.currentContext == null) return;
+    final changed = _readPanel();
+    if (!_startDue) {
+      if (changed) _settle(seen: true);
+      return;
+    }
+    final v = view, fit = _fitOf(v, focus);
+    setState(() {
+      _startDue = false;
+      if (v == null || fit == null) return;
+      _startFit = fit;
+      // масштаб визначить рамка; до того карта не тягне плитки найдрібнішого рівня дарма
+      _startZoom = 12;
+      _center = _ll(v.pts.last);
+      _auto = true;
+      _fitPart = focus;
+      _fitPanel = _panelH;
+    });
+  }
+
   /// Вибрати точку. [scope] — тапнули її на карті: шкала часу переходить на її дорогу чи зупинку.
-  /// [move] — вибрали шкалою чи стрілками: якщо точки не видно, карта підсувається.
+  /// [move] — вибрали шкалою чи стрілками: якщо точки не видно (за краєм, під панеллю), карта їде до неї.
   void _select(int i, {bool move = true, bool scope = false}) {
     final v = view;
     if (v == null || i < 0 || i >= v.pts.length) return;
@@ -656,14 +912,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
         if (focus != f) _draw();
       }
     });
-    if (!move) return;
-    try {
-      final at = _ll(v.pts[i]);
-      final box = ctl.camera.visibleBounds;
-      final h = box.north - box.south;
-      // нижню частину карти закриває панель, верхню смужку — кнопки
-      if (!box.contains(at) || at.latitude < box.south + h * 0.36 || at.latitude > box.north - h * 0.08) _show(at);
-    } catch (_) {}
+    if (move) _after(() => _settle(center: true));
   }
 
   /// Показати одну зупинку чи дорогу: картка й шкала часу — про неї; [fit] — ще й підсунути карту.
@@ -675,7 +924,11 @@ class _WhereMapPageState extends State<WhereMapPage> {
       sel = null;
       _draw();
     });
-    if (fit) _fit(part: part);
+    if (fit) {
+      _fit(part: part);
+    } else {
+      _after(_settle);
+    }
   }
 
   void _clear() {
@@ -693,6 +946,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
     final now = DateTime.now();
     final map = v == null ? _mapUp : v.pts.isNotEmpty;
     _mapUp = map;
+    _after(_afterFrame);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Карта'),
@@ -734,34 +988,45 @@ class _WhereMapPageState extends State<WhereMapPage> {
           child: !map
               ? (v == null ? const Center(child: CircularProgressIndicator()) : _empty())
               : Stack(children: [
-                  Container(color: const Color(0xFF1B2638)), // поки не підвантажилась підкладка
-                  FlutterMap(
-                    mapController: ctl,
-                    options: MapOptions(
-                      initialCenter: _center,
-                      initialZoom: _startZoom,
-                      initialCameraFit: _startFit,
-                      onTap: (_, _) => _clear(),
-                      onPositionChanged: (cam, _) => _zoomed(cam.zoom),
-                    ),
-                    children: [
-                      TileLayer(
-                        key: ValueKey(style.key),
-                        urlTemplate: style.url,
-                        subdomains: style.subdomains,
-                        maxNativeZoom: style.maxNative,
-                        tileBuilder: style.dark ? darkModeTileBuilder : null,
-                        userAgentPackageName: 'com.akustik13.airstation_app',
-                      ),
-                      if (v != null) PolylineLayer(polylines: _lines),
-                      if (v != null) MarkerLayer(markers: _markers(v, now)),
-                      SimpleAttributionLayer.singleLink(
-                        text: style.attr,
-                        alignment: Alignment.topRight,
-                        onTap: () => launchUrl(Uri.parse(style.attrUrl)),
-                      ),
-                    ],
+                  // розмір карти — для полів наведення; сам нічого не малює
+                  Positioned.fill(
+                    child: LayoutBuilder(builder: (_, box) {
+                      _mapSize = box.biggest;
+                      return const SizedBox.shrink();
+                    }),
                   ),
+                  Container(color: const Color(0xFF1B2638)), // поки не підвантажилась підкладка
+                  if (!_startDue) // спершу кадр із самою панеллю: її висота скаже, куди наводити карту
+                    FlutterMap(
+                      mapController: ctl,
+                      options: MapOptions(
+                        initialCenter: _center,
+                        initialZoom: _startZoom,
+                        initialCameraFit: _startFit,
+                        onTap: (_, _) => _clear(),
+                        onPositionChanged: (cam, gesture) {
+                          if (gesture) _touched();
+                          _zoomed(cam.zoom);
+                        },
+                      ),
+                      children: [
+                        TileLayer(
+                          key: ValueKey(style.key),
+                          urlTemplate: style.url,
+                          subdomains: style.subdomains,
+                          maxNativeZoom: style.maxNative,
+                          tileBuilder: style.dark ? darkModeTileBuilder : null,
+                          userAgentPackageName: 'com.akustik13.airstation_app',
+                        ),
+                        if (v != null) PolylineLayer(polylines: _lines),
+                        if (v != null) MarkerLayer(markers: _markers(v, now)),
+                        SimpleAttributionLayer.singleLink(
+                          text: style.attr,
+                          alignment: Alignment.topRight,
+                          onTap: () => launchUrl(Uri.parse(style.attrUrl)),
+                        ),
+                      ],
+                    ),
                   if (v == null)
                     const Positioned(left: 0, right: 0, top: 0, child: LinearProgressIndicator(minHeight: 3))
                   else ...[
@@ -782,7 +1047,7 @@ class _WhereMapPageState extends State<WhereMapPage> {
                         }),
                       ]),
                     ),
-                    Positioned(left: 8, right: 8, bottom: 8, child: _panel(v)),
+                    Positioned(left: 8, right: 8, bottom: 8, child: KeyedSubtree(key: _panelKey, child: _panel(v))),
                   ],
                 ]),
         ),
@@ -1032,7 +1297,13 @@ class _WhereMapPageState extends State<WhereMapPage> {
     color: kCard.withValues(alpha: 0.95),
     shape: const CircleBorder(),
     elevation: 2,
-    child: IconButton(tooltip: tip, icon: Icon(icon, size: 20), onPressed: go),
+    // розмір сталий (на телефоні він такий і є): від нього рахуємо, що на карті під кнопками
+    child: IconButton(
+      tooltip: tip,
+      constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+      icon: Icon(icon, size: 20),
+      onPressed: go,
+    ),
   );
 
   // ── що показати кольором ───────────────────────────────────────────────────
@@ -1528,9 +1799,16 @@ class _WhereMapPageState extends State<WhereMapPage> {
         padding: const EdgeInsets.only(left: 8, right: 14),
         child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Text(edge(t0), style: const TextStyle(fontSize: 10.5, color: kMuted)),
-          Text(
-            cur == null ? 'потягніть, щоб побачити, де були' : _when(at(cur)),
-            style: TextStyle(fontSize: 10.5, color: cur == null ? kMuted : Colors.white),
+          Flexible(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(
+                cur == null ? 'потягніть, щоб побачити, де були' : _when(at(cur)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10.5, color: cur == null ? kMuted : Colors.white),
+              ),
+            ),
           ),
           Text(edge(t1), style: const TextStyle(fontSize: 10.5, color: kMuted)),
         ]),
