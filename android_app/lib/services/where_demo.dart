@@ -26,11 +26,19 @@ const _wayGym = [_work, (50.4160, 30.6120), (50.4222, 30.5950), (50.4290, 30.576
 const _wayHome = [_gym, (50.4405, 30.5385), (50.4442, 30.5330), (50.4476, 30.5275), _home];
 const _wayPark = [_home, (50.4528, 30.5215), (50.4561, 30.5190), _park];
 
+/// `&tall=1`: той самий день, повернутий навколо дому на чверть оберта, — дорога йде не на схід, а на
+/// південь. На екрані телефона такий трек високий, і видно, чи не ховається він під нижню панель карти.
+(double, double) _turn((double, double) at) {
+  if (Uri.base.queryParameters['tall'] != '1') return at;
+  final k = cos(_home.$1 * pi / 180);
+  final north = at.$1 - _home.$1, east = (at.$2 - _home.$2) * k;
+  return (_home.$1 - east, _home.$2 + north / k);
+}
+
 /// Власні назви місць для демо карти (`&names=1`).
 List<WherePlace> whereDemoPlaces() => [
-  WherePlace('Зал', _gym.$1, _gym.$2),
-  WherePlace('Робота', _work.$1, _work.$2),
-  WherePlace('Дім', _home.$1, _home.$2),
+  for (final (name, at) in [('Зал', _gym), ('Робота', _work), ('Дім', _home)])
+    WherePlace(name, _turn(at).$1, _turn(at).$2),
 ];
 
 /// Журнал запису й лічильник дня для демо (`&log=1`): вечір у режимі «Точно» — зал, 2 км додому, дім.
@@ -252,7 +260,7 @@ Future<Object?> whereDemo(String method, String path, Map<String, dynamic>? body
       rows.add({
         'ts': ts,
         'tz': tz,
-        if (!noPlace) ...{'lat': at.$1, 'lon': at.$2, 'acc': acc.round()},
+        if (!noPlace) ...{'lat': _turn(at).$1, 'lon': _turn(at).$2, 'acc': acc.round()},
         'src': src,
         if (src == 'bed') ...{'mac': _bed, 'name': 'Спальня', 'extra': _fob},
         if (src == 'keyfob') ...{'mac': _fob, 'name': 'Брелок'},
