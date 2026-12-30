@@ -61,11 +61,24 @@ class _PhotosPageState extends State<PhotosPage> {
   @override
   void initState() {
     super.initState();
+    _live = _on;
+    st.addListener(_onLink);
     _load();
+  }
+
+  /// Відкрили зі сповіщення, а зв'язку ще не було: щойно станція з'явилась — взяти список самі.
+  bool _live = false;
+  bool get _on => st.connected && !st.lost;
+  void _onLink() {
+    final on = _on;
+    if (on == _live) return;
+    _live = on;
+    if (on && _err != null && !_loading) _load();
   }
 
   @override
   void dispose() {
+    st.removeListener(_onLink);
     super.dispose();
   }
 

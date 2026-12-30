@@ -78,8 +78,11 @@ void openNotifDest(NavigatorState nav, Station st, NotifDest d) {
     top = r;
     return true;
   });
-  final same = top?.settings.name == d.id;
-  final settings = RouteSettings(name: d.id);
+  // Назву маршруту Flutter розбирає як адресу, а «diary_risk:dry» — не адреса («_» перед «:»): виняток посеред
+  // переходу, і замість сторінки лишається порожній чорний екран. Тому — закодована, як шлях.
+  final name = '/notif/${Uri.encodeComponent(d.id)}';
+  final same = top?.settings.name == name;
+  final settings = RouteSettings(name: name);
   final page = d.page;
   if (page == null) {
     if (!same) showLinkMapSheet(nav.context, st, routeSettings: settings); // аркуш і так живий

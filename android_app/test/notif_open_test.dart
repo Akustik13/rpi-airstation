@@ -97,6 +97,35 @@ void main() {
     expect(await t.runAsync(() => openNotif(() => nav.currentState, st, 'немає', '')), isFalse);
   });
 
+  // Flutter розбирає назву маршруту як адресу (Uri.parse): «diary_risk:dry» — не адреса, навігатор ламався
+  // посеред переходу, і замість сторінки лишався чорний екран (збірки 132–135).
+  for (final target in [
+    'air:voc_index', 'tag:AA:BB:CC:DD:EE:FF', 'photos', 'diary', 'diary_day', 'diary_quick', 'diary_quick:moon', //
+    'diary_risk', 'diary_risk:dry', 'air_report:morning', 'air_report:week', //
+    'airstation://people', 'airstation://where', 'airstation://wheremap', 'airstation://link',
+  ]) {
+    testWidgets('тап справді відкриває сторінку, двічі поспіль і назад: $target', (t) async {
+      final st = Station(), nav = GlobalKey<NavigatorState>();
+      await t.pumpWidget(MaterialApp(navigatorKey: nav, home: const Scaffold(body: Text('Головна'))));
+      final d = notifDest(st, target)!;
+      for (var i = 0; i < 2; i++) {
+        openNotifDest(nav.currentState!, st, d);
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        expect(t.takeException(), isNull);
+        final page = d.page?.call().runtimeType;
+        expect(page == null ? find.text('Хто з ким з\'єднаний') : find.byType(page), findsOneWidget);
+      }
+      nav.currentState!.pop();
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      expect(find.text('Головна'), findsOneWidget);
+      expect(nav.currentState!.canPop(), isFalse);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 60));
+    });
+  }
+
   testWidgets('графік відкрили ще без зв\'язку: дані з\'являються самі, щойно є станція', (t) async {
     final st = Station();
     await t.pumpWidget(MaterialApp(home: ChartsPage(station: st, initial: 'voc_index')));
