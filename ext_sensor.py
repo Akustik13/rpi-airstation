@@ -475,7 +475,22 @@ def meta(mac):
     if not isinstance(m, dict):
         return ({'room': 'Надворі', 'kind': 'outdoor'} if mac == _ext_mac() else {'room': '', 'kind': 'room'})
     kind = m.get('kind') if m.get('kind') in KINDS else 'room'
-    return {'room': str(m.get('room') or '')[:24], 'kind': kind}
+    out = {'room': str(m.get('room') or '')[:24], 'kind': kind}
+    if isinstance(m.get('label'), str):     # v7.36: назва, яку дала людина ('' — прибрала, немає ключа — ще не давала)
+        out['label'] = m['label'][:24]
+    return out
+
+
+_FACTORY_NAME = re.compile(r'(AirSens(or)?|ATC)([-_ ]?[0-9A-F]{4,6})?', re.I)
+
+
+def nice_name(mac, name=''):
+    """Назва мітки для людини: дана в додатку, інакше своя з самої мітки; '' — лише заводська («AirSens-EB86»)."""
+    label = meta(mac).get('label')
+    if label:
+        return label
+    name = str(name or '').strip()
+    return '' if _FACTORY_NAME.fullmatch(name) else name
 
 
 def outdoor_mac():
@@ -490,8 +505,8 @@ def _save_meta(allm):
     _meta_cache.update(v=dict(allm), t=time.time())
 
 
-def set_meta(mac, room=None, kind=None):
-    """Змінити кімнату і/або тип мітки. Мітка, яку позначили «надворі», стає міткою «Надворі»
+def set_meta(mac, room=None, kind=None, label=None):
+    """Змінити кімнату, тип і/або назву (label) мітки. Мітка, яку позначили «надворі», стає міткою «Надворі»
     станції, якщо там зараз мітка не надворі; і навпаки."""
     mac = str(mac or '').upper()
     if mac not in bound():
@@ -504,6 +519,8 @@ def set_meta(mac, room=None, kind=None):
         m['room'] = ' '.join(str(room).split())[:24]
     if kind is not None:
         m['kind'] = kind
+    if label is not None:
+        m['label'] = ' '.join(str(label).split())[:24]
     _save_meta(allm)
     main = _ext_mac()
     if m['kind'] == 'outdoor' and mac != main and allm.get(main, {}).get('kind') != 'outdoor':
@@ -1002,7 +1019,7 @@ def summary():
              'vals': {k: x for k, x in v.items() if k not in ('params', 'parts', 'period')},
              'params': v.get('params') or [p[0] for p in info.get('params') or []]}
         d.update(link(mac, now))            # last, age, pkt_s, miss, link
-        d.update(meta(mac))                 # room, kind
+        d.update(dict({'label': None}, **meta(mac)))    # room, kind, label (null — назву ще не давали)
         if cfg:
             d['cfg'] = cfg
             d['cfg_age'] = int(now - c['ts'])
@@ -1032,14 +1049,15 @@ def summary():
 
 def live_tags(max_age=600):
     """Прив'язані мітки з даними за max_age (для картки «Надворі» по черзі):
-    [{mac, name, outdoor, vals, ts, link, room, kind}]; ts — коли станція востаннє чула мітку."""
+    [{mac, name, title, outdoor, vals, ts, link, room, kind}]; title — назва для екрана (nice_name); ts — коли станція востаннє чула мітку."""
     now, outm, out = time.time(), outdoor_mac(), []
     for mac in bound():
         e = SEEN.get(mac) or {}
         if e.get('ts') and now - e['ts'] < max_age and e.get('vals'):
             c = (CFG_CACHE.get(mac) or {}).get('cfg') or {}
             ln = link(mac, now)
-            out.append(dict(meta(mac), mac=mac, name=e.get('name') or c.get('name') or '', outdoor=mac == outm,
+            name = e.get('name') or c.get('name') or ''
+            out.append(dict(meta(mac), mac=mac, name=name, title=nice_name(mac, name), outdoor=mac == outm,
                             vals=dict(e['vals']), ts=e['ts'], link=ln['link'], miss=ln['miss']))
     return out
 

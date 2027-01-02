@@ -382,7 +382,7 @@ log_period_min, прапорці (біт 0 — годинник виставле
 | `ext_job` | `{job}` | `{state: queued\|running\|done\|error, result?, err?}`; `result` для read/write — `{mac, cfg, live, info}` |
 
 | `ext_bind` 🔒 | `{mac, outdoor?: bool, room?, kind?}` | `{ext_mac, bound}` — прив'язати мітку; перша або з `outdoor` стає «Надворі»; `room` / `kind` — одразу призначення (v7.01) |
-| `ext_meta` 🔒 | `{mac, room?, kind?}` | `{mac, room, kind, ext_mac}` — кімната (до 24 знаків, `""` — без кімнати) і тип `room` \| `outdoor` \| `carry` прив'язаної мітки (v7.01); помилка `not_bound` |
+| `ext_meta` 🔒 | `{mac, room?, kind?, label?}` | `{mac, room, kind, label?, ext_mac}` — `label` (v7.36, до 24 знаків) — назва, яку дала людина: її показує екран станції замість заводської; `""` — прибрати; кімната (до 24 знаків, `""` — без кімнати) і тип `room` \| `outdoor` \| `carry` прив'язаної мітки (v7.01); помилка `not_bound` |
 | `ext_unbind` 🔒 | `{mac}` | `{ext_mac, bound}` |
 | `ext_list` | — | `{list}` — те саме, що `state.ext` |
 
@@ -447,7 +447,7 @@ log_period_min, прапорці (біт 0 — годинник виставле
 Надворі, Балкон, Теплиця, Гараж, Підвал, Дача (можна вписати свою).
 
 Налаштування станції: `ext_gap_n` (2–50, типово 3), `ext_lost_n` (3–200, типово 10), `ext_meta` (JSON
-`{mac: {room, kind}}`, міняти через `ext_meta`), `ext_last` (службове).
+`{mac: {room, kind, label?}}`, міняти через `ext_meta`), `ext_last` (службове).
 
 **Телефон теж забирає журнали (v6.98).** Додаток пам'ятає прив'язані мітки зі `state.ext` і, коли
 станція мітку не чує (понад 10 хв), а телефон поруч — на екрані або у фоні раз на ~15 хв — сам
