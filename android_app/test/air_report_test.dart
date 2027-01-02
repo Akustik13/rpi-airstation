@@ -89,12 +89,11 @@ void main() {
       expect(await gap({}, 'ask', sleepDay: '2026-12-25'), isNull);
     });
 
-    test('сповіщення каже про це першим рядком', () {
-      expect(AirReports.morningText(r, 'bg').$2, '${AirReports.gapPush['bg']}\n💡 Порада');
-      expect(AirReports.morningText(r, 'off').$2, '💡 Порада');
-      expect(AirReports.morningText({'short': 'x'}, 'bg'), ('Доброго ранку', 'x')); // старий сервер
+    test('немає сну — сповіщення про це мовчить', () {
+      expect(AirReports.morningText(r), ('☀️ Доброго ранку!', '💡 Порада'));
+      expect(AirReports.morningText({'short': 'x'}), ('Доброго ранку', 'x')); // старий сервер
       final withSleep = {'push': {'title': 'T', 'lines': [{'k': 'sleep', 'text': '😴 7 год'}]}};
-      expect(AirReports.morningText(withSleep, 'wait').$2, '😴 7 год');
+      expect(AirReports.morningText(withSleep).$2, '😴 7 год');
     });
 
     test('після перерви перечитуємо пропущені дні', () {
