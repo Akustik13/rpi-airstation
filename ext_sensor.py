@@ -476,7 +476,7 @@ def meta(mac):
         return ({'room': 'Надворі', 'kind': 'outdoor'} if mac == _ext_mac() else {'room': '', 'kind': 'room'})
     kind = m.get('kind') if m.get('kind') in KINDS else 'room'
     out = {'room': str(m.get('room') or '')[:24], 'kind': kind}
-    if isinstance(m.get('label'), str):     # v7.34: назва, яку дала людина ('' — прибрала, немає ключа — ще не давала)
+    if isinstance(m.get('label'), str):     # v7.36: назва, яку дала людина ('' — прибрала, немає ключа — ще не давала)
         out['label'] = m['label'][:24]
     return out
 

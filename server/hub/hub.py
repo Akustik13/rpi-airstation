@@ -1571,19 +1571,21 @@ async def where_now(request):
 
 @routes.get('/api/{dev}/whereabouts')
 async def where_track(request):
-    """Трек телефона: ?hours=24 (до 31 доби), &max=1500 точок. Кожна точка — що чув телефон, рішення (src…),
-    air — повітря людини (мітка, брелок чи станція); з &wx=1 ще й wx — погода, пил і пилок з інтернету там,
-    де був телефон (для карти)."""
+    """Трек телефона: ?from=&to= (час Unix, с) — саме цей проміжок, день чи тиждень на карті; або ?hours=24 назад
+    від «зараз». Не довше 31 доби. &max=1500 точок (до 5000): якщо записів більше, вони рівномірно проріджені
+    (total — скільки їх було). Кожна точка — що чув телефон, рішення (src…), air — повітря людини (мітка, брелок
+    чи станція); з &wx=1 ще й wx — погода, пил і пилок з інтернету там, де був телефон (для карти).
+    → {rows, total, from, to}; відповідь стиснена, якщо клієнт це вміє."""
     dev = _dev(request)
+    now = time.time()
     try:
-        hours = max(1, min(int(request.query.get('hours', 24)), 744))
+        t0, t1 = whereabouts.window(request.query, now)
         most = max(50, min(int(request.query.get('max', 1500)), 5000))
     except ValueError:
-        raise web.HTTPBadRequest(text='hours/max')
-    now = time.time()
+        raise web.HTTPBadRequest(text='hours/from/to/max')
     w, d, person = request.app['where'], request.app['diary'], _where_person(request)
     cfg, home = w.cfg(dev, person), d.kv_get('loc_' + dev)
-    rows = whereabouts.thin(w.track(dev, person, now - hours * 3600, now + 600, limit=50000), most)
+    rows, total = w.span(dev, person, t0, t1, most)
 
     def sample(k, t):
         return d._sample(dev, k, t, 900, 900)
@@ -1608,18 +1610,23 @@ async def where_track(request):
                 await asyncio.wait_for(fetch(), 25)
             except Exception as ex:
                 log.warning('whereabouts wx: %s', ex)
+        hourly = {}       # погода й пил з інтернету погодинні: точкам однієї години в одній клітинці — одна відповідь
         for r in rows:
             if r.get('lat') is None:
                 continue
             cell = diary_mod._cell((r['lat'], r['lon']))
-            wx = {}
-            x = d._wx_at(cell, r['ts'])
-            if x:
-                wx.update({k: v for k, v in zip(('t_out', 'h_out', 'p', 'wind', 'cloud'), x[1:]) if v is not None})
-            wx.update({k: round(v, 1) for k, v in d._aq(cell, r['ts']).items() if v is not None})
+            wx = hourly.get((cell, r['ts'] // 3600))
+            if wx is None:
+                wx = hourly[(cell, r['ts'] // 3600)] = {}
+                x = d._wx_at(cell, r['ts'])
+                if x:
+                    wx.update({k: v for k, v in zip(('t_out', 'h_out', 'p', 'wind', 'cloud'), x[1:]) if v is not None})
+                wx.update({k: round(v, 1) for k, v in d._aq(cell, r['ts']).items() if v is not None})
             if wx:
                 r['wx'] = wx
-    return web.json_response({'rows': rows})
+    resp = web.json_response({'rows': rows, 'total': total, 'from': t0, 'to': t1})
+    resp.enable_compression()      # день треку — близько мегабайта однакових ключів і назв, стискається в десятки разів
+    return resp
 
 
 @routes.delete('/api/{dev}/whereabouts')

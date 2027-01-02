@@ -382,7 +382,7 @@ log_period_min, прапорці (біт 0 — годинник виставле
 | `ext_job` | `{job}` | `{state: queued\|running\|done\|error, result?, err?}`; `result` для read/write — `{mac, cfg, live, info}` |
 
 | `ext_bind` 🔒 | `{mac, outdoor?: bool, room?, kind?}` | `{ext_mac, bound}` — прив'язати мітку; перша або з `outdoor` стає «Надворі»; `room` / `kind` — одразу призначення (v7.01) |
-| `ext_meta` 🔒 | `{mac, room?, kind?, label?}` | `{mac, room, kind, label?, ext_mac}` — `label` (v7.34, до 24 знаків) — назва, яку дала людина: її показує екран станції замість заводської; `""` — прибрати; кімната (до 24 знаків, `""` — без кімнати) і тип `room` \| `outdoor` \| `carry` прив'язаної мітки (v7.01); помилка `not_bound` |
+| `ext_meta` 🔒 | `{mac, room?, kind?, label?}` | `{mac, room, kind, label?, ext_mac}` — `label` (v7.36, до 24 знаків) — назва, яку дала людина: її показує екран станції замість заводської; `""` — прибрати; кімната (до 24 знаків, `""` — без кімнати) і тип `room` \| `outdoor` \| `carry` прив'язаної мітки (v7.01); помилка `not_bound` |
 | `ext_unbind` 🔒 | `{mac}` | `{ext_mac, bound}` |
 | `ext_list` | — | `{list}` — те саме, що `state.ext` |
 
@@ -700,8 +700,13 @@ heard:{MAC:{r:dBm, k:"room|carry|outdoor", n:"назва", v:{temperature:…, h
 
 `GET /api/<id>/whereabouts/now` → `{src, title, name, why, mac, extra, vals, at, bed_guess, cfg}`;
 `GET /api/<id>/whereabouts?hours=24&max=1500&wx=1` → трек для карти `{rows:[{…запис, src, name, why, air:{t_in,
-h_in, co2, voc, pm25_in}, wx:{t_out, h_out, p, wind, cloud, pm25_out, pm10_out, pollen_*}}]}` (`air` — повітря людини з
-обраного джерела, `wx` — погода й пил з інтернету в точці, лише з `wx=1`); `DELETE /api/<id>/whereabouts` — стерти трек.
+h_in, co2, voc, pm25_in}, wx:{t_out, h_out, p, wind, cloud, pm25_out, pm10_out, pollen_*}}], total, from, to}` (`air` —
+повітря людини з обраного джерела, `wx` — погода й пил з інтернету в точці, лише з `wx=1`); `DELETE /api/<id>/whereabouts` —
+стерти трек. Проміжок: `from=&to=` (час Unix, с; записи з `from ≤ ts < to`, без `to` — до «зараз») — саме вибраний день чи
+тиждень, тоді `hours` не діє; або `hours` назад від «зараз» (так питають додатки до збірки 131). Не довше 31 доби (від
+довшого лишається кінець) і не давніше, ніж трек зберігається; у відповіді `from`/`to` — який проміжок узято. Якщо записів
+більше за `max` (до 5000), вони рівномірно проріджені, перший і останній лишаються; `total` — скільки їх було. Відповідь
+стиснена (gzip/deflate), якщо клієнт шле `Accept-Encoding`.
 Записи особисті (з акаунтами — лише свої), зберігаються 180 днів.
 Поле `bt` запису (`1` | `0`) — чи міг телефон чути мітки (Bluetooth увімкнено); старі додатки його не шлють.
 ### Хаб: звіти «повітря навколо мене» (`air_report.py`)

@@ -1118,7 +1118,7 @@ def main():
                         _dirty = True
                     else:
                         # тап біля лівого краю — показати/сховати панель; інакше картка/меню
-                        if sx < 40:
+                        if sx < 40 and not _panel_item_at(up_pos):
                             if _ui_shown[0] and _auto_hide_enabled():
                                 _ui_shown[0] = False
                             else:
@@ -14284,7 +14284,7 @@ def _out_tag():
             m = _ext_mod()
             for tg in (m.live_tags() if m else []):
                 if tg.get('outdoor'):
-                    # v7.34: назва з додатка («Тераса»), інакше місце («Балкон»); заводську «AirSens-…» не показуємо
+                    # v7.36: назва з додатка («Тераса»), інакше місце («Балкон»); заводську «AirSens-…» не показуємо
                     name = tg.get('title') or tg.get('room') or ''
                     if name.casefold() in ('надворі', 'outdoor'):      # «Надворі» вже є в заголовку картки
                         name = ''
@@ -15909,6 +15909,67 @@ def _hook_set_screen(name):
 
 
 HOOKS['set_screen'] = _hook_set_screen
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  v7.35 — бокова панель перекриває екран і для дотиків: під нею нічого не натискається.
+#  Раніше картка «Надворі» (намальована до панелі) перехоплювала «Про пристрій».
+# ════════════════════════════════════════════════════════════════════════════
+_PANEL = {'left': 0, 'hits': []}              # ширина панелі в поточному кадрі та її власні GUI.HITS
+_NAV_KEYS = ('__main__', '__graphs__', '__data__', '__menu__', '__about__', '__exit__', '__bt__', '__pair__',
+             '__photo__', '__hburger__')
+_sidebar_v735 = _sidebar
+
+
+def _sidebar(active_key):
+    n = len(GUI.HITS)
+    left = _sidebar_v735(active_key)
+    _PANEL.update(left=left, hits=GUI.HITS[n:])
+    return left
+
+
+def _off_panel(rect):
+    """Частина області, яку не закриває панель (або None)."""
+    left = max(rect.left, _PANEL['left'])
+    return pygame.Rect(left, rect.top, rect.right - left, rect.height) if rect.right > left else None
+
+
+_draw_current_screen_v735 = _draw_current_screen
+
+
+def _draw_current_screen():
+    _PANEL.update(left=0, hits=[])
+    _draw_current_screen_v735()
+    if not _PANEL['left']:
+        return
+    own = _PANEL['hits']
+    rest = [(act, _off_panel(r)) for act, r in GUI.HITS if not any(r is o for _a, o in own)]
+    GUI.HITS[:] = own + [(act, r) for act, r in rest if r]
+    _LP_ELEMS[:] = [(eid, r) for eid, r in ((e, _off_panel(q)) for e, q in _LP_ELEMS) if r]
+
+
+_clickable_rects_v735 = clickable_rects
+
+
+def clickable_rects() -> dict:
+    """Спершу кнопки панелі, далі графіки поза нею. Службові області (__amb_out__, __room0__ …)
+    не мають графіка — дотик по них нічого не відкриває."""
+    out, charts = {}, {}
+    for k, r in _clickable_rects_v735().items():
+        if k in _NAV_KEYS:
+            out[k] = r
+        elif not k.startswith('__'):
+            charts[k] = _off_panel(r)
+    out.update((k, r) for k, r in charts.items() if r)
+    return out
+
+
+def _panel_item_at(pos):
+    """Чи є під пальцем пункт відкритої панелі (щоб край екрана не ховав її замість натискання)."""
+    if not _PANEL['left']:
+        return False
+    return any(r.collidepoint(pos) for _a, r in _PANEL['hits']) or \
+        any(r.collidepoint(pos) for k, r in MAIN_RECTS.items() if k in _NAV_KEYS)
 
 
 if __name__ == '__main__':

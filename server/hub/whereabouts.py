@@ -26,6 +26,7 @@ import re
 import time
 
 KEEP_DAYS = 180
+MAX_HOURS = 744        # найдовший проміжок треку за один запит: 31 доба
 NEAR = 1800            # с: запис телефона «діє» ±30 хв навколо моменту
 LIVE_WINDOW = 30       # с: значення мітки від телефона не дублюють уже наявні дані станції
 HOME_R = 300           # м: далі від дому — «не вдома»
@@ -44,8 +45,9 @@ SRC_NAME = {
 }
 
 # що беремо з мітки як «повітря людини»: ключ фактора щоденника → ключ мітки
+# (iaq — оцінка з газового датчика BME68x: удома її рахує станція, не вдома — телефон)
 TAG_KEYS = (('t_in', 'temperature', 1), ('h_in', 'humidity', 0), ('co2', 'co2', 0),
-            ('voc', 'voc_index', 0), ('pm1_in', 'pm1_0', 1), ('pm25_in', 'pm2_5', 1), ('pm10_in', 'pm10', 1))
+            ('voc', 'voc_index', 0), ('iaq', 'iaq', 0), ('pm1_in', 'pm1_0', 1), ('pm25_in', 'pm2_5', 1), ('pm10_in', 'pm10', 1))
 INDOOR = tuple(k for k, _, _ in TAG_KEYS)
 
 
@@ -260,6 +262,17 @@ class Where:
             'SELECT ts, tz, st, lat, lon, acc, heard, sr, bt FROM where_log WHERE dev=? AND person=? AND ts BETWEEN ? AND ? '
             'ORDER BY ts LIMIT ?', (dev, person or '', int(t0), int(t1), limit))]
 
+    def span(self, dev, person, t0, t1, most=None):
+        """Записи з t0 ≤ ts < t1 за часом і скільки їх там усього: → (rows, total).
+        most — не більше стількох, рівномірно ([thin]). Проріджуємо ще до розбору записів, тож і місяць у режимі
+        «Точно» (десятки тисяч точок) читається швидко й увесь, а не лише його початок."""
+        q = ' FROM where_log WHERE dev=? AND person=? AND ts>=? AND ts<? ORDER BY ts'
+        a = (dev, person or '', int(t0), int(t1))
+        ts = [r[0] for r in self.c.execute('SELECT ts' + q, a)]
+        keep = set(thin(ts, most)) if most and len(ts) > most else None
+        return [self._row(r) for r in self.c.execute('SELECT ts, tz, st, lat, lon, acc, heard, sr, bt' + q, a)
+                if keep is None or r[0] in keep], len(ts)
+
     def forget(self, dev, person):
         n = self.c.execute('DELETE FROM where_log WHERE dev=? AND person=?', (dev, person or '')).rowcount
         self.c.commit()
@@ -330,6 +343,27 @@ class Where:
         f = {}
         self.fill(d, row, row['ts'], f, sample)
         return {k: v for k, v in f.items() if k in INDOOR}
+
+
+def window(q, now):
+    """Проміжок треку з параметрів запиту → (t0, t1): записи з t0 ≤ ts < t1 (t0 == t1 — там нічого бути не може).
+
+    ?from=&to= (час Unix, с) — саме цей проміжок: день чи тиждень, які людина вибрала на карті (без to — до «зараз»).
+    Давній день тоді приходить увесь, а не проріджений разом з усім, що було після нього.
+    Інакше ?hours=24 — стільки годин назад від «зараз» (так питають старіші додатки).
+    Не довше [MAX_HOURS] (лишається кінець проміжку) і не давніше, ніж трек зберігається.
+    ValueError — не число або to ≤ from."""
+    end = int(now) + 600                     # годинник телефона може трохи поспішати
+    if q.get('from'):
+        t0 = int(q['from'])
+        t1 = int(q['to']) if q.get('to') else end
+        if t1 <= t0:
+            raise ValueError('to <= from')
+        t1 = min(t1, end)
+        t0 = max(t0, t1 - MAX_HOURS * 3600, int(now) - KEEP_DAYS * 86400)
+        return t0, max(t0, t1)
+    hours = max(1, min(int(q.get('hours', 24)), MAX_HOURS))
+    return int(now) - hours * 3600, end
 
 
 def thin(rows, n):

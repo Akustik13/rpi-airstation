@@ -1004,7 +1004,7 @@ def _dispatch(op, a, session, pin):
             return ext_sensor.job(a['job'])
         if op == 'ext_bind':
             return ext_sensor.bind(a['mac'], bool(a.get('outdoor')), a.get('room'), a.get('kind'))
-        if op == 'ext_meta':          # v7.01: кімната / тип мітки (room | outdoor | carry); v7.34: label — назва
+        if op == 'ext_meta':          # v7.01: кімната / тип мітки (room | outdoor | carry); v7.36: label — назва
             return ext_sensor.set_meta(a['mac'], a.get('room'), a.get('kind'), a.get('label'))
         if op == 'ext_unbind':
             return ext_sensor.unbind(a['mac'])
