@@ -94,29 +94,20 @@ class AirReports {
     await p.setString(_morningDay, dayKey(now));
     if (!worthMorning(r)) return;
     await _riskTold(p, r, now);
-    final (title, text) = morningText(r, gap);
+    final (title, text) = morningText(r);
     await Alerts.notify(7720, title, text, channel: 'air_report', payload: 'air_report:morning');
   }
-
-  /// Чому в ранковому сповіщенні немає сну (див. [DiaryHealth.sleepGap]).
-  static const gapPush = {
-    'bg': '😴 Про сон поки не знаю: телефон не дає читати годинник у фоні. Торкніться, всередині є кнопка дозволу.',
-    'bg_none': '😴 Сон з\'явиться, коли відкриєте звіт: цей телефон не дає читати годинник у фоні.',
-    'err': '😴 Не вдалося прочитати сон із годинника. Торкніться, спробую ще раз.',
-    'wait': '😴 Годинник ще не передав сьогоднішній сон. Відкрийте його застосунок, щоб він синхронізувався.',
-  };
 
   static List<Map> _lines(Map<String, dynamic> r) =>
       [for (final x in ((r['push'] as Map?)?['lines'] as List?) ?? const []) if (x is Map) x];
 
-  /// Заголовок і текст ранкового сповіщення: рядки сервера, а якщо сну немає — спершу чому.
+  /// Заголовок і текст ранкового сповіщення: рядки сервера. Сну немає — мовчимо: годинник часто передає його
+  /// пізно або зовсім ні, і щоденне нагадування дратує. Чому його немає, каже сторінка звіту.
   @visibleForTesting
-  static (String, String) morningText(Map<String, dynamic> r, String? gap) {
+  static (String, String) morningText(Map<String, dynamic> r) {
     final push = r['push'];
     if (push is! Map) return ('Доброго ранку', '${r['short']}'); // сервер ще старий
-    final lines = _lines(r);
-    final why = lines.any((x) => x['k'] == 'sleep') ? null : gapPush[gap];
-    return ('${push['title']}', [?why, for (final x in lines) '${x['text']}'].join('\n'));
+    return ('${push['title']}', [for (final x in _lines(r)) '${x['text']}'].join('\n'));
   }
 
   static bool _tipToday(Map<String, dynamic> r) {
